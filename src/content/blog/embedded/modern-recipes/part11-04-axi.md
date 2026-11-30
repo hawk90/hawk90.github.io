@@ -23,7 +23,7 @@ Zynq 같은 SoC FPGA에서 Arm 코어(PS)와 FPGA fabric(PL)을 잇는 표준 �
 
 - 프로토콜 규칙: Arm **IHI 0022 Issue L**(2025-08-27). AXI3/AXI4/AXI4-Lite 내용이 Issue J부터 빠져 Issue L에도 없기 때문에, AXI4 burst 길이와 AXI4-Lite 정의는 **IHI 0022C**(AXI3·AXI4·AXI4-Lite를 함께 다루는 판)의 13·14장을 인용합니다.
 - Vitis HLS: AMD **UG1399 v2026.2**. Zynq UltraScale+: **UG1085 v2.6**.
-- 실행: Icarus Verilog 13.0, Verilator 5.054, Apple clang 21.0.0. **Vitis HLS는 설치할 수 없어 돌리지 않았습니다.** HLS 코드는 UG1399의 문법과 옵션 이름에 맞췄지만 합성 결과는 없습니다.
+- 실행: Icarus Verilog 13.0, Verilator 5.054, Apple clang 21.0.0. **Vitis HLS는 macOS arm64 호스트와 Linux arm64 guest에 설치되어 있지 않아 실행하지 않았습니다.** Vendor header/합성 환경이 없는 상태의 일반 C++ mock은 HLS 합성·II=1·backpressure 검증을 대체하지 않습니다. 지원 플랫폼은 [UG1399](https://docs.amd.com/r/en-US/ug1399-vitis-hls/Operating-Systems-and-C-Support)의 x86/x86-64 Windows/Linux입니다. HLS 코드는 UG1399의 문법과 옵션 이름에 맞췄지만 합성 결과는 없습니다.
 
 ## 핵심 개념
 
@@ -31,7 +31,7 @@ Zynq 같은 SoC FPGA에서 Arm 코어(PS)와 FPGA fabric(PL)을 잇는 표준 �
 
 | 변종 | 구조 | 주 용도 | 출처 |
 |------|------|---------|------|
-| AXI4 | 주소 + 5 channel, INCR burst 1~256 beat, ID별 순서 | 메모리·DMA | burst: IHI 0022C 13.1, 순서: IHI 0022 L A5 |
+| AXI4 | 주소 + 5 channel, INCR burst 1~256 beat, 같은 방향·ID별 순서 | 메모리·DMA | burst: IHI 0022C 13.1, 순서: IHI 0022 L A5 |
 | AXI4-Lite | 주소 + 5 channel, 모든 transaction이 burst 길이 1, 32/64-bit, exclusive 없음 | control register | IHI 0022C 14.2 |
 | AXI-Stream | 주소 없음, TVALID/TREADY/TLAST 등 | video·packet·DMA data plane | UG1399 (`hls::axis`) |
 
@@ -105,7 +105,7 @@ module axil_regs (
 endmodule
 ```
 
-testbench는 W를 AW보다 몇 cycle 늦게 보내고, BREADY·RREADY를 0~3 cycle 무작위로 늦게 올립니다. 그리고 매 clock마다 "직전 edge에서 VALID=1·READY=0이었으면 이번에도 VALID와 데이터가 그대로인가"를 검사해, slave가 A2.3 규칙을 어기면 `PROTOCOL ERROR`를 찍습니다.
+아래 출력은 기존 testbench의 실행 기록입니다. 이번 재검증에서는 AW 선행·W 선행·동시 도착, 모든 WSTRB 조합, 응답 backpressure, reset으로 미완성 요청을 버리는 경우를 검사했습니다. 기존 testbench는 W를 AW보다 몇 cycle 늦게 보내고, BREADY·RREADY를 0~3 cycle 무작위로 늦게 올립니다. 그리고 매 clock마다 "직전 edge에서 VALID=1·READY=0이었으면 이번에도 VALID와 데이터가 그대로인가"를 검사해, slave가 A2.3 규칙을 어기면 `PROTOCOL ERROR`를 찍습니다.
 
 ```text
 $ iverilog -g2012 -o axil tb_axil.v axil_regs.v && vvp -n axil
@@ -120,7 +120,7 @@ protocol errors: 0
 
 세 번째 쓰기는 WSTRB `0001`이라 0x4의 최하위 바이트만 `ff`로 바뀌어 `0x123456ff`가 됐습니다. READY가 늦게 와도 VALID를 유지했으므로 protocol error는 0입니다. 주소 하위 2비트를 쓰지 않는다는 Verilator `-Wall`의 `UNUSEDSIGNAL` 경고만 끄고(`-Wno-UNUSEDSIGNAL`) lint도 통과했습니다.
 
-이 slave는 transaction을 한 번에 하나만 받습니다. AXI4-Lite에는 burst가 없으므로(IHI 0022C 14.2) 큰 버퍼를 이 인터페이스로 옮기면 32-bit마다 transaction 하나가 필요합니다. 4 KB면 1,024번입니다. 큰 데이터는 아래의 AXI4 burst로 옮깁니다.
+이 slave는 write 하나와 read 하나를 각각 처리할 수 있습니다. 같은 방향의 다음 요청은 이전 응답을 받은 뒤 받습니다. 같은 edge에 read와 write가 실행되면 read는 쓰기 전 값을 보므로, 갱신 후 값을 읽으려는 manager는 write 응답을 받은 뒤 read를 발행해야 합니다. 주소 하위 2비트는 word 선택에 쓰지 않습니다. AXI4-Lite에는 burst가 없으므로(IHI 0022C 14.2) 큰 버퍼를 이 인터페이스로 옮기면 32-bit마다 transaction 하나가 필요합니다. 4 KB면 1,024번입니다. 큰 데이터는 아래의 AXI4 burst로 옮깁니다.
 
 ### HLS에서 AXI4-Lite 포트 만들기
 
@@ -130,6 +130,8 @@ Vitis HLS에서는 함수 인자에 `s_axilite` 인터페이스를 지정하면 
 void accel(int *in, int *out, int n, int mode) {
 #pragma HLS INTERFACE mode=m_axi     port=in   offset=slave bundle=gmem
 #pragma HLS INTERFACE mode=m_axi     port=out  offset=slave bundle=gmem
+#pragma HLS INTERFACE mode=s_axilite port=in   bundle=ctrl
+#pragma HLS INTERFACE mode=s_axilite port=out  bundle=ctrl
 #pragma HLS INTERFACE mode=s_axilite port=n    bundle=ctrl
 #pragma HLS INTERFACE mode=s_axilite port=mode bundle=ctrl
 #pragma HLS INTERFACE mode=s_axilite port=return bundle=ctrl
@@ -137,7 +139,7 @@ void accel(int *in, int *out, int n, int mode) {
 }
 ```
 
-`offset=slave`는 포인터 인자의 주소를 AXI4-Lite 레지스터로 받겠다는 뜻입니다. 다만 그 레지스터가 어느 `s_axilite` bundle에 들어가는지는 따로 정해야 합니다. UG1399 p.183~184는 bundle을 지정하지 않은 포트를 기본 이름의 bundle(`s_axi_control`)로 모은다고 설명하고, p.283의 `m_axi` 예제는 포인터 인자에 `#pragma HLS INTERFACE mode=s_axilite port=a bundle=control`을 따로 붙입니다. 위 코드처럼 `in`·`out`에 `s_axilite` pragma가 없으면 주소 레지스터는 `ctrl`이 아닌 다른 bundle에 생길 수 있으므로, 한 bundle에 모으려면 `in`·`out`에도 `mode=s_axilite ... bundle=ctrl`을 적습니다. UG1399 p.181~182의 예제 레지스터 맵에 따르면 앞부분은 이렇게 고정입니다.
+`offset=slave`는 포인터 인자의 주소를 AXI4-Lite 레지스터로 받겠다는 뜻입니다. 다만 그 레지스터가 어느 `s_axilite` bundle에 들어가는지는 따로 정해야 합니다. UG1399 p.183~184는 bundle을 지정하지 않은 포트를 기본 이름의 bundle(`s_axi_control`)로 모은다고 설명하고, p.283의 `m_axi` 예제는 포인터 인자에 `#pragma HLS INTERFACE mode=s_axilite port=a bundle=control`을 따로 붙입니다. `in`·`out`의 `s_axilite` pragma를 생략하면 주소 레지스터는 `ctrl`이 아닌 다른 bundle에 생길 수 있으므로, 한 bundle에 모으려면 `in`·`out`에도 `mode=s_axilite ... bundle=ctrl`을 적습니다. UG1399 p.181~182의 예제 레지스터 맵에 따르면 기본 `ap_ctrl_hs` 제어와 해당 interrupt 기능을 쓰는 예의 앞부분은 다음과 같습니다. `ap_ctrl_none`·`ap_ctrl_chain`이나 auto-restart 설정에서는 control map이 달라질 수 있습니다.
 
 | Offset | 레지스터 | 주요 비트 |
 |---|---|---|
@@ -151,37 +153,50 @@ void accel(int *in, int *out, int n, int mode) {
 
 ## AXI4 — burst와 4 KB 경계
 
-AXI4는 주소 하나로 여러 beat를 연속 전송합니다. IHI 0022C 13.1.1에 따르면 AXI3의 burst는 최대 16 beat였고, AXI4는 `AxLEN[7:0]`으로 최대 256 beat까지 늘렸습니다(burst 길이 = AxLEN + 1). 단 16 beat를 넘는 burst는 INCR에서만 되고 WRAP과 FIXED는 16 beat가 상한입니다(13.1.2).
+AXI4는 주소 하나로 여러 beat를 연속 전송합니다. IHI 0022C 13.1.1에 따르면 AXI3의 burst는 최대 16 beat였고, AXI4는 `AxLEN[7:0]`으로 최대 256 beat까지 늘렸습니다(burst 길이 = AxLEN + 1). 단 16 beat를 넘는 burst는 INCR에서만 되고 FIXED는 최대 16 beat이고, WRAP은 2·4·8·16 beat만 허용합니다(13.1.2).
 
 어느 판이든 바뀌지 않은 규칙이 4 KB 경계입니다. Issue L A3.1.2는 "transaction은 4KB 주소 경계를 넘으면 안 된다"고 적고, IHI 0022C는 그 이유를 "burst가 한 slave로만 가도록 보장하기 위해서"라고 설명합니다. AXI master를 직접 만든다면 이 분할을 직접 구현해야 합니다.
 
 ```c
+// split_burst.c — aligned INCR only; validate before writing any output
 #include <stdint.h>
-#include <stdio.h>
+#include <stddef.h>
 
 struct burst { uint64_t addr; uint32_t beats; };
-
 static int split_burst(uint64_t addr, uint32_t bytes, uint32_t beat_bytes,
-                       uint32_t max_beats, struct burst *out)
+                       uint32_t max_beats, struct burst *out, size_t capacity,
+                       size_t *used)
 {
-    int n = 0;
-    while (bytes) {
-        uint32_t to_4k = 4096 - (uint32_t)(addr & 0xFFF);
-        uint32_t chunk = bytes < to_4k ? bytes : to_4k;
-        uint32_t beats = chunk / beat_bytes;
-        if (beats > max_beats) {
-            beats = max_beats;
-            chunk = beats * beat_bytes;
+    if (!used) return -1;
+    *used = 0;
+    if (!beat_bytes || beat_bytes > 128 || (beat_bytes & (beat_bytes - 1)) ||
+        !max_beats || max_beats > 256 || addr % beat_bytes || bytes % beat_bytes ||
+        (bytes && (uint64_t)(bytes - 1) > UINT64_MAX - addr)) return -1;
+    if (bytes && !out) return -1;
+    /* First pass checks capacity; failures leave out[] unchanged. */
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        uint64_t at = addr;
+        uint32_t left = bytes;
+        size_t n = 0;
+        while (left) {
+            if (n == capacity) return -2;
+            uint32_t chunk = 4096u - (uint32_t)(at & 0xfffu);
+            if (chunk > left) chunk = left;
+            if (chunk > max_beats * beat_bytes) chunk = max_beats * beat_bytes;
+            if (pass) out[n] = (struct burst){at, chunk / beat_bytes};
+            ++n;
+            left -= chunk;
+            if (left) at += chunk;
         }
-        out[n++] = (struct burst){ addr, beats };
-        addr  += chunk;
-        bytes -= chunk;
+        if (pass) *used = n;
     }
-    return n;
+    return 0;
 }
 ```
 
-64-bit(8 B/beat) bus를 가정하고 세 경우를 돌려 본 결과입니다. 전체 소스는 위 함수에 출력용 `show()`와 `main()`을 붙인 것이고, `cc -O2 -Wall -Wextra`로 경고 없이 빌드됩니다.
+위 함수는 beat에 정렬된 주소·길이의 INCR 전용입니다. Beat 크기는 1~128의 2의 거듭제곱, burst 길이는 1~256을 받고, 주소 overflow·출력 용량을 먼저 검사합니다. 비정렬 시작·부분 마지막 beat의 WSTRB 생성, FIXED/WRAP 분할은 지원하지 않습니다. `used`는 성공 때 출력 수이고, 잘못된 입력은 -1, 용량 부족은 -2이며 이 경우 출력 배열을 바꾸지 않습니다.
+
+아래는 기존 함수에 64-bit(8 B/beat) bus를 가정해 돌린 기록입니다. 수정 함수도 세 정상 사례의 주소·beat 수를 재검증합니다. 전체 소스는 위 함수에 출력용 `show()`와 `main()`을 붙인 것이고, `cc -O2 -Wall -Wextra`로 경고 없이 빌드됩니다.
 
 ```text
 $ cc -O2 -Wall -Wextra -o split4k split4k.c && ./split4k
@@ -207,11 +222,11 @@ addr=0x00000 bytes=4096 max_beats=16 -> 32 burst(s)
     max_read_burst_length=256 max_write_burst_length=256
 ```
 
-UG1399 p.279는 `max_read_burst_length`와 `max_write_burst_length`의 기본값을 16으로 적습니다. 256으로 올려도 실제 경로가 그만큼 받아 주는지는 별개입니다. UG1085 p.1225에 따르면 Zynq UltraScale+의 PL→PS AXI FIFO interface(AFI)는 AXI4를 받지만 PS 안에서 AXI3로 변환하므로 transaction burst 길이가 최대 16으로 제한되고, PS→PL 방향의 `M_AXI_HPM0_LPD`도 "AXI4 access in the PL, but is limited to a burst length of 16"입니다(p.1231).
+UG1399 p.279는 `max_read_burst_length`와 `max_write_burst_length`의 기본값을 16으로 적습니다. 256으로 올려도 실제 경로가 그만큼 받아 주는지는 별개입니다. UG1085 p.1225에 따르면 Zynq UltraScale+의 PL→PS [AXI FIFO interface](https://docs.amd.com/r/en-US/ug1085-zynq-ultrascale-trm/PL-PS-Interface-Specifics)(AFI)는 AXI4를 받지만 PS 안에서 AXI3로 변환하므로 transaction burst 길이가 최대 16으로 제한되고, PS→PL 방향의 `M_AXI_HPM0_LPD`도 "AXI4 access in the PL, but is limited to a burst length of 16"입니다(p.1231).
 
 ## AXI-Stream — TLAST로 끝 표시
 
-AXI-Stream에는 주소가 없습니다. 데이터는 TVALID/TREADY handshake로 흐르고, 패킷이나 프레임의 끝은 TLAST로 표시합니다. UG1399는 `ap_axiu<WData, WUser, WId, WDest>`를 AXI-Stream의 unsigned 구현으로 정의하고, 생성된 RTL에 TDATA와 함께 TVALID·TREADY·TKEEP·TSTRB·TLAST·TUSER·TID·TDEST가 생긴다고 설명합니다. WUser·WId·WDest를 0으로 주면 TUSER·TID·TDEST는 생기지 않습니다.
+AXI-Stream에는 주소가 없습니다. 데이터는 TVALID/TREADY handshake로 흐르고, 패킷 경계를 사용하는 인터페이스에서는 TLAST로 끝을 표시합니다. TLAST와 TREADY 등은 AXI-Stream 사양에서 선택 신호이므로 endpoint의 실제 계약을 확인합니다. UG1399는 `ap_axiu<WData, WUser, WId, WDest>`를 AXI-Stream의 unsigned 구현으로 정의하고, 생성된 RTL에 TDATA와 함께 TVALID·TREADY·TKEEP·TSTRB·TLAST·TUSER·TID·TDEST가 생긴다고 설명합니다. WUser·WId·WDest를 0으로 주면 TUSER·TID·TDEST는 생기지 않습니다.
 
 ```cpp
 #include <hls_stream.h>
@@ -228,22 +243,53 @@ void parser(hls::stream<pkt_t> &in, hls::stream<pkt_t> &out) {
     do {
 #pragma HLS PIPELINE II=1
         p = in.read();
-        p.data ^= 0xCAFEBABE;
+        p.data ^= 0xCAFEBABE;               // 이 예제는 모든 TKEEP bit가 1인 입력을 전제
         out.write(p);
     } while (!p.last);
 }
 ```
 
-이 함수는 TLAST가 올 때까지 읽고 씁니다. UG1399의 AXI-Stream 설명도 소비자가 "TLAST가 올라올 때까지 TDATA를 계속 소비한다"고 적습니다. 그래서 생산자가 패킷 끝마다 `last = 1`을 넣지 않으면 소비자는 패킷이 끝났다는 것을 알 길이 없습니다.
+이 함수는 TLAST가 올 때까지 읽고 씁니다. UG1399의 AXI-Stream 설명도 소비자가 "TLAST가 올라올 때까지 TDATA를 계속 소비한다"고 적습니다. 그래서 이 예제처럼 TLAST로 종료하는 소비자에 대해 생산자가 패킷 끝마다 `last = 1`을 넣지 않으면 소비자는 패킷이 끝났다는 것을 알 길이 없습니다.
 
 ## Outstanding transaction — 왜 미결 요청을 여러 개 띄우는가
 
-메모리는 요청을 받고 응답할 때까지 시간이 걸립니다. 요청 하나를 보내고 응답을 기다린 뒤에 다음을 보내면, 그 지연 시간 동안 bus는 놀게 됩니다. 식당에서 주문 하나를 넣고 음식이 나올 때까지 다음 주문을 받지 않는 것과 같습니다. AXI는 read와 write channel이 분리되어 있어서 manager가 응답을 받기 전에 다음 요청을 보낼 수 있습니다.
+메모리는 요청을 받고 응답할 때까지 시간이 걸립니다. 요청 하나를 보내고 응답을 기다린 뒤에 다음을 보내면, 그 지연 시간 동안 bus는 놀게 됩니다. 식당에서 주문 하나를 넣고 음식이 나올 때까지 다음 주문을 받지 않는 것과 같습니다. AXI는 각 방향에서 outstanding 요청을 여러 개 허용할 수 있으므로 manager가 이전 응답 전에 다음 주소를 보낼 수 있습니다. 수용 개수는 양쪽 구현과 interconnect에 달려 있습니다. Read/write channel이 분리된다는 사실만으로 같은 방향의 수용 개수가 정해지지는 않습니다.
 
-효과를 숫자로 보기 위해 작은 Verilog 모델을 만들었습니다. subordinate는 매 cycle 요청을 하나 받을 수 있고 요청마다 정확히 32 cycle 뒤부터 데이터를 돌려주며, manager는 미결 요청을 최대 NOUT개까지 띄웁니다. 총 256 beat를 읽는 데 걸린 cycle 수입니다. **이 모델은 고정 지연 장난감이지 DDR이 아니므로**, 숫자는 실제 보드의 bandwidth가 아니라 "outstanding과 burst 길이가 어떻게 지연을 가리는가"만 보여 줍니다.
+효과를 숫자로 보기 위해 아래 cycle 모델을 만듭니다. 각 cycle에 새 요청을 최대 하나 먼저 발행하고, 이어서 가장 오래된 요청의 beat를 최대 하나 받습니다. 완료한 slot은 다음 cycle부터 재사용합니다. subordinate는 매 cycle 요청을 하나 받을 수 있고 요청마다 정확히 32 cycle 뒤부터 데이터를 돌려주며, manager는 미결 요청을 최대 NOUT개까지 띄웁니다. 총 256 beat를 읽는 데 걸린 cycle 수입니다. **이 모델은 고정 지연 장난감이지 DDR이 아니므로**, 숫자는 실제 보드의 bandwidth가 아니라 "outstanding과 burst 길이가 어떻게 지연을 가리는가"만 보여 줍니다.
+
+아래 C 모델은 bus 신호를 구현하는 대신 요청별 ready 시각과 남은 beat를 셉니다. `cc -std=c11 -O2 -Wall -Wextra ost_model.c -o ost`로 실행합니다.
+
+```c
+// ost_model.c — deterministic cycle model, not a DDR or AXI RTL implementation
+#include <stdio.h>
+#include <stdint.h>
+static unsigned cycles(unsigned bl, unsigned nout) {
+    unsigned ready[256] = {0}, left[256] = {0};
+    unsigned issued = 0, done = 0, total = 256 / bl, t = 0;
+    while (done < total) {
+        if (issued < total && issued - done < nout) {
+            ready[issued] = t + 32;
+            left[issued++] = bl;
+        }
+        if (done < issued && t >= ready[done] && --left[done] == 0) ++done;
+        ++t;
+    }
+    return t;
+}
+int main(void) {
+    const unsigned bl[] = {1,1,1,16,16}, nout[] = {1,4,16,1,4};
+    puts("LAT=32 cycles, 256 beats total");
+    for (unsigned i = 0; i < 5; ++i) {
+        unsigned t = cycles(bl[i], nout[i]);
+        printf("BL=%u NOUT=%u: %u cycles, %.3f beats/cycle\n", bl[i], nout[i], t, 256.0 / t);
+    }
+}
+```
+
+실행 결과는 다음과 같습니다.
 
 ```text
-$ iverilog -g2012 -o ost tb_ost.v ost_model.v && vvp -n ost
+$ ./ost
 LAT=32 cycles, 256 beats total
 BL=1  NOUT=1  : 8448 cycles, 0.030 beats/cycle
 BL=1  NOUT=4  : 2115 cycles, 0.121 beats/cycle
@@ -267,7 +313,7 @@ Zynq-7000 TRM(UG585 v1.15)도 같은 이야기를 합니다. PL DMA via AXI_HP �
 
 IHI 0022 Issue L A5.3에 따르면 같은 channel에서 같은 ID·같은 목적지로 간 요청은 순서가 유지되고, 같은 ID의 응답은 요청을 보낸 순서대로 돌아옵니다. 반대로 ID가 다른 transaction 사이에는 순서 보장이 없습니다.
 
-Issue L A5.6은 같은 ARID로 서로 다른 subordinate에 보낸 읽기의 데이터도 요청 순서대로 manager에 도착하게 하라고 interconnect에 요구합니다. 그래서 같은 ID로 느린 slave B에 먼저, 빠른 slave A에 나중에 읽기를 보내면, A의 응답이 먼저 준비되어도 B의 응답보다 앞서 나올 수 없습니다. 서로 기다릴 필요가 없는 요청이라면 ID를 다르게 주어야 interconnect가 먼저 끝난 응답을 먼저 돌려줄 수 있습니다. 반대로 순서가 필요한 요청은 같은 ID로 묶으면 manager가 따로 순서를 챙기지 않아도 됩니다.
+Issue L A5.6은 같은 ARID로 서로 다른 subordinate에 보낸 읽기의 데이터도 요청 순서대로 manager에 도착하게 하라고 interconnect에 요구합니다. 그래서 같은 ID로 느린 slave B에 먼저, 빠른 slave A에 나중에 읽기를 보내면, A의 응답이 먼저 준비되어도 B의 응답보다 앞서 나올 수 없습니다. 서로 기다릴 필요가 없는 요청이라면 ID를 다르게 주어야 interconnect가 먼저 끝난 응답을 먼저 돌려줄 수 있습니다. 이 설명은 같은 방향의 요청에 한합니다. Read와 write 사이에는 ARID와 AWID가 같아도 순서 보장이 없으므로 write 후 read가 필요하면 B 응답을 받은 뒤 AR을 발행합니다([IHI 0022H](https://documentation-service.arm.com/static/5f915bbcf86e16515cdc3b23)). 같은 방향에서 순서가 필요한 요청은 같은 ID로 묶으면 manager가 따로 순서를 챙기지 않아도 됩니다.
 
 ## QoS 신호
 
@@ -287,7 +333,7 @@ UG1085 v2.6 p.58의 Table 18을 옮기면 다음과 같습니다.
 | `M_AXI_HPM{0,1}_FPD` | HPM0~1 | PS | FPD master에서 PL slave로 |
 | `M_AXI_HPM0_LPD` | LPD_PL | PS | LPD master에서 PL slave로 |
 
-HP 계열 포트는 PL 쪽 데이터 폭을 32/64/128-bit 중에서 설정하고(UG1085 p.1225), 앞에서 본 것처럼 PS 안에서는 burst 16으로 제한됩니다. PL 가속기가 HP로 DDR에 쓴 데이터를 CPU가 읽으려면 CPU 쪽에서 cache를 무효화해야 합니다. HPC나 ACP는 coherent 경로라서 이 단계를 하드웨어가 대신합니다. Zynq-7000에서의 포트별 선택은 [다음 편](/blog/embedded/modern-recipes/part11-05-ps-pl-communication)에서 다룹니다.
+HP 계열 포트는 PL 쪽 데이터 폭을 32/64/128-bit 중에서 설정하고(UG1085 p.1225), 앞에서 본 것처럼 PS 안에서는 burst 16으로 제한됩니다. PL 가속기가 HP로 DDR에 쓴 데이터를 CPU가 읽으려면 CPU 쪽에서 cache를 무효화해야 합니다. HPC나 ACP도 snoop·transaction 속성과 시스템 설정이 coherent 경로에 맞아야 하드웨어가 일관성을 유지합니다. Driver는 포트 이름만으로 DMA sync를 생략하지 않고 DMA API의 할당·소유권 규칙을 따릅니다. Zynq-7000에서의 포트별 선택은 [다음 편](/blog/embedded/modern-recipes/part11-05-ps-pl-communication)에서 다룹니다.
 
 ## 자주 보는 함정
 
@@ -332,7 +378,7 @@ out.write(pkt);                /* last를 설정하지 않음 */
 
 - AXI4(memory), AXI4-Lite(control), AXI-Stream(data)은 모두 VALID/READY handshake 위에 섭니다.
 - VALID는 READY를 기다리지 않고 올리고, handshake 전에는 내리거나 바꾸지 않습니다(IHI 0022 L A2.3).
-- AXI4 INCR burst는 1~256 beat, WRAP·FIXED는 16 beat까지이고, 어떤 burst도 4 KB 경계를 넘지 않습니다.
+- AXI4 INCR burst는 1~256 beat, FIXED는 16 beat까지, WRAP은 2·4·8·16 beat이며, 어떤 burst도 4 KB 경계를 넘지 않습니다.
 - outstanding 수와 burst 길이는 같은 지연을 가리는 두 수단이고, HLS 옵션 이름은 `num_read_outstanding`·`max_read_burst_length`입니다(기본값 16).
 - 같은 ID의 응답은 순서대로 오고, 다른 ID 사이에는 순서 보장이 없습니다.
 - AxQOS의 의미는 칩마다 다르므로 interconnect 문서로 확인합니다.

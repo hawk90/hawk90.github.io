@@ -11,7 +11,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"PCIe streaming은 BAR 종류, 큐별 MSI-X, posted write 순서 세 가지를 알면 안전하게 짤 수 있습니다."** Throughput은 링과 묶은 doorbell로 얻고, kernel bypass(VFIO 위의 SPDK·DPDK)는 커널 스택 자체가 병목일 때 꺼내는 카드입니다.
+> **"PCIe streaming은 BAR 종류, 큐별 MSI-X, posted write 순서 세 축을 함께 설계해야 합니다."** Throughput은 링과 묶은 doorbell로 얻고, kernel bypass(VFIO 위의 SPDK·DPDK)는 커널 스택 자체가 병목일 때 꺼내는 카드입니다.
 
 ## 어떤 상황에서 쓰나
 
@@ -35,7 +35,7 @@ MSI-X는 큐마다 vector를 따로 줄 수 있어 멀티 큐 NVMe·NIC의 바�
 
 ## 코드 / 실제 사용 예
 
-아래 실행 결과는 모두 Apple M2 Pro 위 QEMU 11.1.3(`-M virt -accel hvf`)의 Debian 13 arm64 게스트(커널 6.12.116)에서 얻었습니다. 장치는 QEMU의 NVMe 모델(`-device nvme`), 교육용 장치 `edu`, e1000e입니다. 실제 SSD나 FPGA 보드가 아니므로 레지스터 배치와 드라이버 동작은 보여 주지만 지연·대역 수치는 보여 주지 않습니다.
+아래 로그는 기존 실행 기록이며, 이번 재검증 결과와 구분합니다. 기존 실행 결과는 모두 Apple M2 Pro 위 QEMU 11.1.3(`-M virt -accel hvf`)의 Debian 13 arm64 게스트(커널 6.12.116)에서 얻었습니다. 장치는 QEMU의 NVMe 모델(`-device nvme`), 교육용 장치 `edu`, e1000e입니다. 실제 SSD나 FPGA 보드가 아니므로 레지스터 배치와 드라이버 동작은 보여 주지만 지연·대역 수치는 보여 주지 않습니다.
 
 ### `lspci -vv`로 BAR와 MSI-X 읽기
 
@@ -79,7 +79,7 @@ if (rc)
 bar0 = pcim_iomap_region(pdev, 0, DRV_NAME);   /* request + map BAR0 */
 if (IS_ERR(bar0))
 	return PTR_ERR(bar0);
-rc = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
+rc = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(40)); /* match EDU dma_mask property */
 if (rc)
 	return rc;
 pci_set_master(pdev);                     /* allow the device to DMA */
@@ -90,7 +90,7 @@ if (nvec < 0)
 	return nvec;
 for (i = 0; i < nvec; i++) {
 	rc = devm_request_irq(&pdev->dev, pci_irq_vector(pdev, i),
-			      queue_isr, 0, DRV_NAME, pdev);
+			      queue_isr, 0, DRV_NAME, &queues[i]);
 	if (rc)
 		return rc;
 }
@@ -102,7 +102,9 @@ for (i = 0; i < nvec; i++) {
 	Capabilities: [40] MSI: Enable+ Count=1/1 Maskable- 64bit+
 ```
 
-edu는 MSI-X가 없고 MSI vector 1개만 광고합니다(`edu.c`의 `msi_init(pdev, 0, 1, ...)`). 그래서 `pci_alloc_irq_vectors(1, 32, MSIX | MSI)`가 MSI-X를 건너뛰고 MSI 1개(`nvec=1 msi=1`)로 내려왔습니다. 최소값 1과 최대값을 함께 넘겨야 이런 fallback이 됩니다. `pci_set_master()` 뒤 `Control`에 `BusMaster+`가 켜졌고, MSI를 쓰니 legacy INTx는 `DisINTx+`로 꺼졌습니다. `pcim_*`와 `devm_*`를 썼기 때문에 unbind 때 IRQ, vector, BAR 매핑이 거꾸로 풀립니다. BAR 매핑을 `pcim_iomap_regions()`와 `pcim_iomap_table()`로 하지 않은 이유는 6.12의 [`devres.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/devres.c)가 두 함수를 DEPRECATED로 표시하고(L548, L797) `pcim_iomap_region()`을 쓰라고 적기 때문입니다.
+edu는 MSI-X가 없고 MSI vector 1개만 광고합니다(`edu.c`의 `msi_init(pdev, 0, 1, ...)`). 그래서 `pci_alloc_irq_vectors(1, 32, MSIX | MSI)`가 MSI-X를 건너뛰고 MSI 1개(`nvec=1 msi=1`)로 내려왔습니다. 최소값 1과 최대값을 함께 넘겨야 이런 fallback이 됩니다. `pci_set_master()` 뒤 `Control`에 `BusMaster+`가 켜졌고, MSI를 쓰니 legacy INTx는 `DisINTx+`로 꺼졌습니다. 이 Linux 버전에서는 `pcim_enable_device()` 뒤 MSI/MSI-X를 켤 때 `pcim_setup_msi_release()`가 vector 해제 action을 등록합니다(`drivers/pci/msi/msi.c`). IRQ handler를 그 뒤 `devm_request_irq()`로 등록하므로 unbind 때 IRQ, vector, BAR 매핑이 거꾸로 풀립니다. BAR 매핑을 `pcim_iomap_regions()`와 `pcim_iomap_table()`로 하지 않은 이유는 6.12의 [`devres.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/devres.c)가 두 함수를 DEPRECATED로 표시하고(L548, L797) `pcim_iomap_region()`을 쓰라고 적기 때문입니다.
+
+위 `queues[]`는 probe보다 오래 살아 있는 장치별 배열이며, 각 항목의 NAPI·MMIO·장치 원인 처리를 IRQ 등록 전에 초기화합니다. `queue_isr`가 `struct my_queue *`를 기대하는데 pdev를 넘기면 안 됩니다. 실제 remove는 새 제출을 막고 DMA를 quiesce하며 IRQ/work/NAPI를 동기화한 뒤 버퍼를 반환합니다. Managed 해제만으로 active DMA의 수명이 해결되지는 않습니다.
 
 예전에 흔히 쓰던 `irq_set_affinity_hint()`는 6.12의 [`interrupt.h`](https://github.com/torvalds/linux/blob/v6.12/include/linux/interrupt.h#L353)에서 "Deprecated"로 표시돼 있습니다. 큐별 CPU 분산이 목적이라면 위처럼 `PCI_IRQ_AFFINITY`를 주고 PCI 코어에 맡기는 것이 NVMe 드라이버가 쓰는 방법입니다.
 
@@ -111,17 +113,17 @@ edu는 MSI-X가 없고 MSI vector 1개만 광고합니다(`edu.c`의 `msi_init(p
 NVMe doorbell은 BAR0의 0x1000부터 SQ tail과 CQ head가 번갈아 놓이고, 간격은 CAP 레지스터의 DSTRD 필드로 정해집니다. Linux 드라이버는 `dev->db_stride = 1 << NVME_CAP_STRIDE(cap)`, `dev->dbs = dev->bar + 4096`으로 잡고 큐 `qid`의 doorbell을 `&dev->dbs[qid * 2 * dev->db_stride]`(u32 단위)로 계산합니다([`pci.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L2565), [L1586](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L1586)). 바이트로 쓰면 아래와 같습니다.
 
 ```c
-#include <linux/nvme.h>    /* NVME_REG_DBS = 0x1000, NVME_CAP_STRIDE() */
-
-static void __iomem *sq_tail_db(void __iomem *bar0, u64 cap, int qid)
-{
-	u32 stride = 4u << NVME_CAP_STRIDE(cap);         /* bytes */
-	return bar0 + NVME_REG_DBS + (2 * qid) * stride;
-}
-
-static void __iomem *cq_head_db(void __iomem *bar0, u64 cap, int qid)
-{
-	return sq_tail_db(bar0, cap, qid) + (4u << NVME_CAP_STRIDE(cap));
+// doorbell_offset.c — calculate offsets; never form a pointer from a null base
+#include <stdint.h>
+#include <stdbool.h>
+static bool doorbell_offset(uint64_t cap, uint32_t qid, bool cq,
+                            uint64_t bar_bytes, uint64_t *offset) {
+    if (!offset || qid > 65535u) return false;
+    uint64_t stride = UINT64_C(4) << ((cap >> 32) & 15u);
+    uint64_t at = UINT64_C(0x1000) + (2u * (uint64_t)qid + (cq ? 1u : 0u)) * stride;
+    if (at > bar_bytes || bar_bytes - at < 4) return false;
+    *offset = at;
+    return true;
 }
 ```
 
@@ -134,7 +136,7 @@ SQ1TDBL=0x1008 CQ1HDBL=0x100c
 SQ2TDBL=0x1010 CQ2HDBL=0x1014
 ```
 
-이 모델은 DSTRD = 0이라 doorbell이 4바이트 간격으로 붙어 있습니다. 위 두 함수를 같은 게스트에서 커널 모듈로 빌드해 base를 0으로 두고 돌리면 큐 1에 대해 SQ 0x1008, CQ 0x100c가 나와 CAP에서 계산한 값과 같고, DSTRD = 2를 넣으면 SQ1이 0x1020으로 벌어집니다. 다른 컨트롤러는 DSTRD가 다를 수 있으므로 상수로 박지 않고 CAP에서 읽습니다.
+이 모델은 DSTRD = 0이라 doorbell이 4바이트 간격으로 붙어 있습니다. 위 순수 offset 계산을 host와 guest에서 검사하면 큐 1에 대해 SQ 0x1008, CQ 0x100c가 나와 CAP에서 계산한 값과 같고, DSTRD = 2를 넣으면 SQ1이 0x1020으로 벌어집니다. 다른 컨트롤러는 DSTRD가 다를 수 있으므로 상수로 박지 않고 CAP에서 읽습니다.
 
 ### MSI-X handler를 큐별로 분리
 
@@ -159,15 +161,15 @@ vector마다 `data`로 자기 큐를 넘기면 ISR이 다른 큐를 건드릴 �
 
 ```c
 sq[tail] = cmd;                     /* coherent DMA memory */
-writel(tail + 1, sq_doorbell);      /* writel orders the store above */
+writel(next_tail, sq_doorbell);      /* writel orders the store above */
 
 /* only when using the relaxed accessor */
 sq[tail] = cmd;
-dma_wmb();
-writel_relaxed(tail + 1, sq_doorbell);
+wmb();
+writel_relaxed(next_tail, sq_doorbell);
 ```
 
-`writel()` 앞의 `dma_wmb()`는 중복이고, barrier가 필요한 것은 순서 보장이 빠진 `writel_relaxed()`를 쓸 때입니다. 같은 문서의 1번 항목은 같은 장치에 대한 `readX()`·`writeX()`끼리는 프로그램 순서대로 도착한다고 적습니다.
+`next_tail`은 ring depth로 wrap한 값입니다. 기본 ioremap 속성·같은 thread·coherent SQ라는 이 경로에서는 `writel()`이 앞선 쓰기를 정렬합니다. Descriptor ownership을 중간에 먼저 공개하거나 다른 CPU가 채운 버퍼·streaming mapping이면 별도 동기화가 필요하므로, 모든 `writel()` 앞의 barrier가 중복이라고 일반화하지 않습니다. Linux 문서는 `dma_wmb()` 같은 DMA 메모리 barrier가 MMIO 접근의 순서를 보장하지 않는다고 구분합니다. 이 portable relaxed 예제에서는 `wmb()`를 쓰며, 실제 NVMe의 `nvme_submit_cmds()`도 doorbell 전에 `wmb()`를 둡니다. 이 예제에서 barrier가 필요한 것은 순서 보장이 빠진 `writel_relaxed()`를 쓸 때입니다. 같은 문서의 1번 항목은 같은 장치에 대한 `readX()`·`writeX()`끼리는 프로그램 순서대로 도착한다고 적습니다.
 
 ### Non-posted read의 비용
 
@@ -187,38 +189,81 @@ struct vfio_region_info reg = {
 	.argsz = sizeof(reg),
 	.index = VFIO_PCI_BAR0_REGION_INDEX,
 };
-ioctl(dev_fd, VFIO_DEVICE_GET_REGION_INFO, &reg);
+if (ioctl(dev_fd, VFIO_DEVICE_GET_REGION_INFO, &reg) < 0) return -1;
+if (!(reg.flags & VFIO_REGION_INFO_FLAG_MMAP) || !reg.size) return -1;
 
 void *bar0 = mmap(NULL, reg.size, PROT_READ | PROT_WRITE,
 		  MAP_SHARED, dev_fd, reg.offset);
+if (bar0 == MAP_FAILED) return -1;
+/* ... access only allowed mmap subregions; then munmap(bar0, reg.size) ... */
 ```
 
-VFIO는 IOMMU group 단위로 장치를 넘깁니다. 커널 문서 [`vfio.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/driver-api/vfio.rst)는 group을 "시스템의 다른 모든 장치로부터 격리할 수 있는 장치 집합"으로 정의하고, group 안에 장치가 여럿이면 모두 VFIO 드라이버에 묶이거나(또는 host 드라이버에서 풀려야) group을 쓸 수 있다고 적습니다. 이 글의 게스트는 IOMMU 없이 띄워 `/sys/kernel/iommu_groups`가 비어 있었으므로 VFIO 실행은 하지 않았습니다. 자세한 사용법은 [7-11 UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio)에 있습니다.
+실제 VFIO 장치가 sparse mmap capability를 제공하면 argsz를 늘려 다시 조회하고 허용된 subregion만 매핑합니다. 위 코드는 그 capability·권한·정렬·lifetime 처리를 생략한 골격이며, 구조체 이름만 맞는다고 전체 BAR mmap이 성공하는 것은 아닙니다.
+
+전통적 VFIO group API는 IOMMU group 단위로 장치를 넘깁니다. 커널 문서 [`vfio.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/driver-api/vfio.rst)는 group을 "시스템의 다른 모든 장치로부터 격리할 수 있는 장치 집합"으로 정의하고, group 안에 장치가 여럿이면 모두 VFIO 드라이버에 묶이거나(또는 host 드라이버에서 풀려야) group을 쓸 수 있다고 적습니다. 이 글의 게스트는 IOMMU 없이 띄워 `/sys/kernel/iommu_groups`가 비어 있었으므로 VFIO 실행은 하지 않았습니다. 자세한 사용법은 [7-11 UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio)에 있습니다.
 
 ### SPDK NVMe 초기화
 
-SPDK는 VFIO(또는 UIO) 위에서 NVMe 큐를 사용자 공간에 직접 들고 polling으로 완료를 거두는 라이브러리입니다. 아래는 SPDK v26.09의 [`nvme.h`](https://github.com/spdk/spdk/blob/v26.09/include/spdk/nvme.h)와 예제 [`hello_world.c`](https://github.com/spdk/spdk/blob/v26.09/examples/nvme/hello_world/hello_world.c)에 맞춘 골격입니다. SPDK는 이 글에서 빌드하거나 실행하지 않았습니다.
+SPDK는 VFIO(또는 UIO) 위에서 NVMe 큐를 사용자 공간에 직접 들고 polling으로 완료를 거두는 라이브러리입니다. 아래는 SPDK v26.09의 [`nvme.h`](https://github.com/spdk/spdk/blob/v26.09/include/spdk/nvme.h)와 예제 [`hello_world.c`](https://github.com/spdk/spdk/blob/v26.09/examples/nvme/hello_world/hello_world.c)에 맞춘 골격입니다. 이번 Linux guest에서는 SPDK v26.09와 그 submodule이 지정한 DPDK `37a1a9b9`(26.03.0)을 빌드하고, 검증용 NVMe의 probe·qpair 생성·poll·해제·detach를 실제 실행했습니다. UIO 연결과 임시 hugepage 설정은 끝난 뒤 원래대로 복원했습니다. 이 결과는 실제 SSD 성능 측정이 아닙니다.
+
+아래는 초기화·단일 poll·해제 골격입니다. 실제 transport와 DMA 환경은 별도 준비하며, 헤더를 이용한 컴파일/API double 검사는 SPDK transport 실행을 대신하지 않습니다.
 
 ```c
+// spdk_owner.c — after spdk_env_init; one thread owns this controller/qpair
+#include <spdk/nvme.h>
+#include <errno.h>
+#include <string.h>
+struct demo {
+    const char *traddr;                   // caller keeps this selected address alive
+    struct spdk_nvme_ctrlr *ctrlr;
+    struct spdk_nvme_qpair *qpair;
+};
 static bool probe_cb(void *ctx, const struct spdk_nvme_transport_id *trid,
-		     struct spdk_nvme_ctrlr_opts *opts)
-{
-	return true;                               /* attach to every controller */
+                     struct spdk_nvme_ctrlr_opts *opts) {
+    struct demo *d = ctx;
+    (void)opts;
+    return strcmp(trid->traddr, d->traddr) == 0;
 }
-
 static void attach_cb(void *ctx, const struct spdk_nvme_transport_id *trid,
-		      struct spdk_nvme_ctrlr *ctrlr,
-		      const struct spdk_nvme_ctrlr_opts *opts)
-{
-	g_qpair = spdk_nvme_ctrlr_alloc_io_qpair(ctrlr, NULL, 0);
+                      struct spdk_nvme_ctrlr *ctrlr, const struct spdk_nvme_ctrlr_opts *opts) {
+    struct demo *d = ctx;
+    (void)trid; (void)opts;
+    d->ctrlr = ctrlr;
+    d->qpair = spdk_nvme_ctrlr_alloc_io_qpair(ctrlr, NULL, 0);
 }
-
-/* after spdk_env_init(&env_opts) */
-spdk_nvme_probe(NULL, NULL, probe_cb, attach_cb, NULL);
-/* ... submit I/O, then poll: */
-while (outstanding)
-	spdk_nvme_qpair_process_completions(g_qpair, 0);   /* non-blocking */
+/* Stop submissions and drain/abort outstanding requests before calling close. */
+static int demo_close(struct demo *d) {
+    if (d->qpair) {
+        int rc = spdk_nvme_ctrlr_free_io_qpair(d->qpair);
+        if (rc) return rc;
+        d->qpair = NULL;
+    }
+    if (d->ctrlr) {
+        int rc = spdk_nvme_detach(d->ctrlr);
+        if (rc) return rc;
+        d->ctrlr = NULL;
+    }
+    return 0;
+}
+static int demo_open(struct demo *d, const struct spdk_nvme_transport_id *trid) {
+    if (!d->traddr || d->ctrlr || d->qpair) return -EINVAL;
+    int rc = spdk_nvme_probe(trid, d, probe_cb, attach_cb, NULL);
+    if (!rc && (!d->ctrlr || !d->qpair)) rc = -ENODEV;
+    if (rc) {
+        int cleanup = demo_close(d);
+        return cleanup ? cleanup : rc;
+    }
+    return 0;
+}
+static int demo_poll_once(struct demo *d) {
+    if (!d->qpair) return -ENODEV;
+    return spdk_nvme_qpair_process_completions(d->qpair, 0);
+}
 ```
+
+V26.09의 environment 초기화에서는 `struct spdk_env_opts opts = { .opts_size = sizeof(opts) };`처럼 크기를 먼저 정하고 `spdk_env_opts_init(&opts)`·`spdk_env_init(&opts)`의 계약을 따릅니다. Controller를 모두 닫은 뒤 `spdk_env_fini()`로 정리합니다.
+
+선택한 주소만 attach하고, probe/qpair 할당/poll/해제의 오류를 caller로 돌려줍니다. `demo_poll_once()`는 음수면 실패이므로 반복을 중단하고 복구해야 합니다. Poll loop의 deadline·미결 요청 추적·cancel/drain은 caller 책임입니다.
 
 헤더 주석에 따르면 `spdk_nvme_qpair_process_completions()`는 호출 시점에 준비된 완료만 처리하고 기다리지 않으며, queue pair는 한 번에 한 스레드만 써야 합니다(상호 배제는 사용자 책임).
 
@@ -294,7 +339,7 @@ DPDK·SPDK가 장치를 잡지 못하면 `/sys/kernel/iommu_groups/<id>/devices`
 - Prefetchable은 읽기 부수효과가 없다는 약속입니다. 레지스터·doorbell BAR는 non-prefetchable입니다(QEMU NVMe BAR0도 그렇습니다).
 - `pci_alloc_irq_vectors(min, max, MSIX | MSI | AFFINITY)`로 받을 만큼 받고, 받은 수에 큐를 맞춥니다. edu에서는 MSI 1개로 내려왔습니다.
 - NVMe doorbell은 0x1000 + (2·qid [+1]) × (4 << DSTRD)이고, DSTRD는 CAP에서 읽습니다.
-- `writel()`은 앞선 메모리 쓰기를 기다립니다. `dma_wmb()`는 `writel_relaxed()`와 짝입니다.
+- `writel()`은 앞선 메모리 쓰기를 기다립니다. coherent SQ 뒤 relaxed MMIO 쓰기를 사용할 때 이 portable 예제는 `wmb()`를 둡니다.
 - MMIO 읽기는 completion을 기다리므로 hot loop에서 반복하지 않고, 완료는 host 메모리 링으로 받습니다.
 - VFIO는 IOMMU group 단위로 장치를 넘기고, SPDK는 그 위에서 큐를 직접 polling합니다.
 - 성능 비교는 실제 장치에서 QD·블록 크기·p99를 함께 기록해서 합니다.
@@ -303,7 +348,7 @@ DPDK·SPDK가 장치를 잡지 못하면 `/sys/kernel/iommu_groups/<id>/devices`
 
 ## 재현 절차
 
-- 게스트: `qemu-system-aarch64 -M virt,gic-version=3 -accel hvf -cpu host -m 4g -smp 4 -bios edk2-aarch64-code.fd ... -device nvme,serial=...,drive=nv -device edu,dma_mask=0xffffffff -device e1000e,netdev=n2`, Debian 13 arm64 nocloud 이미지, 커널 6.12.116+deb13-arm64, gcc 14.2.0, `pciutils`.
+- 게스트: `qemu-system-aarch64 -M virt,gic-version=3 -accel hvf -cpu host -m 4g -smp 4 -bios edk2-aarch64-code.fd ... -device nvme,serial=...,drive=nv -device edu,dma_mask=0xffffffffff -device e1000e,netdev=n2`, Debian 13 arm64 nocloud 이미지, 커널 6.12.116+deb13-arm64, gcc 14.2.0, `pciutils`.
 - probe 모듈: `make -C /lib/modules/$(uname -r)/build M=$PWD modules && insmod stream_probe.ko`.
 - CAP 읽기: `echo 0000:00:03.0 > /sys/bus/pci/drivers/nvme/unbind` 뒤 `resource0`을 `O_RDWR`로 mmap해 32-bit 두 번 읽기, 끝나면 다시 bind.
 - 대역 계산: 8e9 × 128/130 × 16 / 8 = 15.75e9 B/s.
