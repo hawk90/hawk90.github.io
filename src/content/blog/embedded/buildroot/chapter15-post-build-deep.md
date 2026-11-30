@@ -83,8 +83,13 @@ post-fakeroot 안에서 `TARGET_DIR`이 포맷별 경로가 되는 것은 최상
 #!/bin/sh
 set -e
 export PATH="${HOST_DIR}/bin:${HOST_DIR}/sbin:${PATH}"
-mkimage -f "${BOARD_DIR}/u-boot.its" "${BINARIES_DIR}/fitImage"
+cp "${BOARD_DIR}/u-boot.its" "${BINARIES_DIR}/u-boot.its"
+cd "${BINARIES_DIR}"
+mkimage -f u-boot.its fitImage
+rm -f u-boot.its
 ```
+
+이 예제는 `.its`의 `/incbin/("zImage")`가 `BINARIES_DIR`의 커널을 읽도록 `.its`도 그곳으로 복사합니다. 보드 디렉터리의 `.its`를 그대로 넘기면 `dtc`는 그 파일이 있는 디렉터리에서 상대 경로를 찾으므로, 커널이 `BINARIES_DIR`에만 있을 때 실패합니다.
 
 `set -e`는 반드시 켭니다. 실패한 명령이 있어도 스크립트가 0으로 끝나면 Buildroot는 다음 단계로 갑니다. post-fakeroot help는 "The build will fail on the first scripts that exits with a non-zero exit code"라고 적으므로, 실패를 알리는 방법은 종료 코드뿐입니다.
 
@@ -193,7 +198,7 @@ FIT 이미지 생성의 전형적인 post-image 호출은 다음과 같습니다
 ```bash
 #!/bin/sh
 set -e
-BOARD_DIR="$(dirname $0)"
+BOARD_DIR="$(dirname "$0")"
 
 # Image Tree Source 복사 (kernel·dtb 경로가 BINARIES_DIR 기준)
 cp "${BOARD_DIR}/u-boot.its" "${BINARIES_DIR}/u-boot.its"
@@ -369,7 +374,7 @@ key 파일은 Buildroot 트리에도 외부 트리에도 커밋하지 않고, CI
 | `|xattr` 줄에서 makedevs 오류 | 확장 속성 옵션 꺼짐 또는 host-makedevs 미재빌드 | 옵션 켜고 `host-makedevs-dirclean` |
 | `Permission denied: ./post-build.sh` | 스크립트 실행 비트 누락 | `chmod +x` 후 git에 등록 |
 | `${BUILD_DIR}/something` 경로가 없음 | BUILD_DIR을 패키지별로 추정 | 패키지별 경로는 `${BUILD_DIR}/<pkg>-<version>/`으로 *명시* |
-| 같은 스크립트가 board별로 다르게 동작 | 분기 없음 | `BR2_ROOTFS_POST_IMAGE_SCRIPT`에 인자 추가 |
+| 같은 스크립트가 board별로 다르게 동작 | 보드 구분 인자·분기 없음 | `BR2_ROOTFS_POST_IMAGE_SCRIPT_ARGS`로 인자를 전달하고 스크립트에서 분기 |
 
 capability처럼 이미지 메타데이터에 의존하는 설정은 *생성된 이미지*에서 확인해야 드러납니다. 위 `debugfs -R "ea_list …"`나 `tar --xattrs -tvf`를 CI에 넣어 두면 옵션이 빠졌을 때 바로 잡힙니다.
 
