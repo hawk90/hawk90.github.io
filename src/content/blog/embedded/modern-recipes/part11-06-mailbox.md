@@ -22,7 +22,8 @@ Linux에서도 이 패턴은 곳곳에 있습니다. 예를 들어 Linux 6.12의
 ### 이 글의 실행 환경
 
 - 실습 장치는 QEMU 교육용 PCI 장치 **edu**입니다. QEMU `docs/specs/edu.rst`에 따르면 0x60(interrupt raise)에 값을 쓰면 그 값이 0x24(interrupt status)에 bitwise OR로 들어가며 인터럽트가 올라가고, 0x64(interrupt acknowledge)에 쓴 비트가 status에서 지워지고, status가 0이 되면 INTx가 내려갑니다(`hw/misc/edu.c`). host가 doorbell을 치면 device가 즉시 응답 인터럽트를 보내는 "에코 mailbox"로 쓸 수 있습니다.
-- 환경: QEMU 11.1.3 `-M virt`(HVF 가속, vCPU 4개), Debian 13 arm64, 커널 `6.12.116+deb13-arm64`, gcc 14.2.0. user space 검사 프로그램은 macOS의 Apple clang 21.0.0으로 빌드했습니다.
+- 기존 실행 환경: QEMU 11.1.3 `-M virt`(HVF 가속, vCPU 4개), Debian 13 arm64, 커널 `6.12.116+deb13-arm64`, gcc 14.2.0. user space 검사 프로그램은 macOS의 Apple clang 21.0.0으로 빌드했습니다.
+- 이번 재검증: Linux 6.12.118 guest에서 100회 IRQ echo, 부분 W1C ack, 8회로 제한한 ack 지연, mailbox framework의 TX/RX 구분·timeout·해제를 검사했습니다. 아래 RTT와 200,000회 noack 수치는 기존 실행 기록이며 이번 측정치로 바꾸지 않았습니다.
 - 시간 측정값은 모두 이 VM의 것입니다. 실제 Zynq나 FPGA의 doorbell 지연이 아닙니다.
 
 ## 핵심 개념
@@ -78,28 +79,52 @@ _Static_assert(offsetof(struct mbox_regs, irq_enable)  == 0x3C, "irq_enable");
 
 순서는 **인자 → sequence → 명령 → doorbell**입니다. doorbell이 마지막이어야 device가 인터럽트를 받고 레지스터를 읽을 때 모든 필드가 이미 써져 있습니다.
 
-Linux 드라이버라면 이 순서를 `writel()`로 쓰는 것만으로 지킬 수 있습니다. `Documentation/memory-barriers.txt`의 "KERNEL I/O BARRIER EFFECTS" 절은 같은 CPU 스레드가 같은 주변장치에 하는 `readX()`/`writeX()`가 프로그램 순서대로 도착한다고 보장하고, `writeX()`는 앞서 한 일반 메모리 쓰기가 끝난 뒤에 나간다고 보장합니다. 그래서 인자가 레지스터에 있든 공유 메모리(coherent DMA 버퍼)에 있든 doorbell `writel()` 앞에 별도 barrier가 필요 없습니다.
+Linux 드라이버라면 이 순서를 `writel()`로 쓰는 것만으로 지킬 수 있습니다. `Documentation/memory-barriers.txt`의 "KERNEL I/O BARRIER EFFECTS" 절은 같은 CPU 스레드가 같은 주변장치에 하는 `readX()`/`writeX()`가 프로그램 순서대로 도착한다고 보장하고, `writeX()`는 앞서 한 일반 메모리 쓰기가 끝난 뒤에 나간다고 보장합니다. 이는 기본 `ioremap()` 속성의 같은 주변장치에서, 같은 CPU thread가 준비한 coherent DMA payload를 doorbell `writel()`로 알리는 순서의 보장입니다. Descriptor의 ownership/valid를 먼저 공개하거나 streaming DMA buffer를 쓰면 별도 DMA API 규칙을 적용합니다. Posted write가 장치에 도착할 때까지 기다려야 하면 안전한 레지스터 readback이 필요합니다.
 
 ```c
-static u32 seq;
-
-static void mbox_send(void __iomem *r, u32 op, const u32 *args, int nargs)
-{
-	int i;
-
-	for (i = 0; i < nargs; i++)
-		writel(args[i], r + 0x04 + 4 * i);   /* ARG0..ARG3 */
-	writel(++seq, r + 0x14);                 /* SEQ_TX */
-	writel(op,    r + 0x00);                 /* CMD */
-	writel(1,     r + 0x18);                 /* DOORBELL_TX: 마지막 */
+// mbox_send.c — one in-flight request per channel, process context only
+#include <linux/io.h>
+#include <linux/mutex.h>
+#include <linux/errno.h>
+struct mbox {
+    void __iomem *regs;
+    struct mutex lock;
+    u32 seq;
+    bool in_flight;
+};
+/* Initialize lock/seq/in_flight once after the peer session is established. */
+static int mbox_send(struct mbox *m, u32 op, const u32 *args, size_t nargs, u32 *sent_seq) {
+    if (nargs > 4 || (nargs && !args) || !sent_seq) return -EINVAL;
+    mutex_lock(&m->lock);
+    if (m->in_flight) { mutex_unlock(&m->lock); return -EBUSY; }
+    u32 seq = ++m->seq;
+    for (size_t i = 0; i < 4; ++i)
+        writel(i < nargs ? args[i] : 0, m->regs + 0x04 + 4 * i);
+    writel(seq, m->regs + 0x14);
+    writel(op, m->regs + 0x00);
+    m->in_flight = true;
+    *sent_seq = seq;
+    writel(1, m->regs + 0x18);     // publish last
+    mutex_unlock(&m->lock);
+    return 0;
+}
+/* Worker context: response fields must already have been snapshotted by the ISR. */
+static bool mbox_finish(struct mbox *m, u32 response_seq) {
+    mutex_lock(&m->lock);
+    bool match = m->in_flight && response_seq == m->seq;
+    if (match) m->in_flight = false;
+    mutex_unlock(&m->lock);
+    return match;
 }
 ```
+
+위 mutex는 전송 함수의 동시 호출을 직렬화하고, in-flight 상태는 응답까지 register overwrite를 막습니다. ISR은 mutex를 잡지 않고 응답·sequence를 먼저 snapshot한 뒤 worker에 넘깁니다. Timeout은 명령 취소를 뜻하지 않으므로 바로 in-flight를 지우고 다음 요청을 쓰지 않습니다. Peer 정지·late response drain·새 session/epoch 협상 뒤 재개해야 합니다.
 
 `writel_relaxed()`는 같은 장치에 대한 MMIO끼리의 순서는 지키지만, 앞선 일반 메모리 쓰기가 끝난 뒤에 나간다는 보장은 없습니다(같은 절의 relaxed 설명). 인자를 공유 메모리(DMA 버퍼)에 두고 doorbell만 `writel_relaxed()`로 친다면 그 앞에 `wmb()`를 넣어야 합니다.
 
 ## 응답 ISR과 W1C ack
 
-device가 응답을 쓰고 인터럽트를 올리면, host의 ISR은 원인을 읽고, **장치 쪽 원인 비트를 지우고**, 기다리는 쪽을 깨웁니다. 원인 비트 지우기를 W1C(Write 1 to Clear)로 하면 "읽은 값을 그대로 다시 쓰면 그 비트만 지워진다"는 장점이 있습니다. ISR이 원인을 읽은 뒤에 새로 생긴 비트는 지워지지 않기 때문입니다. edu는 status(0x24, 읽기 전용)와 ack(0x64, 쓰기 전용)의 주소가 다르지만, 0x64에 쓴 비트만 status에서 지우므로 의미는 W1C와 같습니다.
+device가 응답을 쓰고 인터럽트를 올리면, host의 ISR은 원인을 읽고, **장치 쪽 원인 비트를 지우고**, 기다리는 쪽을 깨웁니다. 원인 비트 지우기를 W1C(Write 1 to Clear)로 하면 "읽은 값을 그대로 다시 쓰면 그 비트만 지워진다"는 장점이 있습니다. 읽을 때 0이었던 다른 bit에 새 원인이 생겨도 그 bit에는 0을 쓰므로 보존됩니다. 이미 1이던 같은 bit가 다시 올라오는 사건은 하나로 합쳐지거나 ack와 경합할 수 있으므로 W1C가 event counter를 대신하지는 못합니다. edu는 status(0x24, 읽기 전용)와 ack(0x64, 쓰기 전용)의 주소가 다르지만, 0x64에 쓴 비트만 status에서 지우므로 의미는 W1C와 같습니다.
 
 edu로 이 구조를 실제로 만든 커널 모듈의 핵심 부분입니다. `mode` 파라미터로 세 실험을 고릅니다.
 
@@ -145,7 +170,7 @@ edu_mbox 0000:00:03.0: noack: isr ran 200000 times in first 318932 us (ack only 
 
 - **IRQ 왕복은 같은 VM에서도 실행마다 크게 달랐습니다.** 첫 번째 실행은 평균 약 20 µs, 바로 다음 실행은 약 5.6 µs였습니다. 실행마다 이만큼 달랐으므로 한 번의 평균으로 결론 내리지 않고 여러 번 재서 분포를 봅니다.
 - **같은 VM에서 polling 왕복(약 2.5 µs)이 IRQ 왕복보다 짧았습니다.** 대신 polling은 그동안 CPU를 붙잡습니다. 어느 쪽이 나은지는 응답 지연 요구와 CPU 여유로 정합니다.
-- **ack를 빼먹으면 IRQ storm이 됩니다.** edu의 INTx는 level 인터럽트라 원인이 남아 있는 동안 계속 다시 들어옵니다. ISR이 `IRQ_HANDLED`를 돌려줘도 원인을 지우지 않았으므로, 10 ms를 기다리려던 `mdelay(10)`이 ISR 20만 번에 밀려 약 319 ms 걸렸습니다. 이 실험은 200,000번째 호출에서 ack해 끝냈을 뿐, ack가 없으면 VM이든 실제 장치든 끝나지 않습니다. ISR이 `IRQ_HANDLED`를 돌려주므로 커널의 stuck-IRQ 검출(`kernel/irq/spurious.c`, `IRQ_NONE`만 셈)도 라인을 끄지 않습니다.
+- **ack를 빼먹으면 IRQ storm이 됩니다.** edu의 INTx는 level 인터럽트라 원인이 남아 있는 동안 계속 다시 들어옵니다. ISR이 `IRQ_HANDLED`를 돌려줘도 원인을 지우지 않았으므로, 10 ms를 기다리려던 `mdelay(10)`이 ISR 20만 번에 밀려 약 319 ms 걸렸습니다. 이 실험은 200,000번째 호출에서 ack해 끝냈을 뿐, ack가 없으면 VM이든 실제 장치든 끝나지 않습니다. ISR이 `IRQ_HANDLED`를 돌려주므로 커널의 stuck-IRQ 검출(`kernel/irq/spurious.c`, 반환값을 기반으로 unhandled 비율을 검사함)도 라인을 끄지 않습니다.
 
 ## Linux mailbox framework
 
@@ -164,16 +189,19 @@ cl.dev = &pdev->dev;
 chan = mbox_request_channel(&cl, 0);      /* DT의 mboxes 0번 */
 if (IS_ERR(chan))
 	return PTR_ERR(chan);
-mbox_send_message(chan, &msg);
+int token = mbox_send_message(chan, &msg);
+if (token < 0) { mbox_free_channel(chan); return token; }
+/* ... controller-specific RX response and shutdown handling ... */
+mbox_free_channel(chan);
 ```
 
-`struct mbox_client`의 필드(`dev`, `tx_block`, `tx_tout`, `knows_txdone`, `rx_callback`, `tx_prepare`, `tx_done`)는 `include/linux/mailbox_client.h`에 정의되어 있습니다. `Documentation/driver-api/mailbox.rst`의 예제는 동기 클라이언트에 `tx_block = true`, `tx_tout = 500`("by half a second")을 주므로 `tx_tout`의 단위는 ms입니다. 메시지 내용(`void *`)의 형식은 컨트롤러 드라이버마다 다르므로, 컨트롤러 소스에서 무엇을 기대하는지 확인합니다.
+`struct mbox_client`의 필드(`dev`, `tx_block`, `tx_tout`, `knows_txdone`, `rx_callback`, `tx_prepare`, `tx_done`)는 `include/linux/mailbox_client.h`에 정의되어 있습니다. `Documentation/driver-api/mailbox.rst`의 예제는 동기 클라이언트에 `tx_block = true`, `tx_tout = 500`("by half a second")을 주므로 `tx_tout`의 단위는 ms입니다. `cl`과 channel은 장치별 객체에 둡니다. `tx_block=true`는 전송 완료를 기다리는 것이며 accelerator 작업 결과의 RX 완료와는 다릅니다. 비동기 메시지는 tx_done까지 메모리를 유지하고, callback은 atomic context이므로 sleep하지 않습니다. 위 blocking 호출은 process context에서 합니다. 메시지 내용(`void *`)의 형식은 컨트롤러 드라이버마다 다르므로, 컨트롤러 소스에서 무엇을 기대하는지 확인합니다.
 
 ## Sequence로 중복과 역순 걸러내기
 
 doorbell이 재전송되거나 응답이 늦게 도착하면 같은 명령이 두 번 처리될 수 있습니다. "읽기"처럼 여러 번 해도 결과가 같은 명령은 괜찮지만, "카운터 +1"이나 "버퍼 교체"는 두 번 처리되면 상태가 망가집니다. 그래서 명령마다 sequence를 붙이고, 수신 쪽은 이미 본 번호를 거릅니다.
 
-흔한 실수는 `seq <= last`로 비교하는 것입니다. 32-bit 카운터가 `0xFFFFFFFF`에서 0으로 넘어가는 순간 새 메시지를 전부 버립니다. RFC 1982(Serial Number Arithmetic) 3.2절의 비교 규칙처럼 두 번호의 차이가 절반(2^31)보다 작은지로 판단하면 넘어가는 순간에도 맞게 동작합니다. C에서는 차이를 signed로 보면 됩니다.
+흔한 실수는 `seq <= last`로 비교하는 것입니다. 32-bit 카운터가 `0xFFFFFFFF`에서 0으로 넘어가는 순간 새 메시지를 전부 버립니다. RFC 1982(Serial Number Arithmetic) 3.2절의 비교 규칙처럼 두 번호의 차이가 절반(2^31)보다 작은지로 판단하면 넘어가는 순간에도 맞게 동작합니다. 여기서는 unsigned 차이 `0 < delta < 2^31`을 사용해 범위 밖 정수의 signed 변환에 기대지 않습니다. 정확히 2^31 떨어진 두 번호의 순서는 RFC에서 정의하지 않으므로 수신을 거절하고 재동기화 대상으로 둡니다.
 
 ```c
 /* naive: 새 seq가 이전보다 커야 받는다 */
@@ -183,10 +211,11 @@ static int accept_naive(uint32_t *last, uint32_t seq)
     *last = seq; return 1;
 }
 
-/* wrap-safe: 차이를 signed 32-bit로 본다 */
+// serial.c — valid only within a negotiated session and half-range window
 static int accept_serial(uint32_t *last, uint32_t seq)
 {
-    if ((int32_t)(seq - *last) <= 0) return 0;
+    uint32_t delta = seq - *last;
+    if (delta == 0 || delta >= UINT32_C(0x80000000)) return 0;
     *last = seq; return 1;
 }
 ```
@@ -204,7 +233,9 @@ seq         naive  serial
 0x00000001  DROP   accept
 ```
 
-중복된 `0xfffffffe`는 둘 다 걸렀지만, 0으로 넘어간 뒤의 정상 메시지를 naive 비교는 버렸습니다. 공유 메모리로 큰 payload를 넘긴다면 여기에 CRC 같은 무결성 검사를 더할 수 있지만, 그것은 sequence와 별개의 문제(데이터 손상)를 막는 장치입니다.
+중복된 `0xfffffffe`는 둘 다 걸렀지만, 0으로 넘어간 뒤의 정상 메시지를 naive 비교는 버렸습니다. 비교가 맞으려면 같은 session 안에서 미결·지연 메시지의 거리가 2^31 미만이어야 합니다. 최초 last 값은 handshake로 정하고 peer reset 뒤에는 epoch를 바꿔 이전 응답을 버립니다. 중복 명령 실행만 막으면 재전송 요청자가 응답을 영원히 기다릴 수 있으므로, 수신자는 최근 sequence의 결과를 보관해 같은 요청에 같은 응답을 돌려주는 정책도 필요합니다.
+
+공유 메모리로 큰 payload를 넘긴다면 여기에 CRC 같은 무결성 검사를 더할 수 있지만, 그것은 sequence와 별개의 문제(데이터 손상)를 막는 장치입니다.
 
 ## Mailbox와 DMA 결합
 
@@ -214,7 +245,7 @@ seq         naive  serial
 2. mailbox로 "버퍼 준비됨, 주소, 길이, seq"를 보내고 doorbell을 칩니다.
 3. device가 DMA로 버퍼를 처리합니다.
 4. device가 응답 레지스터에 "완료, seq, 결과"를 쓰고 인터럽트를 올립니다.
-5. host가 ISR에서 ack하고 응답을 읽습니다.
+5. host가 ISR에서 응답·sequence를 snapshot하고 원인을 ack한 뒤, matching 응답으로 대기자를 깨웁니다.
 
 mailbox는 짧은 제어만 맡으므로 레지스터 수도 적게 유지됩니다. 버퍼 여러 개를 연달아 처리해야 한다면 mailbox 한 쌍으로는 한 번에 명령 하나만 떠 있게 되므로, 다음 편의 SQ·CQ ring으로 넘어갑니다.
 
@@ -248,7 +279,7 @@ irqreturn_t isr(int irq, void *d) {
 
 > sequence를 `<=`로 비교
 
-`0xFFFFFFFF` 다음 메시지부터 모두 버려집니다. 차이를 signed로 비교합니다.
+`0xFFFFFFFF` 다음 메시지부터 모두 버려집니다. unsigned 차이가 0보다 크고 2^31보다 작은지 검사합니다.
 
 > Timeout 없는 대기
 
@@ -266,7 +297,7 @@ FPGA가 재구성되거나 상대 코어가 리셋되면 응답은 오지 않습
 - ISR은 원인을 읽고 W1C로 지운 뒤 깨웁니다. 빼먹으면 level 인터럽트가 storm이 됩니다(VM에서 `mdelay(10)`이 319 ms로 늘어남).
 - VM에서 측정한 IRQ 왕복은 실행마다 약 5~20 µs로 흔들렸고 polling 왕복은 약 2.5 µs였습니다. 숫자는 VM의 것이므로 실제 장치에서 다시 잽니다.
 - SoC mailbox 하드웨어는 Linux mailbox framework의 같은 client API로 다룹니다.
-- sequence는 signed 차이로 비교해야 32-bit wrap에서 메시지를 버리지 않습니다.
+- sequence는 half-range window의 unsigned 차이로 비교해야 32-bit wrap에서 메시지를 버리지 않습니다.
 
 다음 편은 **CQ·SQ**입니다.
 

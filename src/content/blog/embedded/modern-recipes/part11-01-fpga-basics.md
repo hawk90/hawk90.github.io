@@ -15,7 +15,7 @@ topics: ["embedded"]
 
 ## 어떤 상황에서 쓰나
 
-CPU는 명령을 하나씩 가져와 실행합니다. 같은 일을 매 clock 동시에 해야 하거나, 입력에서 출력까지 걸리는 clock 수가 늘 같아야 하거나, 표준 주변장치에 없는 bus·protocol을 받아야 할 때 FPGA를 붙입니다. 회로를 다시 합성해 bitstream을 바꾸면 같은 칩이 다른 회로가 된다는 점이 ASIC과의 차이입니다.
+CPU는 명령어 흐름을 실행하고, 현대 CPU는 여러 명령·SIMD 연산·코어를 병렬로 처리할 수도 있습니다. 같은 일을 매 clock 동시에 해야 하거나, 입력에서 출력까지 걸리는 clock 수가 늘 같아야 하거나, 표준 주변장치에 없는 bus·protocol을 받아야 할 때 FPGA를 붙입니다. 회로를 다시 합성해 bitstream을 바꾸면 같은 칩이 다른 회로가 된다는 점이 ASIC과의 차이입니다.
 
 비유하면 CPU는 요리사 한 명이 레시피를 한 줄씩 읽으며 요리하는 주방이고, FPGA는 요리마다 전용 조리대를 깔아 둔 공장 라인입니다. 라인을 바꾸려면 레시피를 고치는 대신 조리대 배치를 다시 해야 합니다.
 
@@ -23,8 +23,8 @@ CPU는 명령을 하나씩 가져와 실행합니다. 같은 일을 매 clock �
 
 - 데이터시트 수치: AMD DS180 v2.6.1(7 Series Overview), DS190 v1.11.1(Zynq-7000), DS891 v1.11.1(Zynq UltraScale+ MPSoC), UG472 v1.14(Clocking), UG471 v1.10(SelectIO), UG479 v1.10(DSP48E1)에서 옮겼습니다.
 - 같은 계열 문서로 UG474 v1.9(CLB)도 인용합니다.
-- 합성 출력: Yosys 0.71(`yowasp-yosys` 패키지)의 `synth_xilinx -family xc7`입니다. **Vivado는 이 환경에 설치할 수 없어 돌리지 않았습니다.** Vivado의 동작은 UG901·UG906 문서로만 인용합니다. Yosys 결과는 "RTL이 7 series primitive로 어떻게 매핑되는지"를 보여 주는 예시이고, Vivado가 같은 개수를 낸다는 뜻은 아닙니다.
-- 시뮬레이션·lint: Icarus Verilog 13.0, Verilator 5.054.
+- 기존 합성 출력: Yosys 0.71(`yowasp-yosys` 패키지)의 `synth_xilinx -family xc7`입니다. **Vivado는 이 macOS arm64 호스트와 Linux arm64 guest에 설치되어 있지 않아 돌리지 않았습니다. AMD UG973의 지원 플랫폼은 x86-64 Windows/Linux이며, 이 두 환경은 해당하지 않습니다.** Vivado의 동작은 UG901·UG906 문서로만 인용합니다. Yosys 결과는 "RTL이 7 series primitive로 어떻게 매핑되는지"를 보여 주는 예시이고, Vivado가 같은 개수를 낸다는 뜻은 아닙니다.
+- 이번 재검증: 호스트 Icarus Verilog 13.0·Verilator 5.054, Linux guest Icarus 12.0·Yosys 0.52. LUT·BRAM·DSP·counter·synchronizer를 재검증했습니다. 비동기 RAM의 mux 구성과 PicoRV32의 LUT 수처럼 합성기 버전에 따라 달라지는 수는 아래 기존 0.71 출력과 구분합니다.
 
 ## 핵심 구성 요소
 
@@ -44,7 +44,7 @@ CPU는 명령을 하나씩 가져와 실행합니다. 같은 일을 매 clock �
 
 ## LUT — 임의의 boolean 함수
 
-LUT는 작은 SRAM 진리표입니다. 6-input LUT는 64개 entry를 갖고, 입력 6비트가 그 주소가 됩니다. DS180은 7 series LUT를 "6-input LUT(64-bit ROM) 하나 또는 주소를 공유하는 5-input LUT(32-bit ROM) 두 개"로 설명합니다. 입력이 6개 이하인 조합 논리는 무엇이든 LUT 하나에 들어갑니다.
+LUT는 작은 SRAM 진리표입니다. 6-input LUT는 64개 entry를 갖고, 입력 6비트가 그 주소가 됩니다. DS180은 7 series LUT를 "6-input LUT(64-bit ROM) 하나 또는 주소를 공유하는 5-input LUT(32-bit ROM) 두 개"로 설명합니다. 입력이 6개 이하이고 출력이 1비트인 boolean 함수는 LUT 하나에 들어갑니다.
 
 다음 4-input 식을 합성해 보면 LUT 하나가 됩니다.
 
@@ -108,7 +108,7 @@ endmodule
         1   RAMB36E1
 ```
 
-Yosys는 이 배열을 `RAMB36E1` 하나로 추론했습니다. 같은 배열을 비동기 읽기(`assign dout = mem[addr];`)로 바꿔 합성하면 결과가 완전히 달라집니다.
+Yosys는 이 배열을 `RAMB36E1` 하나로 추론했습니다. 이 RTL은 같은 clock에서 같은 주소를 읽고 쓸 때 쓰기 전 값을 출력하는 read-first 동작입니다. 서로 다른 두 port의 주소 충돌은 이 단일-port 예제로 검증한 것이 아니며, primitive의 collision 규칙을 따릅니다. 같은 배열을 비동기 읽기(`assign dout = mem[addr];`)로 바꿔 합성하면 결과가 완전히 달라집니다.
 
 ```text
       227 cells
@@ -127,24 +127,27 @@ BRAM은 읽기도 clock에 동기라서(DS180) 비동기 읽기를 받을 수 �
 
 UG479는 DSP48E1을 25 × 18 two's-complement multiplier, 48-bit accumulator, pre-adder, pattern detector를 갖춘 slice로 설명합니다. 곱셈 결과는 25 + 18 = 43비트이고, 이를 48비트 누산기에 더합니다.
 
-16 × 16 signed 곱을 40비트 누산기에 더하는 코드를 합성하면 곱셈기와 누산 레지스터가 DSP48E1 하나에 들어갑니다.
+동기 reset으로 초기화한 뒤 16 × 16 signed 곱을 40비트 누산기에 더하는 코드를 합성하면 곱셈기와 누산 레지스터가 DSP48E1 하나에 들어갑니다.
 
 ```verilog
-module mac_demo(input wire clk, input wire signed [15:0] a, b,
+module mac_demo(input wire clk, input wire rst, input wire signed [15:0] a, b,
                 output reg signed [39:0] acc);
     always @(posedge clk) begin
-        acc <= acc + a * b;
+        if (rst) acc <= 40'sd0;
+        else acc <= acc + a * b;
     end
 endmodule
 ```
 
 ```text
-       75 cells
+       76 cells
         1   BUFG
         1   DSP48E1
-       33   IBUF
+       34   IBUF
        40   OBUF
 ```
+
+위 76-cell 결과는 reset 입력을 포함한 RTL을 Linux arm64 guest의 Yosys 0.52로 다시 합성한 값입니다. Reset 없이 미정값인 `acc`에 계속 더하면 RTL 시뮬레이션에서는 값이 계속 X가 됩니다. 누산은 40비트 modulo 연산이며, 포화 연산이 필요하면 별도로 구현합니다.
 
 FF가 하나도 없다는 점이 중요합니다. `acc` 레지스터 40비트가 fabric FF가 아니라 DSP48E1 내부의 P 레지스터로 흡수됐습니다. 곱셈 폭이 25 × 18을 넘으면 DSP 여러 개를 이어 붙여야 하므로, 계수 폭을 정할 때 이 경계를 의식하느냐에 따라 자원 사용량이 크게 달라집니다.
 
@@ -152,7 +155,7 @@ FF가 하나도 없다는 점이 중요합니다. `acc` 레지스터 40비트가
 
 ## Clock Region — clock이 퍼지는 단위
 
-FPGA는 칩 전체에 clock 하나를 깔지 않고 영역 단위로 분배합니다. UG472(v1.14) 1장이 정의하는 7 series clock region은 다음과 같습니다.
+FPGA에는 global clock망과 region 단위 clock망이 함께 있습니다. Global buffer는 여러 region에 clock을 공급할 수 있고, region은 국소 clock 자원을 설명하는 단위입니다. UG472(v1.14) 1장이 정의하는 7 series clock region은 다음과 같습니다.
 
 - 높이 50 CLB, 그리고 I/O bank 하나(50 I/O)에 해당하는 영역입니다. 가운데에 horizontal clock row(HROW)가 있고 위아래로 25 CLB씩 뻗습니다.
 - 가로로는 디바이스의 한쪽 절반을 가로지릅니다.
@@ -177,7 +180,7 @@ module sync2 (
 endmodule
 ```
 
-`ASYNC_REG`는 Vivado에 "이 레지스터는 비동기 데이터를 받는 동기화 체인"이라고 알리는 속성입니다. UG901(v2026.1)에 따르면 Vivado 합성은 이를 DONT_TOUCH처럼 다뤄 체인이 구현 단계 끝까지 그대로 남게 합니다. 다만 2-FF synchronizer는 1-bit 신호용입니다. 여러 비트의 bus를 비트마다 동기화하면 비트마다 다른 clock에 넘어가 값이 섞이므로, bus는 handshake나 async FIFO로 넘깁니다.
+`ASYNC_REG`는 Vivado에 "이 레지스터는 비동기 데이터를 받는 동기화 체인"이라고 알리는 속성입니다. UG901(v2026.1)에 따르면 Vivado 합성은 이를 DONT_TOUCH처럼 다뤄 체인이 구현 단계 끝까지 그대로 남게 합니다. 2-FF는 metastability가 다음 논리로 전파될 확률을 낮추며, RTL 시뮬레이션으로 MTBF를 입증할 수는 없습니다. 받는 clock보다 짧은 pulse는 놓칠 수 있으므로 pulse에는 toggle/handshake 같은 별도 전달 회로가 필요합니다. 다만 2-FF synchronizer는 충분히 오래 유지되는 1-bit 레벨 신호용입니다. 여러 비트의 bus를 비트마다 동기화하면 비트마다 다른 clock에 넘어가 값이 섞이므로, bus는 handshake나 async FIFO로 넘깁니다.
 
 ## I/O Bank
 
@@ -187,7 +190,7 @@ UG471(v1.10)은 I/O bank를 이렇게 정의합니다.
 - 한 bank의 VCCO 핀은 모두 같은 전원에 연결해야 하므로, bank 안의 I/O는 모두 같은 VCCO를 씁니다. VCCO는 그 bank에 배정한 I/O standard의 요구와 맞아야 하고, 틀린 VCCO는 기능 상실이나 소자 손상으로 이어질 수 있다고 UG471은 경고합니다.
 - HP(high-performance) bank는 1.8V 이하 standard용이고, HR(high-range) bank는 3.3V까지 지원합니다.
 
-그래서 3.3V LVCMOS 신호와 1.8V 메모리 인터페이스를 한 bank에 섞을 수 없습니다. 보드 설계 단계에서 어떤 핀이 어느 bank에 속하는지, 그 bank의 VCCO를 몇 V로 할지를 먼저 정합니다.
+서로 다른 VCCO를 요구하는 3.3V LVCMOS 출력과 1.8V 인터페이스를 한 bank에 섞을 수 없습니다. 입력 전용 신호 등 예외는 각 I/O standard의 VCCO·VREF·입력 허용 범위를 따로 확인합니다. 보드 설계 단계에서 어떤 핀이 어느 bank에 속하는지, 그 bank의 VCCO를 몇 V로 할지를 먼저 정합니다.
 
 ## Soft Processor
 
@@ -214,7 +217,7 @@ soft core가 fabric을 얼마나 쓰는지 감을 잡기 위해 PicoRV32(YosysHQ
 
 LUT2~LUT6을 더하면 1,027개이고, register file은 distributed RAM(`RAM32M` 12개, UG474 기준 LUT 48개)으로 들어가 LUT는 모두 약 1,075개입니다. FF는 574개입니다. LUT 수로는 아래 표의 Spartan-7 XC7S6(LUT 3,752개)에도 들어가지만, 이 합성은 코어 포트 409개를 모두 I/O 버퍼로 뺀 top이라 XC7S6의 최대 I/O 100개를 넘습니다. 실제로는 메모리·주변장치와 함께 칩 안에 넣어 씁니다. 이 숫자는 Yosys 0.71 기준이고, Vivado나 다른 파라미터 설정에서는 달라집니다.
 
-hard SoC(Zynq 등)는 Arm 코어가 실리콘에 들어 있어 fabric을 쓰지 않습니다. soft core는 fabric만 있으면 어느 디바이스에나 넣을 수 있다는 것이 장점입니다.
+hard SoC(Zynq 등)는 Arm 코어가 실리콘에 들어 있어 fabric을 쓰지 않습니다. soft core는 필요한 fabric 용량과 clock·메모리 조건을 만족하는 디바이스로 옮길 수 있다는 것이 장점입니다.
 
 ## FPGA 자원 비교
 
@@ -255,7 +258,7 @@ module blink(
 endmodule
 ```
 
-`cnt[25]`는 2^26 clock마다 한 주기를 돌므로 100 MHz에서 100 × 10^6 / 2^26 ≈ 1.49 Hz로 깜빡입니다(켜짐·꺼짐이 각각 약 0.34초). 레지스터 초기값 `= 0`은 FPGA에서는 configuration 때 값으로 들어가지만, Verilator `-Wall`은 이를 `PROCASSINIT` 경고로 표시하므로 lint는 `-Wall` 없이 돌렸습니다.
+`cnt[25]`는 2^26 clock마다 한 주기를 돌므로 100 MHz에서 100 × 10^6 / 2^26 ≈ 1.49 Hz로 깜빡입니다(켜짐·꺼짐이 각각 약 0.34초). 레지스터 초기값 `= 0`은 FPGA에서는 configuration 때 값으로 들어가지만, Verilator `-Wall`은 이를 `PROCASSINIT` 경고로 표시하므로 해당 초기값 의도를 검토한 뒤 `-Wall -Wno-PROCASSINIT`으로 이 경고만 제외하고 나머지 lint를 유지할 수 있습니다. 도구 버전에 따라 이 경고 이름이 없을 수 있으므로 버전도 함께 기록합니다.
 
 ```text
        37 cells
@@ -273,8 +276,8 @@ endmodule
 
 | 축 | CPU | FPGA |
 |----|-----|------|
-| 실행 모델 | 명령을 하나씩 fetch·decode·execute | 합성된 회로 전체가 매 clock 동시에 동작 |
-| latency | cache·분기 예측·인터럽트에 따라 변함 | 파이프라인 단 수로 clock 단위가 고정 |
+| 실행 모델 | 명령어 흐름·SIMD·여러 코어로 처리 | 여러 datapath가 동시에 동작 |
+| latency | cache·분기 예측·인터럽트 등에 영향받음 | stall 없는 고정 pipeline은 clock 단위로 고정; arbitration·backpressure가 있으면 변함 |
 | 수정 | 소스를 고쳐 다시 빌드하고 실행 | 다시 합성·P&R·bitstream 생성 후 다시 load |
 | clock | 칩과 OS가 정하는 clock | 설계마다 timing closure로 정해지는 clock |
 
@@ -313,7 +316,7 @@ endmodule
 
 > Timing 위반 무시
 
-UG906(v2026.1) p.153~154는 timing summary의 WNS(Worst Negative Slack)를 "max delay로 분석한 모든 경로 중 최악의 slack"이라고 정의하고, TNS는 모든 setup 제약을 만족하면 0, 위반이 있으면 음수라고 적습니다. WNS가 음수라는 것은 setup 요구를 만족하지 못하는 경로가 하나 이상 남았다는 뜻입니다. 원인 경로에 pipeline을 넣거나 clock을 낮춰 WNS를 0 이상으로 만든 뒤에 굽습니다.
+UG906(v2026.1) p.153~154는 timing summary의 WNS(Worst Negative Slack)를 "max delay로 분석한 모든 경로 중 최악의 slack"이라고 정의하고, TNS는 모든 setup 제약을 만족하면 0, 위반이 있으면 음수라고 적습니다. WNS가 음수라는 것은 setup 요구를 만족하지 못하는 경로가 하나 이상 남았다는 뜻입니다. 원인 경로에 pipeline을 넣거나 clock을 낮춰 setup을 맞춥니다. WNS뿐 아니라 hold·recovery/removal·pulse width, 빠진 clock/I/O 제약과 CDC도 확인한 뒤 bitstream을 사용합니다.
 
 > Reset deassert race
 
@@ -351,7 +354,7 @@ $ iverilog -g2012 -o rst tb_rst.v rst_sync.v && vvp -n rst
 63 ns arst_n=0 rst_n=0
 ```
 
-해제는 23 ns에 들어왔지만 `rst_n`은 두 번째 상승 edge인 35 ns에야 1이 되고, 다시 걸면 63 ns에 clock을 기다리지 않고 바로 0이 됩니다. 0 ns에 `x`인 이유는 `arst_n`이 처음부터 0이라 `negedge`가 없었기 때문이고, 첫 clock edge(5 ns)에서 리셋 분기가 실행되며 0이 됩니다.
+해제는 23 ns에 들어왔지만 `rst_n`은 두 번째 상승 edge인 35 ns에야 1이 되고, 다시 걸면 63 ns에 clock을 기다리지 않고 바로 0이 됩니다. 초기 delta cycle의 X 표시는 testbench의 초기화·관측 순서에 따라 달라집니다. 실제 reset 검증에서는 입력에 명시적인 1→0 전이를 주고 NBA 갱신 뒤에 assert와 두 edge 뒤 deassert를 검사합니다.
 
 > Pin assignment 누락
 

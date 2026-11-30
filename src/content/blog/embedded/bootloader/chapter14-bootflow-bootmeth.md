@@ -179,7 +179,7 @@ Boot device: /VenHw(...)/HD(1,GPT,52dcfab1-365e-465a-99bb-02c3a6914061,0x800,0x3
 Boot failed (err=-14)
 ```
 
-U-Boot가 UEFI 2.10 환경을 만들어 EFI 프로그램을 실행했습니다. `No EFI system partition` / `Failed to persist EFI variables`는 이 파티션의 GPT type이 Linux filesystem이지 EFI system partition이 아니어서, EFI 변수를 저장할 곳을 찾지 못했다는 뜻입니다. EFI Boot Manager(`efi_mgr`)를 쓰는 제품이라면 ESP를 제대로 만들어야 부팅 순서 같은 변수가 재부팅 뒤에도 남습니다. 마지막의 `err=-14`는 13장에서 본 것과 같습니다. hello world 프로그램이 kernel로 넘어가지 않고 돌아왔기 때문입니다.
+U-Boot가 UEFI 2.10 환경을 만들어 EFI 프로그램을 실행했습니다. `No EFI system partition` / `Failed to persist EFI variables`는 이 파티션의 GPT type이 Linux filesystem이지 EFI system partition이 아니어서, EFI 변수를 저장할 곳을 찾지 못했다는 뜻입니다. 이 빌드처럼 파일 기반 EFI 변수 저장 backend를 쓰면 ESP가 있어야 부팅 순서 같은 변수를 파일로 남길 수 있습니다. 다른 영속 backend를 쓰는 보드는 그 backend의 조건을 따릅니다. 마지막의 `err=-14`는 13장에서 본 것과 같습니다. hello world 프로그램이 kernel로 넘어가지 않고 돌아왔기 때문입니다.
 
 ## 순서 바꾸기 — `bootmeths`
 
@@ -258,7 +258,7 @@ U_BOOT_DRIVER(bootmeth_2script) = {
 - bootstd는 bootdev × 파티션 × bootmeth 조합을 시도해 bootflow를 만들고, `bootflow scan -lae`가 그 전 과정을 보여 줍니다.
 - v2024.04에서 extlinux를 읽는 bootmeth 이름은 `extlinux`이고, `CONFIG_BOOTMETH_DISTRO`는 여러 bootmeth를 켜는 묶음 옵션입니다.
 - EFI bootmeth는 `efi/boot/bootaa64.efi`를 소문자로 찾습니다. FAT ESP에서는 문제없지만 ext4에서는 대소문자가 맞아야 합니다.
-- 같은 디스크에서 extlinux 후보는 실제 Debian 6.12 kernel을, EFI 후보는 `helloworld.efi`를 실행했습니다. ESP가 없으면 EFI 변수가 저장되지 않습니다.
+- 같은 디스크에서 extlinux 후보는 실제 Debian 6.12 kernel을, EFI 후보는 `helloworld.efi`를 실행했습니다. 이 실험의 파일 기반 EFI 변수 저장은 ESP가 없어 실패했습니다.
 - `bootmeths`로 순서와 대상을 바꾸면 부팅되는 OS가 바뀝니다. 네트워크 bootdev는 bootfile이 없을 때 `<IP hex>.img`를 요청합니다.
 - 새 부팅 형식은 `bootmeth_ops`(`check`·`read_bootflow`·`boot` 등)를 채운 드라이버로 추가합니다.
 

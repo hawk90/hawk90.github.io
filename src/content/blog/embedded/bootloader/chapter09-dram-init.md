@@ -43,7 +43,7 @@ spl_dram_init();            /* = ddr_init(&dram_timing); */
 
 ## 보드별 값은 표 하나에 있다
 
-i.MX8MM EVK의 보드별 값은 전부 `board/freescale/imx8mm_evk/lpddr4_timing.c`에 있고, 파일 머리에 "Generated code from MX8M_DDR_tool"이라고 적혀 있습니다. 공급업체 도구에 DRAM 부품과 보드 정보를 넣으면 이 C 파일이 나오고, U-Boot 코드는 이 표를 해석하지 않고 그대로 써 넣습니다. 그래서 다른 메모리 부품으로 바꿀 때 고치는 곳은 드라이버가 아니라 이 파일입니다.
+i.MX8MM EVK의 DDR register·training 설정 표는 `board/freescale/imx8mm_evk/lpddr4_timing.c`에 있고, 파일 머리에 "Generated code from MX8M_DDR_tool"이라고 적혀 있습니다. 공급업체 도구에 DRAM 부품과 보드 정보를 넣어 이 표를 생성합니다. 같은 지원 경로에서 메모리 부품을 바꿀 때는 이 표를 검토하지만, 보드별 설정이 모두 이 파일에만 있는 것은 아닙니다. 앞서 본 `spl.c`의 PMIC 전압 설정처럼 전원·clock·reset 코드도 함께 확인해야 합니다. 표를 교체하는 것만으로 새 메모리 조합이 검증되지는 않습니다.
 
 표의 구조는 `struct dram_timing_info`(`arch/arm/include/asm/arch-imx8m/ddr.h`)가 정합니다.
 
@@ -155,7 +155,7 @@ Tested 2 iteration(s) with 0 errors.
 
 - i.MX8MM EVK(v2024.04)에서 DRAM 초기화는 SPL `board_init_f()`가 UART·PMIC 다음에 부르는 `ddr_init(&dram_timing)`입니다.
 - controller(uMCTL2)는 `ddr_cfg_umctl2()`, PHY는 `ddr_cfg_phy()`가 각각 표의 값을 씁니다.
-- 보드별 값은 공급업체 도구가 생성한 `lpddr4_timing.c` 하나에 있고, EVK는 3000/400/100 MT/s 1D와 3000 MT/s 2D, 모두 네 번 training합니다.
+- DDR 설정 표는 공급업체 도구가 생성한 `lpddr4_timing.c`에 있고 전원 등 보드 코드도 함께 확인합니다. EVK의 정상 경로는 3000/400/100 MT/s 1D와 3000 MT/s 2D, 모두 네 training 항목을 처리합니다.
 - training은 PHY 안의 PMU가 firmware로 수행하고, mailbox `0x07`이 PASS, `0xff`가 FAIL입니다. firmware 파일은 NXP 패키지에서 받아 binman이 SPL 뒤에 붙입니다.
 - 진행 로그는 `debug()`라 기본 빌드에서는 안 보입니다. bring-up 중에는 `#define DEBUG`로 켭니다.
 - 대기 루프에 timeout이 없으므로, 멈춘 위치(PC)가 곧 실패한 Step입니다.

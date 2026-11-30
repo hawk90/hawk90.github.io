@@ -38,46 +38,50 @@ Completion ring은 앞의 두 방식과 따로 노는 것이 아니라 그 위�
 STM32L4의 DMA1 채널 1을 예로 든 두 대기 함수입니다. 레지스터와 비트 이름은 ST의 CMSIS 장치 헤더 `stm32l476xx.h`([cmsis_device_l4](https://github.com/STMicroelectronics/cmsis_device_l4) `ca0bfa2`)에 있는 이름 그대로입니다.
 
 ```c
+// dma_l4.c — process/thread context, interrupts initially enabled, periodic wake source required
 #include <stdbool.h>
 #include "stm32l476xx.h"
-
 static volatile bool dma_done;
-
-void DMA1_Channel1_IRQHandler(void)
-{
+uint32_t now_ms(void);                  // monotonic modulo-2^32 tick, active during WFI
+void DMA1_Channel1_IRQHandler(void) {
     if (DMA1->ISR & DMA_ISR_TCIF1) {
-        DMA1->IFCR = DMA_IFCR_CTCIF1;   /* clear the flag first */
+        DMA1->IFCR = DMA_IFCR_CTCIF1;
         dma_done = true;
     }
 }
-
-void wait_dma_irq(void)                 /* TCIE set: IRQ wakes the core */
-{
-    __disable_irq();                    /* PRIMASK=1: an IRQ still wakes WFI */
-    while (!dma_done) {
-        __WFI();
-        __enable_irq();                 /* the pending handler runs here */
+bool wait_dma_irq(uint32_t timeout_ms) {
+    if (__get_IPSR() || __get_PRIMASK() || __get_BASEPRI() || __get_FAULTMASK() ||
+        timeout_ms >= 0x80000000u) return false;
+    uint32_t start = now_ms();
+    for (;;) {
         __disable_irq();
+        bool done = dma_done;
+        bool expired = (uint32_t)(now_ms() - start) >= timeout_ms;
+        if (done) dma_done = false;
+        if (!done && !expired) { __DSB(); __WFI(); }
+        __enable_irq(); __ISB();
+        if (done || expired) return done;
     }
-    dma_done = false;
-    __enable_irq();
 }
-
-void wait_dma_poll(void)                /* TCIE clear: CPU spins on the flag */
-{
+bool wait_dma_poll(uint32_t timeout_ms) {
+    if (timeout_ms >= 0x80000000u) return false;
+    uint32_t start = now_ms();
     while (!(DMA1->ISR & DMA_ISR_TCIF1))
-        ;
+        if ((uint32_t)(now_ms() - start) >= timeout_ms) return false;
     DMA1->IFCR = DMA_IFCR_CTCIF1;
+    return true;
 }
 ```
 
 `wait_dma_irq`가 `while (!dma_done) __WFI();`처럼 단순하지 않은 데는 이유가 있습니다. 플래그를 확인한 직후, `WFI`를 실행하기 직전에 IRQ가 와서 처리되면 코어는 이미 끝난 일을 기다리며 다음 IRQ까지 잠듭니다. Arm의 *Cortex-M4 Devices Generic User Guide*(DUI 0553B) "Wakeup from WFI or sleep-on-exit" 절은 PRIMASK가 1이어도 우선순위가 충분한 IRQ가 오면 코어가 깨어나고, 핸들러는 PRIMASK를 0으로 내린 뒤에 실행된다고 적습니다. 그래서 IRQ를 가린 채 확인하고 잠들면 확인과 잠들기 사이의 틈이 사라집니다.
 
-이 파일은 arm-none-eabi-gcc 16.2.0으로 경고 없이 빌드됩니다. QEMU의 STM32L4 모델에는 DMA가 없어 실행은 하지 않았고, 빌드와 디스어셈블(`cpsid i` → `wfi` → `cpsie i`)만 확인했습니다.
+이 예제는 단일 전송·단일 대기자용이며 재시작 전에 stale flag와 `dma_done`을 정리합니다. SysTick 같은 주기적 wake source가 WFI 동안 계속 동작해야 timeout을 확인할 수 있습니다. Polling에서도 `now_ms()`가 진행해야 합니다. False 반환은 DMA를 중지했다는 뜻이 아니므로, caller는 장치별 stop·idle 확인 뒤에만 버퍼를 재사용/해제합니다. Mask가 이미 설정됐거나 handler context인 IRQ 대기는 상태를 바꾸지 않고 거절합니다.
+
+이 파일은 arm-none-eabi-gcc 16.2.0으로 경고 없이 빌드됩니다. QEMU의 STM32L4 모델에는 DMA가 없어 실제 DMA 완료를 실행하지 않았습니다. 별도 Cortex-M 모델의 주기 tick과 합성 완료로 wait/WFI·timeout·mask 거절을 검사하고, 원래 L4 register 경로는 빌드와 디스어셈블(`cpsid i` → `wfi` → `cpsie i`)만 확인했습니다.
 
 ### Linux에서 IRQ와 polling을 직접 비교하기 (QEMU edu 장치)
 
-두 방식의 CPU 비용 차이를 직접 보려면 DMA 엔진이 있는 장치가 필요합니다. QEMU의 교육용 PCI 장치 `edu`([`hw/misc/edu.c`](https://gitlab.com/qemu-project/qemu/-/blob/v11.1.0/hw/misc/edu.c))는 BAR0에 DMA 레지스터(0x80 source, 0x88 destination, 0x90 count, 0x98 command)를 두고, command의 비트 0으로 시작해 비트 2가 켜져 있으면 끝날 때 IRQ를 올립니다. 완료되면 비트 0이 0으로 내려가므로 polling으로도 알 수 있습니다.
+두 방식의 완료 경로와 대기 방식을 비교하려면 DMA 엔진이 있는 장치가 필요합니다. QEMU의 교육용 PCI 장치 `edu`([`hw/misc/edu.c`](https://gitlab.com/qemu-project/qemu/-/blob/v11.1.0/hw/misc/edu.c))는 BAR0에 DMA 레지스터(0x80 source, 0x88 destination, 0x90 count, 0x98 command)를 두고, command의 비트 0으로 시작해 비트 2가 켜져 있으면 끝날 때 IRQ를 올립니다. 완료되면 비트 0이 0으로 내려가므로 polling으로도 알 수 있습니다.
 
 아래는 Debian 13 arm64 게스트(커널 6.12.116)에서 빌드한 모듈의 핵심 부분입니다. `mode=irq`면 completion에서 잠들고, `mode=poll`이면 command 레지스터를 계속 읽습니다.
 
@@ -89,15 +93,17 @@ t0 = ktime_get_ns();
 writeq(DMA_RUN | (use_irq ? DMA_IRQ : 0), bar + EDU_DMA_CMD);
 
 if (use_irq) {
-	wait_for_completion(&dma_done);      /* ISR calls complete() */
+	if (!wait_for_completion_timeout(&dma_done, msecs_to_jiffies(1000)))
+		return -ETIMEDOUT;              /* caller must quiesce DMA before cleanup */
 } else {
-	while (readq(bar + EDU_DMA_CMD) & DMA_RUN)
-		polls++;                         /* CPU spins on MMIO */
+	u64 command;
+	int rc = readq_poll_timeout(bar + EDU_DMA_CMD, command, !(command & DMA_RUN), 1, 1000000);
+	if (rc) return rc;                   /* caller must quiesce DMA before cleanup */
 }
 t1 = ktime_get_ns();
 ```
 
-`insmod`를 `/usr/bin/time`으로 감싸 두 방식을 세 번씩 번갈아 돌린 결과입니다.
+아래는 무제한 대기를 사용하던 기존 모듈을 `insmod`와 `/usr/bin/time`으로 감싸 두 방식을 세 번씩 번갈아 돌린 결과입니다.
 
 ```text
 insmod mode=irq: 0.10 s elapsed, 0.00 s user, 0.00 s sys
@@ -114,7 +120,7 @@ insmod mode=poll: 0.10 s elapsed, 0.00 s user, 0.10 s sys
 [   52.011884] edu_cmpl 0000:00:04.0: mode=poll len=4096 done after 100628 us, status reads=86194
 ```
 
-두 방식 모두 약 100 ms 뒤에 끝났습니다. 이 100 ms는 하드웨어 성능이 아니라 edu 모델이 DMA 시작 뒤 가상 시계로 100 ms 타이머를 거는 구현(`edu.c`의 `dma_rw()`)에서 나온 값입니다. 의미 있는 숫자는 CPU 쪽입니다. IRQ 방식은 기다리는 동안 sys 시간이 0.00 s였고, polling 방식은 같은 100 ms 동안 sys 시간 0.10 s를 쓰며 상태 레지스터를 8만 6천~8만 8천 번 읽었습니다. 기다린 시간 전체가 그대로 CPU 시간이 됐습니다. 읽기 한 번에 걸린 평균 시간(약 1.2 µs)은 QEMU가 MMIO 읽기를 에뮬레이션하는 비용이므로 실제 PCIe 장치의 읽기 지연으로 쓰면 안 됩니다.
+두 방식 모두 약 100 ms 뒤에 끝났습니다. 이 100 ms는 하드웨어 성능이 아니라 edu 모델이 DMA 시작 뒤 가상 시계로 100 ms 타이머를 거는 구현(`edu.c`의 `dma_rw()`)에서 나온 값입니다. 의미 있는 숫자는 CPU 쪽입니다. IRQ 방식은 기다리는 동안 sys 시간이 0.00 s였고, polling 방식은 같은 100 ms 동안 sys 시간 0.10 s를 쓰며 상태 레지스터를 8만 6천~8만 8천 번 읽었습니다. 기존 busy-spin 구현에서는 대기 구간의 CPU 시간이 약 0.10초로 관찰됐습니다. 위 수정 예제처럼 sleep 가능한 `readq_poll_timeout()`을 사용하면 같은 busy-spin 비용을 기대하면 안 됩니다. TC/RUN 종료만으로 전송 데이터의 정확성을 보장하지 않으므로 왕복 버퍼 전체도 비교합니다. 읽기 한 번에 걸린 평균 시간(약 1.2 µs)은 QEMU가 MMIO 읽기를 에뮬레이션하는 비용이므로 실제 PCIe 장치의 읽기 지연으로 쓰면 안 됩니다.
 
 ### Completion ring (NIC RX 패턴)
 
@@ -165,7 +171,7 @@ if (found)
 
 ### phase를 본 뒤 payload를 읽을 때 barrier가 필요한 이유
 
-`dma_rmb()`를 빼면 실제로 무슨 일이 나는지 확인해 봤습니다. 장치 대신 스레드 하나가 phase bit 링(깊이 64)에 순번을 payload로 쓰고, phase를 store-release로 내보냅니다. 소비자 스레드는 phase가 기대값이면 payload를 읽어 순번과 맞는지 셉니다. 두 버전의 차이는 phase 읽기와 payload 읽기 사이에 acquire fence(arm64의 `dmb ishld`)가 있느냐 없느냐뿐이고, fence가 없는 쪽에도 컴파일러가 순서를 바꾸지 못하게 컴파일러 barrier는 넣었습니다.
+아래는 C11 atomic thread 모델의 기존 관찰입니다. `dma_rmb()` 자체를 user space에서 실행한 실험은 아닙니다. 장치 대신 스레드 하나가 phase bit 링(깊이 64)에 순번을 payload로 쓰고, phase를 store-release로 내보냅니다. 소비자 스레드는 phase가 기대값이면 payload를 읽어 순번과 맞는지 셉니다. 슬롯은 consumer가 payload를 읽고 reclaim을 release로 공개한 뒤에만 producer가 acquire로 확인해 재사용해야 합니다. 그렇지 않으면 fence가 있어도 overwrite가 생깁니다. 두 버전의 차이는 phase 읽기와 payload 읽기 사이에 acquire fence(arm64의 `dmb ishld`)가 있느냐 없느냐뿐이고, fence가 없는 쪽에도 컴파일러가 순서를 바꾸지 못하게 컴파일러 barrier는 넣었습니다. 이 모델의 모든 공유 field는 atomic이고, fence 있는 버전은 phase의 release store를 읽은 relaxed load와 acquire fence의 C11 동기화 규칙을 사용합니다. Hardware DMA에는 해당 C11 thread 관계가 없으므로 실제 driver는 DMA API를 사용합니다.
 
 ```c
 if (atomic_load_explicit(&cq[idx].phase, memory_order_relaxed) != expected)
@@ -189,7 +195,7 @@ fence=0 entries=200000000 stale_payload=143584
 fence=1 entries=200000000 stale_payload=0
 ```
 
-Fence가 없으면 2억 건 중 13만 건 안팎에서 새 phase와 함께 지난 바퀴의 payload를 읽었습니다. Arm64 CPU가 서로 다른 주소에 대한 두 load의 순서를 바꿀 수 있기 때문이고, NVMe 드라이버 주석의 "load-load control dependency"가 바로 이 경우입니다. 이 실험의 "장치"는 CPU 스레드이므로 실제 DMA 쓰기와 똑같지는 않습니다. 그래도 소비자 쪽 CPU의 load 재정렬은 같은 현상이고, 커널은 arm64에서 `dma_rmb()`를 `dmb oshld`로 구현합니다([`barrier.h`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/barrier.h#L65)).
+기존 세 실행에서 Fence가 없으면 2억 건 중 13만 건 안팎에서 새 phase와 함께 지난 바퀴의 payload를 읽었습니다. Arm64 CPU가 서로 다른 주소에 대한 두 load의 순서를 바꿀 수 있기 때문이고, NVMe 드라이버 주석의 "load-load control dependency"가 바로 이 경우입니다. 이 실험의 "장치"는 CPU 스레드이므로 실제 DMA 쓰기와 똑같지는 않습니다. 그래도 소비자 쪽 CPU의 load 재정렬은 같은 현상이고, 커널은 arm64에서 `dma_rmb()`를 `dmb oshld`로 구현합니다([`barrier.h`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/barrier.h#L65)).
 
 ### Interrupt coalescing 설정
 
@@ -224,6 +230,7 @@ Polling과 IRQ를 오가는 것은 링 드라이버의 기본 동작입니다. `
 static int my_napi_poll(struct napi_struct *napi, int budget)
 {
 	struct my_queue *q = container_of(napi, struct my_queue, napi);
+	if (budget == 0) return 0;          /* RX-only skeleton: no RX/complete at budget zero */
 	int done = my_reap_rx(q, budget);       /* at most budget packets */
 
 	if (done < budget && napi_complete_done(napi, done))
@@ -249,16 +256,16 @@ HAL_UART_Receive_DMA(&huart2, rx_buf, 4096);
 
 void HAL_UART_RxHalfCpltCallback(UART_HandleTypeDef *h)
 {
-    process(&rx_buf[0], 2048);                /* first half is stable */
+    if (h == &huart2) notify_rx_half(0, 2048); /* bounded handoff; do not parse in ISR */
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *h)
 {
-    process(&rx_buf[2048], 2048);             /* second half is stable */
+    if (h == &huart2) notify_rx_half(2048, 2048);
 }
 ```
 
-[stm32f4xx-hal-driver v1.8.6](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.6/Src/stm32f4xx_hal_uart.c)의 `UART_Start_Receive_DMA()`는 DMA 핸들의 `XferHalfCpltCallback`과 `XferCpltCallback`에 UART용 함수를 연결하고, 전체 완료 처리 `UART_DMAReceiveCplt()`는 DMA 스트림의 `CIRC` 비트가 꺼져 있을 때만 수신을 끝내고 `RxState`를 READY로 돌립니다. 원형 모드라면 DMA가 계속 돌고, 콜백은 절반과 끝에서 번갈아 불립니다. 이 HAL 코드는 실행하지 않았고, 근거는 위 소스 파일입니다.
+[stm32f4xx-hal-driver v1.8.6](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.6/Src/stm32f4xx_hal_uart.c)의 `UART_Start_Receive_DMA()`는 DMA 핸들의 `XferHalfCpltCallback`과 `XferCpltCallback`에 UART용 함수를 연결하고, 전체 완료 처리 `UART_DMAReceiveCplt()`는 DMA 스트림의 `CIRC` 비트가 꺼져 있을 때만 수신을 끝내고 `RxState`를 READY로 돌립니다. 원형 모드라면 DMA가 계속 돌고, 콜백은 절반과 끝에서 번갈아 불립니다. 이 HAL의 peripheral DMA 경로는 실제 실행하지 않았습니다. 알림 callback의 분기·범위는 host model로 확인할 수 있지만 실제 overwrite 시한을 입증하지는 못합니다. 완료된 절반은 DMA가 다음 바퀴에 돌아와 덮을 때까지만 안전합니다. 1 Mbps/8N1·2048 B는 약 20.48 ms이므로 worker가 그 안에 소비/복사해야 하며, 늦으면 overrun을 감지하고 데이터 소유권을 다시 정해야 합니다. Cache가 있는 target에서는 DMA coherency도 별도 처리합니다.
 
 ## 측정 / 성능 비교
 
@@ -315,7 +322,7 @@ ISR이 길면 같은 우선순위 이하의 다른 IRQ가 그만큼 기다립니
 
 > 원형 DMA에서 half나 full 콜백 하나만 처리
 
-절반 콜백만 처리하면 버퍼 뒤쪽 절반을 놓치고, 전체 콜백만 처리하면 앞쪽 절반이 처리되기 전에 DMA가 다시 덮어쓸 수 있습니다. 두 콜백이 번갈아 서로 다른 절반을 맡아야 double buffer가 됩니다.
+절반 콜백만 처리하면 버퍼 뒤쪽 절반을 놓치고, 전체 콜백만 처리하면 앞쪽 절반이 처리되기 전에 DMA가 다시 덮어쓸 수 있습니다. 두 콜백을 모두 처리하고 소비 시한을 지켜야 두 절반을 번갈아 사용할 수 있습니다. 이 circular buffer 분할은 별도 DMA double-buffer address 모드와 구분합니다.
 
 ## 정리
 
@@ -331,7 +338,7 @@ ISR이 길면 같은 우선순위 이하의 다른 IRQ가 그만큼 기다립니
 
 ## 재현 절차
 
-- edu 실험: QEMU 11.1.3 `qemu-system-aarch64 -M virt,gic-version=3 -accel hvf -cpu host -m 4g -smp 4 ... -device edu,id=edu0,dma_mask=0xffffffff`, 게스트 Debian 13 arm64(`debian-13-nocloud-arm64.qcow2`, 커널 6.12.116+deb13-arm64, gcc 14.2.0). edu의 기본 DMA 주소 마스크는 28비트라서 게스트 RAM 주소를 그대로 쓰려면 `dma_mask` 속성을 넓혀야 합니다. 모듈은 `make -C /lib/modules/$(uname -r)/build M=$PWD modules`로 빌드하고 `insmod edu_cmpl.ko mode=irq|poll`로 실행했습니다.
+- edu 실험: QEMU 11.1.3 `qemu-system-aarch64 -M virt,gic-version=3 -accel hvf -cpu host -m 4g -smp 4 ... -device edu,id=edu0,dma_mask=0xffffffffff`, 게스트 Debian 13 arm64(`debian-13-nocloud-arm64.qcow2`, 커널 6.12.116+deb13-arm64, gcc 14.2.0). edu의 기본 DMA 주소 마스크는 28비트라서 게스트 RAM 주소를 그대로 쓰려면 `dma_mask` 속성을 넓혀야 합니다. 모듈은 `make -C /lib/modules/$(uname -r)/build M=$PWD modules`로 빌드하고 `insmod edu_cmpl.ko mode=irq|poll`로 실행했습니다.
 - Ring 실험: `clang -O2 -std=c11 -pthread cq_ring.c -o cq_ring && ./cq_ring 0 && ./cq_ring 1` (Apple clang 21.0.0, Apple M2 Pro).
 - Cortex-M 코드: `arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -Wall -Wextra -ffreestanding -c dma_l4.c -I<cmsis_device_l4>/Include -I<CMSIS_5>/CMSIS/Core/Include` (arm-none-eabi-gcc 16.2.0).
 - UART IRQ 수: 1,000,000 bit/s ÷ 10 bit = 100,000 byte/s, 100,000 ÷ 2048 = 48.8 IRQ/s.

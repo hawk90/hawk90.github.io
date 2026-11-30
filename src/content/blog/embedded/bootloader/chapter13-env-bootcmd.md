@@ -24,7 +24,7 @@ QEMU 빌드는 `CONFIG_ENV_IS_IN_FLASH=y`, `CONFIG_ENV_ADDR=0x4000000`, `CONFIG_
 Loading Environment from Flash... *** Warning - bad CRC, using default environment
 ```
 
-이 경고는 오류가 아니라 "저장된 환경이 없어서 빌드에 들어 있는 기본값을 쓴다"는 뜻입니다. 값을 하나 저장해 봤습니다.
+이 실험에서는 비어 있는 flash라서 기본값을 썼습니다. 이미 환경을 저장한 제품에서 같은 경고가 나오면 데이터 손상·위치·크기·형식 불일치도 확인해야 합니다. 값을 하나 저장해 봤습니다.
 
 ```text
 => setenv greeting hello
@@ -220,7 +220,7 @@ v2024.04에는 이전 방식인 `distro_bootcmd`(`include/config_distro_bootcmd.
 
 `saveenv`는 sector를 지운 뒤 씁니다. 지운 직후 전원이 꺼지면 CRC가 맞지 않아 다음 부팅은 기본값으로 돌아갑니다. 기본값으로 부팅할 수 있으면 다행이지만, `bootcmd`나 MAC 주소를 환경에만 둔 제품이라면 현장에서 부팅 경로가 바뀝니다.
 
-`CONFIG_SYS_REDUNDAND_ENVIRONMENT`를 켜면 두 번째 사본(`CONFIG_ENV_ADDR_REDUND` 또는 `CONFIG_ENV_OFFSET_REDUND`)을 두고 번갈아 씁니다. `env/Kconfig`의 도움말은 "saveenv 중 전원이 끊겨도 유효한 백업이 남도록" 하는 옵션이라고 설명하고, 이 옵션을 켜면 `env_t`에 활성·폐기 표시용 `flags` 1 byte가 CRC 뒤에 추가됩니다(`include/env_internal.h`). 그래서 redundant 환경과 단일 환경은 같은 flash 영역을 그대로 읽을 수 없습니다. 이미 출하된 보드에서 이 옵션을 바꾸면 첫 부팅은 "bad CRC"로 기본값을 씁니다.
+`CONFIG_SYS_REDUNDAND_ENVIRONMENT`를 켜면 두 번째 사본(`CONFIG_ENV_ADDR_REDUND` 또는 `CONFIG_ENV_OFFSET_REDUND`)을 두고 번갈아 씁니다. `env/Kconfig`의 도움말은 "saveenv 중 전원이 끊겨도 유효한 백업이 남도록" 하는 옵션이라고 설명하고, 이 옵션을 켜면 `env_t`에 활성·폐기 표시용 `flags` 1 byte가 CRC 뒤에 추가됩니다(`include/env_internal.h`). 그래서 redundant 환경과 단일 환경은 같은 flash 영역을 그대로 읽을 수 없습니다. 이미 출하된 보드에서 이 옵션을 바꾸려면 환경의 위치·크기·형식과 초기화·이관 절차를 함께 정해야 합니다. 기존 단일 사본을 새 형식으로 그대로 해석하면 CRC 검사 실패로 기본값을 쓸 수 있습니다.
 
 ## 정리
 
@@ -228,7 +228,7 @@ v2024.04에는 이전 방식인 `distro_bootcmd`(`include/config_distro_bootcmd.
 - "bad CRC, using default environment"는 저장된 환경이 없거나 깨졌다는 뜻이고, 기본값은 `include/env_default.h` + `CFG_EXTRA_ENV_SETTINGS` + 보드 `.env`에서 옵니다(v2024.04에 `CONFIG_EXTRA_ENV_SETTINGS`는 없음).
 - `setenv`는 RAM만 바꾸고, `saveenv`는 flash sector를 통째로 지우고 씁니다(QEMU: 439 byte 저장에 256 KiB 지움).
 - 작은따옴표는 실행 때, 큰따옴표는 `setenv` 때 `${}`를 펼칩니다. `setenv x`는 삭제, `setenv x ""`는 빈 값입니다.
-- `boot.scr`는 `mkimage -T script` 헤더가 있어야 실행되고, 표준 부팅으로 실행될 때만 `devtype`·`devnum`·`distro_bootpart`가 채워집니다.
+- `boot.scr`는 `mkimage -T script` 헤더가 있어야 실행되고, 표준 부팅은 실행 전에 `devtype`·`devnum`·`distro_bootpart`를 채웁니다. 수동 실행도 필요한 값을 먼저 설정할 수 있습니다.
 - 스크립트가 kernel로 넘어가지 못하고 끝나면 bootstd는 `Boot failed (err=-14)`를 출력합니다.
 
 ## 다음 장 예고

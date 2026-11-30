@@ -23,7 +23,7 @@ Zynq처럼 Arm 코어(PS)와 FPGA fabric(PL)이 한 칩에 있으면, 둘이 데
 
 - Zynq-7000 포트 사양은 AMD **UG585**(Zynq 7000 SoC Technical Reference Manual, v1.15, 2026-02-06 게시)의 "PS–PL AXI Interfaces", "AXI_GP Interfaces", "AXI_HP Interfaces", "AXI_ACP Interface", "ACP Limitations", "PL DMA via …" 절과 System Address Map 표에서 가져왔습니다.
 - **Zynq 보드는 돌리지 않았습니다.** 포트별 throughput 숫자는 출처를 확인할 수 없어 이 글에 싣지 않았습니다.
-- Linux 쪽 접근 방법(`/dev/mem`, UIO, 인터럽트 대기)은 QEMU 11.1.3 `virt` + Debian 13 arm64 guest(커널 `6.12.116+deb13-arm64`)에서 QEMU 교육용 PCI 장치 edu를 PL 주변장치 대신 써서 돌렸습니다. 주소와 버스는 Zynq와 다르지만 커널 API와 동작은 같습니다. 시간 측정값은 이 VM의 것이고 Zynq의 값이 아닙니다.
+- Linux 쪽 접근 방법(`/dev/mem`, UIO, 인터럽트 대기)은 QEMU 11.1.3 `virt` + Debian 13 arm64 guest(커널 `6.12.116+deb13-arm64`)에서 QEMU 교육용 PCI 장치 edu를 PL 주변장치 대신 써서 돌렸습니다. 주소와 버스는 Zynq와 다르고, PCI INTx와 platform IRQ의 enable 절차도 다릅니다. 여기서는 Linux API의 해당 경로만 확인하며 Zynq HP/ACP의 coherency나 버스 동작을 검증한 것은 아닙니다. 시간 측정값은 이 VM의 것이고 Zynq의 값이 아닙니다.
 
 ## 인터페이스 종류
 
@@ -48,7 +48,7 @@ PS가 PL을 보는 주소 창도 정해져 있습니다. UG585 System Address Ma
 
 CPU가 PL 가속기에 "이 주소의 버퍼를 처리해라"라고 알리는 것은 몇 개의 32-bit 쓰기면 됩니다. UG585의 HP DMA 예시 토폴로지도 PL IP를 "저속 control 인터페이스 + 고성능 burst 인터페이스"로 나누고, control 쪽에 `M_AXI_GP`를 쓰는 구성을 그립니다. 상태는 PL→PS 인터럽트로 알릴 수 있다고 덧붙입니다.
 
-PL 쪽 레지스터 블록은 [앞 편의 AXI4-Lite slave](/blog/embedded/modern-recipes/part11-04-axi)를 그대로 쓸 수 있습니다. 그 글에서 시뮬레이션한 `axil_regs.v`가 `M_AXI_GP0` 뒤에 붙는 형태입니다.
+PL 쪽 레지스터 블록은 [앞 편의 AXI4-Lite slave](/blog/embedded/modern-recipes/part11-04-axi)를 AXI interconnect의 AXI3→AXI4-Lite protocol conversion과 주소 decoding을 거쳐 연결할 수 있습니다. 그 글에서 시뮬레이션한 `axil_regs.v`가 `M_AXI_GP0` 뒤에 붙는 형태입니다.
 
 ## HP — DDR 대량 전송
 
@@ -63,7 +63,7 @@ HP는 CPU cache를 거치지 않습니다. 그래서 CPU가 cache에 남겨 둔 
 
 ## ACP — cache coherent 접근
 
-ACP는 PL master가 CPU와 같은 SCU 경로로 메모리에 접근하는 포트입니다. coherent로 접근하면 CPU cache에 있는 최신 값을 보고, 쓴 값도 CPU cache와 맞춰지므로 flush/invalidate가 필요 없습니다.
+ACP는 PL master가 CPU와 같은 SCU 경로로 메모리에 접근하는 포트입니다. coherent 속성으로 접근하면 CPU cache와 데이터를 맞춥니다. UG585 [ACP Requests](https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/ACP-Requests)는 읽기에 ARUSER[0]=1·ARCACHE[1]=1, 쓰기에 AWUSER[0]=1·AWCACHE[1]=1을 요구합니다. ACP에 연결했다는 사실만으로 모든 요청이 coherent해지는 것은 아닙니다. Linux에서는 실제 coherent 경로와 device/DT 설정이 맞아야 하고, driver는 포트 이름과 관계없이 DMA API의 소유권·수명 규칙을 따릅니다.
 
 대신 대가가 있습니다. UG585는 ACP 접근이 APU와 같은 interconnect 경로를 써서 CPU 성능을 떨어뜨릴 수 있고, 크고 coherent한 ACP 전송은 cache thrashing을 일으킬 수 있으므로 "가장 큰 데이터 세트보다 작은 것"에 알맞다고 적습니다. "ACP Limitations" 절은 더 구체적인 제약을 나열합니다.
 
@@ -93,23 +93,33 @@ PS에서 Linux를 돌린다면 PL 레지스터에 닿는 길은 세 가지입니
 물리 주소를 그대로 mmap하는 가장 짧은 길입니다. 디버깅에는 편하지만 커널이 막아 둘 수 있습니다. Debian 6.12 커널은 `CONFIG_STRICT_DEVMEM=y`와 `CONFIG_IO_STRICT_DEVMEM=y`로 빌드되어 있고, `lib/Kconfig.debug`는 `IO_STRICT_DEVMEM`이 켜지면 `/dev/mem`이 `/proc/iomem`에서 *사용 중이 아닌* I/O 메모리만 허용한다고 설명합니다.
 
 ```c
+// devmem.c — read-only, page-aligned EDU observation in an isolated Linux guest
+#define _FILE_OFFSET_BITS 64
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <limits.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
-int main(int argc, char **argv)
-{
-	off_t phys = argc > 1 ? strtoull(argv[1], NULL, 0) : 0x10000000;
-	int fd = open("/dev/mem", O_RDWR | O_SYNC);
-	if (fd < 0) { perror("open /dev/mem"); return 1; }
-	volatile uint32_t *regs = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE,
-				       MAP_SHARED, fd, phys);
-	if (regs == MAP_FAILED) { perror("mmap /dev/mem"); return 1; }
-	printf("0x%llx: id = 0x%08x\n", (unsigned long long)phys, regs[0]);
-	return 0;
+int main(int argc, char **argv) {
+    if (argc != 2 || argv[1][0] == '-') return 2;
+    char *end;
+    errno = 0;
+    unsigned long long value = strtoull(argv[1], &end, 0);
+    long page = sysconf(_SC_PAGESIZE);
+    if (errno || !argv[1][0] || *end || value > INT64_MAX ||
+        page <= 0 || value % (unsigned long)page) return 2;
+    int fd = open("/dev/mem", O_RDONLY | O_SYNC);
+    if (fd < 0) { perror("open /dev/mem"); return 1; }
+    volatile uint32_t *r = mmap(NULL, (size_t)page, PROT_READ, MAP_SHARED, fd, (off_t)value);
+    close(fd);
+    if (r == MAP_FAILED) { perror("mmap /dev/mem"); return 1; }
+    printf("0x%llx: id = 0x%08x\n", value, r[0]);
+    munmap((void *)r, (size_t)page);
+    return 0;
 }
 ```
 
@@ -117,13 +127,13 @@ edu 장치의 BAR0(`0x10000000`)에 대해, 드라이버가 그 영역을 잡기
 
 ```text
 $ setpci -s 00:03.0 COMMAND=0002:0002
-$ ./devmem
+$ ./devmem 0x10000000
 0x10000000: id = 0x010000ed
 $ insmod edu_bar.ko && grep -i edu /proc/iomem
     10000000-100fffff : edu_bar
-$ ./devmem
+$ ./devmem 0x10000000
 mmap /dev/mem: Operation not permitted
-$ rmmod edu_bar && ./devmem
+$ rmmod edu_bar && ./devmem 0x10000000
 0x10000000: id = 0x010000ed
 ```
 
@@ -131,57 +141,64 @@ $ rmmod edu_bar && ./devmem
 
 ### UIO
 
-UIO는 "레지스터 mmap과 인터럽트 대기만 커널이 해 주고 나머지는 user space가 하는" 프레임워크입니다. `/dev/uioN`을 mmap하면 장치 메모리가 보이고, `read()`로 4바이트를 읽으면 다음 인터럽트까지 잠들었다가 누적 인터럽트 횟수를 받습니다(`drivers/uio/uio.c`의 `uio_read()`는 `count != sizeof(s32)`이면 거부합니다).
+UIO는 "레지스터 mmap과 인터럽트 대기만 커널이 해 주고 나머지는 user space가 하는" 프레임워크입니다. `/dev/uioN`을 mmap하면 장치 메모리가 보이고, `read()`로 4바이트를 읽으면 이 file descriptor가 마지막으로 확인한 누적 event count와 달라질 때까지 잠들었다가 누적 인터럽트 횟수를 받습니다(`drivers/uio/uio.c`의 `uio_read()`는 `count != sizeof(s32)`이면 거부합니다).
 
-PCI 장치용 `uio_pci_generic`에는 주의할 점이 있습니다. `Documentation/driver-api/uio-howto.rst`에 따르면 이 드라이버는 인터럽트마다 PCI Command 레지스터의 Interrupt Disable 비트를 세우고, user space 드라이버가 기다리기 전에 이 비트를 config space로 직접 풀어야 합니다. `/dev/uio0`에 `write()`로 인터럽트를 다시 여는 방식은 쓸 수 없습니다. `drivers/uio/uio.c`의 `uio_write()`는 드라이버에 `irqcontrol`이 없으면 `-ENOSYS`(Function not implemented)를 돌려주는데, `uio_pci_generic`은 `irqcontrol`을 구현하지 않습니다. 아래 코드는 문서의 예제 순서를 따릅니다.
+PCI 장치용 `uio_pci_generic`에는 주의할 점이 있습니다. `Documentation/driver-api/uio-howto.rst`에 따르면 이 드라이버는 인터럽트마다 PCI Command 레지스터의 Interrupt Disable 비트를 세우고, user space 드라이버가 기다리기 전에 이 비트를 config space로 직접 풀어야 합니다. `/dev/uio0`에 `write()`로 인터럽트를 다시 여는 방식은 쓸 수 없습니다. `drivers/uio/uio.c`의 `uio_write()`는 드라이버에 `irqcontrol`이 없으면 `-ENOSYS`(Function not implemented)를 돌려주는데, `uio_pci_generic`은 `irqcontrol`을 구현하지 않습니다. 아래는 edu를 한 process가 소유하는 Linux little-endian 관찰 예제입니다. map0가 BAR0이고 offset=0인 것을 먼저 확인하며, Zynq platform UIO에 그대로 적용하지 않습니다. `volatile`은 portable MMIO ordering이나 DMA coherency를 보장하지 않습니다. 각 IRQ를 poll로 최대 1초 기다리고 오류·timeout은 실패로 처리합니다.
 
 ```c
+// uio_irq.c — EDU on Linux little-endian; one process owns the device
+#define _POSIX_C_SOURCE 200809L
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <sys/mman.h>
-#include <time.h>
+#include <poll.h>
+#include <errno.h>
 #include <unistd.h>
+#include <sys/mman.h>
 
-#define EDU_IRQ_STATUS 0x24
-#define EDU_IRQ_RAISE  0x60
-#define EDU_IRQ_ACK    0x64
-
-static double now_us(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
-}
-
-int main(void)
-{
-	int uio = open("/dev/uio0", O_RDWR);
-	int cfg = open("/sys/class/uio/uio0/device/config", O_RDWR);
-	if (uio < 0 || cfg < 0) { perror("open"); return 1; }
-	volatile uint32_t *r = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, uio, 0);
-	if (r == MAP_FAILED) { perror("mmap"); return 1; }
-
-	unsigned char cmd_hi;                       /* Command 레지스터 상위 바이트(offset 5) */
-	pread(cfg, &cmd_hi, 1, 5);
-	cmd_hi &= ~0x4;                             /* bit 10 = Interrupt Disable 해제 */
-
-	for (int i = 0; i < 5; i++) {
-		uint32_t count;
-		pwrite(cfg, &cmd_hi, 1, 5);             /* 기다리기 전에 INTx를 다시 연다 */
-		double t0 = now_us();
-		r[EDU_IRQ_RAISE / 4] = 0x100 + i;       /* doorbell: 장치에 인터럽트를 올리게 함 */
-		if (read(uio, &count, 4) != 4) { perror("read"); return 1; }
-		double t1 = now_us();
-		uint32_t st = r[EDU_IRQ_STATUS / 4];
-		r[EDU_IRQ_ACK / 4] = st;                /* 장치 쪽 원인 지우기 */
-		printf("irq count=%u status=0x%x raise->wakeup %.1f us\n", count, st, t1 - t0);
-	}
-	return 0;
+int main(int argc, char **argv) {
+    if (argc != 3) return 2;  // /dev/uioN and /sys/class/uio/uioN/device/config
+    int uio = open(argv[1], O_RDWR | O_NONBLOCK);
+    int cfg = open(argv[2], O_RDWR);
+    int rc = 1;
+    volatile uint32_t *r = MAP_FAILED;
+    if (uio < 0 || cfg < 0) goto out;
+    r = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, uio, 0);
+    if (r == MAP_FAILED) goto out;
+    r[0x64 / 4] = r[0x24 / 4];  // drain old device cause; not a protocol response
+    (void)r[0x24 / 4];          // posted-write readback
+    uint32_t count;
+    ssize_t drained;
+    do { drained = read(uio, &count, sizeof count); } while (drained == sizeof count);
+    if (drained >= 0 || errno != EAGAIN) goto out;
+    for (unsigned i = 0; i < 5; ++i) {
+        unsigned char command_hi;
+        if (pread(cfg, &command_hi, 1, 5) != 1) goto out;
+        command_hi &= (unsigned char)~0x04u;
+        if (pwrite(cfg, &command_hi, 1, 5) != 1) goto out;
+        uint32_t expected = 1u << i;
+        r[0x60 / 4] = expected;
+        struct pollfd p = { .fd = uio, .events = POLLIN };
+        if (poll(&p, 1, 1000) != 1 || !(p.revents & POLLIN)) goto out;
+        if (read(uio, &count, sizeof count) != sizeof count) goto out;
+        uint32_t status = r[0x24 / 4];
+        r[0x64 / 4] = status;
+        (void)r[0x24 / 4];
+        if (status != expected) goto out;
+        printf("irq count=%u status=0x%x\n", count, status);
+    }
+    rc = 0;
+out:
+    if (r != MAP_FAILED) munmap((void *)r, 4096);
+    if (cfg >= 0) close(cfg);
+    if (uio >= 0) close(uio);
+    return rc;
 }
 ```
 
-`modprobe uio_pci_generic`과 `echo "1234 11e8" > /sys/bus/pci/drivers/uio_pci_generic/new_id`로 edu를 묶은 뒤 돌린 결과입니다.
+아래 시간·status 출력은 수정 전 프로그램의 기존 실행 기록입니다. 위 수정 프로그램은 시작 시 잔여 원인을 지우고 1·2·4·8·16의 원인을 차례로 검증하며, 이번 guest에서도 5회 수신과 1초 timeout을 확인했습니다.
+
+`modprobe uio_pci_generic`과 `echo "1234 11e8" > /sys/bus/pci/drivers/uio_pci_generic/new_id`로 edu를 묶은 뒤 돌린 기존 결과입니다.
 
 ```text
 $ cat /sys/class/uio/uio0/maps/map0/addr /sys/class/uio/uio0/maps/map0/size
@@ -205,7 +222,7 @@ $ grep uio /proc/interrupts
 
 Zynq의 PL 장치는 PCI가 아니라 device tree의 platform device이므로 `uio_pdrv_genirq`를 씁니다. 여기에도 함정이 있습니다. Linux 6.12 `drivers/uio/uio_pdrv_genirq.c`의 OF match table은 비어 있고, `of_id` 모듈 파라미터로 채우게 되어 있습니다. 즉 `compatible = "generic-uio"`라고 적어도 커널 명령줄이나 모듈 옵션에 `uio_pdrv_genirq.of_id=generic-uio`를 주지 않으면 묶이지 않습니다.
 
-```text
+```dts
 my_accel@40000000 {
     compatible = "generic-uio";
     reg = <0x40000000 0x1000>;
@@ -214,24 +231,26 @@ my_accel@40000000 {
 };
 ```
 
-`reg`는 `M_AXI_GP0`(`0x4000_0000`~) 또는 `M_AXI_GP1`(`0x8000_0000`~) 창 안의 주소여야 하고, 이 예는 GP0입니다. 또 Debian 13 arm64 커널(6.12.116)은 `# CONFIG_UIO_PDRV_GENIRQ is not set`으로 빌드되어 이 드라이버가 없습니다. 쓰려는 커널에 `CONFIG_UIO_PDRV_GENIRQ`가 켜져 있는지 먼저 확인합니다.
+이 DTS 조각은 부모 bus의 `#address-cells = <1>`·`#size-cells = <1>`과 해당 GIC binding을 전제로 합니다. 다른 부모 cell 수이면 reg 형식도 달라집니다. `interrupts = <0 29 4>`의 29는 GIC SPI 기준 번호이며 보드 설계에 맞춰 정합니다. `reg`는 `M_AXI_GP0`(`0x4000_0000`~) 또는 `M_AXI_GP1`(`0x8000_0000`~) 창 안의 주소여야 하고, 이 예는 GP0입니다. 또 Debian 13 arm64 커널(6.12.116)은 `# CONFIG_UIO_PDRV_GENIRQ is not set`으로 빌드되어 이 드라이버가 없습니다. 쓰려는 커널에 `CONFIG_UIO_PDRV_GENIRQ`가 켜져 있는지 먼저 확인합니다.
 
 ## DMA buffer와 cache
 
 HP 포트로 PL이 DDR을 읽고 쓰면 CPU cache와 어긋날 수 있습니다. Linux에서는 이를 arch 내부 함수로 직접 다루지 않고 DMA API로 다룹니다. `Documentation/core-api/dma-api-howto.rst`가 정리한 두 가지 방법은 다음과 같습니다.
 
 ```c
-/* 1. coherent 버퍼: CPU와 장치가 언제나 같은 값을 본다 */
-void *buf = dma_alloc_coherent(dev, SIZE, &dma_handle, GFP_KERNEL);
-/* dma_handle을 PL에 넘긴다 */
-
-/* 2. streaming 매핑: 소유권을 넘길 때마다 sync */
+/* streaming FROM_DEVICE: buf는 별도로 할당한 DMA 가능한 메모리 */
 dma_addr_t h = dma_map_single(dev, buf, SIZE, DMA_FROM_DEVICE);
-/* ... PL이 h에 쓰고 완료 인터럽트 ... */
-dma_sync_single_for_cpu(dev, h, SIZE, DMA_FROM_DEVICE);  /* 이제 CPU가 읽어도 됨 */
+if (dma_mapping_error(dev, h)) return -EIO;
+/* h를 PL에 넘기고, 완료를 확인한 뒤 CPU로 소유권을 넘긴다 */
+dma_sync_single_for_cpu(dev, h, SIZE, DMA_FROM_DEVICE);
+process(buf);
+/* 같은 mapping을 재사용할 때만 다시 장치로 소유권을 넘긴다 */
+dma_sync_single_for_device(dev, h, SIZE, DMA_FROM_DEVICE);
+/* 다음 전송도 완료되고 장치 접근을 중지한 뒤 */
+dma_unmap_single(dev, h, SIZE, DMA_FROM_DEVICE);
 ```
 
-`dma_handle`은 장치가 쓸 주소이고, CPU 물리 주소와 같다는 보장은 없습니다(IOMMU가 있으면 다릅니다). 그래서 `virt_to_phys(buf)`를 PL에 넘기는 코드는 user space에서는 컴파일조차 안 되고, 커널에서도 DMA API가 준 주소를 쓰는 것이 맞습니다. ACP로 coherent하게 접근하는 설계라면 이 sync 단계가 필요 없고, 이것이 ACP의 장점입니다.
+`dma_handle`은 장치가 쓸 주소이고, CPU 물리 주소와 같다는 보장은 없습니다(IOMMU가 있으면 다릅니다). 그래서 `virt_to_phys(buf)`를 PL에 넘기는 코드는 user space에서는 컴파일조차 안 되고, 커널에서도 DMA API가 준 주소를 쓰는 것이 맞습니다. `dma_alloc_coherent()`가 성공한 버퍼에는 streaming sync 대신 coherent 할당 계약을 적용하고, 사용 후 `dma_free_coherent()`로 반환합니다. Coherent 버퍼도 descriptor 필드 공개 순서·device 완료 확인·동시 접근을 자동 해결하지 않습니다. ACP 설계라는 이유로 DMA API 호출을 임의로 생략하지 않습니다.
 
 ## 자주 보는 함정
 

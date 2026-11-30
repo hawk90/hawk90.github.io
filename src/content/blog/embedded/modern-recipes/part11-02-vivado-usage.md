@@ -11,7 +11,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Vivado는 HDL에서 bitstream까지 가는 AMD FPGA의 전체 toolchain입니다."** GUI로 익히고 나면, 같은 흐름을 Tcl 스크립트 한 벌로 묶어 *다시 돌려도 같은 결과가 나오는 빌드*로 만드는 것이 이 글의 목표입니다.
+> **"Vivado는 HDL에서 bitstream까지 가는 AMD FPGA의 전체 toolchain입니다."** GUI로 익히고 나면, 같은 흐름을 Tcl 스크립트 한 벌로 묶어 *같은 입력과 설정으로 다시 실행할 수 있는 빌드*로 만드는 것이 이 글의 목표입니다.
 
 ## 어떤 상황에서 쓰나
 
@@ -22,7 +22,7 @@ topics: ["embedded"]
 ### 이 글의 전제와 출처
 
 - 보드는 Digilent **Arty A7-35**입니다. Digilent의 Vivado board file(`vivado-boards`, arty-a7-35 E.0/1.1)이 이 보드의 FPGA를 `xc7a35ticsg324-1L`로 적고 있고, 핀 번호는 Digilent가 공개한 `Arty-A7-35-Master.xdc`(digilent-xdc 저장소, commit `c8644a9`)에서 가져왔습니다.
-- **Vivado는 이 환경에 설치할 수 없어 돌리지 않았습니다.** 그래서 이 글에는 Vivado가 낸 출력이 없습니다. 모든 Tcl 명령과 옵션은 AMD 문서에서 확인했습니다: UG835 v2026.2(Tcl Command Reference), UG903 v2026.1(Using Constraints), UG901 v2026.1(Synthesis), UG904 v2026.2(Implementation), UG906 v2026.1(Design Analysis and Closure Techniques), UG908 v2026.2(Programming and Debugging), UG994 v2026.1(IP Integrator).
+- **Vivado는 이 macOS arm64 호스트와 Linux arm64 guest에 설치되어 있지 않아 돌리지 않았습니다. AMD [UG973 지원 OS](https://docs.amd.com/r/en-US/ug973-vivado-release-notes-install-license/Supported-Operating-Systems)는 x86-64 Windows/Linux를 명시하므로 이 환경의 대체 도구 결과를 Vivado 실행 결과로 보지 않습니다.** 그래서 이 글에는 Vivado가 낸 출력이 없습니다. 모든 Tcl 명령과 옵션은 AMD 문서에서 확인했습니다: UG835 v2026.2(Tcl Command Reference), UG903 v2026.1(Using Constraints), UG901 v2026.1(Synthesis), UG904 v2026.2(Implementation), UG906 v2026.1(Design Analysis and Closure Techniques), UG908 v2026.2(Programming and Debugging), UG994 v2026.1(IP Integrator).
 - Tcl 스크립트는 Vivado 명령을 인자만 출력하는 빈 함수로 바꿔 macOS 기본 `tclsh`로 돌려, Tcl 문법 오류 없이 끝까지 실행되는지만 확인했습니다. 명령이 Vivado에서 성공하는지는 확인한 것이 아닙니다.
 
 ## Project 생성
@@ -31,7 +31,7 @@ GUI에서는 New Project wizard로 RTL Project를 만들고 소스(`.v`, `.sv`, 
 
 ```tcl
 create_project arty_blink ./build -part xc7a35ticsg324-1L
-add_files -fileset sources_1 ./src/top.v ./src/uart.v
+add_files -fileset sources_1 [list ./src/top.v ./src/uart.v]
 add_files -fileset constrs_1 ./constr/arty.xdc
 set_property top top [current_fileset]
 ```
@@ -184,29 +184,42 @@ AXI 버스 자체는 [11-04](/blog/embedded/modern-recipes/part11-04-axi)에서,
 
 ## Tcl로 full 빌드 스크립트
 
-지금까지의 조각을 한 파일로 묶으면 CI에서 그대로 돌릴 수 있습니다.
+빌드 예제는 `src/top.v`와 `constr/arty.xdc`를 입력으로 받습니다. 최소 top이 CLK100MHZ와 led[1:0]만 쓰면 XDC도 위의 clock·LED 줄만 사용하고, UART/reset 줄은 해당 포트가 있는 설계에서 추가합니다. Run 성공과 setup/hold 실패를 먼저 검사하고 그 뒤 bitstream을 생성합니다.
 
 ```tcl
-# build.tcl
+# build.tcl — run completion and constrained setup/hold gates
+proc require_run {name} {
+    wait_on_run $name
+    if {[get_property PROGRESS [get_runs $name]] ne "100%"} {
+        error "$name failed: [get_property STATUS [get_runs $name]]"
+    }
+}
 create_project -force arty_blink ./build -part xc7a35ticsg324-1L
-add_files ./src
+add_files [list ./src/top.v]
 add_files -fileset constrs_1 ./constr/arty.xdc
 set_property top top [current_fileset]
 
 launch_runs synth_1 -jobs 8
-wait_on_run synth_1
-
-launch_runs impl_1 -to_step write_bitstream -jobs 8
-wait_on_run impl_1
-
-if {[get_property PROGRESS [get_runs impl_1]] != "100%"} {
-    puts "ERROR: impl_1 failed"
-    exit 1
-}
-
+require_run synth_1
+launch_runs impl_1 -to_step route_design -jobs 8
+require_run impl_1
 open_run impl_1
 report_utilization -file ./build/util.rpt
-report_timing_summary -file ./build/timing.rpt
+report_timing_summary -delay_type min_max -report_unconstrained -file ./build/timing.rpt
+check_timing -verbose -file ./build/check_timing.rpt
+report_cdc -file ./build/cdc.rpt
+
+if {[llength [get_clocks -quiet]] == 0} { error "no clock constraints" }
+foreach kind {max min} {
+    set paths [get_timing_paths -delay_type $kind -sort_by slack -no_report_unconstrained -max_paths 1]
+    if {[llength $paths] == 0} { error "no $kind timing paths" }
+    if {[get_property SLACK [lindex $paths 0]] < 0.0} {
+        error "$kind timing violation; see build/timing.rpt"
+    }
+}
+close_design
+launch_runs impl_1 -to_step write_bitstream -jobs 8
+require_run impl_1
 file copy -force ./build/arty_blink.runs/impl_1/top.bit ./build/top.bit
 ```
 
@@ -214,7 +227,7 @@ file copy -force ./build/arty_blink.runs/impl_1/top.bit ./build/top.bit
 vivado -mode batch -source build.tcl
 ```
 
-중간의 `PROGRESS` 검사가 중요합니다. UG835 p.1973은 `wait_on_run`이 run이 *끝났다*는 것만 알려 주고 *성공했는지*는 알려 주지 않는다고 설명하며, 같은 `PROGRESS != "100%"` 검사를 예로 듭니다. 그래서 run마다 `PROGRESS`로 성공 여부를 따로 확인합니다.
+중간의 `PROGRESS` 검사가 중요합니다. UG835 p.1973은 `wait_on_run`이 run이 *끝났다*는 것만 알려 주고 *성공했는지*는 알려 주지 않는다고 설명하며, 같은 `PROGRESS != "100%"` 검사를 예로 듭니다. 그래서 synth·route·bitstream run마다 `PROGRESS`를 검사합니다. `get_timing_paths`와 `SLACK` 검사는 제약된 경로의 음수 setup/hold만 자동 차단합니다([UG835](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/get_timing_paths)). `check_timing`의 빠진 제약, CDC, pulse-width·DRC 보고서까지 자동 승인하는 스크립트는 아닙니다. 프로젝트별로 이 보고서의 허용 기준을 CI에 추가해야 전체 sign-off가 됩니다. Tcl double로 run 실패·timing 실패의 분기와 artifact 복사를 검사하더라도 실제 Vivado P&R의 통과 증거가 되지는 않습니다.
 
 ## Utilization 보기
 

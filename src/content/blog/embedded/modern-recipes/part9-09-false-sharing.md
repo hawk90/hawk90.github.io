@@ -11,7 +11,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"False sharing = 다른 변수인데 *같은 cache line*에 있어 코어들이 그 line을 서로 빼앗는 현상."** 이 글은 같은 프로그램에서 카운터 간격만 8 B, 64 B, 128 B로 바꿔 Apple M2에서 처리량이 8스레드 기준 60~136배 달라지는 것을 보이고, "64 B로 띄우면 된다"가 왜 이 칩에서는 틀리는지 측정으로 확인합니다.
+> **"False sharing = 다른 변수인데 *같은 cache line*에 있어 코어들이 그 line을 서로 빼앗는 현상."** 이 글은 같은 프로그램에서 카운터 간격만 8 B, 64 B, 128 B로 바꿔 Apple M2에서 처리량이 8스레드 기준 60~134배 달라지는 것을 보이고, "64 B로 띄우면 된다"가 왜 이 칩에서는 틀리는지 측정으로 확인합니다.
 
 ## 어떤 상황에서 쓰나
 
@@ -28,7 +28,9 @@ Cache line은 코어가 한 번에 가져오고 무효화하는 단위이고, �
 | 같은 M2 위 Debian arm64 guest | 64 B로 보고 | `getconf LEVEL1_DCACHE_LINESIZE` |
 | Linux arm64 커널의 `____cacheline_aligned` | 64 B | v6.12 `arch/arm64/include/asm/cache.h` 8–9행 `L1_CACHE_SHIFT (6)` |
 
-같은 칩인데 macOS는 128, guest의 glibc는 64를 보고했습니다. 아래 측정에서 실제로 서로 간섭하지 않는 간격은 128 B였으므로, guest가 보고한 64를 그대로 믿으면 틀립니다. 칩의 문서나 측정으로 확인한 값을 씁니다.
+같은 칩인데 macOS는 128, guest의 glibc는 64를 보고했습니다. 아래 기존 host 측정에서는 128 B 배치가 유리했지만, 이 결과만으로 guest의 line 크기를 확정하지는 않습니다. OS 보고값·ABI의 정렬 상수·물리 coherence 단위는 같은 개념이 아니며, VM 보고값만으로 host 경합 배치를 추정하지 않습니다. 대상의 주소 배치와 workload를 함께 확인합니다.
+
+아래 host/guest 측정·주소·perf 출력은 기존 실행 기록입니다. 이번에 입력·합계 검사와 시작 handshake를 보완한 코드의 결과는 별도 검증 기록으로 구분합니다. 측정 순서를 8→64→128 B로 명시하고 base 주소도 출력하지만, 이것만으로 affinity·host 간섭·하드웨어 counter의 통제까지 갖춘 것은 아닙니다.
 
 ## 코드 / 실제 사용 예
 
@@ -43,31 +45,58 @@ Cache line은 코어가 한 번에 가져오고 무효화하는 단위이고, �
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstdint>
 #include <thread>
 #include <vector>
 
+static_assert(sizeof(long) == 8 && sizeof(std::atomic<long>) == 8,
+              "this layout experiment requires 8-byte long atomics");
 template <size_t ALIGN>
-struct alignas(ALIGN) slot { std::atomic<long> v; };          // sizeof(slot) == ALIGN
+struct alignas(ALIGN) slot { std::atomic<long> v{0}; };
+static_assert(sizeof(slot<8>) == 8 && sizeof(slot<64>) == 64 && sizeof(slot<128>) == 128);
 
 template <class S>
 double run(int threads, long ops)
 {
     static S slots[16];
+    for (int i = 0; i < threads; ++i) slots[i].v.store(0);
+    std::printf("stride=%zu, base modulo 128=%zu\n", sizeof(S),
+                static_cast<size_t>(reinterpret_cast<std::uintptr_t>(&slots[0]) % 128));
+    std::atomic<int> arrived{0};
+    std::atomic<bool> go{false};
     std::vector<std::thread> t;
-    auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < threads; i++)
-        t.emplace_back([i, ops] { for (long k = 0; k < ops; k++) slots[i].v.fetch_add(1, std::memory_order_relaxed); });
+        t.emplace_back([&, i] {
+            arrived.fetch_add(1);
+            while (!go.load(std::memory_order_acquire)) {}
+            for (long k = 0; k < ops; k++) slots[i].v.fetch_add(1, std::memory_order_relaxed);
+        });
+    while (arrived.load() != threads) {}
+    auto t0 = std::chrono::steady_clock::now();
+    go.store(true, std::memory_order_release);
     for (auto &x : t) x.join();
     std::chrono::duration<double> d = std::chrono::steady_clock::now() - t0;
+    for (int i = 0; i < threads; ++i) if (slots[i].v.load() != ops) return -1;
     return threads * ops / d.count() / 1e6;
 }
 
 int main(int argc, char **argv)
 {
-    int threads = std::atoi(argv[1]);
-    const long ops = 50000000;
+    if (argc != 2) return 1;
+    char *end;
+    long parsed = std::strtol(argv[1], &end, 10);
+    if (end == argv[1] || *end != '\0' || parsed < 1 || parsed > 16) return 1;
+    int threads = static_cast<int>(parsed);
+#ifndef FS_OPS
+#define FS_OPS 50000000
+#endif
+    const long ops = FS_OPS;
+    const double a = run<slot<8>>(threads, ops);
+    const double b = run<slot<64>>(threads, ops);
+    const double c = run<slot<128>>(threads, ops);
+    if (a < 0 || b < 0 || c < 0) return 1;
     std::printf("threads=%d  8 B apart %7.1f   64 B apart %7.1f   128 B apart %7.1f   M incs/s\n", threads,
-                run<slot<8>>(threads, ops), run<slot<64>>(threads, ops), run<slot<128>>(threads, ops));
+                a, b, c);
 }
 ```
 
@@ -91,11 +120,11 @@ threads=8  8 B apart    32.5   64 B apart  1180.1   128 B apart  1935.3   M incs
 | 4 | 61~68 | 798~1,418 | 1,987~2,013 |
 | 8 | 27~32 | 1,060~1,180 | 1,935~3,680 |
 
-8 B 간격(카운터들이 한두 line에 몰림)은 스레드를 늘릴수록 *총* 처리량이 줄었습니다. 64 B 간격은 두 카운터가 한 128 B line을 나눠 쓰므로 여전히 간섭해서, 8스레드에서 1,060~1,180으로 128 B 간격(1,935~3,680)의 3분의 1에서 절반 남짓에 그쳤습니다. 128 B 간격에서야 스레드 수에 따라 처리량이 늘었습니다. 이 Mac에서 "alignas(64)로 띄운다"는 처방은 절반만 맞습니다.
+8 B 간격(카운터들이 한두 line에 몰림)은 스레드를 늘릴수록 *총* 처리량이 줄었습니다. 64 B 간격은 base 주소에 따라 인접한 두 카운터가 같은 128 B line을 나눠 쓸 수 있어, 8스레드에서 1,060~1,180으로 128 B 간격(1,935~3,680)의 3분의 1에서 절반 남짓에 그쳤습니다. 기존 실행에서는 128 B 간격의 처리량이 더 높았습니다. Core affinity·주파수·배치 순서가 고정되지 않았으므로 관측 차이를 cache line 효과 하나로 완전히 분리한 실험은 아닙니다. 이 Mac에서 "alignas(64)로 띄운다"는 처방은 절반만 맞습니다.
 
 ### C++17 `hardware_destructive_interference_size`
 
-C++ working draft [hardware.interference]p1은 이 값을 "the minimum recommended offset between two concurrently-accessed objects to avoid additional performance degradation due to contention introduced by the implementation"이라고 정의하고, 값은 구현이 정합니다. 이 글의 두 툴체인에서 실제 값과 스택 정렬, `thread_local` 배치를 함께 확인했습니다.
+[C++ working draft의 hardware interference 정의](https://eel.is/c++draft/hardware.interference)는 이 값을 "the minimum recommended offset between two concurrently-accessed objects to avoid additional performance degradation due to contention introduced by the implementation"이라고 정의하고, 값은 구현이 정합니다. 이 글의 두 툴체인에서 실제 값과 스택 정렬, `thread_local` 배치를 함께 확인했습니다.
 
 ```cpp
 // probe.cpp — what the toolchain and OS say about line size and alignment
@@ -103,6 +132,7 @@ C++ working draft [hardware.interference]p1은 이 값을 "the minimum recommend
 #include <cstdint>
 #include <cstdio>
 #include <new>
+#include <functional>
 #include <thread>
 
 thread_local long tl_counter;
@@ -158,16 +188,16 @@ perf version 6.12.117
 failed: no PMU supports the memory events
 ```
 
-두 표준 라이브러리 모두 destructive 256, constructive 64였습니다. 256은 M2의 128보다 커서 *안전한 쪽*이지만 메모리를 두 배 씁니다. 한편 Linux guest에서 `getconf`가 보고한 64를 쓰면 위 측정처럼 간섭이 남습니다. 상수와 OS 보고값이 서로 다르므로, 어느 값을 쓸지는 대상 칩에서 위 `fs.cpp` 같은 측정으로 정합니다.
+두 표준 라이브러리 모두 destructive 256, constructive 64였습니다. 256은 M2의 128보다 커서 *안전한 쪽*이지만 메모리를 두 배 씁니다. 상수는 구현이 권장하는 간격이며 runtime의 실제 line 크기를 조회하는 API가 아닙니다. 서로 다른 toolchain 옵션으로 컴파일한 translation unit 사이에 이 상수에 의존하는 구조체를 공개하면 layout·ABI 일관성도 확인해야 합니다. 상수와 OS 보고값이 서로 다르므로, 어느 값을 쓸지는 대상 칩에서 위 `fs.cpp` 같은 측정으로 정합니다.
 
-### Per-CPU counter
+### Worker별 shard counter
 
 ```cpp
 constexpr int N_CPU = 8;
 struct alignas(128) shard { std::atomic<long> v; };   // 128 = hw.cachelinesize on the M2
 shard counters[N_CPU];
 
-void inc(int cpu) { counters[cpu].v.fetch_add(1, std::memory_order_relaxed); }
+void inc(int worker) { counters[worker].v.fetch_add(1, std::memory_order_relaxed); }
 
 long total()
 {
@@ -177,11 +207,11 @@ long total()
 }
 ```
 
-위 `fs.cpp`의 `slot<128>` 배열이 바로 이 구조이고, 8스레드에서 1,935~3,680 M incs/s였습니다. `alignas`를 구조체에 붙이면 `sizeof`가 정렬값의 배수가 되므로 배열 원소마다 자기 line을 갖고, `pad` 배열을 손으로 넣을 필요가 없습니다.
+여기서 index는 유효한 0..N_CPU-1 범위의 worker 번호입니다. CPU 번호를 조회해 넣는 진짜 per-CPU 구현은 migration·preemption까지 처리해야 합니다. `total()`은 동시 갱신 중 하나의 선형화된 snapshot을 보장하지 않으며, 모든 worker를 join한 뒤에는 최종 합계를 확인할 수 있습니다. 위 `fs.cpp`의 `slot<128>` 배열이 이 worker별 구조이고, 8스레드에서 1,935~3,680 M incs/s였습니다. `alignas`를 구조체에 붙이면 `sizeof`가 정렬값의 배수가 되므로 배열 원소마다 자기 line을 갖고, `pad` 배열을 손으로 넣을 필요가 없습니다.
 
 ### Thread-local 변종
 
-`thread_local` 변수는 스레드마다 따로 있으니 false sharing이 없다고 생각하기 쉽습니다. 위 `probe` 출력의 마지막 줄을 보면 macOS에서는 동시에 살아 있는 두 스레드의 `thread_local` 변수가 16바이트 떨어져 있었습니다. 같은 128 B line입니다. Debian guest에서는 약 8 MB 떨어져 있었습니다. 즉 `thread_local`의 배치는 OS와 런타임이 정하고, 이 Mac에서는 false sharing이 생길 수 있는 배치였습니다. 자주 쓰는 스레드별 카운터라면 `thread_local`에도 `alignas(128)`을 붙이거나 위의 shard 배열을 씁니다.
+`thread_local` 변수는 스레드마다 따로 있으니 false sharing이 없다고 생각하기 쉽습니다. 위 `probe` 출력의 마지막 줄을 보면 macOS에서는 동시에 살아 있는 두 스레드의 `thread_local` 변수가 16바이트 떨어져 있었습니다. 이 주소들은 128 B로 나눈 몫도 같아 해당 두 객체가 같은 line 구간에 놓였습니다. 거리만 작다고 항상 같은 line인 것은 아닙니다. Debian guest에서는 약 8 MB 떨어져 있었습니다. 즉 `thread_local`의 배치는 compiler·linker·런타임·OS에 달리고, 이 Mac에서는 false sharing이 생길 수 있는 배치였습니다. 자주 쓰는 스레드별 카운터라면 `thread_local`에도 `alignas(128)`을 붙이거나 위의 shard 배열을 씁니다.
 
 ### SPSC ring buffer head/tail 분리
 
@@ -260,7 +290,7 @@ macOS에서는 두 스레드의 `thread_local`이 16바이트 떨어져 있었�
 
 ## 정리
 
-- False sharing은 서로 다른 변수가 한 cache line을 쓸 때 생기고, M2에서 카운터 간격 8 B와 128 B의 처리량 차이는 8스레드에서 60~136배였습니다.
+- False sharing은 서로 다른 변수가 한 cache line을 쓸 때 생기고, M2에서 카운터 간격 8 B와 128 B의 처리량 차이는 8스레드에서 60~134배였습니다.
 - M2의 line은 128 B라 64 B 간격으로는 간섭이 남았습니다. 같은 칩의 Linux guest는 64를 보고했고, arm64 커널의 `____cacheline_aligned`도 64입니다.
 - `std::hardware_destructive_interference_size`는 이 글의 두 툴체인에서 256이었습니다.
 - macOS의 `thread_local`은 스레드끼리 같은 line에 놓일 수 있었습니다.

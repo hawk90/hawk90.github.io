@@ -171,7 +171,7 @@ relocation 전에는 메모리가 적어서 모든 장치를 bind하지 않습�
 
 PL011 드라이버가 `DM_FLAG_PRE_RELOC`를 가진 것은 relocation 전부터 콘솔이 필요하기 때문입니다. 같은 문서는 두 방법의 차이도 적습니다. 플래그를 쓰면 그 드라이버를 쓰는 장치가 모두 bind되어 메모리를 더 쓰고, DT의 `bootph-*` 속성은 노드 단위로 고를 수 있습니다. DT 없이 `U_BOOT_DRVINFO()`로 선언한 장치는 이 플래그가 유일한 방법입니다.
 
-SPL에서는 이 선택이 DT 자체에 반영됩니다. [Ch 6](/blog/embedded/bootloader/chapter06-device-tree)에서 본 대로 imx8mm SPL의 DTB에는 `bootph-pre-ram`·`bootph-all`이 붙은 노드와 그 부모, `/chosen`을 합쳐 42개만 남습니다. 거기 없는 장치는 SPL의 `dm tree`에 나타날 수 없습니다.
+SPL에서는 이 선택이 DT 자체에 반영됩니다. [Ch 6](/blog/embedded/bootloader/chapter06-device-tree)에서 본 대로 imx8mm SPL의 DTB에는 `bootph-pre-ram`·`bootph-all`이 붙은 노드와 그 부모, `/chosen` 등을 합쳐 42개만 남습니다. DT에서 제거한 노드는 그 트리를 통한 bind 대상이 아닙니다. 다만 앞 절의 PCI 버스 발견이나 `U_BOOT_DRVINFO()`처럼 DT 외의 bind 경로까지 없다는 뜻은 아닙니다.
 
 ## 새 드라이버를 붙일 때의 확인 순서
 

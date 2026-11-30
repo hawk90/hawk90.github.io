@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> 저장 장치는 U-Boot 안에서 두 부류로 갈립니다. eMMC·SD·SATA·NVMe·USB·virtio는 **블록 장치**라서 일단 인식되면 `part`·`ls`·`load` 같은 명령을 인터페이스 이름만 바꿔 똑같이 씁니다. raw NAND와 SPI·parallel NOR는 **MTD**라서 erase 단위와 bad block을 직접 다뤄야 하고 명령도 따로 있습니다.
+> 저장 장치는 U-Boot 안에서 두 부류로 갈립니다. eMMC·SD·SATA·NVMe·USB·virtio는 **블록 장치**라서 일단 인식되면 `part`·`ls`·`load` 같은 명령을 인터페이스 이름만 바꿔 똑같이 씁니다. raw NAND와 SPI·parallel NOR는 **MTD**라서 erase·program 제약을 다루며, raw NAND는 bad block 관리도 필요합니다. 명령도 블록 장치와 따로 있습니다.
 
 이 글은 U-Boot **v2024.04** 소스를 기준으로 하고, 명령 출력은 모두 이 버전을 `qemu_arm64_defconfig`(+`CONFIG_CMD_MEMTEST`)로 빌드해 QEMU 11.1.3 `virt`(`-cpu cortex-a57 -m 1G`)에서 실제로 실행한 것입니다. 디스크는 64 MiB raw 이미지에 `sgdisk`로 GPT 파티션 두 개를 만들고, 첫 파티션을 `mke2fs -d`로 ext4로 채워 SATA·NVMe·virtio에 각각 붙였습니다.
 
@@ -29,7 +29,7 @@ QEMU `virt`는 첫 단계가 특이합니다. `-bios u-boot.bin`으로 주면 QE
 | 매체 | U-Boot 명령 | driver model uclass | 접근 방식 | 이 글에서 확인한 방법 |
 | --- | --- | --- | --- | --- |
 | eMMC·SD | `mmc` | `UCLASS_MMC` → 블록 장치 | 512 byte 블록, eMMC는 hardware boot partition 있음 | v2024.04 소스·문서 (이 QEMU 빌드에는 없음) |
-| SATA | `scsi` | `UCLASS_AHCI` → `UCLASS_SCSI` → 블록 장치 | 512 byte 블록 | QEMU AHCI 실측 |
+| SATA | `scsi` | `UCLASS_AHCI` → `UCLASS_SCSI` → 블록 장치 | 이 실험은 512 byte 논리 블록 | QEMU AHCI 실측 |
 | NVMe | `nvme` | `UCLASS_NVME` → 블록 장치 | 블록 | QEMU 실측 |
 | virtio-blk | `virtio` | `UCLASS_VIRTIO` → 블록 장치 | 블록 (가상 머신 전용) | QEMU 실측 |
 | raw NAND | `nand` | MTD | page 읽기·block erase, bad block 관리 필요 | v2024.04 소스 |
@@ -166,7 +166,7 @@ totalsize:		0x100000 (1048576)
 
 같은 QEMU 빌드에서 `mmc list`를 치면 `Unknown command 'mmc'`가 나옵니다. `qemu_arm64_defconfig`가 MMC를 켜지 않기 때문입니다. U-Boot 명령은 이렇게 빌드 설정에 따라 있고 없음이 갈리므로, 문서의 명령이 보드에서 안 된다면 먼저 `.config`를 봅니다.
 
-실제 보드의 eMMC에는 블록 장치 공통 경로 위에 하나가 더 있습니다. user area와 별도로 **hardware boot partition**이 있고, ROM이 어느 쪽에서 부팅할지는 eMMC의 `PARTITION_CONFIG` 레지스터가 정합니다. v2024.04 `doc/usage/cmd/mmc.rst`의 `mmc partconf`가 이 값을 보여 주고 바꿉니다.
+실제 보드의 eMMC에는 블록 장치 공통 경로 위에 하나가 더 있습니다. user area와 별도로 **hardware boot partition**이 있고, eMMC boot 동작에서 어느 영역을 내보낼지는 `PARTITION_CONFIG` 레지스터가 정합니다. SoC ROM이 eMMC boot 동작을 쓰는지, user area를 일반 읽기로 접근하는지는 SoC 문서와 strap·fuse 설정도 함께 봐야 합니다. v2024.04 `doc/usage/cmd/mmc.rst`의 `mmc partconf`가 이 값을 보여 주고 바꿉니다.
 
 | `boot_partition` 값 | 의미 (v2024.04 `mmc.rst`) |
 | --- | --- |
@@ -179,7 +179,9 @@ totalsize:		0x100000 (1048576)
 
 ## MTD — erase 단위와 bad block을 직접 다루는 매체
 
-raw NAND와 NOR는 블록 장치가 아닙니다. 블록 장치는 512 byte 단위로 아무 데나 덮어쓸 수 있지만, flash는 **지운(erase) 뒤에만 쓸 수 있고 지우는 단위가 훨씬 큽니다**. 칠판에 비유하면 블록 장치는 글자 하나씩 고칠 수 있는 화이트보드이고, flash는 한 칸 전체를 지우개로 지워야 새로 쓸 수 있는 칠판입니다.
+raw NAND와 NOR는 위의 블록 장치 공통 경로와 쓰기 제약이 다릅니다. 블록 장치는 장치가 보고한 논리 블록 단위로 덮어쓰며, 그 크기가 항상 512 byte인 것은 아닙니다. 별도 QEMU NVMe namespace를 4096 byte 논리 블록으로 설정했을 때도 U-Boot가 `2048 x 4096`으로 인식했습니다.
+
+이 실험의 CFI NOR는 erase로 비트를 1로 만들고, program으로 1→0을 바꿉니다. 따라서 **매 program 전에 erase가 필요한 것은 아니며, 0→1로 되돌릴 때 erase가 필요합니다**. 전용 임시 flash 이미지의 보호되지 않은 sector에서 `ff → f0 → e0`는 성공했고, erase 없이 `e0 → f0`를 시도하면 `Flash not Erased`로 실패했습니다. NAND는 여기에 page·ECC·부분 program 횟수 제약과 bad block 관리가 더해지므로 해당 부품 문서를 따릅니다.
 
 QEMU `virt`의 parallel NOR가 이 구조를 그대로 보여 줍니다.
 
@@ -213,8 +215,8 @@ raw NAND와 SPI NOR는 이 QEMU 빌드에 없지만 명령은 v2024.04 소스에
 - SATA는 AHCI → SCSI 계층이라 명령이 `scsi`이고, 디스크 없는 port의 `SATA link timeout`은 정상입니다.
 - `kernel_addr_r`·`fdt_addr_r`은 관례 이름일 뿐이고 보드가 정의합니다. QEMU 기본 환경에는 `fdt_addr_r`이 없어 `load`가 사용법만 출력하고 `fdt addr`은 조용히 넘어갔습니다.
 - `filesize`와 `mtest` 반복 횟수처럼 U-Boot의 숫자는 16진수인 경우가 많습니다.
-- eMMC의 ROM 부팅 위치는 `PARTITION_CONFIG`가 정하고, `mmc partconf <dev>`로 읽을 수 있습니다.
-- NOR·NAND는 MTD라 erase 단위(QEMU NOR는 128 KiB)와 bad block을 직접 다룹니다. U-Boot는 자기 영역과 env 영역을 `RO`로 보호합니다.
+- eMMC boot 동작의 영역 선택은 `PARTITION_CONFIG`로 확인합니다. ROM의 접근 방식은 SoC 문서도 함께 봅니다.
+- NOR·NAND는 erase·program 제약을 다루며, NAND는 bad block 관리도 필요합니다. QEMU NOR의 erase 단위는 128 KiB입니다. U-Boot는 자기 영역과 env 영역을 `RO`로 보호합니다.
 
 ## 다음 장 예고
 
@@ -230,3 +232,4 @@ raw NAND와 SPI NOR는 이 QEMU 빌드에 없지만 명령은 v2024.04 소스에
 - [Buildroot Ch 8: 파일 시스템](/blog/embedded/buildroot/chapter08-filesystems) — root filesystem 구성
 - [U-Boot v2024.04 `doc/usage/cmd/mmc.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/cmd/mmc.rst)
 - [U-Boot v2024.04 `doc/usage/environment.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/environment.rst)
+- [Infineon NOR Flash FAQ — program·erase의 비트 전이](https://community.infineon.com/t5/Knowledge-Base-Articles/NOR-Flash-FAQs/ta-p/255345)

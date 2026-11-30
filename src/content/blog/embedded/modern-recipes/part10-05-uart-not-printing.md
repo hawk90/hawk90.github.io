@@ -18,14 +18,14 @@ topics: ["embedded"]
 
 - [ ] USB-UART 변환기의 GND와 보드 GND가 연결되어 있는가
 - [ ] 보드 전원이 켜져 있고 전압이 정상인가(멀티미터)
-- [ ] TX·RX·GND 세 선이 모두 연결되어 있는가
+- [ ] 송신만 확인할 때는 보드 TX→수신기 RX와 GND, 양방향이면 반대 방향 신호도 연결했는가
 - [ ] 변환기 신호 레벨이 보드 I/O 전압과 맞는가
 
-UART는 두 신호선의 전압을 *각자의 GND에 대해* 읽습니다. GND를 잇지 않으면 수신 측이 보는 전압에 기준이 없습니다. 레벨은 [1-03](/blog/embedded/modern-recipes/part1-03-gpio-internals)에서 본 것처럼 입력 핀의 절대 최대 정격으로 판단합니다. STM32F405/407의 일반 핀은 4.0 V, FT 핀은 V_DD + 4 V까지입니다(DS8626 Table 11).
+UART는 두 신호선의 전압을 *각자의 GND에 대해* 읽습니다. GND를 잇지 않으면 수신 측이 보는 전압에 기준이 없습니다. 호환 레벨은 입력 VIH/VIL·출력 VOH/VOL과 전원 조건으로 판단합니다. 절대 최대 정격은 정상 동작 권장 전압이 아닙니다. [1-03](/blog/embedded/modern-recipes/part1-03-gpio-internals)의 DS8626 Table 11 수치도 손상 한계이며, FT 핀의 5 V 허용 여부는 analog 설정·전원 유무·주입 전류 등 해당 핀 조건을 함께 확인합니다. RS-232 레벨을 MCU logic pin에 직접 연결하지 않습니다.
 
 ## Step 2: TX·RX 교차
 
-보드의 TX는 변환기의 RX로, 보드의 RX는 변환기의 TX로 갑니다. 핀 이름은 각 장치 *자신의* 방향을 나타내므로, 이름이 같은 핀끼리 이으면 TX끼리 마주 보게 됩니다. 변환기 쪽 라벨이 어느 기준인지는 그 변환기 문서에서 확인하고, 의심스러우면 두 선을 바꿔 다시 연결해 봅니다.
+보드의 TX는 변환기의 RX로, 보드의 RX는 변환기의 TX로 갑니다. 핀 이름은 각 장치 *자신의* 방향을 나타내므로, 이름이 같은 핀끼리 이으면 TX끼리 마주 보게 됩니다. 변환기 쪽 라벨이 어느 기준인지는 그 변환기 문서에서 확인하고, 출력끼리 충돌시키지 않도록 전원을 끄고 pinout을 확인한 뒤 배선을 고칩니다.
 
 ## Step 3: 프레임 설정 맞추기
 
@@ -35,7 +35,7 @@ UART는 두 신호선의 전압을 *각자의 GND에 대해* 읽습니다. GND�
 
 ```bash
 # Linux 측 (USB-UART): 115200 8N1, 흐름 제어 없음
-stty -F /dev/ttyUSB0 115200 cs8 -parenb -cstopb -crtscts
+stty -F /dev/ttyUSB0 raw -echo 115200 cs8 -parenb -cstopb -crtscts -ixon -ixoff
 screen /dev/ttyUSB0 115200
 ```
 
@@ -75,14 +75,26 @@ __HAL_RCC_GPIOA_CLK_ENABLE();
 같은 HAL 주석이 첫 단계로 USART 클럭 enable을 듭니다. 그 다음이 USART 자체의 enable입니다. 레지스터 수준에서는 `CR1`의 `UE`(USART enable)와 `TE`(transmitter enable)가 모두 켜져야 TX가 동작합니다. 이 차이를 QEMU 11.1.3의 `b-l475e-iot01a`(STM32L475)에서 확인했습니다. USART1 출력을 파일로 받고, 같은 코드를 `TE`를 빼고, 또 RCC enable을 빼고 빌드했습니다.
 
 ```c
+// uart_l4.c — bounded emulator probe, not a complete physical GPIO/clock setup
 #include "stm32l4xx.h"
+#include <stdbool.h>
+void sh_exit(int);
 void pr(const char *, ...);
 
-static void uart1_putc(char c) {
-    while (!(USART1->ISR & USART_ISR_TXE)) { }
-    USART1->TDR = (uint8_t)c;
+static bool wait_flag(uint32_t flag) {
+    for (unsigned attempts = 0; attempts < 100000u; ++attempts)
+        if (USART1->ISR & flag) return true;
+    return false;                              /* instruction budget, not a wall-clock timeout */
 }
-static void uart1_puts(const char *s) { while (*s) uart1_putc(*s++); }
+static bool uart1_putc(char c) {
+    if (!wait_flag(USART_ISR_TXE)) return false;
+    USART1->TDR = (uint8_t)c;
+    return true;
+}
+static bool uart1_puts(const char *s) {
+    while (*s) if (!uart1_putc(*s++)) return false;
+    return true;
+}
 
 int main(void) {
 #ifndef NO_CLOCK
@@ -95,8 +107,10 @@ int main(void) {
     USART1->CR1 = USART_CR1_TE | USART_CR1_UE;
 #endif
     pr("ISR=0x%08x CR1=0x%08x\n", USART1->ISR, USART1->CR1);
-    uart1_puts("Hello\r\n");
-    while (!(USART1->ISR & USART_ISR_TC)) { }
+    if (!uart1_puts("Hello\r\n") || !wait_flag(USART_ISR_TC)) {
+        pr("TX incomplete\n");
+        sh_exit(2);
+    }
     pr("sent\n");
     return 0;
 }
@@ -125,11 +139,13 @@ sent
 serial: 00000000: 4865 6c6c 6f0d 0a                        Hello..
 ```
 
+위 로그는 이전 무한 polling 코드의 기존 기록입니다. 수정한 예제는 시도 횟수 상한에서 실패를 반환하며 그 횟수를 실제 timeout 시간으로 해석하지 않습니다. 실제 보드용 초기화·GPIO AF·clock tree·USART source clock도 이 짧은 probe만으로 완성되지 않습니다.
+
 `TE`를 빼면 `TXE`는 서 있어서 `TDR`에 쓰기는 되지만 한 바이트도 나가지 않습니다. 출력의 ISR 0x...c0에서 `TC`(bit 6)가 서 있는 것은 첫 `TDR` 쓰기 전에 읽은 값이고, 쓴 뒤에는 `TC`가 다시 서지 않아 코드가 멈춥니다. 반대로 RCC enable을 빼도 QEMU에서는 그대로 출력됩니다. QEMU의 이 USART 모델은 RCC 클럭 게이팅을 흉내 내지 않으므로, 클럭 enable 누락은 QEMU로 재현되지 않습니다. 실제 칩에서는 HAL 주석의 첫 단계를 빠뜨린 것이므로 보드에서 따로 확인합니다.
 
 ## Step 6: Baud 계산 검증
 
-USART BRR은 USARTDIV × 16이고 실제 baud는 PCLK / BRR입니다(HAL `UART_BRR_SAMPLING16` 매크로, [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing)). 84 MHz에서 115200을 내면 다음과 같습니다.
+여기서는 STM32F4 USART의 OVER8=0인 16배 oversampling과 USART source clock=PCLK 조건에서 BRR≈PCLK/baud를 계산합니다. OVER8=1의 bit 배치, 다른 계열의 PRESC·clock mux·LPUART 공식은 다릅니다(HAL `UART_BRR_SAMPLING16` 매크로, [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing)). 84 MHz에서 115200을 내면 다음과 같습니다.
 
 ```text
 84 MHz, 115200: USARTDIV*16 = 729.1666666666666 -> BRR 729 actual 115226.34 err +0.023%
@@ -159,7 +175,7 @@ while (1) {
 }
 ```
 
-LED가 토글되면 코드는 이 루프까지 왔고 UART 경로만 의심하면 됩니다. LED도 멈춰 있으면 루프에 오기 전에 멈춘 것이므로 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)이나 [10-06: 부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure)로 갑니다.
+LED 변화는 해당 코드에 도달한 한 번의 근거이지 이후 UART 호출 성공·heap/stack 무결성·다른 task의 진행을 보장하지 않습니다. `HAL_UART_Transmit()`의 반환값과 TX pin 파형도 함께 확인합니다. LED가 멈춘 원인도 pin/clock 오류나 이 루프 안의 blocking일 수 있으므로 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)이나 [10-06: 부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure)로 갑니다.
 
 ## Step 9: Polling부터
 
@@ -181,14 +197,27 @@ interrupt 방식은 USART 인터럽트가 NVIC에서 켜져 있고 IRQ 핸들러
 newlib의 `printf`는 최종적으로 `_write()`를 부르므로, 이 함수를 UART로 보내도록 정의합니다.
 
 ```c
+// uart_write.c — single-owner task-context retarget with finite HAL tick timeout
+#include "stm32f4xx_hal.h"
+#include <stdint.h>
+#include <errno.h>
+extern UART_HandleTypeDef huart1;
 int _write(int file, char *ptr, int len) {
-    (void)file;
-    HAL_UART_Transmit(&huart1, (uint8_t *)ptr, len, HAL_MAX_DELAY);
-    return len;
+    if (file != 1 && file != 2) { errno = EBADF; return -1; }
+    if (len < 0 || (len != 0 && ptr == NULL)) { errno = EINVAL; return -1; }
+    if (len > UINT16_MAX) { errno = EOVERFLOW; return -1; }
+    if (len == 0) return 0;
+    if (__get_IPSR() != 0) { errno = EWOULDBLOCK; return -1; }
+    HAL_StatusTypeDef status = HAL_UART_Transmit(&huart1, (const uint8_t *)ptr, (uint16_t)len, 100u);
+    if (status == HAL_OK) return len;
+    errno = status == HAL_BUSY ? EAGAIN : status == HAL_TIMEOUT ? ETIMEDOUT : EIO;
+    return -1;
 }
 ```
 
-newlib-nano(`--specs=nano.specs`)를 쓰면 `%f`가 기본으로 동작하지 않습니다. newlib `README`의 `--enable-newlib-nano-formatted-io` 설명은 부동소수점 지원이 기본으로 링크되지 않는 weak 함수 `_printf_float`로 분리되어 있어, 필요하면 `-u _printf_float`로 링크를 강제하라고 적습니다. `nano-vfprintf.c`는 이 함수가 링크되지 않았으면 해당 인자를 소비만 하고 출력 길이를 0으로 둡니다. 그래서 `printf("%f", 3.14)`는 아무것도 찍지 않습니다. 이 Mac의 `arm-none-eabi-gcc` 16.2에는 newlib이 없어 실행으로 확인하지는 않았습니다.
+이 예는 UART를 소유한 task 하나에서 호출하고 tick이 진행된다는 계약입니다. ISR·fault handler나 UART를 동시에 쓰는 여러 task의 일반 해법이 아닙니다. HAL timeout 중에도 일부 바이트는 이미 나갔을 수 있으므로 실패를 메시지 전체 미전송으로 보고 자동 재시도하면 중복될 수 있습니다. Newlib의 buffering 때문에 printf 반환이 곧 wire 전송 완료를 뜻하지 않으며 필요한 시점에는 fflush 결과와 driver/TC 상태를 함께 봅니다([newlib syscall 계약](https://sourceware.org/newlib/libc.html#Syscalls)).
+
+newlib-nano(`--specs=nano.specs`)를 쓰면 `%f`가 기본으로 동작하지 않습니다. newlib `README`의 `--enable-newlib-nano-formatted-io` 설명은 부동소수점 지원이 기본으로 링크되지 않는 weak 함수 `_printf_float`로 분리되어 있어, 필요하면 `-u _printf_float`로 링크를 강제하라고 적습니다. `nano-vfprintf.c`는 이 함수가 링크되지 않았으면 해당 인자를 소비만 하고 출력 길이를 0으로 둡니다. 그래서 `printf("%f", 3.14)`는 아무것도 찍지 않습니다. 기존 Mac toolchain에는 newlib이 없었습니다. 보강 검증에서는 guest의 newlib/nano toolchain으로 float 미링크/명시 링크를 따로 빌드·실행하고 toolchain 차이를 기록합니다.
 
 ## SWO·ITM — UART 대신
 
@@ -227,7 +256,7 @@ printf("error\n");
 NVIC_SystemReset();
 ```
 
-interrupt·DMA 방식이면 `printf`가 돌아온 시점에 바이트가 아직 버퍼나 시프트 레지스터에 있을 수 있습니다. reset 전에 `TC` 플래그가 설 때까지 기다립니다. 위 코드도 마지막에 `TC`를 기다립니다.
+interrupt·DMA 방식이면 `printf`가 돌아온 시점에 바이트가 아직 버퍼나 시프트 레지스터에 있을 수 있습니다. reset 전에 stdout flush와 software queue/DMA 완료를 확인한 뒤, 마지막 byte에 대한 TC를 시도 횟수·시간 상한 안에서 확인합니다. Queue가 남아 있는데 우연히 TC만 1인 상태를 완료로 오해하지 않습니다. 위 코드도 마지막에 `TC`를 기다립니다.
 
 > ⚠️ `%f`가 빈칸
 

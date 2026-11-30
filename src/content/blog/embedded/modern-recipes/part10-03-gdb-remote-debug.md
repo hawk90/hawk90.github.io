@@ -17,7 +17,7 @@ topics: ["embedded"]
 
 JTAG/SWD가 달린 MCU에 IDE 없이 붙거나, 같은 디버그 절차를 스크립트로 반복하고 싶을 때 씁니다. 아래 VS Code 확장 cortex-debug도 `servertype`으로 OpenOCD·pyOCD·J-Link 등의 GDB 서버를 띄우고 GDB를 거쳐 target에 붙습니다(확장 문서 *debug_attributes*).
 
-이 글의 OpenOCD·pyOCD 명령은 프로브와 보드가 없어 실행하지 않았고, 각 도구의 문서에서 옮겼습니다. 대신 같은 GDB remote serial protocol(RSP)을 말하는 QEMU의 gdbstub에 이 Mac의 LLDB를 붙여 watchpoint 세션을 실제로 돌렸습니다. 이 Mac에는 `arm-none-eabi-gdb`가 없어서, GDB 명령은 GDB 문서 기준으로 적고 실행 결과는 LLDB 출력을 그대로 싣습니다.
+기존 실행 로그는 Mac의 LLDB와 QEMU 세션입니다. 이번 보강에서는 Linux guest의 GDB로도 RSP·watchpoint를 확인하며 두 실행을 구분합니다. 실제 probe·board의 debug/flash/trace 동작과 OpenOCD 설정 해석·pyOCD API 검사·QEMU 세션은 서로 다른 검증 범위입니다.
 
 ## 핵심 개념
 
@@ -47,12 +47,12 @@ arm-none-eabi-gdb firmware.elf
 
 (gdb) target extended-remote :3333
 (gdb) monitor reset halt
-(gdb) load
-(gdb) monitor reset
+(gdb) info registers
+(gdb) x/4wx 0x20000000
 (gdb) continue
 ```
 
-`monitor` 접두사는 OpenOCD 자체 명령(JTAG 제어)이고, 그 외는 일반 gdb 명령입니다. `load`는 ELF의 로드 대상 section을 ELF에 적힌 주소에 씁니다(GDB 설명서 *Target Commands*). OpenOCD가 memory map으로 flash 영역을 알려 주면 그 부분은 flash에 기록됩니다(OpenOCD *GDB and OpenOCD*).
+`monitor` 뒤 문자열은 접속한 server가 해석합니다. OpenOCD의 `reset halt`와 QEMU의 `system_reset`은 같은 명령이 아닙니다. 연결을 확인한 뒤 의도적으로 firmware를 바꾸려는 경우에만 `load`를 따로 실행합니다. 그 외는 일반 gdb 명령입니다. `load`는 ELF의 로드 대상 section을 ELF에 적힌 주소에 씁니다(GDB 설명서 *Target Commands*). OpenOCD가 memory map으로 flash 영역을 알려 주면 그 부분은 flash에 기록됩니다(OpenOCD *GDB and OpenOCD*).
 
 ## 핵심 명령 모음
 
@@ -77,6 +77,10 @@ GDB 명령 요약입니다. 오른쪽 열은 같은 일을 하는 LLDB 명령입
 8바이트 버퍼 바로 뒤에 카운터가 있고, 길이 검사 없는 복사가 그 카운터를 덮는 프로그램을 만들어 돌렸습니다.
 
 ```c
+// watch_bug.c — intentionally invalid subobject indexing, for debugger demonstration
+#include <stdint.h>
+#include <stddef.h>
+void pr(const char *, ...);
 struct session {
     uint8_t  rx_buf[8];
     uint32_t user_count;            /* sits right after rx_buf */
@@ -98,11 +102,28 @@ int main(void) {
 }
 ```
 
-semihosting 출력 하네스(1-03에서 쓴 `pr()`·startup)로 `-O0` 빌드해 QEMU 11.1.3 `netduinoplus2`에서 그냥 돌리면 `user_count = 1879048197 (0x70000005)`가 찍힙니다. 이번에는 `-S -gdb tcp::3342`로 QEMU를 멈춘 채 띄우고 LLDB(lldb-2103.0.34.407)를 붙여 watchpoint를 걸었습니다.
+위 코드는 C에서 undefined behavior인 배열 경계 초과의 실패 예제입니다. Struct의 실제 배치·compiler·최적화에 따라 결과가 달라지므로 아래 값을 보편적인 C 동작으로 기대하지 않습니다. 올바른 경로는 길이를 검사한 뒤 복사합니다.
+
+```c
+// watch_fixed.c — reject oversize input before reading or writing
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+struct session { uint8_t rx_buf[8]; uint32_t user_count; };
+struct session g_sess = { .user_count = 5 };
+bool process_input(const uint8_t *data, size_t len) {
+    if (len > sizeof g_sess.rx_buf || (data == NULL && len != 0)) return false;
+    if (len != 0) memcpy(g_sess.rx_buf, data, len);
+    return true;
+}
+```
+
+기존 semihosting 출력 하네스(1-03에서 쓴 `pr()`·startup)로 `-O0` 빌드해 QEMU 11.1.3 `netduinoplus2`에서 그냥 돌리면 `user_count = 1879048197 (0x70000005)`가 찍힙니다. 이번에는 `-S -gdb tcp:127.0.0.1:3342`로 QEMU를 멈춘 채 띄우고 LLDB(lldb-2103.0.34.407)를 붙여 watchpoint를 걸었습니다.
 
 ```bash
 qemu-system-arm -M netduinoplus2 -nographic -semihosting-config enable=on,target=native \
-  -kernel wp.elf -S -gdb tcp::3342 &
+  -kernel wp.elf -S -gdb tcp:127.0.0.1:3342 &
 lldb --batch -o "target create wp.elf" -o "gdb-remote 3342" \
   -o "watchpoint set expression -w write -s 4 -- &g_sess.user_count" \
   -o "continue" -o "continue" -o "frame variable i" -o "continue" -o "frame variable i" \
@@ -136,6 +157,8 @@ GDB의 `watch`는 이와 다릅니다. GDB 16.3 설명서는 `watch`가 식에 �
 
 하드웨어 watchpoint 수는 칩마다 고정되어 있습니다. Cortex-M4 TRM(DDI 0439B) 8장은 debug 옵션으로 breakpoint unit(literal comparator 2개 + instruction comparator 6개, 또는 instruction comparator 2개)과 watchpoint unit(watchpoint 1개 또는 4개)을 둘 수 있다고 적습니다. 그래서 같은 M4라도 칩에 따라 watchpoint가 1개뿐일 수 있습니다. GDB에 이 한도를 알려 주는 설정은 아래 「Hardware breakpoint 부족」에 있습니다.
 
+일반 GDB `watch`의 값 변경 의미와 실제 RSP watchpoint 종류는 [GDB 공식 설명](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html)을 확인합니다. QEMU가 제공하는 comparator 개수·정지 시점이 실물 DWT/FPB의 제한까지 재현한다고 가정하지 않습니다.
+
 ## .gdbinit으로 반복 작업 자동화
 
 GDB는 시작할 때 홈 디렉터리의 `~/.gdbinit`과 현재 디렉터리의 `.gdbinit`을 읽습니다. 다만 GDB 16.3 설명서 *Init File in the Current Directory*에 따르면 현재 디렉터리의 `.gdbinit`은 `auto-load safe-path`에 그 디렉터리가 들어 있어야 읽힙니다. 프로젝트 `.gdbinit`이 무시되면 `add-auto-load-safe-path /path/to/project`를 `~/.gdbinit`에 넣습니다.
@@ -148,11 +171,9 @@ set print pretty on
 set print array on
 set confirm off
 
-define connect
+define connect_target
     target extended-remote :3333
     monitor reset halt
-    load
-    monitor reset
 end
 
 define dump_regs
@@ -164,7 +185,7 @@ define dump_regs
 end
 ```
 
-`connect`는 연결·flash·reset을 한 번에 합니다. `dump_regs`의 0xE000ED28은 CFSR(Configurable Fault Status Register) 주소이고, 해석은 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에 있습니다. `$xPSR`·`$msp`·`$psp` 같은 레지스터 이름은 GDB 서버가 보내는 target description에 그 이름으로 있어야 씁니다. OpenOCD v0.12.0은 `src/target/armv7m.c`에서 이 레지스터를 `xPSR`로 부르고, GDB는 이름의 대소문자를 구분합니다.
+`connect_target`은 연결과 halt까지만 합니다. Firmware 변경과 실행 재개는 별도 명령으로 결정합니다. 검증 스크립트에서는 사용자 전역 .gdbinit을 변경하지 않고 `gdb -nx -batch -x commands.gdb`처럼 명시 파일을 사용합니다. `dump_regs`의 0xE000ED28은 CFSR(Configurable Fault Status Register) 주소이고, 해석은 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에 있습니다. `$xPSR`·`$msp`·`$psp` 같은 레지스터 이름은 GDB 서버가 보내는 target description에 그 이름으로 있어야 씁니다. OpenOCD v0.12.0은 `src/target/armv7m.c`에서 이 레지스터를 `xPSR`로 부르고, GDB는 이름의 대소문자를 구분합니다. 이후 master는 같은 파일에서 `xpsr`로 바꿨으므로, 사용하는 OpenOCD의 target description 이름을 확인합니다.
 
 ## RTOS Awareness
 
@@ -191,18 +212,20 @@ arm-none-eabi-gdb firmware.elf
 
 pyOCD v0.36.0의 내장 target 목록에 STM32F407이 없으므로, 문서 *target_support.md*대로 `pyocd pack install`로 그 부품의 CMSIS-Pack을 먼저 설치합니다. 정확한 target 이름은 `pyocd pack find stm32f407`로 확인합니다. pyOCD는 같은 기능을 Python API로도 제공합니다.
 
-pyOCD v0.36.0 `docs/api_examples.md`의 예를 줄인 것입니다. flash 쓰기는 `FileProgrammer`가 합니다.
+pyOCD v0.36.0 `docs/api_examples.md`의 예를 줄인 것입니다. flash 쓰기는 `FileProgrammer`가 하며 ELF는 section 주소를 포함합니다. Raw .bin은 loader의 default와 target map에 의존하므로 사용할 때 base_address를 명시·확인합니다. 아래 기본 경로는 firmware를 쓰거나 자동 resume하지 않습니다.
 
 ```python
 from pyocd.core.helpers import ConnectHelper
 from pyocd.flash.file_programmer import FileProgrammer
 
-with ConnectHelper.session_with_chosen_probe() as session:
+session = ConnectHelper.session_with_chosen_probe()
+if session is None:
+    raise RuntimeError("no debug probe selected")
+with session:
     target = session.board.target
-    FileProgrammer(session).program("firmware.bin")
     target.reset_and_halt()
     print("pc: 0x%X" % target.read_core_register("pc"))
-    target.resume()
+    # Explicit programming, when intended: FileProgrammer(session).program("firmware.elf")
 ```
 
 ## SWO / RTT viewer 통합
@@ -257,38 +280,94 @@ GDB 안에서는 PyCortexMDebug가 같은 일을 합니다. 저장소 README에 
 
 ## CI에서 자동 flash·테스트
 
-```bash
-#!/usr/bin/env bash
-# flash_and_test.sh
+PySerial로 UART를 먼저 열고 과거 출력은 지운 뒤, server readiness와 GDB 종료 코드를 확인하는 예제입니다. 이 스크립트의 flash 경로는 지정 ELF를 실제 target에 쓰는 절차이며, 보드 외 검증에서는 독립 stub process와 PTY로 정상·server 실패·GDB 실패·잘못된 marker를 검사합니다.
 
-openocd -f interface/stlink.cfg -f target/stm32f4x.cfg &
-OPENOCD_PID=$!
-sleep 1
+```python
+# flash_and_test.py — bounded readiness/capture; pyserial required
+import argparse
+import pathlib
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import serial
 
-arm-none-eabi-gdb -batch \
-    -ex "target extended-remote :3333" \
-    -ex "monitor reset halt" \
-    -ex "load build/firmware.elf" \
-    -ex "monitor reset run" \
-    -ex "quit"
-
-# UART에서 test 결과 수신
-timeout 30 cat /dev/ttyUSB0 > test_result.txt
-kill $OPENOCD_PID
-
-grep "ALL PASS" test_result.txt
+p = argparse.ArgumentParser()
+p.add_argument("--port", required=True)
+p.add_argument("--elf", required=True)
+p.add_argument("--openocd", default="openocd")
+p.add_argument("--gdb", default="arm-none-eabi-gdb")
+a = p.parse_args()
+if not pathlib.Path(a.elf).is_file():
+    raise SystemExit("ELF not found")
+stop = threading.Event()
+lines = []
+with tempfile.TemporaryDirectory() as directory, (pathlib.Path(directory)/"server.log").open("w") as log, serial.Serial(a.port, 115200, timeout=0.1) as uart:
+    uart.reset_input_buffer()                 # discard old run output before reset
+    server = subprocess.Popen([a.openocd, "-f", "interface/stlink.cfg", "-f", "target/stm32f4x.cfg"],
+                              stdout=log, stderr=subprocess.STDOUT)
+    reader = None
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            if server.poll() is not None:
+                raise RuntimeError("OpenOCD exited before ready")
+            text = (pathlib.Path(directory)/"server.log").read_text(errors="replace")
+            if "Listening on port 3333 for gdb connections" in text:
+                with socket.create_connection(("127.0.0.1", 3333), timeout=1):
+                    break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("OpenOCD readiness timeout")
+            time.sleep(0.05)
+        def capture():
+            deadline = time.monotonic() + 30
+            pending = b""
+            while not stop.is_set() and time.monotonic() < deadline:
+                pending += uart.read(1024)
+                if len(pending) > 4096 or len(lines) > 1000:
+                    lines.append("CAPTURE ERROR")
+                    return
+                while b"\n" in pending:
+                    raw, pending = pending.split(b"\n", 1)
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if line:
+                        lines.append(line)
+                        if line in ("ALL PASS", "ALL FAIL"):
+                            return
+        reader = threading.Thread(target=capture)
+        reader.start()                        # capture before firmware is reset and run
+        subprocess.run([a.gdb, "-nx", "-batch", "-ex", "set remotetimeout 5",
+            "-ex", "target extended-remote 127.0.0.1:3333", "-ex", "monitor reset halt",
+            "-ex", "load " + str(pathlib.Path(a.elf).resolve()),
+            "-ex", "monitor reset run", "-ex", "disconnect"], check=True, timeout=20)
+        reader.join(timeout=31)
+        if reader.is_alive() or "ALL PASS" not in lines or "ALL FAIL" in lines:
+            raise RuntimeError("missing or failed test result: " + repr(lines))
+        print("ALL PASS")
+    finally:
+        stop.set()
+        if reader is not None:
+            reader.join(timeout=1)
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
 ```
 
-OpenOCD를 백그라운드로 띄우고, GDB batch 모드로 flash와 reset을 한 뒤, UART로 결과를 받아 판정하는 구조입니다. `sleep 1`은 OpenOCD가 포트를 열기까지 기다리는 자리이고, 위의 `Listening on port 3333` 줄을 기다리게 바꾸면 더 확실합니다. 보드가 없어 실행하지 않았습니다.
+기존 `timeout cat`은 marker를 받아도 계속 대기하고, `grep ALL PASS`는 다른 문자열의 부분 일치나 과거 출력에도 통과할 수 있었습니다. Capture·timeout·reader thread 오류는 실패로 처리하고 OpenOCD 정리는 finally에서 수행합니다. 단일 세션용이며 병행 CI는 고유 port/device를 배정해야 합니다.
 
 ## 자주 보는 함정
 
 > Optimized 코드에 source-level breakpoint
 
 ```c
-int compute(int x) {
-    int a = x * 2;       // 2행: -O2에서도 명령 있음 (lsls)
-    int b = a + 1;       // 3행: -O2·-Og에서 주소 없음
+unsigned compute(unsigned x) {
+    unsigned a = (unsigned)x * 2u;       // 2행: -O2에서도 명령 있음 (lsls)
+    unsigned b = a + 1u;       // 3행: -O2·-Og에서 주소 없음
     return b;            // 4행: 주소 없음
 }
 ```
@@ -332,7 +411,7 @@ backtrace는 stack에 저장된 복귀 주소와 프레임 정보를 따라가�
 
 - OpenOCD·pyOCD가 gdbserver, GDB가 client이고, gdbserver가 JTAG/SWD로 target과 통신합니다.
 - `target extended-remote :3333`로 붙고, `monitor`로 OpenOCD 명령을 내립니다.
-- LLDB `-w write`는 값이 같아도 쓰기마다 멈추고(네 번), GDB `watch`와 같은 LLDB `-w modify`는 값이 바뀐 i = 11에서만 멈췄습니다(QEMU 실행). Cortex-M4의 watchpoint는 칩에 따라 1개 또는 4개입니다.
+- LLDB `-w write`는 값이 같아도 쓰기마다 멈추고(네 번), GDB `watch`와 같은 LLDB `-w modify`는 값이 바뀐 i = 11에서만 멈췄습니다(QEMU 실행). 실물 Cortex-M4의 watchpoint 수는 해당 칩의 구현을 확인해야 합니다.
 - 프로젝트 `.gdbinit`은 `auto-load safe-path`에 등록해야 읽힙니다.
 - OpenOCD는 `-rtos`를 줘야 RTOS task를 thread로 보여 줍니다.
 - SVD로 peripheral register를 이름으로 읽습니다(cortex-debug, PyCortexMDebug).

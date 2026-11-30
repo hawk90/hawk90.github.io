@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> FIT은 **device tree 형식의 파일 하나에 kernel·DTB·ramdisk를 넣고, 각각의 hash와 "어떤 조합으로 부팅할지(configuration)"를 함께 적은 컨테이너**입니다. U-Boot는 부팅할 때 hash를 다시 계산해 한 byte라도 바뀐 이미지를 거부합니다. 단, 어떤 configuration이 선택되는지는 `default` 속성만 보고 판단하면 안 됩니다.
+> FIT은 **device tree 형식의 파일 하나에 kernel·DTB·ramdisk를 넣고, 각각의 hash와 "어떤 조합으로 부팅할지(configuration)"를 함께 적은 컨테이너**입니다. U-Boot는 해당 이미지의 hash 노드가 있고 검증이 활성화된 경우, hash를 다시 계산해 바뀐 데이터를 거부합니다. 단, 어떤 configuration이 선택되는지는 `default` 속성만 보고 판단하면 안 됩니다.
 
 이 글의 FIT은 실제로 만들어 부팅했습니다. 재료는 [14장](/blog/embedded/bootloader/chapter14-bootflow-bootmeth)의 Debian 13.7 arm64 kernel(37,660,608 byte), QEMU `virt` DTB를 바탕으로 `chosen/bootargs`만 다르게 만든 rev A·rev B DTB 두 개, 파일 하나짜리 gzip initramfs입니다. 이것들을 U-Boot v2024.04 빌드가 만든 `tools/mkimage`로 묶고, QEMU 11.1.3 `virt`(`qemu_arm64_defconfig`)에서 `bootm`했습니다.
 
@@ -22,7 +22,7 @@ kernel, DTB, initramfs를 따로 두면 세 파일의 버전이 어긋나는 일
 
 ## ITS 작성
 
-FIT의 원본은 ITS(Image Tree Source)라는 device tree source 파일입니다. 아래는 실험에 쓴 `board.its`를 바탕으로 한 권장형입니다. 실제 파일과는 두 군데가 다릅니다. 실험 파일은 ramdisk에 `compression = "gzip"`을 적어 아래의 경고를 직접 확인했고, `fdt-2`에는 `fdt-1`과 같은 속성을 모두 적었습니다.
+FIT의 원본은 ITS(Image Tree Source)라는 device tree source 파일입니다. 아래는 실험에 쓴 `board.its`를 바탕으로 한 권장형입니다. 실험 파일과 다른 부분은 ramdisk의 `compression`입니다. 실험 파일은 `"gzip"`을 적어 아래의 경고를 직접 확인했고, 권장형은 `"none"`으로 고쳤습니다. 두 DTB 노드에는 필요한 속성을 모두 적었습니다.
 
 ```dts
 /dts-v1/;
@@ -53,7 +53,11 @@ FIT의 원본은 ITS(Image Tree Source)라는 device tree source 파일입니다
 		fdt-2 {
 			description = "DTB rev B";
 			data = /incbin/("./virt-revB.dtb");
-			/* fdt-1과 같은 속성 */
+			type = "flat_dt";
+			arch = "arm64";
+			compression = "none";
+			load = <0x43000000>;
+			hash-1 { algo = "sha256"; };
 		};
 		ramdisk-1 {
 			description = "Initramfs";
@@ -185,7 +189,7 @@ Bad Data Hash
 ERROR -2: can't get kernel image!
 ```
 
-kernel로 넘어가기 전에 멈췄습니다. 저장 장치의 bit 오류나 전송 중 손상은 이렇게 잡힙니다. 그러나 이 보호에는 한계가 있습니다. 바뀐 kernel로 `mkimage`를 다시 돌리면 hash 노드도 새 값으로 채워지고, U-Boot는 그 FIT을 정상으로 받아들입니다. hash는 "파일 안에서 서로 맞는가"만 보기 때문입니다. "내가 만든 이미지인가"를 확인하려면 서명이 필요합니다.
+kernel로 넘어가기 전에 멈췄습니다. 저장 장치의 bit 오류나 전송 중 손상은 이렇게 잡힙니다. 단, 이 실험은 `verify`의 기본 동작으로 검증한 결과입니다. 같은 빌드에서 `setenv verify no`로 hash 검증을 끄면 손상된 데이터도 이 검사를 통과할 수 있습니다. hash 노드가 있다는 사실만으로 검증 강제가 보장되지는 않습니다. 또한 바뀐 kernel로 `mkimage`를 다시 돌리면 hash 노드도 새 값으로 채워지고, U-Boot는 그 FIT을 정상으로 받아들입니다. hash는 "파일 안에서 서로 맞는가"만 보기 때문입니다. "내가 만든 이미지인가"를 확인하려면 서명이 필요합니다.
 
 ## 어떤 configuration이 선택되나 — `default`가 무시되는 경우
 

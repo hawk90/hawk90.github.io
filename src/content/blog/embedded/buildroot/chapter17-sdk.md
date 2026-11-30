@@ -163,13 +163,14 @@ $ source /opt/sdk/.../environment-setup
 $ cd ~/myapp
 $ ./configure \
     --host=aarch64-buildroot-linux-gnu \
-    --prefix=/usr \
-    --with-sysroot="${STAGING_DIR}"
+    --prefix=/usr
 $ make -j$(nproc)
 $ make DESTDIR=$PWD/install install
 ```
 
 `--host`가 결정적입니다. `--build`를 같이 지정하면 더 명시적이지만 autotools가 환경에서 추론합니다. `--prefix=/usr`는 *target 보드의 설치 위치*고, `DESTDIR`은 *workstation의 staging 위치*입니다.
+
+`--with-sysroot`는 모든 Autotools 프로젝트가 지원하는 공통 옵션이 아닙니다. 지원하지 않는 프로젝트에서는 경고만 나오므로 이 예제에는 넣지 않았습니다. SDK 컴파일러의 sysroot는 `$CC -print-sysroot`로 확인하고, 프로젝트가 별도로 제공하는 configure 옵션은 그 프로젝트 문서에 따라 추가합니다.
 
 ### CMake
 
@@ -274,7 +275,7 @@ application 개발자가 GUI에서 코드를 짜고 싶다면 IDE에 SDK를 연�
 }
 ```
 
-`.vscode/settings.json`은 빌드 task에서 SDK 환경을 source하도록 wrapper script를 부르는 패턴이 깔끔합니다.
+다음 `.vscode/settings.json`은 CMake Tools의 configure 단계에 SDK 경로와 toolchain file을 전달합니다. SDK의 `environment-setup`을 source하는 설정은 아닙니다. 별도 빌드 task에서 SDK 환경 변수가 필요하면 해당 task가 실행하는 셸에서 환경 스크립트를 source합니다.
 
 ```json
 {
@@ -324,25 +325,33 @@ SDK를 사내에 배포하면 *버전 식별*이 핵심입니다. 같은 보드�
 파일 이름은 처음부터 `BR2_SDK_PREFIX`로 정할 수 있습니다. 매뉴얼은 이 값을 환경 변수로 덮어쓸 수 있다고 적습니다.
 
 ```bash
-$ make sdk BR2_SDK_PREFIX=sdk-myproduct-v1.4.2
-$ sha256sum output/images/sdk-myproduct-v1.4.2.tar.gz \
-    > output/images/sdk-myproduct-v1.4.2.tar.gz.sha256
-$ aws s3 cp output/images/sdk-myproduct-v1.4.2.tar.gz \
-    s3://company-artifacts/sdk/
+set -eu
+make sdk BR2_SDK_PREFIX=sdk-myproduct-v1.4.2
+(
+    cd output/images
+    sha256sum sdk-myproduct-v1.4.2.tar.gz \
+        > sdk-myproduct-v1.4.2.tar.gz.sha256
+    aws s3 cp sdk-myproduct-v1.4.2.tar.gz s3://company-artifacts/sdk/
+    aws s3 cp sdk-myproduct-v1.4.2.tar.gz.sha256 s3://company-artifacts/sdk/
+)
 ```
 
 파일명에 *제품·버전*을 명시하고, *체크섬을 동봉*하며, 사내 artifact repo(S3·Artifactory·Nexus 등)에 올립니다. application 팀은 다음과 같이 받습니다.
 
 ```bash
-$ wget https://artifacts.example.com/sdk/sdk-myproduct-v1.4.2.tar.gz
-$ wget https://artifacts.example.com/sdk/sdk-myproduct-v1.4.2.tar.gz.sha256
-$ sha256sum -c sdk-myproduct-v1.4.2.tar.gz.sha256
-sdk-myproduct-v1.4.2.tar.gz: OK
-$ tar xzf sdk-myproduct-v1.4.2.tar.gz -C /opt/sdk/
-$ /opt/sdk/aarch64-buildroot-linux-gnu_sdk-buildroot/relocate-sdk.sh
+set -eu
+wget https://artifacts.example.com/sdk/sdk-myproduct-v1.4.2.tar.gz
+wget https://artifacts.example.com/sdk/sdk-myproduct-v1.4.2.tar.gz.sha256
+sha256sum -c sdk-myproduct-v1.4.2.tar.gz.sha256
+SDK_ROOT="${SDK_ROOT:-$HOME/sdk}"
+mkdir -p "$SDK_ROOT"
+tar xzf sdk-myproduct-v1.4.2.tar.gz -C "$SDK_ROOT"
+"$SDK_ROOT/sdk-myproduct-v1.4.2/relocate-sdk.sh"
 ```
 
-SDK에는 Buildroot revision을 적은 파일이 따로 들어가지 않습니다(위 최상위 목록 참고). 빌드할 때 `git describe` 값을 `BR2_SDK_PREFIX`나 별도 파일로 남겨 두면 *문제 발생 시 정확히 어느 트리·commit*에서 만든 SDK인지 추적 가능합니다. CI에서 SDK 빌드 job을 분리해 매 tagged release마다 자동 발급하는 게 표준 패턴입니다 (자세한 흐름은 [Ch 19: CI/CD](/blog/embedded/buildroot/chapter19-cicd)).
+체크섬 파일에는 archive의 **파일명만** 기록되므로 다운로드한 디렉터리에서 검증할 수 있습니다. `BR2_SDK_PREFIX`는 tarball 이름과 내부 최상위 디렉터리 이름을 함께 정하므로 여기서는 `sdk-myproduct-v1.4.2/`를 씁니다. 이미 만든 tarball의 파일명만 바꾸는 것은 내부 디렉터리 이름을 바꾸지 않습니다.
+
+SDK에는 Buildroot revision을 적은 파일이 따로 들어가지 않습니다(위 최상위 목록 참고). 빌드할 때 `git describe` 값을 `BR2_SDK_PREFIX`나 별도 파일로 남겨 두면 *문제 발생 시 정확히 어느 트리·commit*에서 만든 SDK인지 추적 가능합니다. CI에서는 이미지와 SDK를 같은 빌드 job에서 생성하고, tagged release의 배포 job으로 완성된 산출물을 전달합니다(자세한 흐름은 [Ch 19: CI/CD](/blog/embedded/buildroot/chapter19-cicd)).
 
 ## Yocto SDK와의 차이
 

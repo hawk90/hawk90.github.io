@@ -51,7 +51,7 @@ void bootcount_store(ulong a)
 }
 ```
 
-`upgrade_available`이 1일 때만 저장합니다. 이 변수를 filesystem backend(`CONFIG_BOOTCOUNT_FS`)만의 것으로 설명하는 자료가 있지만, v2024.04의 환경 backend도 같은 변수로 동작을 켜고 끕니다. 평소에 매 부팅마다 flash를 지우고 쓰지 않으려는 장치입니다.
+`upgrade_available`을 10진수로 읽어 0이 아닐 때 저장합니다(이 실험은 1). 이 변수를 filesystem backend(`CONFIG_BOOTCOUNT_FS`)만의 것으로 설명하는 자료가 있지만, v2024.04의 환경 backend도 같은 변수로 동작을 켜고 끕니다. 평소에 매 부팅마다 flash를 지우고 쓰지 않으려는 장치입니다.
 
 실험에서는 "새 이미지가 매번 실패하는" 상황을 `bootcmd`를 그냥 `reset`으로 두어 흉내 냈습니다.
 
@@ -113,6 +113,7 @@ RAUC는 bootcount 대신 슬롯마다 남은 횟수를 환경에 둡니다. RAUC
 RAUC 저장소의 예제 `contrib/uboot.sh`는 이 변수들로 슬롯을 고릅니다. 이 스크립트의 슬롯 선택 부분은 그대로 두고, kernel을 읽는 줄(원본은 NAND의 `nand read`)만 이 QEMU 디스크에 맞게 바꿨습니다. 또 `bootm`이 실패하면 실제 제품에서는 watchdog이 리셋하겠지만, QEMU에는 watchdog을 두지 않았으므로 마지막에 `reset`을 붙였습니다.
 
 ```text
+setenv bootargs
 for BOOT_SLOT in "${BOOT_ORDER}"; do
   if test "x${bootargs}" != "x"; then
     # skip remaining slots
@@ -142,6 +143,8 @@ run load_kernel
 bootm ${fit_addr}
 reset    # 이 실험에서 더한 줄 (watchdog 대신)
 ```
+
+선택 전에 `setenv bootargs`로 이전 값을 지우는 줄도 유지해야 합니다. 이 스크립트는 `bootargs`가 이미 있으면 나머지 슬롯을 건너뛰기 때문입니다.
 
 원본 예제를 그대로 쓸 때 걸리는 점이 하나 있습니다. 원본은 `load_kernel`에서 `${kernel_loadaddr}`에 읽고 마지막 줄은 `bootm ${loadaddr_kernel}`로 부팅합니다. 변수 이름이 서로 달라서, 그대로 두면 읽은 곳과 다른 주소를 부팅합니다. 위에서는 둘 다 `${fit_addr}`로 맞췄습니다. 파일 머리의 주석도 "가능한 예시일 뿐이며 사용 환경에 맞게 고쳐야 한다"고 적고 있습니다.
 
@@ -198,7 +201,7 @@ kernel·DTB·rootfs는 슬롯마다 따로 두지만, 장치 고유 정보와 �
 ## 정리
 
 - `CONFIG_BOOTCOUNT_LIMIT`은 부팅마다 `bootcount`를 올리고, `bootcount > bootlimit`이면 `altbootcmd`를 실행합니다. QEMU에서 `bootlimit=3`은 네 번째 부팅에 넘어갔습니다.
-- `CONFIG_BOOTCOUNT_ENV`도 `upgrade_available=1`일 때만 카운트를 저장합니다. 0이면 실패가 반복돼도 `altbootcmd`로 가지 않고 계속 재부팅했습니다.
+- `CONFIG_BOOTCOUNT_ENV`도 `upgrade_available`이 0이 아닐 때만 카운트를 저장합니다. 0이면 실패가 반복돼도 `altbootcmd`로 가지 않고 계속 재부팅했습니다.
 - RAUC의 U-Boot 인터페이스는 `BOOT_ORDER`와 `BOOT_<이름>_LEFT`이고, `contrib/uboot.sh` 구조로 B 실패 3회 뒤 A로 넘어가 `rauc.slot=A`로 부팅했습니다. 원본 예제의 `kernel_loadaddr`/`loadaddr_kernel` 불일치는 고쳐서 써야 합니다.
 - 성공한 슬롯의 횟수도 줄어들므로, OS가 `rauc status mark-good`으로 다시 채워야 합니다. 실패가 리셋으로 이어지도록 watchdog을 둡니다.
 - 슬롯 상태가 사는 U-Boot 환경은 bootloader 밖에, redundant로 둡니다.
@@ -217,3 +220,4 @@ kernel·DTB·rootfs는 슬롯마다 따로 두지만, 장치 고유 정보와 �
 - [Ch 28: Flash layout과 파티션 사이즈 산정](/blog/embedded/bootloader/chapter28-flash-layout) — boot/rootfs/shared 영역 크기 결정
 - [Buildroot Ch 16: OTA 통합](/blog/embedded/buildroot/chapter16-ota) — Buildroot 측 RAUC·SWUpdate 패키징
 - [원문 — U-Boot doc/README.bootcount](https://docs.u-boot.org/en/v2025.01/api/bootcount.html)
+- [RAUC v1.14 U-Boot 예제](https://github.com/rauc/rauc/blob/v1.14/contrib/uboot.sh) — 슬롯 선택 전 bootargs 초기화와 주소 변수 확인

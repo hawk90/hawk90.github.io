@@ -15,7 +15,7 @@ topics: ["embedded"]
 
 ## 어떤 상황에서 쓰나
 
-"왜 안 되지?"를 30분 이상 들여다보고 있다면 이 글이 필요합니다. 임베디드는 desktop과 달리 print 한 줄 추가가 비싸고, 실행이 한 번에 몇 분씩 걸리며, 재현이 잘 안 되는 일이 일상입니다. 그래서 *추측 → 코드 수정*을 반복하는 desktop식 디버깅은 곧 한계에 부딪힙니다.
+"왜 안 되지?"를 30분 이상 들여다보고 있다면 이 글이 필요합니다. 임베디드는 desktop과 달리 print 한 줄 추가가 비싸고, 실행이 한 번에 몇 분씩 걸리며, 재현이 잘 안 되는 일이 일상입니다. 그래서 *추측 → 코드 수정*만 반복하는 디버깅은 곧 한계에 부딪힙니다.
 
 대신 *증상 → 가설 → 측정*을 한 사이클로 보고, 한 번에 *한 가정*만 검증하는 습관이 필요합니다. 이 글은 사고 흐름을 정리합니다.
 
@@ -27,7 +27,7 @@ topics: ["embedded"]
 2. **모델 (Model)** — 코드가 어떻게 동작한다고 *내가 믿는지*
 3. **차이 (Discrepancy)** — 모델과 증상 사이의 모순
 4. **가설 (Hypothesis)** — 모순을 만들 수 있는 *구체적* 원인
-5. **측정 (Measurement)** — 가설을 깨거나 굳힐 단 한 번의 관찰
+5. **측정 (Measurement)** — 가설의 예측과 비교할 관찰 및 반복 조건
 
 막힌 디버깅에서 흔히 빠지는 것은 *모델*을 의심하는 단계입니다. "이 ISR은 분명 enable 되어 있다"는 *믿음*이지 *측정*이 아닙니다. 코드를 한 번 더 읽는 대신, 디버거로 NVIC의 enable·pending 레지스터 값을 직접 읽어 봅니다(구체적인 레지스터와 읽는 법은 [10-07](/blog/embedded/modern-recipes/part10-07-interrupt-debugging)).
 
@@ -37,13 +37,13 @@ LED가 깜빡이지 않는 경우를 예로 한 사이클을 적어 보면 다�
 
 | 단계 | 가설 | 측정 | 결과 |
 | --- | --- | --- | --- |
-| A | main()에 진입하지 못한다 | main() 첫 줄에서 LED를 켠다 | 켜짐 → 기각 |
-| B | GPIOC 클럭이 꺼져 있다 | 디버거로 `RCC->AHB1ENR` bit 2(GPIOCEN)를 읽는다 | 1 → 기각 |
+| A | main()에 진입하지 못한다 | main() 진입에 breakpoint를 걸어 PC를 확인한다 | 해당 위치 정지 → 그 실행의 미진입 가설 기각 |
+| B | GPIOC 클럭이 꺼져 있다 | 디버거로 `RCC->AHB1ENR` bit 2(GPIOCEN)를 읽는다 | 1 → 해당 시점의 enable bit=0 가설 기각 |
 | C | LED가 GPIOC가 아닌 다른 포트에 있다 | 회로도를 본다 | GPIOA → 채택 |
 
 마지막 행에서 바뀐 것은 코드가 아니라 모델입니다. 코드는 처음부터 모델대로 동작했고, 모델이 회로와 달랐습니다. STM32F4에서 `RCC_AHB1ENR`의 bit 2가 GPIOC enable이라는 것은 `cmsis_device_f4`의 `RCC_AHB1ENR_GPIOCEN_Pos`(2)에서 확인할 수 있습니다.
 
-각 가설은 *측정 가능*하고 *YES/NO*로 답이 나와야 합니다. "뭔가 이상하다"는 가설이 아닙니다.
+각 가설은 관찰로 반증할 수 있는 예측과 검사 조건을 가져야 합니다. 간헐 현상은 YES/NO 한 번 대신 표본 수·측정 오차·신뢰 구간도 필요합니다. "뭔가 이상하다"는 가설이 아닙니다.
 
 ## Binary Search — 변경 이분 탐색
 
@@ -60,12 +60,18 @@ git bisect good                 # 또는 bad
 git bisect reset
 ```
 
-판정을 스크립트로 만들 수 있으면 `git bisect run`이 반복을 대신합니다. `git help bisect`에 따르면 스크립트가 0으로 끝나면 good, 1~127(125 제외)이면 bad이고, 125는 그 commit을 건너뜁니다. 50개 commit 중 37번째에서 설정값이 바뀌는 장난감 저장소를 만들어 돌려 봤습니다(git 2.54.0).
+판정을 스크립트로 만들 수 있으면 `git bisect run`이 반복을 대신합니다. [Git bisect 공식 문서](https://git-scm.com/docs/git-bisect)에 따르면 스크립트가 0으로 끝나면 good, 1~127(125 제외)이면 bad이고, 125는 그 commit을 건너뜁니다. 단일 선형 이력의 50개 commit 중 37번째에서 설정값이 바뀌는 장난감 저장소를 만들어 돌려 봤습니다(git 2.54.0).
 
 ```bash
 cat ../test.sh
 #!/bin/sh
-grep -q "TIMEOUT_MS 10" config.h      # 0 = good, 1 = bad
+test -f config.h || exit 125          # this revision is not testable
+grep -Eq '^#define TIMEOUT_MS 10$' config.h
+rc=$?
+case "$rc" in
+  0|1) exit "$rc" ;;                 # observed good / bad
+  *) exit 128 ;;                     # test infrastructure error: abort bisect
+esac
 
 git bisect start HEAD v1.2.0 && git bisect run ../test.sh
 ```
@@ -84,21 +90,30 @@ running '../test.sh'
 78ba5b6598a9cb834d13a0f576c005b4e8de51f6 is the first bad commit
 ```
 
-good(v1.2.0, 1번) 뒤의 49개 commit을 테스트 다섯 번으로 줄였습니다. log₂(49) ≈ 5.6이니 다섯~여섯 번입니다. 이 방법은 테스트가 같은 commit에서 늘 같은 답을 낼 때만 성립합니다. 간헐 버그라면 한 commit에서 good이 나와도 정말 good인지 모르므로, 아래 「재현부터 안정시키기」의 반복 횟수를 테스트 스크립트 안에 넣어야 bisect가 의미를 갖습니다.
+기존 장난감 실행에서는 good(v1.2.0, 1번) 뒤 49개 후보를 다섯 번 검사해 좁혔습니다. Endpoint 선택·skip·이력 모양에 따라 횟수는 달라지며 bad/good가 한 번만 전환되는 재현 가능한 판정이 전제입니다. log₂(49) ≈ 5.6이니 다섯~여섯 번입니다. 종료 코드가 단순히 0이 아니라는 이유만으로 build 도구 부재나 통신 실패를 bad로 판정하지 않습니다. 126/127 같은 shell 오류와 재현된 결함을 구분하고, 검사 불가능은 125로 skip하거나 인프라 오류는 128 이상으로 중단합니다. Skip이 경계에 몰리면 첫 bad를 유일하게 정하지 못할 수 있습니다. 간헐 버그라면 한 commit에서 good이 나와도 정말 good인지 모르므로, 아래 「재현부터 안정시키기」의 반복 횟수를 테스트 스크립트 안에 넣어야 bisect가 의미를 갖습니다.
 
 ## Code Search — 공간 이분 탐색
 
 큰 함수가 어디서부터 잘못되는지 모를 때는 중간에 print를 박고 반으로 줄입니다.
 
 ```c
-void process(uint8_t *buf, size_t n) {
-    parse_header(buf);            // 절반 위
-    printf("ALIVE 1\n");          // ← 중간
-    decode_payload(buf + 8, n - 8); // 절반 아래
+// process.c — reject short input before pointer arithmetic and subtraction
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+bool parse_header(const uint8_t *buf, size_t n);
+bool decode_payload(const uint8_t *buf, size_t n);
+
+bool process(const uint8_t *buf, size_t n) {
+    if (buf == NULL || n < 8) return false;
+    if (!parse_header(buf, n)) return false;
+    puts("ALIVE 1");
+    return decode_payload(buf + 8, n - 8);
 }
 ```
 
-`ALIVE 1`까지 나오면 위 절반은 무사합니다. 아래쪽으로 다시 절반을 가르고, 다시 절반을 가르고. 8단계면 256줄짜리 함수의 한 줄을 찾습니다.
+`ALIVE 1`은 그 실행이 표시 지점에 도달했다는 근거입니다. 앞에서 발생한 메모리 손상이 나중에 드러나거나 다른 코어가 비동기로 상태를 바꿀 수 있어 앞부분 전체가 올바르다는 보장은 아닙니다. 최초로 invariant가 깨지는 경계를 검사하며 구간을 좁힙니다. 독립된 256개 후보를 같은 조건에서 절반씩 배제할 수 있다면 8단계지만, 실제 제어 흐름·입력·race는 그런 단조 조건을 만족하는지 먼저 봐야 합니다.
 
 ## Changelog 우선 확인
 
@@ -139,7 +154,7 @@ git diff HEAD@{2.days} -- src/
 
 1시간에 한 번 발생하던 race를 1분에 한 번으로 줄이면 측정 한 번이 60배 싸집니다.
 
-반복 횟수도 계산합니다. 1회 실행에서 실패할 확률이 p일 때 n번 돌려 한 번이라도 실패를 볼 확률은 1 − (1 − p)^n입니다. 1000번에 3번 실패하는 버그(p = 0.003)를 95% 확률로 한 번 이상 보려면 998번이 필요합니다. 반대로 고친 뒤 n번 연속 통과했다면, 남은 실패 확률의 95% 상한은 대략 3/n입니다("rule of three").
+반복 횟수도 계산합니다. 각 실행이 독립이고 실패 확률 p가 일정한 Bernoulli 시행이라고 가정할 때 n번 돌려 한 번이라도 실패를 볼 확률은 1 − (1 − p)^n입니다. 1000번에 3번 실패하는 버그(p = 0.003)를 95% 확률로 한 번 이상 보려면 998번이 필요합니다. 같은 모델에서 n번 중 실패 0이면 빈도주의 one-sided 95% 상한은 `1 − 0.05^(1/n)`이며 큰 n에서 대략 3/n입니다. 이것은 해당 시험 조건의 p에 대한 구간이지 프로그램에 버그가 남아 있을 확률이 아닙니다. Reset·동일 seed·열 상태·부하 때문에 실행이 상관되거나 p가 바뀌면 이 공식을 그대로 적용하지 않습니다.
 
 ```text
 p=0.003: runs needed to see >=1 failure with 95%: 998
@@ -187,7 +202,7 @@ b: and.w r3, r3, #1              b: lsls r3, r0, #31
    beq.n 34 <b+0x16>                bx     lr
 ```
 
-명령은 분기 주소만 다르고 같습니다. 이런 변경 뒤 동작이 바뀌었다면 다른 원인이 있습니다. *수정으로 문제가 사라졌다*는 것과 *수정이 원인을 고쳤다*는 것은 다릅니다. 위 확률 계산처럼 간헐 버그는 고치지 않아도 한동안 안 보일 수 있으니, 같은 조건에서 *왜* 안 일어나는지 설명할 수 있어야 진짜 수정입니다.
+명령은 분기 주소만 다르고 같습니다. 같은 의미의 변경이라도 binary layout·최적화·타이밍이 달라져 race가 가려질 수 있습니다. 실제 ELF·생성 코드와 재현 조건을 비교해야 하며, 원인을 고쳤다는 근거는 별도로 필요합니다. *수정으로 문제가 사라졌다*는 것과 *수정이 원인을 고쳤다*는 것은 다릅니다. 위 확률 계산처럼 간헐 버그는 고치지 않아도 한동안 안 보일 수 있으니, 같은 조건에서 *왜* 안 일어나는지 설명할 수 있어야 진짜 수정입니다.
 
 ## 측정 도구 고르기
 
@@ -196,8 +211,8 @@ b: and.w r3, r3, #1              b: lsls r3, r0, #31
 | 도구 | 프로그램에 끼치는 것 | 함께 보는 글 |
 | --- | --- | --- |
 | printf / log | 출력 코드 실행 시간, 버퍼·UART 대기 | [10-11: 로깅 시스템](/blog/embedded/modern-recipes/part10-11-logging-system) |
-| GPIO pulse + 스코프·logic analyzer | 레지스터 쓰기 한두 번 | [10-10: 통신 프로토콜 분석](/blog/embedded/modern-recipes/part10-10-protocol-analyzer) |
-| SWO / RTT | ITM 쓰기 또는 RAM 버퍼 쓰기, 코어는 멈추지 않음 | [10-09: 타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) |
+| GPIO pulse + 스코프·logic analyzer | 레지스터 쓰기와 bus 접근; 코드·타이밍을 바꿈 | [10-10: 통신 프로토콜 분석](/blog/embedded/modern-recipes/part10-10-protocol-analyzer) |
+| SWO / RTT | ITM 쓰기 또는 RAM 버퍼 쓰기, halt 없이 가능하지만 buffer full 시 block/drop 설정에 달림 | [10-09: 타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) |
 | breakpoint halt + 메모리 읽기 | 코어 정지. 정지 중에도 주변장치·외부 세계는 진행 | [10-03: GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) |
 | ETM 명령 trace | 코어 밖 trace 하드웨어가 기록 | [10-09](/blog/embedded/modern-recipes/part10-09-timing-race-diag) |
 
@@ -230,7 +245,7 @@ GPIO 토글이 안 보이면 위 LED 예처럼 핀 배정부터 확인합니다.
 ## 정리
 
 - 디버깅은 *가설을 깨는* 일입니다. 코드를 고치기 전에 모델을 측정합니다.
-- 가설은 항상 YES/NO로 답이 나와야 합니다.
+- 가설마다 반증 가능한 예측·표본 범위·오차 조건을 정합니다.
 - `git bisect run`은 49개 commit을 테스트 다섯 번으로 줄였습니다. 테스트가 결정적일 때만 씁니다.
 - 코드가 그대로인데 결과가 바뀌면 toolchain·라이브러리·보드·전원을 기록과 비교합니다.
 - 간헐 버그의 반복 횟수는 실패 확률로 정합니다. p = 0.003을 95%로 한 번 보려면 998번입니다.

@@ -17,7 +17,7 @@ topics: ["embedded"]
 
 Lock-free stack의 pop, free list, node를 재사용하는 큐에서 나타납니다. 주차장에 비유해 보겠습니다. 내 차 자리(주소 A)를 보고 잠깐 자리를 비운 사이, 차가 빠지고 다른 차가 같은 자리에 섰습니다. 돌아와서 "A 자리에 차가 있다"만 확인하면 내 차인 줄 압니다. 번호판(tag)까지 봐야 다른 차라는 것을 압니다.
 
-Michael(2004)은 이 문제가 IBM System/370의 CAS 문서에서 처음 보고됐고, 메모리 회수와 상관없이 막아야 하는 문제라고 적습니다. 또 GC가 ABA를 항상 막아 준다는 것은 오해이며, node를 두 리스트 사이에서 옮기는 프로그램에서는 완벽한 GC 아래서도 ABA가 난다고 덧붙입니다(*Hazard Pointers*, IEEE TPDS 15(6), 2.3절).
+[Michael(2004) 원문](https://www.eecg.utoronto.ca/~amza/ece1747h/papers/hazard_pointers.pdf)은 이 문제가 IBM System/370의 CAS 문서에서 처음 보고됐고, 메모리 회수와 상관없이 막아야 하는 문제라고 적습니다. 또 GC가 ABA를 항상 막아 준다는 것은 오해이며, node를 두 리스트 사이에서 옮기는 프로그램에서는 완벽한 GC 아래서도 ABA가 난다고 덧붙입니다(*Hazard Pointers*, IEEE TPDS 15(6), 2.3절).
 
 ## 핵심 개념
 
@@ -34,7 +34,9 @@ Michael(2004)은 이 문제가 IBM System/370의 CAS 문서에서 처음 보고�
 2. **Hazard pointer** — 다른 스레드가 보고 있는 node는 해제·재사용하지 않습니다([9-04](/blog/embedded/modern-recipes/part9-04-hazard-pointer)).
 3. **RCU/epoch** — grace period가 끝나기 전에는 해제하지 않습니다([9-03](/blog/embedded/modern-recipes/part9-03-rcu-basics)).
 
-2와 3은 *메모리 해제·재사용* 때문에 생기는 ABA를 막습니다. 위 시나리오처럼 같은 node를 다시 push하는 경우는 해제가 없으므로 tag가 필요합니다.
+2와 3은 *메모리 해제·재사용* 때문에 생기는 ABA를 막습니다. 위 시나리오처럼 같은 node를 다시 push하는 논리적 ABA에는 이 보호만으로 충분하지 않습니다. Tag와 wrap 상한, reader가 남아 있을 때 재삽입 금지, 또는 lock으로 직렬화하는 계약 중 맞는 방법을 설계해야 합니다. Tag만으로 해제된 node의 `next` 역참조를 보호할 수는 없습니다.
+
+아래 ASan·TSan·console 결과는 기존 실행 기록입니다. 이번에 반환값·입력 검사와 정수 token 예제를 보완한 코드의 검증과 구분합니다. Tagged stress의 TSan 무경고와 정상 node 수는 관측 근거이며 전체 정당성의 증명은 아닙니다.
 
 ## 코드 / 실제 사용 예
 
@@ -68,7 +70,7 @@ int main()
 
     /* T2 runs: pop A, pop B, push A back (A's memory reused for the same node) */
     top.store(B); ttop.store(tagged{B, 1});             // pop A
-    top.store(C); ttop.store(tagged{C, 2});             // pop B (B is now free)
+    top.store(C); ttop.store(tagged{C, 2});             // pop B (detached, not deallocated)
     A->next = C; top.store(A); ttop.store(tagged{A, 3});// push A: stack is A -> C
 
     /* T1 resumes */
@@ -80,6 +82,7 @@ int main()
     bool tok = ttop.compare_exchange_strong(t1_tcur, want);
     std::printf("tagged CAS:        %s, current tag %llu, top is %c\n",
                 tok ? "succeeded" : "failed", (unsigned long long)ttop.load().tag, ttop.load().p->v);
+    return !ok || tok || top.load() != B || ttop.load().p != A;
 }
 ```
 
@@ -93,7 +96,7 @@ tagged CAS:        failed, current tag 3, top is A
 
 ### 8스레드에서 실제로 망가지는가
 
-Node 64개짜리 pool을 stack에 넣고 스레드 8개가 각자 200만 번 pop한 node를 바로 push합니다. Node를 해제하지 않으므로 use-after-free는 없고, 남는 문제는 ABA뿐입니다. 끝나고 stack을 따라가며 node를 셉니다.
+Node 64개짜리 pool을 stack에 넣고 스레드 8개가 각자 200만 번 pop한 node를 바로 push합니다. Node와 id는 실행 내내 유효하고 next는 atomic이므로, 해제된 객체 역참조와 next의 data race를 피한 채 논리적 ABA를 조사합니다. 이 전제 없이 일반 malloc/free stack으로 옮기면 tag가 있어도 수명 보호가 추가로 필요합니다. 끝나고 stack을 따라가며 node를 셉니다.
 
 ```cpp
 // aba_stress.cpp — 8 threads pop/push nodes of a fixed pool; count nodes at the end
@@ -105,7 +108,10 @@ Node 64개짜리 pool을 stack에 넣고 스레드 8개가 각자 200만 번 pop
 #include <vector>
 
 struct node { std::atomic<node *> next; int id; };   // atomic: read while another thread may write it
-constexpr int NODES = 64, THREADS = 8, OPS = 2000000;
+#ifndef ABA_OPS
+#define ABA_OPS 2000000
+#endif
+constexpr int NODES = 64, THREADS = 8, OPS = ABA_OPS;
 node pool[NODES];
 
 struct tagged { node *p; std::uint64_t tag; };
@@ -141,7 +147,8 @@ void push(node *n)
 
 int main(int argc, char **argv)
 {
-    use_tag = argc > 1 && !std::strcmp(argv[1], "tagged");
+    if (argc != 2 || (std::strcmp(argv[1], "plain") != 0 && std::strcmp(argv[1], "tagged") != 0)) return 2;
+    use_tag = !std::strcmp(argv[1], "tagged");
     for (int i = 0; i < NODES; i++) { pool[i].id = i; pool[i].next.store(i + 1 < NODES ? &pool[i + 1] : nullptr); }
     top = &pool[0]; ttop = tagged{&pool[0], 0};
     std::vector<std::thread> t;
@@ -153,6 +160,7 @@ int main(int argc, char **argv)
         if (seen[n->id]++) dup++;
     std::printf("%-7s nodes reachable %d of %d%s\n", use_tag ? "tagged" : "plain",
                 count > NODES ? -1 : count, NODES, dup ? " (cycle: a node appears twice)" : "");
+    return count != NODES || dup != 0;
 }
 ```
 
@@ -173,7 +181,7 @@ exit=0
 
 ### Tagged pointer (struct + 16바이트 CAS)
 
-위 두 프로그램의 `tagged` 구조체가 이 방식입니다. 16바이트 CAS가 lock-free인지는 컴파일러와 런타임에 달려 있습니다. [9-05](/blog/embedded/modern-recipes/part9-05-cas-patterns)에서 같은 M2 위에서도 macOS의 Apple clang은 LSE `caspal` 한 명령을, Debian의 g++ 14.2.0은 libatomic의 `__atomic_compare_exchange_16` 호출을 만들었습니다. 후자는 `is_always_lock_free`가 0이었습니다.
+위 두 프로그램의 `tagged` 구조체가 이 방식입니다. 64비트 tag도 유한하므로 관측 중 wrap하지 않는다는 전제가 필요합니다. Pointer가 유효한 fixed pool과 atomic next는 이 예제의 독립적인 안전 조건이며 tag가 이를 대신하지 않습니다. 16바이트 CAS가 lock-free인지는 컴파일러와 런타임에 달려 있습니다. [9-05](/blog/embedded/modern-recipes/part9-05-cas-patterns)에서 같은 M2 위에서도 macOS의 Apple clang은 LSE `caspal` 한 명령을, Debian의 g++ 14.2.0은 libatomic의 `__atomic_compare_exchange_16` 호출을 만들었습니다. 후자는 `is_always_lock_free`가 0이었습니다.
 
 ### 포인터 상위 비트에 16비트 tag
 
@@ -183,9 +191,11 @@ exit=0
 - 하드웨어는 사용자 주소의 최상위 바이트(63:56)를 주소 변환에서 무시합니다(TBI, `tagged-pointers.rst` 13–16행). 그래도 그 아래 55:48비트는 무시되지 않으므로, tag를 넣은 값은 dereference 전에 반드시 마스크해야 합니다.
 - MTE를 쓰면 63:56 중 59:56비트가 메모리 태그 검사에 쓰입니다(`memory-tagging-extension.rst` 14–24행). Pointer Authentication의 PAC는 "55 minus the virtual address size" 비트를 상위에 차지합니다(`pointer-authentication.rst` 52–54행). 이 Debian 커널은 `CONFIG_ARM64_MTE=y`, `CONFIG_ARM64_PTR_AUTH=y`입니다.
 
-그래서 상위 비트 tag는 "MTE·PAC를 쓰지 않는 프로세스, 48비트 주소"라는 조건을 확인한 뒤에 씁니다. 이 Mac에서 정적 객체의 주소는 상위 16비트가 0이었습니다(아래 출력 첫 줄). 다른 운영체제의 주소 배치는 이 글에서 확인하지 않았습니다.
+그래서 상위 비트 tag는 "MTE·PAC를 쓰지 않는 프로세스, 48비트 주소"라는 조건을 확인한 뒤에 씁니다. 기존 Mac 주소 probe의 상위 16비트는 0이었습니다(아래 기존 로그 첫 줄). 다른 운영체제의 주소 배치는 이 글에서 확인하지 않았습니다.
 
-16비트 tag의 진짜 한계는 wraparound입니다. 느린 스레드가 값을 읽은 뒤 다른 스레드들이 정확히 65,536번 갱신하면 tag가 한 바퀴 돌아 같은 값이 됩니다.
+상위 비트 배치는 ABI에 종속됩니다. 아래 코드는 실제 포인터를 인코딩하거나 역참조하지 않고 48비트 정수 key로 tag wrap만 재현합니다. 이 실행이 tagged pointer ABI의 적합성을 검증하지는 않습니다.
+
+16비트 tag의 한계 중 하나는 wraparound입니다. 느린 스레드가 값을 읽은 뒤 다른 스레드들이 정확히 65,536번 갱신하면 tag가 한 바퀴 돌아 같은 값이 됩니다.
 
 ```cpp
 // tagwrap.cpp — a 16-bit tag in the top bits repeats after 65536 updates
@@ -193,19 +203,19 @@ exit=0
 #include <cstdint>
 #include <cstdio>
 
-static inline std::uintptr_t pack(void *p, std::uint16_t tag) { return (std::uintptr_t)p | ((std::uintptr_t)tag << 48); }
+static constexpr std::uint64_t pack(std::uint64_t key, std::uint16_t tag)
+{ return (key & UINT64_C(0x0000ffffffffffff)) | (std::uint64_t{tag} << 48); }
 
 int main()
 {
-    static int obj;
-    std::printf("&obj = %p, top 16 bits = 0x%04llx\n", (void *)&obj,
-                (unsigned long long)((std::uintptr_t)&obj >> 48));
-    std::atomic<std::uintptr_t> top{pack(&obj, 0)};
-    std::uintptr_t seen = top.load();                     // a slow thread remembers this
+    constexpr std::uint64_t key = 0x1234;        // identity token, not a pointer
+    std::atomic<std::uint64_t> top{pack(key, 0)};
+    std::uint64_t seen = top.load();                     // a slow thread remembers this
     for (unsigned i = 1; i <= 65536; i++)                 // others update 65536 times, same pointer
-        top.store(pack(&obj, (std::uint16_t)i));
-    bool ok = top.compare_exchange_strong(seen, pack(&obj, 1));
+        top.store(pack(key, (std::uint16_t)i));
+    bool ok = top.compare_exchange_strong(seen, pack(key, 1));
     std::printf("after 65536 updates the slow thread's CAS %s\n", ok ? "SUCCEEDED (tag wrapped)" : "failed");
+    return !ok;
 }
 ```
 
@@ -215,7 +225,7 @@ $ clang++ -std=c++17 -O2 tagwrap.cpp -o tagwrap && ./tagwrap
 after 65536 updates the slow thread's CAS SUCCEEDED (tag wrapped)
 ```
 
-65,536번 갱신 뒤 느린 스레드의 CAS가 성공했습니다. 위 8스레드 `aba_stress tagged`는 8스레드 × 200만 번 × (pop + push)로 CAS를 3,200만 번 성공시키는데, 이 M2 Pro에서 `time`으로 세 번 재면 3.45~5.85초였습니다. 초당 550만~930만 번 갱신하는 셈이라, 65,536번은 7~12 ms면 지나갑니다. 그래서 상위 비트 tag를 쓰려면 "한 스레드가 멈춰 있는 최대 시간 × 갱신 빈도"가 2^16보다 작다는 근거가 필요하고, 그 근거가 없으면 64비트 tag(16바이트 CAS)나 hazard pointer를 씁니다.
+65,536번 갱신 뒤 느린 스레드의 CAS가 성공했습니다. 위 8스레드 `aba_stress tagged`는 8스레드 × 200만 번 × (pop + push)로 CAS를 3,200만 번 성공시키는데, 이 M2 Pro에서 `time`으로 세 번 재면 3.45~5.85초였습니다. 초당 550만~930만 번 갱신하는 셈이라, 65,536번은 7~12 ms면 지나갑니다. 그래서 상위 비트 tag를 쓰려면 "한 스레드가 멈춰 있는 최대 시간 × 갱신 빈도"가 2^16보다 작다는 근거가 필요하고, 평균 갱신율이나 관측한 최대 pause만으로는 이 상한을 입증할 수 없습니다. 64비트 tag는 wrap 주기를 늘리지만 무한 이력 보장은 아니며, hazard pointer는 메모리 회수로 인한 재사용만 지연합니다. 직접 재삽입하는 구조는 별도 규칙을 유지해야 합니다.
 
 ### Hazard pointer로 회피
 
@@ -278,7 +288,7 @@ top.compare_exchange_weak(cur, next);
 version.fetch_add(1);    /* another thread can run between the two */
 ```
 
-두 atomic을 따로 바꾸면 그 사이에 다른 스레드가 끼어들 수 있어 version이 포인터 상태를 대표하지 못합니다. 하나의 CAS로 묶을 수 없으면 hazard pointer나 RCU로 우회합니다.
+두 atomic을 따로 바꾸면 그 사이에 다른 스레드가 끼어들 수 있어 version이 포인터 상태를 대표하지 못합니다. 하나의 CAS로 묶을 수 없다면 lock 또는 재삽입·재사용 규칙을 재설계합니다. Hazard pointer·RCU만으로 임의의 논리적 ABA가 해결되지는 않습니다.
 
 ## 정리
 

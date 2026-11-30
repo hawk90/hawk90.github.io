@@ -85,8 +85,11 @@ BR2_PACKAGE_HOST_QEMU_SYSTEM_MODE=y
 ## make — 30분의 풀 빌드
 
 ```bash
+set -o pipefail
 make 2>&1 | tee build.log
 ```
+
+위 명령은 Bash에서 실행합니다. `pipefail`을 켜면 `make`가 실패했는데도 `tee`가 성공해서 파이프라인이 성공으로 끝나는 일을 막습니다. 빌드 뒤 자동으로 다른 단계를 실행하는 스크립트에서는 `set -e`도 켜서 실패 시 중단합니다.
 
 `tee`로 로그를 남기면 빌드 실패 위치를 찾기 쉽습니다. 병렬도는 `BR2_JLEVEL=0`이라 매뉴얼 "Top-level parallel build" 절의 표현대로 "by default number of CPUs + 1"로 *패키지 안에서* 병렬 컴파일하고, 패키지 사이는 순서대로 진행합니다. 패키지 사이까지 병렬로 돌리는 최상위 병렬 빌드는 `BR2_PER_PACKAGE_DIRECTORIES`가 필요하고, 같은 절은 이 기능을 "very experimental feature, which is known to break even in some non-unusual situations"라고 적습니다.
 

@@ -16,11 +16,13 @@ topics: ["embedded"]
 
 ## 이 글의 실습 환경
 
-PCIe 장치를 손에 들고 있지 않아도 BAR의 동작은 끝까지 돌려 볼 수 있습니다. 이 글의 출력은 모두 아래 환경에서 실제로 얻은 것입니다.
+PCIe 장치를 손에 들고 있지 않아도 BAR의 동작은 끝까지 돌려 볼 수 있습니다. 아래 출력은 기존 실행 환경의 기록입니다. 이번 재검증은 별도 Linux guest에서 수행하고, 커널·도구 버전과 배정 주소를 구분해 기록합니다.
 
 - QEMU 11.1.3 `-M virt`(HVF 가속), Debian 13 arm64 guest, 커널 `6.12.116+deb13-arm64`, gcc 14.2.0.
 - 장치는 QEMU에 들어 있는 교육용 PCI 장치 **edu**(`-device edu`)입니다. QEMU 문서 `docs/specs/edu.rst`에 따르면 PCI ID는 `1234:11e8`이고, BAR0는 1 MB MMIO이며, 0x00에 ID(`0xRRrr00ed`), 0x04에 비트 반전 liveness 레지스터, 0x80 이후에 DMA 레지스터가 있습니다.
 - 64-bit BAR와 링크 상태는 같은 VM에 붙인 QEMU NVMe(`-device nvme`)와 igb NIC로 확인했습니다.
+
+이번 Debian guest(커널 `6.12.118+deb13-arm64`)에서도 BAR sizing 복원, MMIO liveness, managed driver 연결·해제, bus master에 따른 4 KB DMA 전체 데이터 차이, AER 카운터를 재검증했습니다. NVMe BAR는 `0x800030c000`으로 4 GB 위에 배정돼 상위 word를 합쳐야 함도 확인했습니다. BDF·주소는 아래 기존 기록과 다릅니다.
 
 이 결과는 QEMU가 모델링한 장치의 동작입니다. 실제 보드의 PCIe 링크 속도나 지연은 여기서 나오지 않습니다.
 
@@ -79,9 +81,9 @@ BAR0 하위 비트 `0x4`가 64-bit memory BAR라는 표시이고, BAR1 `0x000000
 
 ## Sizing — 장치가 얼마나 필요한지 묻기
 
-BAR 크기는 config space 어디에도 숫자로 적혀 있지 않습니다. 대신 BAR에 전부 1을 쓰고 다시 읽으면, 장치가 바꿀 수 없게 고정한 하위 주소 비트가 0으로 돌아옵니다. 그 0의 개수가 크기입니다. 열쇠 구멍 모양을 보고 열쇠 크기를 아는 것과 비슷합니다.
+일반 BAR 레지스터에는 크기가 직접 적혀 있지 않습니다. PCIe Resizable BAR capability가 있는 장치는 지원 크기를 따로 광고할 수 있지만, 아래는 그 capability가 없는 edu의 일반 BAR sizing입니다. 대신 BAR에 전부 1을 쓰고 다시 읽으면, 장치가 바꿀 수 없게 고정한 하위 주소 비트가 0으로 돌아옵니다. 주소 mask에 대해 폭에 맞는 2의 보수를 취하면 크기가 됩니다. 미구현 BAR·I/O BAR·64-bit BAR는 각각 구분해야 합니다. 열쇠 구멍 모양을 보고 열쇠 크기를 아는 것과 비슷합니다.
 
-VM에서 edu BAR0에 이 절차를 그대로 실행했습니다. 크기를 재는 동안 장치가 엉뚱한 주소에 응답하지 않도록 Command의 Memory Space 비트를 먼저 끄고, 끝나면 원래 값을 되돌립니다.
+아래 절차는 드라이버가 붙지 않고 DMA도 진행하지 않는 폐기 가능한 VM의 edu만 대상으로 실행한 기록입니다. 사용 중인 장치의 BAR를 driver에서 바꾸지 않습니다. 먼저 Command와 BAR 원래 값을 모두 저장하고 종료 경로에서도 복원해야 합니다. 크기를 재는 동안 장치가 엉뚱한 주소에 응답하지 않도록 Command의 Memory Space 비트를 먼저 끄고, 끝나면 원래 값을 되돌립니다.
 
 ```text
 $ setpci -s 00:03.0 BASE_ADDRESS_0
@@ -90,7 +92,8 @@ $ setpci -s 00:03.0 COMMAND=0000:0002        # Memory decode off
 $ setpci -s 00:03.0 BASE_ADDRESS_0=ffffffff
 $ setpci -s 00:03.0 BASE_ADDRESS_0
 fff00000
-$ setpci -s 00:03.0 BASE_ADDRESS_0=10000000   # 원래 값 복원
+$ setpci -s 00:03.0 BASE_ADDRESS_0=10000000   # 원래 BAR 복원
+$ setpci -s 00:03.0 COMMAND=0000:0002        # 이 실행의 원래 Memory bit 복원
 ```
 
 읽은 값 `0xfff00000`에서 하위 4비트(종류 비트)를 지우고 비트를 뒤집어 1을 더하면 `~0xfff00000 + 1 = 0x100000`, 즉 1 MB입니다. edu 문서의 "1 MB"와 `lspci`의 `[size=1M]`이 모두 이 값입니다.
@@ -98,14 +101,11 @@ $ setpci -s 00:03.0 BASE_ADDRESS_0=10000000   # 원래 값 복원
 C로 쓰면 다음과 같습니다. Linux 커널은 이 일을 enumeration 때 대신 해 주므로(`drivers/pci/probe.c`의 `__pci_read_base()`), 드라이버가 직접 할 일은 없습니다.
 
 ```c
-u32 orig, mask;
-pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &orig);
-pci_write_config_dword(pdev, PCI_BASE_ADDRESS_0, 0xffffffff);
-pci_read_config_dword(pdev, PCI_BASE_ADDRESS_0, &mask);
-pci_write_config_dword(pdev, PCI_BASE_ADDRESS_0, orig);
-
-mask &= PCI_BASE_ADDRESS_MEM_MASK;   /* 하위 4비트(종류 비트) 제거 */
-u32 size = ~mask + 1;                /* 0xfff00000 -> 0x00100000 */
+/* 32-bit memory BAR의 sizing 결과만 해석하는 순수 계산 예제.
+ * Config space 쓰기는 커널 enumeration에 맡깁니다.
+ * 64-bit BAR는 상·하위 mask를 합친 u64 계산이 필요합니다. */
+u32 mask = 0xfff00000u & (u32)PCI_BASE_ADDRESS_MEM_MASK;
+u32 size = ~mask + 1u;               /* 0xfff00000 -> 0x00100000 */
 ```
 
 ## Enumeration 흐름
@@ -140,6 +140,7 @@ VM의 `dmesg`에서 이 과정이 보입니다. 첫 줄은 장치 발견, 둘째
 #define EDU_REG_ID        0x00   /* RO: 0xRRrr00ed */
 #define EDU_REG_LIVENESS  0x04   /* RW: 읽으면 쓴 값의 비트 반전 */
 
+// edu_bar.c — MMIO-only managed driver; no DMA bus mastering needed
 static int edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	void __iomem *mmio;
@@ -148,6 +149,10 @@ static int edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	rc = pcim_enable_device(pdev);
 	if (rc)
 		return rc;
+
+	if (!(pci_resource_flags(pdev, 0) & IORESOURCE_MEM) ||
+	    pci_resource_len(pdev, 0) < 8)
+		return -ENODEV;
 
 	mmio = pcim_iomap_region(pdev, 0, "edu_bar");
 	if (IS_ERR(mmio))
@@ -160,7 +165,8 @@ static int edu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	dev_info(&pdev->dev, "liveness: wrote 0x12345678, read 0x%08x\n",
 		 readl(mmio + EDU_REG_LIVENESS));
 
-	pci_set_master(pdev);
+	if (readl(mmio + EDU_REG_LIVENESS) != (u32)~0x12345678u)
+		return -EIO;
 	return 0;
 }
 
@@ -176,6 +182,7 @@ static struct pci_driver edu_driver = {
 	.probe    = edu_probe,
 };
 module_pci_driver(edu_driver);
+MODULE_DESCRIPTION("Managed EDU BAR liveness example");
 MODULE_LICENSE("GPL");
 ```
 
@@ -221,7 +228,7 @@ $ make -C /lib/modules/$(uname -r)/build M=$PWD C=2 modules
 
 ## MMIO 순서와 barrier
 
-DMA 버퍼를 채운 뒤 장치 레지스터에 "시작"을 쓰는 순서가 뒤바뀌면, 장치가 아직 채워지지 않은 버퍼를 읽습니다. `Documentation/memory-barriers.txt`의 "KERNEL I/O BARRIER EFFECTS" 절은 `writeX()`에 대해 이렇게 보장합니다. CPU가 장치에 `writeX()`를 하기 전에, 같은 스레드가 앞서 한 메모리 쓰기가 모두 완료됩니다. 그래서 `dma_alloc_coherent()` 버퍼를 채우고 `writel()`로 시작 레지스터를 치는 코드에는 별도의 barrier가 필요 없습니다.
+DMA 버퍼를 채운 뒤 장치 레지스터에 "시작"을 쓰는 순서가 뒤바뀌면, 장치가 아직 채워지지 않은 버퍼를 읽습니다. `Documentation/memory-barriers.txt`의 "KERNEL I/O BARRIER EFFECTS" 절은 `writeX()`에 대해 이렇게 보장합니다. CPU가 장치에 `writeX()`를 하기 전에, 같은 스레드가 앞서 한 메모리 쓰기가 모두 완료됩니다. 그래서 `dma_alloc_coherent()` 버퍼를 채우고 `writel()`로 시작 레지스터를 치는 이 순서에는 별도의 barrier가 필요 없습니다. Descriptor의 valid/ownership 필드를 먼저 공개하는 경우는 별도 `dma_wmb()`가 필요할 수 있고, streaming DMA는 DMA API의 map/sync 규칙도 지킵니다. PCI posted write가 장치에 도착했는지까지 기다려야 하면 안전한 레지스터를 `readl()`로 읽어 flush합니다.
 
 arm64에서 이 보장이 어떻게 구현되는지도 소스로 확인할 수 있습니다. `include/asm-generic/io.h`의 `writel()`은 `__io_bw()`를 먼저 부르고, `arch/arm64/include/asm/io.h`는 `__io_bw()`를 `dma_wmb()`로 정의합니다. `arch/arm64/include/asm/io.h`의 `__iowmb()`는 같은 파일이 "arm64-specific, don't use in portable drivers"라고 주석을 단 내부 매크로이므로 드라이버에서 직접 쓸 이유가 없습니다.
 
@@ -235,6 +242,7 @@ writel(DMA_START, mmio + REG_CMD);   /* 2. writel 자체가 1을 먼저 완료�
 커널 드라이버 없이 user space에서 BAR를 직접 다루는 길도 있습니다. `Documentation/PCI/sysfs-pci.rst`에 따르면 `/sys/bus/pci/devices/<dev>/resource0..N`은 각 BAR를 mmap할 수 있는 파일이고, prefetchable BAR에는 write-combining 매핑용 `resourceN_wc`가 따로 생깁니다.
 
 ```c
+// barmap.c — Linux little-endian edu demonstration, not a portable MMIO library
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -250,7 +258,7 @@ int main(int argc, char **argv)
 
 	volatile uint32_t *bar = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
 				      MAP_SHARED, fd, 0);
-	if (bar == MAP_FAILED) { perror("mmap"); return 1; }
+	if (bar == MAP_FAILED) { perror("mmap"); close(fd); return 1; }
 
 	printf("id       = 0x%08x\n", bar[0x00 / 4]);
 	bar[0x04 / 4] = 0xcafef00d;
@@ -261,6 +269,8 @@ int main(int argc, char **argv)
 	return 0;
 }
 ```
+
+이 예제는 Linux little-endian guest에서 드라이버를 분리한 edu의 32-bit register만 확인합니다. `volatile`은 컴파일러의 접근 생략을 막을 뿐, portable MMIO ordering·endianness·DMA 동기화를 제공하지 않습니다. 일반 user-space driver는 VFIO와 아키텍처에 맞는 MMIO accessor를 사용합니다.
 
 드라이버를 붙이지 않은 상태에서 돌리면 함정 하나가 드러납니다. Command 레지스터의 Memory Space 비트가 꺼져 있으면 매핑은 성공하지만 장치가 응답하지 않습니다.
 
@@ -282,7 +292,7 @@ DPDK 같은 user-space 드라이버 프레임워크는 sysfs보다 VFIO를 씁�
 
 ## VFIO
 
-VFIO는 장치를 user space나 VM에 통째로 넘기는 커널 프레임워크입니다. 장치가 하는 DMA를 IOMMU로 가두는 것이 전제라서, IOMMU가 없는 이 VM(`/sys/kernel/iommu_groups`가 비어 있음)에서 edu를 `vfio-pci`에 묶으면 실패합니다.
+VFIO는 장치를 user space나 VM에 통째로 넘기는 커널 프레임워크입니다. 일반적인 VFIO 사용은 IOMMU로 DMA를 격리합니다. no-IOMMU 모드는 이 보호가 없는 별도 모드입니다. 여기서는 그 모드를 켜지 않았으므로, IOMMU가 없는 이 VM(`/sys/kernel/iommu_groups`가 비어 있음)에서 edu를 `vfio-pci`에 묶으면 실패합니다.
 
 ```text
 $ modprobe vfio-pci
@@ -295,7 +305,7 @@ vfio-pci 0000:00:03.0: probe with driver vfio-pci failed with error -22
 
 ## Bus Master — DMA를 켜는 비트
 
-`Documentation/PCI/pci.rst`는 `pci_set_master()`가 Command 레지스터의 bus master 비트를 켜서 DMA를 활성화한다고 설명합니다. 이 비트를 빼먹으면 어떻게 되는지 edu의 DMA 엔진으로 확인했습니다. 4 KB 버퍼를 `0xa5`로 채워 RAM → edu 내부 버퍼 → 다른 RAM 버퍼로 왕복 복사하는 모듈을, `pci_set_master()`를 부르는 경우와 빼먹는 경우로 나눠 올렸습니다(edu는 기본 DMA mask가 28비트라 `-device edu,dma_mask=0xffffffffff`로 띄웠습니다).
+`Documentation/PCI/pci.rst`는 `pci_set_master()`가 Command 레지스터의 bus master 비트를 켜서 DMA를 활성화한다고 설명합니다. MMIO만 쓰는 위 `edu_bar`에는 이 비트가 필요 없습니다. DMA driver가 이 비트를 빼먹으면 어떻게 되는지 edu의 DMA 엔진으로 확인했습니다. 4 KB 버퍼를 `0xa5`로 채워 RAM → edu 내부 버퍼 → 다른 RAM 버퍼로 왕복 복사하는 모듈을, `pci_set_master()`를 부르는 경우와 빼먹는 경우로 나눠 올렸습니다(edu는 기본 DMA mask가 28비트라 `-device edu,dma_mask=0xffffffffff`로 띄웠습니다).
 
 ```text
 edu_dma 0000:00:03.0: master=0 a_dma=0x0000000104630000 rc=0 b[0]=0x00 b[4095]=0x00 MISMATCH
@@ -364,7 +374,7 @@ BAR0 하위 비트가 `0x4`이면 BAR1이 상위 32비트입니다. 커널 드�
 - 배정 주소는 enumeration이 정하고 부팅마다 바뀔 수 있으므로, 드라이버는 `pcim_iomap_region()`/`pci_iomap()`으로 받아 씁니다.
 - MMIO는 `readl()`/`writel()`로만 접근합니다. `writel()`은 앞선 메모리 쓰기를 먼저 완료시키고, sparse(`C=2`)가 `__iomem` 직접 역참조를 잡습니다.
 - 레지스터가 `0xffffffff`면 Memory Space 비트를, DMA 데이터가 안 오면 Bus Master 비트를 먼저 봅니다.
-- VFIO는 IOMMU group이 필요하고, AER 로그는 `DevCtl`의 보고 비트가 켜진 장치에서만 나옵니다.
+- 일반 VFIO의 DMA 격리는 IOMMU group을 사용합니다. no-IOMMU 모드는 DMA 격리를 제공하지 않습니다. AER 로그는 장치의 보고 비트와 상위 포트·OS 처리 상태를 함께 확인합니다.
 
 다음 편은 **AXI 인터페이스**입니다.
 
