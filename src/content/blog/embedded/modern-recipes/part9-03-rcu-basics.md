@@ -230,7 +230,7 @@ $ dmesg
 
 liburcu의 기본 flavor(`urcu.h`를 그대로 include하면 `urcu-memb`)에서는 read-side 구간이 있는 스레드가 `rcu_register_thread()`로 등록해야 합니다(liburcu 0.15.2 `urcu/urcu-memb.h` 40행 "Each thread containing read-side critical sections must be registered"). 같은 헤더는 `rcu_init()`을 "library constructors" 안에서 RCU를 일찍 쓸 때를 위한 명시적 초기화로 설명하므로, 일반 `main()`에서는 부르지 않아도 됩니다.
 
-`urcu-memb`의 read-side 구간에서는 blocking 호출이 가능하므로 아래 `usleep(10)`은 커널의 `msleep()` 금지 예와 다른 계약입니다. 다만 reader가 오래 머물면 grace period와 회수가 늦어집니다. 구간 안에서 `synchronize_rcu()`를 호출하거나 updater가 쥔 lock을 기다리는 순환 의존성은 피해야 합니다([liburcu의 mutex 상호작용 규칙](https://liburcu.org/#interaction-with-mutexes)).
+아래 `usleep(10)`은 reader가 구간 안에 오래 머무는 상황을 만들기 위한 것입니다. Reader가 오래 머물면 grace period와 회수가 늦어집니다. 구간 안에서 `synchronize_rcu()`를 호출하거나 updater가 쥔 lock을 기다리는 순환 의존성은 피해야 합니다([liburcu의 mutex 상호작용 규칙](https://liburcu.org/#interaction-with-mutexes)).
 
 아래 프로그램에서는 reader 4개가 설정 객체를 잡고 10 µs 동안 쓰는 사이 updater가 객체를 1,998번 갈아 끼웁니다. `-DBUG_FREE_EARLY`로 빌드하면 `synchronize_rcu()`를 빼고 바로 `free()`합니다.
 

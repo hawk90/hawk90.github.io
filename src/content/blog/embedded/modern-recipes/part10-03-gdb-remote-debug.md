@@ -52,7 +52,7 @@ arm-none-eabi-gdb firmware.elf
 (gdb) continue
 ```
 
-`monitor` 뒤 문자열은 접속한 server가 해석합니다. OpenOCD의 `reset halt`와 QEMU의 `system_reset`은 같은 명령이 아닙니다. 연결을 확인한 뒤 의도적으로 firmware를 바꾸려는 경우에만 `load`를 따로 실행합니다. 그 외 그 외는 일반 gdb 명령입니다. `load`는 ELF의 로드 대상 section을 ELF에 적힌 주소에 씁니다(GDB 설명서 *Target Commands*). OpenOCD가 memory map으로 flash 영역을 알려 주면 그 부분은 flash에 기록됩니다(OpenOCD *GDB and OpenOCD*).
+`monitor` 뒤 문자열은 접속한 server가 해석합니다. OpenOCD의 `reset halt`와 QEMU의 `system_reset`은 같은 명령이 아닙니다. 연결을 확인한 뒤 의도적으로 firmware를 바꾸려는 경우에만 `load`를 따로 실행합니다. 그 외는 일반 gdb 명령입니다. `load`는 ELF의 로드 대상 section을 ELF에 적힌 주소에 씁니다(GDB 설명서 *Target Commands*). OpenOCD가 memory map으로 flash 영역을 알려 주면 그 부분은 flash에 기록됩니다(OpenOCD *GDB and OpenOCD*).
 
 ## 핵심 명령 모음
 
@@ -185,7 +185,7 @@ define dump_regs
 end
 ```
 
-`connect_target`은 연결과 halt까지만 합니다. Firmware 변경과 실행 재개는 별도 명령으로 결정합니다. 검증 스크립트에서는 사용자 전역 .gdbinit을 변경하지 않고 `gdb -nx -batch -x commands.gdb`처럼 명시 파일을 사용합니다. `dump_regs`의 0xE000ED28은 CFSR(Configurable Fault Status Register) 주소이고, 해석은 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에 있습니다. `$xPSR`·`$msp`·`$psp` 같은 레지스터 이름은 GDB 서버가 보내는 target description에 그 이름으로 있어야 씁니다. OpenOCD v0.12.0은 `src/target/armv7m.c`에서 이 레지스터를 `xPSR`로 부르고, GDB는 이름의 대소문자를 구분합니다.
+`connect_target`은 연결과 halt까지만 합니다. Firmware 변경과 실행 재개는 별도 명령으로 결정합니다. 검증 스크립트에서는 사용자 전역 .gdbinit을 변경하지 않고 `gdb -nx -batch -x commands.gdb`처럼 명시 파일을 사용합니다. `dump_regs`의 0xE000ED28은 CFSR(Configurable Fault Status Register) 주소이고, 해석은 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에 있습니다. `$xPSR`·`$msp`·`$psp` 같은 레지스터 이름은 GDB 서버가 보내는 target description에 그 이름으로 있어야 씁니다. OpenOCD v0.12.0은 `src/target/armv7m.c`에서 이 레지스터를 `xPSR`로 부르고, GDB는 이름의 대소문자를 구분합니다. 이후 master는 같은 파일에서 `xpsr`로 바꿨으므로, 사용하는 OpenOCD의 target description 이름을 확인합니다.
 
 ## RTOS Awareness
 

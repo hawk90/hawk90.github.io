@@ -153,7 +153,7 @@ void accel(int *in, int *out, int n, int mode) {
 
 ## AXI4 — burst와 4 KB 경계
 
-AXI4는 주소 하나로 여러 beat를 연속 전송합니다. IHI 0022C 13.1.1에 따르면 AXI3의 burst는 최대 16 beat였고, AXI4는 `AxLEN[7:0]`으로 최대 256 beat까지 늘렸습니다(burst 길이 = AxLEN + 1). 단 16 beat를 넘는 burst는 INCR에서만 되고 FIXED는 최대 16 beat이고, WRAP은 2·4·8·16 beat만 허용합니다(13.1.2).
+AXI4는 주소 하나로 여러 beat를 연속 전송합니다. IHI 0022C 13.1.1에 따르면 AXI3의 burst는 최대 16 beat였고, AXI4는 `AxLEN[7:0]`으로 최대 256 beat까지 늘렸습니다(burst 길이 = AxLEN + 1). 단 16 beat를 넘는 burst는 INCR에서만 되고 FIXED는 최대 16 beat이고(13.1.2), WRAP은 2·4·8·16 beat만 허용합니다(4.2).
 
 어느 판이든 바뀌지 않은 규칙이 4 KB 경계입니다. Issue L A3.1.2는 "transaction은 4KB 주소 경계를 넘으면 안 된다"고 적고, IHI 0022C는 그 이유를 "burst가 한 slave로만 가도록 보장하기 위해서"라고 설명합니다. AXI master를 직접 만든다면 이 분할을 직접 구현해야 합니다.
 
@@ -313,7 +313,7 @@ Zynq-7000 TRM(UG585 v1.15)도 같은 이야기를 합니다. PL DMA via AXI_HP �
 
 IHI 0022 Issue L A5.3에 따르면 같은 channel에서 같은 ID·같은 목적지로 간 요청은 순서가 유지되고, 같은 ID의 응답은 요청을 보낸 순서대로 돌아옵니다. 반대로 ID가 다른 transaction 사이에는 순서 보장이 없습니다.
 
-Issue L A5.6은 같은 ARID로 서로 다른 subordinate에 보낸 읽기의 데이터도 요청 순서대로 manager에 도착하게 하라고 interconnect에 요구합니다. 그래서 같은 ID로 느린 slave B에 먼저, 빠른 slave A에 나중에 읽기를 보내면, A의 응답이 먼저 준비되어도 B의 응답보다 앞서 나올 수 없습니다. 서로 기다릴 필요가 없는 요청이라면 ID를 다르게 주어야 interconnect가 먼저 끝난 응답을 먼저 돌려줄 수 있습니다. 이 설명은 같은 방향의 요청에 한합니다. Read와 write 사이에는 ARID와 AWID가 같아도 순서 보장이 없으므로 write 후 read가 필요하면 B 응답을 받은 뒤 AR을 발행합니다([IHI 0022H](https://documentation-service.arm.com/static/5f915bbcf86e16515cdc3b23)). 같은 방향에서 순서가 필요한 요청은 같은 ID로 묶으면 manager가 따로 순서를 챙기지 않아도 됩니다.
+Issue L A5.6은 같은 ARID로 서로 다른 subordinate에 보낸 읽기의 데이터도 요청 순서대로 manager에 도착하게 하라고 interconnect에 요구합니다. 그래서 같은 ID로 느린 slave B에 먼저, 빠른 slave A에 나중에 읽기를 보내면, A의 응답이 먼저 준비되어도 B의 응답보다 앞서 나올 수 없습니다. 서로 기다릴 필요가 없는 요청이라면 ID를 다르게 주어야 interconnect가 먼저 끝난 응답을 먼저 돌려줄 수 있습니다. 이 설명은 같은 방향의 요청에 한합니다. Read와 write 사이에는 ARID와 AWID가 같아도 순서 보장이 없으므로 write 후 read가 필요하면 B 응답을 받은 뒤 AR을 발행합니다(Issue L A5.3). 같은 ID·같은 목적지(같은 Memory location 또는 Peripheral region)로 가는 같은 방향 요청은 순서가 유지됩니다. 서로 다른 주소 사이의 순서가 필요하면 앞 요청의 응답을 받은 뒤 다음 요청을 발행합니다(Issue L A5.3).
 
 ## QoS 신호
 

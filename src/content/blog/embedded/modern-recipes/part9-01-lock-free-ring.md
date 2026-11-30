@@ -327,7 +327,7 @@ exit=1
 
 ## ARM Cortex-M Single Core
 
-ISR과 task에서 쓰려면 대상 컴파일러·ABI가 해당 atomic load/store를 ISR에서도 안전하게 구현해야 합니다. C11의 스레드 모델만으로 MCU 인터럽트 ABI까지 보장되지는 않습니다. 실제 객체의 `atomic_is_lock_free()`와 생성 코드·최종 링크를 확인하고, 숨은 lock이나 helper를 쓰는 구현은 ISR에서 사용하지 않습니다. Lock-free 확인만으로 wait-free나 실행 시간 상한까지 증명되지는 않습니다([GCC atomic 문서](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html)). 위 `spsc.h`를 Cortex-M0+와 Cortex-M3용으로 컴파일하면 atomic load/store가 일반 `ldrh`/`strh`와 `dmb ish`로 내려가고, 라이브러리 호출은 생기지 않습니다(`nm -u` 출력이 비어 있음). Cortex-M3의 `push`는 다음과 같습니다.
+ISR과 task에서 쓰려면 대상 컴파일러·ABI가 해당 atomic load/store를 ISR에서도 안전하게 구현해야 합니다. C11의 스레드 모델만으로 MCU 인터럽트 ABI까지 보장되지는 않습니다. 실제 객체의 `atomic_is_lock_free()`와 생성 코드·최종 링크를 확인하고, 숨은 lock이나 helper를 쓰는 구현은 ISR에서 사용하지 않습니다([GCC atomic 문서](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html)). Lock-free 확인만으로 wait-free나 실행 시간 상한까지 증명되지는 않습니다. 위 `spsc.h`를 Cortex-M0+와 Cortex-M3용으로 컴파일하면 atomic load/store가 일반 `ldrh`/`strh`와 `dmb ish`로 내려가고, 라이브러리 호출은 생기지 않습니다(`nm -u` 출력이 비어 있음). Cortex-M3의 `push`는 다음과 같습니다.
 
 ```text
 00000000 <push>:

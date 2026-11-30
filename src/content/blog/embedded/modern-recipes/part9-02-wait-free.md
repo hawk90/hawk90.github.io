@@ -28,7 +28,7 @@ topics: ["embedded"]
 
 아래 host 스레드 실행 기록은 Apple M2 Pro(macOS 27.2.1), Apple clang 21.0.0 기준입니다. 교차 컴파일과 QEMU 실행은 해당 절에 별도 표시합니다. TSan 무경고와 관측한 재시도 최댓값은 그 실행의 검사 결과이며 wait-freedom의 증명은 아닙니다.
 
-진행 보장은 atomic primitive까지 포함해야 합니다. C11은 `atomic_bool`이나 `_Atomic unsigned`의 모든 연산을 wait-free로 요구하지 않습니다. `atomic_is_lock_free()`는 숨은 lock 사용 여부를 확인하는 수단이며 연산별 단계 상한을 증명하지 않습니다. 특히 exchange가 LL/SC 재시도 루프로 내려가는 타깃에서는 C 소스에 루프가 없어도 재시도가 있습니다([GCC atomic 문서](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html)).
+진행 보장은 atomic primitive까지 포함해야 합니다. C11은 `atomic_bool`이나 `_Atomic unsigned`의 모든 연산을 wait-free로 요구하지 않습니다. `atomic_is_lock_free()`는 숨은 lock 사용 여부를 확인하는 수단이며 연산별 단계 상한을 증명하지 않습니다. 특히 exchange가 LL/SC 재시도 루프로 내려가는 타깃에서는 C 소스에 루프가 없어도 재시도가 있습니다. 아래 Cortex-M3 디스어셈블의 `ldrex`/`strex` 루프가 그 예입니다.
 
 ## Atomic Flag Signaling
 

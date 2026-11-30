@@ -41,7 +41,7 @@ Vyukov는 이 큐를 "MPMC, array-based, fails on overflow ... blocking producer
 
 ### Vyukov bounded MPMC
 
-1024cores 원문의 구조를 C++17로 옮기되 signed 차이 계산은 unsigned modular 차이로 바꿨습니다. 원문의 `intptr_t`끼리 빼는 식은 경계에서 signed overflow가 가능합니다. Capacity와 비교하는 ticket의 간격이 카운터 공간의 절반 미만이라는 계약을 유지하며, 한 연산이 멈춘 동안 카운터가 임의 횟수 wrap해도 안전하다는 뜻은 아닙니다. `pos + N`으로 slot을 다음 바퀴에 넘기는 구조는 같습니다. 원문은 64바이트 패딩을 쓰지만, 이 글의 측정 기계(M2)의 cache line이 128 B라([9-09](/blog/embedded/modern-recipes/part9-09-false-sharing)) `alignas(128)`로 바꿨습니다.
+1024cores 원문의 구조를 C++17로 옮기되 signed 차이 계산은 unsigned modular 차이로 바꿨습니다. 원문의 `intptr_t`끼리 빼는 식은 경계에서 signed overflow가 가능합니다. Capacity와 비교하는 ticket의 간격이 카운터 공간의 절반 미만이라는 계약을 유지하며, 한 연산이 멈춘 동안 카운터가 임의 횟수 wrap해도 안전하다는 뜻은 아닙니다. `pos + N`으로 slot을 다음 바퀴에 넘기는 구조는 같습니다. 원문은 64바이트 패딩을 쓰지만, 이 글의 측정 기계(M2)에서 macOS가 보고한 line 크기가 128이고 [9-09](/blog/embedded/modern-recipes/part9-09-false-sharing) 측정에서 128 B 배치가 유리했으므로 `alignas(128)`로 바꿨습니다.
 
 ```cpp
 #pragma once

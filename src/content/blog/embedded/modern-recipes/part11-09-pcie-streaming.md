@@ -102,7 +102,7 @@ for (i = 0; i < nvec; i++) {
 	Capabilities: [40] MSI: Enable+ Count=1/1 Maskable- 64bit+
 ```
 
-edu는 MSI-X가 없고 MSI vector 1개만 광고합니다(`edu.c`의 `msi_init(pdev, 0, 1, ...)`). 그래서 `pci_alloc_irq_vectors(1, 32, MSIX | MSI)`가 MSI-X를 건너뛰고 MSI 1개(`nvec=1 msi=1`)로 내려왔습니다. 최소값 1과 최대값을 함께 넘겨야 이런 fallback이 됩니다. `pci_set_master()` 뒤 `Control`에 `BusMaster+`가 켜졌고, MSI를 쓰니 legacy INTx는 `DisINTx+`로 꺼졌습니다. 이 Linux 버전에서는 `pcim_enable_device()` 뒤 MSI/MSI-X를 켤 때 `pcim_setup_msi_release()`가 vector 해제 action을 등록합니다(`drivers/pci/msi/msi.c`). IRQ handler를 그 뒤 `devm_request_irq()`로 등록하므로 unbind 때 IRQ, vector, BAR 매핑이 거꾸로 풀립니다. BAR 매핑을 `pcim_iomap_regions()`와 `pcim_iomap_table()`로 하지 않은 이유는 6.12의 [`devres.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/devres.c)가 두 함수를 DEPRECATED로 표시하고(L548, L797) `pcim_iomap_region()`을 쓰라고 적기 때문입니다.
+edu는 MSI-X가 없고 MSI vector 1개만 광고합니다(`edu.c`의 `msi_init(pdev, 0, 1, ...)`). 그래서 `pci_alloc_irq_vectors(1, 32, MSIX | MSI)`가 MSI-X를 건너뛰고 MSI 1개(`nvec=1 msi=1`)로 내려왔습니다. 최소값 1과 최대값을 함께 넘겨야 이런 fallback이 됩니다. `pci_set_master()` 뒤 `Control`에 `BusMaster+`가 켜졌고, MSI를 쓰니 legacy INTx는 `DisINTx+`로 꺼졌습니다. 이 Linux 버전에서는 `pcim_enable_device()` 뒤 MSI/MSI-X를 켤 때 `pcim_setup_msi_release()`가 vector 해제 action을 등록합니다(`drivers/pci/msi/msi.c`). IRQ handler를 그 뒤 `devm_request_irq()`로 등록하므로 unbind 때 IRQ, vector, BAR 매핑이 거꾸로 풀립니다. BAR 매핑을 `pcim_iomap_regions()`와 `pcim_iomap_table()`로 하지 않은 이유는 6.12의 [`devres.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/devres.c)가 두 함수를 DEPRECATED로 표시하고(L548, L789) `pcim_iomap_region()`을 쓰라고 적기 때문입니다.
 
 위 `queues[]`는 probe보다 오래 살아 있는 장치별 배열이며, 각 항목의 NAPI·MMIO·장치 원인 처리를 IRQ 등록 전에 초기화합니다. `queue_isr`가 `struct my_queue *`를 기대하는데 pdev를 넘기면 안 됩니다. 실제 remove는 새 제출을 막고 DMA를 quiesce하며 IRQ/work/NAPI를 동기화한 뒤 버퍼를 반환합니다. Managed 해제만으로 active DMA의 수명이 해결되지는 않습니다.
 
@@ -169,7 +169,7 @@ wmb();
 writel_relaxed(next_tail, sq_doorbell);
 ```
 
-`next_tail`은 ring depth로 wrap한 값입니다. 기본 ioremap 속성·같은 thread·coherent SQ라는 이 경로에서는 `writel()`이 앞선 쓰기를 정렬합니다. Descriptor ownership을 중간에 먼저 공개하거나 다른 CPU가 채운 버퍼·streaming mapping이면 별도 동기화가 필요하므로, 모든 `writel()` 앞의 barrier가 중복이라고 일반화하지 않습니다. Linux 문서는 `dma_wmb()` 같은 DMA 메모리 barrier가 MMIO 접근의 순서를 보장하지 않는다고 구분합니다. 이 portable relaxed 예제에서는 `wmb()`를 쓰며, 실제 NVMe의 `nvme_submit_cmds()`도 doorbell 전에 `wmb()`를 둡니다. 이 예제에서 barrier가 필요한 것은 순서 보장이 빠진 `writel_relaxed()`를 쓸 때입니다. 같은 문서의 1번 항목은 같은 장치에 대한 `readX()`·`writeX()`끼리는 프로그램 순서대로 도착한다고 적습니다.
+`next_tail`은 ring depth로 wrap한 값입니다. 기본 ioremap 속성·같은 thread·coherent SQ라는 이 경로에서는 `writel()`이 앞선 쓰기를 정렬합니다. Descriptor ownership을 중간에 먼저 공개하거나 다른 CPU가 채운 버퍼·streaming mapping이면 별도 동기화가 필요하므로, 모든 `writel()` 앞의 barrier가 중복이라고 일반화하지 않습니다. Linux 문서는 `dma_wmb()` 같은 DMA 메모리 barrier가 MMIO 접근의 순서를 보장하지 않는다고 구분합니다. 이 portable relaxed 예제에서는 `wmb()`를 쓰며, 실제 NVMe 드라이버의 `nvme_write_sq_db()`는 `writel()`로 doorbell을 쓰고, `wmb()`는 shadow doorbell(`dbbuf`)을 쓸 때 `nvme_dbbuf_update_and_check_event()` 안에만 있습니다(linux v6.12 `drivers/nvme/host/pci.c`). 이 예제에서 barrier가 필요한 것은 순서 보장이 빠진 `writel_relaxed()`를 쓸 때입니다. 같은 문서의 1번 항목은 같은 장치에 대한 `readX()`·`writeX()`끼리는 프로그램 순서대로 도착한다고 적습니다.
 
 ### Non-posted read의 비용
 
