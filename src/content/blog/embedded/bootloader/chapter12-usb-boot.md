@@ -81,6 +81,8 @@ $ fastboot -s udp:127.0.0.1 getvar nonexistent
 getvar:nonexistent                                 FAILED (remote: 'Variable not implemented')
 ```
 
+이 host 도구에서는 `getvar nonexistent`가 FAIL을 출력해도 프로세스 종료 코드는 0이었습니다. 자동 검사에서는 종료 코드만 보지 말고 응답의 FAIL·값도 확인합니다.
+
 응답 하나하나가 `drivers/fastboot/fb_getvar.c`의 어느 줄에서 나오는지 따라가면 보드 설정에서 무엇을 바꿔야 하는지가 보입니다.
 
 | 변수 | 응답 | 값이 오는 곳 (v2024.04) |
@@ -91,7 +93,7 @@ getvar:nonexistent                                 FAILED (remote: 'Variable not
 | `serialno` | FAIL `Value not set` | 환경 변수 `serial#` (QEMU에는 없음) |
 | 그 밖 | FAIL `Variable not implemented` | 목록에 없는 이름 |
 
-`serialno`가 실패한다는 것은 작은 일이 아닙니다. PC의 `fastboot devices`는 serial로 장치를 구분하므로, 여러 보드를 한 PC에 꽂아 쓰는 생산 라인에서는 보드마다 `serial#`을 채워 두어야 합니다. 그리고 `max-download-size`는 PC가 이미지를 쪼개는 기준입니다. AOSP `fastboot`(`fastboot/fastboot.cpp`)는 이 값을 sparse 한도로 읽고, 더 큰 이미지는 `resparse_file()`로 여러 sparse 조각으로 나눠 보냅니다. U-Boot 쪽은 `drivers/fastboot/fb_mmc.c`가 받은 조각을 `write_sparse_image()`로 풀어 씁니다. 버퍼를 작게 잡으면 이미지가 더 잘게 나뉘어 왕복이 늘어납니다.
+`serialno`가 실패한다는 것은 작은 일이 아닙니다. PC의 `fastboot devices`는 serial로 장치를 구분하므로, 여러 보드를 한 PC에 꽂아 쓰는 생산 라인에서는 보드마다 `serial#`을 채워 두어야 합니다. 그리고 `max-download-size`는 한 번의 download가 담을 수 있는 크기입니다. 저장 장치에 `flash`할 때 PC가 sparse 조각을 나누는 기준으로도 쓰입니다. AOSP `fastboot`(`fastboot/fastboot.cpp`)는 이 값을 sparse 한도로 읽고, 더 큰 이미지는 `resparse_file()`로 여러 sparse 조각으로 나눠 보냅니다. U-Boot 쪽은 `drivers/fastboot/fb_mmc.c`가 받은 조각을 `write_sparse_image()`로 풀어 씁니다. 이 sparse flash 경로에서는 버퍼를 작게 잡으면 조각이 늘 수 있습니다. `stage`처럼 파일을 그대로 download하는 명령이 모든 큰 파일을 자동 분할한다는 뜻은 아닙니다.
 
 ### 내려받은 데이터는 어디로 가는가
 
@@ -111,7 +113,9 @@ crc32 for 50000000 ... 5000ffff ==> 3e6034f5
 
 host에서 같은 파일의 CRC32도 `0x3e6034f5`였습니다. 데이터는 `CONFIG_FASTBOOT_BUF_ADDR`(`0x50000000`)에 그대로 놓입니다. 이 주소는 v2024.04 Kconfig에 SoC별 기본값만 있고 QEMU용은 없어서 직접 정했습니다. 실제 보드에서 이 버퍼가 [8장](/blog/embedded/bootloader/chapter08-board-init)의 `relocaddr` 아래 예약 영역이나 kernel 적재 주소와 겹치면, 큰 이미지를 받는 순간 U-Boot 자신이나 다른 이미지를 덮어씁니다. `bdinfo`의 예약 영역과 `max-download-size`를 함께 보고 정합니다.
 
-`fastboot flash <partition>`은 이 버퍼의 내용을 저장 장치의 파티션에 쓰는 명령입니다. 쓰기 대상은 `CONFIG_FASTBOOT_FLASH`와 MMC·NAND 같은 backend 설정이 정하고, QEMU 빌드에는 그 backend가 없어 실행하지 않았습니다.
+`stage`의 파일은 버퍼 안에 들어가야 합니다. 같은 환경에서 `-S 128M`으로 host의 sparse 변환 한도를 버퍼보다 크게 두고, 버퍼보다 1 byte 큰 `0x07000001` byte 파일을 보내면 보드의 download 크기 검사에서 FAIL했고, 뒤이어 보낸 64 KiB 파일은 정상 수신했습니다. v2024.04의 `drivers/fastboot/fb_command.c`는 초과 크기를 FAIL 응답에 넣으며, `stage`에는 sparse flash의 분할 경로가 적용되지 않습니다.
+
+PC의 `fastboot flash <partition> <file>`은 파일을 download한 뒤 보드에 해당 파티션을 쓰도록 요청합니다. 쓰기 대상은 `CONFIG_FASTBOOT_FLASH`와 MMC·NAND 같은 backend 설정이 정하고, QEMU 빌드에는 그 backend가 없어 실행하지 않았습니다.
 
 ## DFU와 UMS — gadget이 있어야 하는 기능
 
@@ -166,3 +170,4 @@ UMS가 도는 동안 PC는 보드의 파티션을 자기 디스크처럼 씁니�
 - [Ch 30: Bootloader CI](/blog/embedded/bootloader/chapter30-bootloader-ci) — 자동화 검증
 - [U-Boot v2024.04 `drivers/fastboot/fb_getvar.c`](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/fastboot/fb_getvar.c)
 - [U-Boot v2024.04 `cmd/usb_mass_storage.c`](https://github.com/u-boot/u-boot/blob/v2024.04/cmd/usb_mass_storage.c)
+- [AOSP `fastboot.cpp` — sparse 변환·stage·getvar 처리](https://android.googlesource.com/platform/system/core/+/a3b721a32242006b59cb12bd62c9133632af3a2d/fastboot/fastboot.cpp)

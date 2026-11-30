@@ -12,9 +12,9 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> U-Boot는 UEFI의 일부(Boot Services, 일부 Runtime Services, 변수, 디스크 접근)를 구현해서, **PC의 UEFI 펌웨어처럼 EFI 프로그램을 실행**할 수 있습니다. 배포판 kernel은 자체가 EFI 프로그램(EFI stub)이므로, `bootefi`나 EFI Boot Manager로 kernel을 직접 실행할 수 있고, boot option은 EFI 변수로 ESP에 저장됩니다.
+> U-Boot는 UEFI의 일부(Boot Services, 일부 Runtime Services, 변수, 디스크 접근)를 구현해서, **PC의 UEFI 펌웨어처럼 EFI 프로그램을 실행**할 수 있습니다. EFI stub을 켜서 빌드한 배포판 kernel은 EFI 프로그램으로도 실행되므로, `bootefi`나 EFI Boot Manager로 kernel을 직접 실행할 수 있고, 이 실험의 파일 기반 backend는 boot option을 EFI 변수로 ESP에 저장합니다.
 
-이 글의 실험은 U-Boot **v2024.04** `qemu_arm64_defconfig`에 `CONFIG_CMD_EFIDEBUG`만 더 켜서 빌드하고, QEMU 11.1.3 `virt`에서 실행했습니다. 디스크는 GPT에 ESP(type `EF00`, `mkfs.fat -F 32`) 하나와 ext4 파티션 하나를 두었고, kernel은 [14장](/blog/embedded/bootloader/chapter14-bootflow-bootmeth)의 Debian 13.7 arm64 kernel입니다. 이 kernel 파일의 첫 2 byte는 `MZ`로, PE/COFF 실행 파일, 곧 EFI 프로그램이기도 합니다.
+이 글의 실험은 U-Boot **v2024.04** `qemu_arm64_defconfig`에 `CONFIG_CMD_EFIDEBUG`만 더 켜서 빌드하고, QEMU 11.1.3 `virt`에서 실행했습니다. 디스크는 GPT에 ESP(type `EF00`, `mkfs.fat -F 32`) 하나와 ext4 파티션 하나를 두었고, kernel은 [14장](/blog/embedded/bootloader/chapter14-bootflow-bootmeth)의 Debian 13.7 arm64 kernel입니다. 이 kernel은 EFI stub을 포함한 PE/COFF 이미지이며 첫 2 byte가 `MZ`입니다. `MZ`만으로 올바른 PE/COFF 형식·아키텍처·EFI subsystem까지 검증되는 것은 아닙니다.
 
 ![U-Boot EFI 부트 흐름 — Traditional vs EFI Boot 비교](/images/blog/bootloader/diagrams/ch18-efi-boot-flow.svg)
 
@@ -155,11 +155,11 @@ Boot Manager 없이 한 번만 실행할 때는 `bootefi <image address>[:<image
 | FIT → `bootm` | 15·16장 | FIT 안 DTB, 이미지 hash·서명 | FIT hash/서명 |
 | EFI Boot Manager → `bootefi` | 이 글 | EFI 환경(DTB·initrd·변수·SMBIOS), `-s` 문자열 | UEFI Secure Boot(켰을 때) |
 
-배포판을 그대로 올리는 보드라면 EFI 경로가 맞고, 제품 이미지를 직접 만들어 서명까지 관리하는 보드라면 FIT 경로가 단순합니다. EFI 경로를 쓰면 boot option이 ESP의 파일에 있다는 점을 잊지 않아야 합니다. ESP를 다시 포맷하면 `BootOrder`도 사라지고, 위의 자동 생성 항목만 남습니다.
+배포판을 그대로 올리는 보드라면 EFI 경로가 맞고, 제품 이미지를 직접 만들어 서명까지 관리하는 보드라면 FIT 경로가 단순합니다. 이 실험처럼 파일 기반 EFI 변수 backend를 쓰면 boot option이 ESP의 파일에 있다는 점을 확인해야 합니다. ESP를 다시 포맷하면 `BootOrder`도 사라지고, 위의 자동 생성 항목만 남습니다.
 
 ## 정리
 
-- arm64 배포판 kernel은 PE 파일(`MZ`)이라 U-Boot의 `bootefi`로 EFI stub을 실행할 수 있고, kernel은 `EFI v2.10 by Das U-Boot`를 보고했습니다.
+- 이 실험의 EFI stub을 포함한 arm64 배포판 kernel은 PE/COFF 이미지여서 U-Boot의 `bootefi`로 EFI stub을 실행할 수 있고, kernel은 `EFI v2.10 by Das U-Boot`를 보고했습니다.
 - v2024.04의 `efidebug boot add`는 `-b`·`-i`·`-s` 형식이며, 옛 형식은 거부됩니다.
 - NV 변수는 ESP의 `ubootefi.var`에 저장되었고 재부팅 뒤에도 `Boot0001`과 `BootOrder`가 남았습니다. ESP type이 아니면 저장되지 않습니다.
 - boot option 경로는 GPT 파티션 GUID와 sector로 저장되고, Boot Manager는 장치마다 `Boot####`을 자동으로 만들기도 합니다.

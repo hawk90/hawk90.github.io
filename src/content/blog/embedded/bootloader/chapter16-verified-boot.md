@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> FIT 서명은 **U-Boot의 control DTB에 들어 있는 공개키 중 `required`로 표시된 것만** 검사합니다. `required`가 없으면 서명이 없거나 남의 키로 서명된 FIT도 아무 경고 없이 부팅됩니다. 그리고 서명은 이미지 데이터가 아니라 이미지의 hash 값을 덮으므로, 데이터 위조는 서명이 아니라 그다음 hash 검사에서 잡힙니다.
+> 이 글의 FIT configuration 서명 검사는 **U-Boot의 control DTB에서 `required = "conf"`로 표시된 공개키**를 기준으로 강제됩니다. 이 configuration 서명 경로에서 필수 키가 없으면 서명이 없거나 다른 키로 서명된 FIT도 통과할 수 있습니다. image 노드 서명 검사는 별도의 경로이므로 아래 결과는 configuration 서명에 한정합니다. 그리고 서명은 이미지 데이터가 아니라 이미지의 hash 값을 덮으므로, 데이터 위조는 서명이 아니라 그다음 hash 검사에서 잡힙니다.
 
 [15장](/blog/embedded/bootloader/chapter15-fit-image)에서 hash만으로는 "누가 만든 이미지인가"를 보증할 수 없다는 것을 봤습니다. 이 글은 같은 QEMU 환경에서 키를 만들고, FIT에 서명하고, 공개키를 U-Boot에 넣은 뒤, 정상·무서명·변조·다른 키 네 가지 FIT을 실제로 부팅시켜 결과를 비교합니다. U-Boot는 **v2024.04** `qemu_arm64_defconfig`(이미 `CONFIG_FIT_SIGNATURE=y`, `CONFIG_RSA=y`), QEMU 11.1.3 `virt`, kernel은 Debian 13.7 arm64입니다.
 
@@ -140,7 +140,7 @@ $ fdtget signed.itb /configurations/conf-1/signature-1 hashed-nodes
 /images/fdt-1 /images/fdt-1/hash-1 /images/ramdisk-1 /images/ramdisk-1/hash-1
 ```
 
-`doc/usage/fit/signature.rst`는 이 노드들의 속성을 서명에 넣되 **이름이 `data`인 속성은 빼다고** 적고 있습니다. 즉 서명은 "kernel hash 값이 `9c37…`이다"를 보증하고, kernel 데이터가 그 hash와 맞는지는 이미지 hash 검사가 봅니다. 37 MB kernel 전체를 RSA로 서명하지 않아도 되는 이유이고, 동시에 이미지마다 `hash-1` 노드를 빼면 안 되는 이유입니다.
+`doc/usage/fit/signature.rst`는 이 노드들의 속성을 서명에 넣되 **이름이 `data`인 속성은 뺀다고** 적고 있습니다. 즉 서명은 "kernel hash 값이 `9c37…`이다"를 보증하고, kernel 데이터가 그 hash와 맞는지는 이미지 hash 검사가 봅니다. 37 MB kernel 전체를 RSA로 서명하지 않아도 되는 이유이고, 동시에 이미지마다 `hash-1` 노드를 빼면 안 되는 이유입니다.
 
 **④ 정상 서명 FIT**
 
@@ -187,7 +187,7 @@ libfdt fdt_getprop(): FDT_ERR_NOTFOUND
    Verifying Hash Integrity ... OK
 ```
 
-서명 없는 FIT도, 남의 키로 서명한 FIT도 통과했습니다. 서명 검사 줄(`sha256,rsa2048:dev`)조차 나오지 않습니다. 공개키가 아예 없는 원래 QEMU DTB에서도 결과는 같았습니다. `boot/image-fit-sig.c`의 `fit_config_verify_required_keys()`는 `/signature` 아래 키를 돌면서 `required`가 `"conf"`가 아닌 키는 `continue`로 건너뜁니다. **`CONFIG_FIT_SIGNATURE=y`와 공개키만으로는 검증이 강제되지 않고, `required`가 있어야 합니다.**
+서명 없는 FIT도, 남의 키로 서명한 FIT도 통과했습니다. 서명 검사 줄(`sha256,rsa2048:dev`)조차 나오지 않습니다. 공개키가 아예 없는 원래 QEMU DTB에서도 결과는 같았습니다. `boot/image-fit-sig.c`의 `fit_config_verify_required_keys()`는 `/signature` 아래 키를 돌면서 `required`가 `"conf"`가 아닌 키는 `continue`로 건너뜁니다. **`CONFIG_FIT_SIGNATURE=y`와 공개키만으로는 이 configuration 서명 검증이 강제되지 않고, `required = "conf"`가 있어야 합니다.**
 
 `required` 키가 여러 개면 기본은 모두 통과해야 하고(`all`), `/signature`에 `required-mode = "any"`를 두면 하나만 통과해도 됩니다(`signature.rst`, `fdtput -t s control.dtb /signature required-mode any`). 키를 교체하는 기간에 옛 키와 새 키를 함께 받는 용도입니다.
 
@@ -208,7 +208,7 @@ libfdt fdt_getprop(): FDT_ERR_NOTFOUND
 - 공개키는 U-Boot가 **실제로 읽는** control DTB에 넣습니다. QEMU(`CONFIG_OF_BOARD`)는 `dumpdtb`로 뽑은 DTB에 넣고 `-dtb`로 넘겼고, 실제 보드는 `EXT_DTB` 등으로 다시 묶습니다.
 - 정상 서명은 `sha256,rsa2048:dev+ OK`, 무서명·다른 키는 `Failed to verify required signature 'key-dev'`로 막혔습니다.
 - 서명은 `hashed-nodes`의 `data` 외 속성, 곧 이미지 hash 값을 덮습니다. 데이터 1 byte 변조는 서명을 통과한 뒤 이미지 hash에서 막혔습니다.
-- `-r`(`required = "conf"`)이 없으면 서명 없는 FIT과 남의 키로 서명한 FIT이 모두 부팅됩니다.
+- 이 configuration 서명 경로에서 `-r`(`required = "conf"`)을 빼자 무서명·다른 키 FIT도 통과했습니다.
 - 서명은 rollback, 환경의 `bootargs`, 부팅 이후 rootfs를 막지 않습니다.
 
 ## 다음 장 예고
