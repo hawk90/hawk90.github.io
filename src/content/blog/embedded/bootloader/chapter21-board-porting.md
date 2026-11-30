@@ -165,13 +165,13 @@ for (ptr = init_sequence; func = *ptr, !ret && func; ptr++) {
 }
 ```
 
-실패한 함수가 돌아오면 `ptr++`가 먼저 일어나고, 조건식의 `func = *ptr`이 **다음 항목**을 읽은 뒤에야 `!ret`로 반복을 끝냅니다. 그래서 출력되는 주소는 실패한 함수가 아니라 `init_sequence_f`에서 **그다음 함수**입니다. [8장](/blog/embedded/bootloader/chapter08-board-init)의 배열에서 `dram_init` 다음이 `setup_dest_addr`이고, 실제로 그 주소가 나왔습니다. 이 표본처럼 일반 함수 항목의 주소가 나온 경우에는 `addr2line`으로 함수를 찾은 뒤 배열에서 **한 칸 앞** 항목을 의심합니다. event 항목 실패는 event 번호·이름을 출력할 수 있고, 실패한 함수가 배열 끝이면 다음 항목은 NULL일 수 있으므로 항상 다음 함수의 유효한 코드 주소가 나온다고 일반화하지 않습니다. 이 경우에는 직전에 출력된 `DRAM:  `(`announce_dram_init`)도 같은 결론을 줍니다.
+실패한 함수가 돌아오면 `ptr++`가 먼저 일어나고, 조건식의 `func = *ptr`이 **다음 항목**을 읽은 뒤에야 `!ret`로 반복을 끝냅니다. 그래서 출력되는 주소는 실패한 함수가 아니라 `init_sequence_f`에서 **그다음 함수**입니다. [8장](/blog/embedded/bootloader/chapter08-board-init)의 배열에서 `dram_init` 다음이 `setup_dest_addr`이고, 실제로 그 주소가 나왔습니다. 이 표본처럼 일반 함수 항목의 주소가 나온 경우에는 `addr2line`으로 함수를 찾은 뒤 배열에서 **한 칸 앞** 항목을 의심합니다. event 항목이 실패하면 event 번호·이름을 출력합니다. 실패한 함수가 배열의 마지막 함수면 다음 항목은 종료 표식 NULL이고, 다음 항목이 event 표식이면 출력값은 코드 주소가 아니라 event 번호입니다. 그래서 항상 다음 함수의 코드 주소가 나오지는 않습니다. 이 경우에는 직전에 출력된 `DRAM:  `(`announce_dram_init`)도 같은 결론을 줍니다.
 
 ## 단계별로 어디까지 왔는가
 
 ![새 보드 first-boot 진단 단계의 개념도](/images/blog/bootloader/diagrams/chapter21-first-boot-stages.svg)
 
-실제 SoC 보드의 첫 부팅은 그림의 단계를 하나씩 넘는 일입니다. DEBUG_UART로 한 글자를 찍는 것이 첫 목표이고, SPL과 DRAM([9장](/blog/embedded/bootloader/chapter09-dram-init)), relocation([8장](/blog/embedded/bootloader/chapter08-board-init)), 저장 장치([10장](/blog/embedded/bootloader/chapter10-storage-boot)), kernel 인계([19장](/blog/embedded/bootloader/chapter19-kernel-handoff))로 이어집니다. 위의 QEMU 실험은 3단계 이후만 다루지만, 이 해석은 같은 `initcall_run_list()`를 거친 실패에 적용합니다. SPL 전용 초기화나 그 밖의 경로는 해당 호출자와 진단 형식을 별도로 봅니다.
+실제 SoC 보드의 첫 부팅은 그림의 단계를 하나씩 넘는 일입니다. DEBUG_UART로 한 글자를 찍는 것이 첫 목표이고, SPL과 DRAM([9장](/blog/embedded/bootloader/chapter09-dram-init)), relocation([8장](/blog/embedded/bootloader/chapter08-board-init)), 저장 장치([10장](/blog/embedded/bootloader/chapter10-storage-boot)), kernel 인계([19장](/blog/embedded/bootloader/chapter19-kernel-handoff))로 이어집니다. 위의 QEMU 실험은 3단계 이후만 다루지만, 이 해석은 같은 `initcall_run_list()`를 거친 실패에 적용합니다. relocation 뒤 목록(`init_sequence_r`)에서 `CONFIG_EVENT`가 켜져 있으면 출력 주소는 재배치된 주소이므로 `reloc_off`를 빼고 `addr2line`합니다(`lib/initcall.c`). SPL 전용 초기화나 그 밖의 경로는 해당 호출자와 진단 형식을 별도로 봅니다.
 
 ## MAINTAINERS와 제출
 

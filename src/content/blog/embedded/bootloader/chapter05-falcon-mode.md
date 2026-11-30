@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-Falcon Mode는 SPL이 U-Boot Proper를 건너뛰고 커널을 직접 시작하는 U-Boot 기능입니다. `CONFIG_SPL_OS_BOOT`만 켜서는 보드의 직접 부팅 경로가 완성되지 않습니다. 이 글의 i.MX 8M Mini 빌드에서는 SPL이 4,368바이트 커지고 "Please implement spl_start_uboot() for your board"라는 문자열이 들어갔으며, 기본 분기 함수는 U-Boot로 가는 값1을 반환합니다. 실물 부팅으로 확인한 결과는 아닙니다. 이 글에서 다루는 FDT 방식으로 커널에 가려면 보드의 분기 함수, 매체별 적재 설정, 그리고 미리 준비한 "인자 DTB"가 필요합니다. 이 장은 그 세 가지를 v2024.04 소스와 빌드, 그리고 QEMU에서 bootm 하위 명령으로 재현한 인자 DTB로 확인합니다.
+Falcon Mode는 SPL이 U-Boot Proper를 건너뛰고 커널을 직접 시작하는 U-Boot 기능입니다. `CONFIG_SPL_OS_BOOT`만 켜서는 보드의 직접 부팅 경로가 완성되지 않습니다. 이 글의 i.MX 8M Mini 빌드에서는 SPL이 4,368바이트 커지고 "Please implement spl_start_uboot() for your board"라는 문자열이 들어갔으며, 기본 분기 함수는 U-Boot로 가는 값 1을 반환합니다. 실물 부팅으로 확인한 결과는 아닙니다. 이 글에서 다루는 FDT 방식으로 커널에 가려면 보드의 분기 함수, 매체별 적재 설정, 그리고 미리 준비한 "인자 DTB"가 필요합니다. 이 장은 그 세 가지를 v2024.04 소스와 빌드, 그리고 QEMU에서 bootm 하위 명령으로 재현한 인자 DTB로 확인합니다.
 
 ## 흐름
 
@@ -75,7 +75,7 @@ SPL: Please implement spl_start_uboot() for your board
 SPL: Direct Linux boot not active!
 ```
 
-`board/freescale/imx8mm_evk/`와 `arch/arm/mach-imx/`에 `spl_start_uboot()`가 없어서 weak 구현이 링크됐습니다. 이 함수가 실행되면 두 줄을 출력하고 U-Boot로 가는 값1을 반환합니다. 여기서 사용한 외부 파일 누락 이미지를 보드에서 부팅했다는 뜻은 아닙니다. 옵션을 켰다고 Falcon이 되는 것이 아닙니다.
+`board/freescale/imx8mm_evk/`와 `arch/arm/mach-imx/`에 `spl_start_uboot()`가 없어서 weak 구현이 링크됐습니다. 이 함수가 실행되면 두 줄을 출력하고 U-Boot로 가는 값 1을 반환합니다. 여기서 사용한 외부 파일 누락 이미지를 보드에서 부팅했다는 뜻은 아닙니다. 옵션을 켰다고 Falcon이 되는 것이 아닙니다.
 
 ## MMC에서 SPL이 실제로 읽는 것
 

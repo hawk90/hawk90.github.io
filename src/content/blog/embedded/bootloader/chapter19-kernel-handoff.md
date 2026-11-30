@@ -166,7 +166,7 @@ ARM32 문서는 kernel decompressor가 DTB를 덮지 않으면서 low-memory map
 ## 정리
 
 - arm64 Image 헤더(Debian 6.12): `text_offset` 0, `image_size` 36.94 MiB(파일보다 큼), `flags` 0xa(LE, 4K, 배치 자유).
-- `booti`는 bit 3이 1이면 `image - text_offset`을 2 MiB로 올림하고 `text_offset`을 더합니다. 이 표본은 offset이0입니다. `0x40480000` → `0x40600000`으로 `image_size`만큼 이동했습니다.
+- `booti`는 bit 3이 1이면 `image - text_offset`을 2 MiB로 올림하고 `text_offset`을 더합니다. 이 표본은 `text_offset`이 0입니다. `0x40480000` → `0x40600000`으로 `image_size`만큼 이동했습니다.
 - 진입 순간 `x0`는 U-Boot가 **옮긴 뒤의** DTB 주소(`0x7d485000`), `x1`~`x3`는 0이었습니다.
 - v2024.04의 이 경로에서는 DAIF 중 SError(A)가 풀린 채로 진입했습니다. `start.S`가 풀고, AArch64 `disable_interrupts()`는 아무것도 하지 않습니다.
 - 이 표본은 EL1 진입에서 `HYP mode not available`, EL2 진입에서 KVM 초기화 로그를 보였습니다. EL2 진입 외에도 kernel의 KVM 설정과 CPU·firmware 지원 조건이 맞아야 합니다.
