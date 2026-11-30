@@ -82,6 +82,7 @@ post-fakeroot 안에서 `TARGET_DIR`이 포맷별 경로가 되는 것은 최상
 ```bash
 #!/bin/sh
 set -e
+BOARD_DIR="$(dirname "$0")"
 export PATH="${HOST_DIR}/bin:${HOST_DIR}/sbin:${PATH}"
 cp "${BOARD_DIR}/u-boot.its" "${BINARIES_DIR}/u-boot.its"
 cd "${BINARIES_DIR}"

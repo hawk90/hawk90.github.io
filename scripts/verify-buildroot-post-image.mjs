@@ -20,7 +20,7 @@ const blocks = s => [...s.matchAll(/^```bash\n([\s\S]*?)^```/gm)].map(m => m[1])
 // Historical broken invocation remains reproducible after the repair is committed.
 const oldHelper = '#!/bin/sh\nset -e\nexport PATH="${HOST_DIR}/bin:${HOST_DIR}/sbin:${PATH}"\nmkimage -f "${BOARD_DIR}/u-boot.its" "${BINARIES_DIR}/fitImage"\n';
 const helper = blocks(current).find(s => s.includes('export PATH='));
-const postImage = blocks(current).find(s => s.includes('BOARD_DIR=') && s.includes('u-boot.its'));
+const postImage = blocks(current).find(s => s.includes('BOARD_DIR=') && s.includes('u-boot.its') && !s.includes('export PATH='));
 assert.ok(oldHelper && helper && postImage, 'article examples missing');
 const put = (name, body) => writeFileSync(join(work, name), body);
 put('old-helper.sh', oldHelper);
@@ -78,20 +78,21 @@ mkdir -p board images host/bin
 cp u-boot.its board/u-boot.its
 cp post-image.sh board/post-image.sh
 printf 'known kernel payload\\n' > images/zImage
-export BOARD_DIR="$fixture_dir/board" BINARIES_DIR="$fixture_dir/images" HOST_DIR="$fixture_dir/host"
+export BINARIES_DIR="$fixture_dir/images" HOST_DIR="$fixture_dir/host"
 mkimage -V
 dtc --version
-if sh old-helper.sh > old-helper.log 2>&1; then
+if BOARD_DIR="$fixture_dir/board" sh old-helper.sh > old-helper.log 2>&1; then
     echo 'FAIL old helper unexpectedly succeeded'; exit 1
 fi
 grep 'zImage' old-helper.log
 echo 'PASS original helper fails when payload exists only in images/'
-sh helper.sh > helper.log 2>&1
+cp helper.sh board/helper.sh
+sh board/helper.sh > helper.log 2>&1
 test ! -e images/u-boot.its
 dumpimage -T flat_dt -p 0 -o extracted.bin images/fitImage >> helper.log 2>&1
 cmp extracted.bin images/zImage
 cp images/fitImage first.fit
-sh helper.sh >> helper.log 2>&1
+sh board/helper.sh >> helper.log 2>&1
 cmp first.fit images/fitImage
 echo 'PASS corrected helper: exact payload, cleanup, repeat with fixed timestamp'
 sh board/post-image.sh > post-image.log 2>&1
@@ -104,11 +105,11 @@ sh 'board with spaces/post-image.sh' >> post-image.log 2>&1
 cmp first.fit images/fitImage
 echo 'PASS quoted script path (standalone invocation)'
 mv images/zImage images/saved-payload
-if sh helper.sh > missing.log 2>&1; then
+if sh board/helper.sh > missing.log 2>&1; then
     echo 'FAIL missing payload was accepted'; exit 1
 fi
 mv images/saved-payload images/zImage
-sh helper.sh >> helper.log 2>&1
+sh board/helper.sh >> helper.log 2>&1
 cmp first.fit images/fitImage
 echo 'PASS missing payload fails and retry recovers'
 chmod +x capture-args.sh
