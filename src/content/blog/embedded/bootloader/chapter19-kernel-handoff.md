@@ -29,9 +29,9 @@ arm64 kernel `Image`의 첫 64 byte는 `Documentation/arch/arm64/booting.rst`가
 | `magic` | `0x644d5241` (`ARM\x64`) | arm64 Image 표식 |
 | `res5` | `0x40` | PE/COFF 헤더 위치(EFI 실행용) |
 
-`image_size`(36.94 MiB)가 파일 크기(35.9 MiB, 37,660,608 byte)보다 큽니다. 파일에 담기지 않는 BSS 같은 영역까지 포함한 "실제로 차지할 크기"이기 때문이고, 부트로더는 이 크기만큼 비워 두어야 합니다. `flags`의 bit 3은 문서에서 "Kernel physical placement"입니다. 1이면 2 MiB 정렬 주소가 48-bit 물리 주소 범위 안 어디에 있어도 되고, 0이면 DRAM 시작에 최대한 가깝게 놓아야 합니다.
+`image_size`(36.94 MiB)가 파일 크기(35.9 MiB, 37,660,608 byte)보다 큽니다. 파일에 담기지 않는 BSS 같은 영역까지 포함한 "실제로 차지할 크기"이기 때문이고, 부트로더는 이 크기만큼 비워 두어야 합니다. `flags`의 bit 3은 문서에서 "Kernel physical placement"입니다. 1이면 2 MiB 정렬 base를 고를 수 있지만 kernel 시작부터 `image_size` 전체가 48-bit 물리 주소 범위 안에 들어야 하고, 0이면 DRAM 시작에 최대한 가깝게 놓아야 합니다.
 
-`code0`이 재미있습니다. 이 4 byte는 PE 파일 표식 `MZ`로 시작하면서, 동시에 AArch64 명령어로 실행해도 아무 일도 하지 않게 만들어져 있습니다. 아래에서 gdb가 보여 주듯 `ccmp x18, #0x0, #0xd, pl`로 해석되고, 다음 명령어 `code1`이 실제 시작 코드로 점프합니다. 같은 파일이 [18장](/blog/embedded/bootloader/chapter18-efi-in-uboot)에서는 EFI 프로그램으로, 이 글에서는 직접 실행되는 이유입니다.
+`code0`이 재미있습니다. 이 4 byte는 PE 파일 표식 `MZ`로 시작하면서, 동시에 AArch64 명령어로 실행할 수도 있게 만들어져 있습니다. 범용 레지스터나 메모리를 바꾸지는 않지만 조건 플래그(NZCV)는 바뀔 수 있으므로 완전한 NOP는 아닙니다. 아래에서 gdb가 보여 주듯 `ccmp x18, #0x0, #0xd, pl`로 해석되고, 다음 명령어 `code1`이 실제 시작 코드로 점프합니다. 같은 파일이 [18장](/blog/embedded/bootloader/chapter18-efi-in-uboot)에서는 EFI 프로그램으로, 이 글에서는 직접 실행되는 이유입니다.
 
 ## U-Boot `booti`가 하는 배치
 
@@ -47,7 +47,7 @@ else
 *relocated_addr = ALIGN(dst, SZ_2M) + text_offset;
 ```
 
-bit 3이 1이면 올린 주소를 2 MiB 단위로 **올림**하고, 0이면 DRAM 시작으로 보냅니다. `image_size`가 0인 옛 kernel이면 "Image lacks image_size field, assuming 16MiB"를 출력하고 `text_offset`을 `0x80000`으로 가정합니다. 2 MiB 경계가 아닌 `0x40480000`에 kernel을 올려 `booti`했습니다.
+bit 3이 1이면 `image - text_offset`을 2 MiB 단위로 **올림**한 뒤 `text_offset`을 더합니다. 0이거나 강제 재배치라면 DRAM 시작을 같은 경계로 올림하고 `text_offset`을 더합니다. 아래 표본은 `text_offset=0`이므로 적재 주소 자체를 올림한 결과와 같습니다. `image_size`가 0인 옛 kernel이면 "Image lacks image_size field, assuming 16MiB"를 출력하고 `text_offset`을 `0x80000`으로 가정합니다. 2 MiB 경계가 아닌 `0x40480000`에 kernel을 올려 `booti`했습니다.
 
 ```text
 => load virtio 0:1 0x40480000 /boot/vmlinuz
@@ -148,7 +148,7 @@ EL1로 들어오면 kernel은 hypervisor 모드를 쓸 수 없어 KVM이 꺼집�
 | AArch64 | `arm64/booting.rst` | `x0` = DTB 물리 주소 | `x1`~`x3` = 0, MMU off, DAIF 마스크, EL2 권장 |
 | ARM32 | `arm/booting.rst` | `r2` = ATAGS 또는 DTB 물리 주소 | `r0` = 0, `r1` = machine type, IRQ·FIQ 비활성 |
 | RISC-V | `riscv/boot.rst` | `a1` = DT 주소 | `a0` = 현재 hart ID, `satp` = 0 (MMU off) |
-| x86-64 | `x86/boot.rst` (64-bit Boot Protocol) | `rsi` = `struct boot_params` 주소 | 64-bit mode·paging 켜진 상태, 진입점 = 적재 주소 + `0x200`, 인터럽트 비활성 |
+| x86-64 | `x86/boot.rst` (64-bit Boot Protocol) | `rsi` = `struct boot_params` 주소 | 64-bit mode·paging 켜진 상태, 진입점 = 적재한 kernel 코드 시작 + `0x200` (setup 영역을 포함한 파일 시작 기준 아님), 인터럽트 비활성 |
 
 ARM32 문서는 kernel decompressor가 DTB를 덮지 않으면서 low-memory mapping 안에 들도록, RAM 시작에서 128 MiB 경계 바로 위를 안전한 DTB 위치로 제시합니다(initramfs는 그 DTB 바로 위). RISC-V는 UEFI로 부팅할 때 EFI stub이 boot hart ID를 펌웨어에서 얻어야 하므로, 문서가 그 방법을 따로 정합니다. `RISCV_EFI_BOOT_PROTOCOL`이 권장 방법이고, devicetree의 `boot-hartid` 노드는 deprecated이며 새 펌웨어는 프로토콜을 구현해야 합니다. x86은 레지스터 몇 개가 아니라 `boot_params`("zero page")라는 구조체를 채워 넘기는 방식이라 성격이 가장 다릅니다.
 
@@ -166,10 +166,10 @@ ARM32 문서는 kernel decompressor가 DTB를 덮지 않으면서 low-memory map
 ## 정리
 
 - arm64 Image 헤더(Debian 6.12): `text_offset` 0, `image_size` 36.94 MiB(파일보다 큼), `flags` 0xa(LE, 4K, 배치 자유).
-- `booti`는 bit 3이 1이면 적재 주소를 2 MiB로 올림해 옮깁니다. `0x40480000` → `0x40600000`으로 `image_size`만큼 이동했습니다.
+- `booti`는 bit 3이 1이면 `image - text_offset`을 2 MiB로 올림하고 `text_offset`을 더합니다. 이 표본은 offset이0입니다. `0x40480000` → `0x40600000`으로 `image_size`만큼 이동했습니다.
 - 진입 순간 `x0`는 U-Boot가 **옮긴 뒤의** DTB 주소(`0x7d485000`), `x1`~`x3`는 0이었습니다.
 - v2024.04의 이 경로에서는 DAIF 중 SError(A)가 풀린 채로 진입했습니다. `start.S`가 풀고, AArch64 `disable_interrupts()`는 아무것도 하지 않습니다.
-- EL1 진입이면 KVM이 꺼지고(`HYP mode not available`), EL2 진입이면 켜집니다.
+- 이 표본은 EL1 진입에서 `HYP mode not available`, EL2 진입에서 KVM 초기화 로그를 보였습니다. EL2 진입 외에도 kernel의 KVM 설정과 CPU·firmware 지원 조건이 맞아야 합니다.
 - ARM32는 `r2`, RISC-V는 `a1`(hart ID는 `a0`), x86-64는 `rsi`의 `boot_params`로 부트 정보를 넘깁니다.
 
 ## 다음 장 예고
