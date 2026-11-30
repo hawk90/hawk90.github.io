@@ -14,7 +14,7 @@ topics: ["embedded"]
 
 > **"JTAG·SWD가 안 붙으면 전원·VTref·핀 → 속도 → 리셋 → 보호 설정 → 저전력 순으로 좁힙니다."** 아래 단계는 각각 무엇을 재고, 어느 문서가 근거인지와 함께 적었습니다.
 
-이 글은 연결이 안 될 때의 점검 순서를 다룹니다. JTAG TAP, SWD 패킷, DP/AP 같은 프로토콜 자체는 [Embedded Debugging 2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에서 ADIv5 원문과 함께 설명했습니다. 이 글의 근거는 Arm의 *Cortex-M Debug Connectors* 문서, SEGGER J-Link 지식 베이스(UM08001과 *20-pin J-Link Connector*), OpenOCD 사용자 설명서(openocd.org), STM32F405/407 데이터시트(DS8626, DocID022152 Rev 4), ST HAL v1.8.6입니다. 프로브와 보드가 없어 OpenOCD·J-Link 명령은 실행하지 않았고, 아래 C 코드는 빌드만 확인했습니다.
+이 글은 연결이 안 될 때의 점검 순서를 다룹니다. JTAG TAP, SWD 패킷, DP/AP 같은 프로토콜 자체는 [Embedded Debugging 2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에서 ADIv5 원문과 함께 설명했습니다. 이 글의 근거는 Arm의 *Cortex-M Debug Connectors* 문서, SEGGER J-Link 지식 베이스(UM08001과 *20-pin J-Link Connector*), OpenOCD 사용자 설명서(openocd.org), STM32F405/407 데이터시트(DS8626, DocID022152 Rev 4), ST HAL v1.8.6입니다. 실물 프로브·보드의 전압·파형·리셋·보호 동작은 별도 확인 대상입니다. 보드 없이 가능한 OpenOCD 설정 해석, CMSIS 교차 컴파일과 QEMU의 GDB 원격 제어는 별도 검증 기록에서 구분합니다. QEMU GDB 접속은 실제 JTAG/SWD 물리 계층 검증이 아닙니다.
 
 ## JTAG vs SWD
 
@@ -58,7 +58,7 @@ Arm *Cortex-M Debug Connectors* 문서의 배치입니다. 이 문서는 새 설
 | 7 | KEY | 8 | NC / TDI |
 | 9 | GNDDetect | 10 | nRESET |
 
-7번은 핀이 없는 키 자리이고, 9번은 GND가 아니라 GNDDetect입니다. 같은 문서는 이 커넥터가 JTAG, Serial Wire debug, SWO를 통한 Serial Wire Viewer를 지원한다고 적습니다.
+7번은 핀이 없는 키 자리이고, 9번은 GNDDetect입니다. Arm 표에서 연결 검출에 쓰는 GNDDetect로 표시한 핀입니다. 실제 어댑터는 같은 자리를 NC 또는 다른 신호로 쓰기도 합니다. 예를 들어 [J-Link EDU Mini](https://kb.segger.com/J-Link_EDU_Mini)는 pin 9를 nTRST로 씁니다. 커넥터 외형만 보고 GND로 단락하지 않고 사용할 probe·adapter·target의 pinout을 함께 대조합니다. 같은 문서는 이 커넥터가 JTAG, Serial Wire debug, SWO를 통한 Serial Wire Viewer를 지원한다고 적습니다.
 
 ## Step 2: 전압 — VTref
 
@@ -68,7 +68,7 @@ SEGGER UM08001은 VTref를 target 기준 전압이라고 정의합니다. J-Link
 
 ## Step 3: 클럭 속도
 
-OpenOCD 설명서 8.4절 *JTAG Speed*는 속도 설정을 이렇게 설명합니다. `adapter speed`의 단위는 kHz이고(3000 = 3 MHz), 프로브는 지정값보다 빠르지 않은 속도 중 지원하는 값을 씁니다. 칩 데이터시트가 최고 디버그 클럭을 주며, PCB 배선이나 외부 어댑터 배선 때문에 더 낮춰야 할 수 있습니다. ARM7·ARM9·ARM11은 JTAG 클럭을 CPU 클럭의 1/6 이하로 받지만, ADIv5 이후의 디버그 회로는 스스로 클럭을 받으므로 CPU 클럭보다 빨라도 됩니다.
+OpenOCD 설명서 8.4절 *JTAG Speed*는 속도 설정을 이렇게 설명합니다. `adapter speed`의 단위는 kHz이고(3000 = 3 MHz), 프로브는 지정값보다 빠르지 않은 속도 중 지원하는 값을 씁니다. 칩 데이터시트가 최고 디버그 클럭을 주며, PCB 배선이나 외부 어댑터 배선 때문에 더 낮춰야 할 수 있습니다. 설명서가 제시하는 전통적 Arm 코어의 일반 지침은 CPU 클럭의 1/6, ARM11은 1/8 이하이며 부품별 최고값을 먼저 확인해야 합니다. 한편 ADIv5 이후의 디버그 회로는 스스로 클럭을 받으므로 CPU 클럭보다 빨라도 됩니다.
 
 OpenOCD v0.12.0의 `target/stm32f4x.cfg`가 이 순서를 그대로 구현합니다. 리셋 직후 CPU는 16 MHz HSI로 돌아오므로 `reset-start`에서 2 MHz로 낮추고, `reset-init`에서 PLL로 64 MHz를 만든 뒤 8 MHz로 올립니다.
 
@@ -94,7 +94,7 @@ $_TARGETNAME configure -event reset-start {
 
 OpenOCD는 보드가 리셋 신호를 어떻게 연결했는지 `reset_config`로 알려 줘야 그 신호를 씁니다(설명서 *Reset Configuration*). 값은 `none`(기본), `trst_only`, `srst_only`, `trst_and_srst`이고, `srst_pulls_trst`는 시스템 리셋이 test logic까지 리셋하는 보드를 뜻합니다.
 
-```bash
+```tcl
 reset_config srst_only                                      # nRESET만 연결된 SWD 보드
 reset_config srst_only srst_nogate connect_assert_srst      # 연결하는 동안 nRESET을 잡고 있기
 ```
@@ -110,7 +110,7 @@ NRST rise with Rpu 30k, C 1.0uF: tau=30.0 ms, 0->0.7VDD =36.1 ms
 NRST rise with Rpu 50k, C 1.0uF: tau=50.0 ms, 0->0.7VDD =60.2 ms
 ```
 
-1 µF를 달면 리셋 해제가 최대 60 ms 늦어집니다. 프로브가 리셋을 놓은 뒤 이보다 빨리 연결을 시도하면 칩은 아직 리셋 안에 있습니다.
+이 단순 RC 모델에서는 1 µF일 때 0.7 VDD 도달 시간이 약 36~60 ms입니다. 이는 실제 보드의 보장된 최대 reset 해제 지연이 아닙니다. 외부 pull-up, probe의 구동 방식, 입력 임계값, 부품 허용오차와 내부 회로를 포함해 NRST 파형을 측정해야 합니다.
 
 ## Step 5: 보호 설정 — STM32 RDP
 
@@ -119,10 +119,10 @@ STM32F4의 읽기 보호(RDP)는 옵션 바이트로 정합니다. HAL v1.8.6 `s
 | 레벨 | 옵션 바이트 값 | HAL 설명 |
 | --- | --- | --- |
 | 0 | `0xAA` | No protection |
-| 1 | `0x55` | Read protection of the memory |
+| 1 | `0x55`는 HAL의 대표 설정값 | Level 0/2 코드가 아닌 값의 해석은 부품 reference manual 확인 |
 | 2 | `0xCC` | Full chip protection. "it's no more possible to go back to level 1 or 0" |
 
-같은 HAL의 `stm32f4xx_hal_flash_ex.c` write protection 함수 주석은 RDP 레벨 1에서 Cortex-M4 디버그 기능이 연결되어 있으면 flash sector를 프로그램하거나 지울 수 없다고 적습니다. 그래서 레벨 1인 칩에 프로브를 붙이면 연결은 되어도 flash 쓰기가 실패합니다. 레벨 2는 HAL 주석대로 되돌릴 수 없으므로, 양산 스크립트에서 RDP 값을 쓰는 단계는 개발 보드에서 돌리지 않도록 분리해 둡니다.
+같은 HAL의 `stm32f4xx_hal_flash_ex.c` write protection 함수 주석은 RDP 레벨 1에서 Cortex-M4 디버그 기능이 연결되어 있으면 flash sector를 프로그램하거나 지울 수 없다고 적습니다. 이것은 해당 STM32F4의 debug/boot 및 보호 상태에 대한 제약입니다. 다른 STM32 계열 전체에 같은 계약을 적용하지 않습니다. Level 1에서 0으로 내리는 절차는 main Flash mass erase를 수반하므로 기존 firmware/data를 보존하는 연결 복구와 구분해야 합니다([RM0090](https://www.st.com/resource/en/reference_manual/rm0090-stm32f405415-stm32f407417-stm32f427437-and-stm32f429439-advanced-armbased-32bit-mcus-stmicroelectronics.pdf)). 레벨 2는 HAL 주석대로 되돌릴 수 없으므로, 양산 스크립트에서 RDP 값을 쓰는 단계는 개발 보드에서 돌리지 않도록 분리해 둡니다.
 
 ## Step 6: 저전력 모드
 
@@ -133,6 +133,7 @@ STM32F4는 `DBGMCU_CR`의 `DBG_SLEEP`·`DBG_STOP` 비트로 저전력 모드에�
 DS8626 Table 7은 PA13을 `(JTMS-SWDIO)`, PA14를 `(JTCK/SWCLK)`로 적어 리셋 직후 이 핀들이 디버그 기능이라는 것을 보여 줍니다. 펌웨어가 이 핀의 `MODER`를 바꾸면 그 순간부터 SWD가 끊깁니다. 아래 두 함수는 디버그 유지 설정과, 피해야 할 핀 재설정입니다.
 
 ```c
+// debug_pins.c — compile for STM32F407; physical connection requires a real probe
 #include "stm32f407xx.h"
 
 /* Keep the debug connection alive in Sleep/Stop (HAL_DBGMCU_EnableDBGSleepMode/StopMode) */
@@ -148,7 +149,7 @@ void break_swd(void) {
 }
 ```
 
-`cmsis_device_f4` 헤더로 `arm-none-eabi-gcc` 16.2.0에서 경고 없이 빌드됩니다(`-mcpu=cortex-m4 -mthumb -O2 -ffreestanding -DSTM32F407xx -Wall -Wextra`). `break_swd()`가 리셋 직후 실행되는 펌웨어라면, 연결할 틈이 리셋과 그 코드 사이밖에 없습니다. 위 Step 4의 `connect_assert_srst`로 리셋을 잡은 채 연결하고, `reset halt`로 첫 명령 전에 멈춘 뒤 flash를 지우거나 새로 씁니다. OpenOCD 설명서는 `reset halt`를 가능하면 SRST를 쓰는 가장 강한 리셋 뒤 target을 멈추는 명령으로 설명합니다(*General Commands*).
+`cmsis_device_f4` 헤더로 `arm-none-eabi-gcc` 16.2.0에서 경고 없이 빌드됩니다(`-mcpu=cortex-m4 -mthumb -O2 -ffreestanding -DSTM32F407xx -Wall -Wextra`). `break_swd()`가 리셋 직후 실행되는 펌웨어라면, 연결할 틈이 리셋과 그 코드 사이밖에 없습니다. 위 Step 4의 `connect_assert_srst`로 리셋을 잡은 채 연결을 시도하고 `reset halt`로 멈춥니다. 실제로 reset vector에서 멈췄는지 PC·reset 원인을 확인한 뒤 별도의 firmware 복구 절차를 결정합니다. Probe·board reset 배선과 구현에 따라 초기 몇 명령이 실행될 가능성까지 확인해야 합니다. OpenOCD 설명서는 `reset halt`를 가능하면 SRST를 쓰는 가장 강한 리셋 뒤 target을 멈추는 명령으로 설명합니다(*General Commands*).
 
 ## OpenOCD 실전
 
@@ -158,7 +159,7 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg
 # 다른 터미널 (telnet 포트 4444)
 telnet localhost 4444
 > reset halt
-> flash write_image erase firmware.bin 0x08000000
+> mdw 0x20000000 4                # inspect RAM before choosing a recovery action
 > reset run
 ```
 
@@ -168,8 +169,9 @@ GDB로는 3333 포트에 붙습니다. OpenOCD 설명서 *Server Configuration*�
 arm-none-eabi-gdb firmware.elf
 (gdb) target extended-remote :3333
 (gdb) monitor reset halt
-(gdb) load
-(gdb) continue
+(gdb) info registers
+(gdb) x/4wx 0x20000000
+(gdb) stepi
 ```
 
 Linux에서 프로브가 권한 문제로 열리지 않으면, OpenOCD README는 root로 실행하지 말고 저장소의 `contrib/60-openocd.rules`를 `/etc/udev/rules.d`에 두고 사용자를 `plugdev` 그룹에 넣으라고 적습니다.
@@ -197,7 +199,7 @@ J-Link> mem32 0x20000000 16
 
 JTAG는 프로브의 TDI가 첫 칩의 TDI로 들어가고, 그 칩의 TDO가 다음 칩의 TDI로 이어지며, 마지막 칩의 TDO가 프로브로 돌아오는 직렬 체인입니다. 체인의 IR 길이가 왜 맞아야 하는지는 [Embedded Debugging 2장의 Daisy chain 절](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에 `stm32f4x.cfg`의 실제 선언과 함께 있습니다. OpenOCD는 체인의 TAP을 순서대로 선언합니다.
 
-```bash
+```tcl
 jtag newtap chip0 cpu -irlen 4
 jtag newtap chip1 cpu -irlen 4
 ```
@@ -232,7 +234,7 @@ JTAG에서 프로브의 TDI는 target의 TDI로, 프로브의 TDO는 target의 T
 2. 커넥터 핀을 Arm 10핀 또는 SEGGER 20핀 표와 맞춥니다. 20핀 19번 5 V는 프로브가 내보내는 전원입니다.
 3. `adapter speed`를 낮게 시작하고, CPU 클럭 설정 뒤 올립니다(OpenOCD 8.4).
 4. `reset_config`로 보드의 리셋 연결을 알리고, 연결이 안 되면 `connect_assert_srst`를 씁니다.
-5. STM32 RDP 레벨 1은 디버그 연결 중 flash 쓰기를 막고, 레벨 2는 되돌릴 수 없습니다(HAL).
+5. STM32F4 RDP와 boot/debug 상태를 부품 문서에서 확인합니다. Level 1→0은 mass erase를 수반하고, Level 2는 되돌릴 수 없습니다.
 6. 저전력 모드에서는 `DBGMCU_CR`의 `DBG_SLEEP`·`DBG_STOP`을 켭니다.
 7. NRST 커패시터는 데이터시트 권장값(0.1 µF)으로 둡니다.
 
