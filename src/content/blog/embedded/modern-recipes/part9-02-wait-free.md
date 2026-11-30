@@ -24,13 +24,15 @@ topics: ["embedded"]
 | Lock-free | "ensures only that some thread always makes progress" | Herlihy·Luchangco·Moir, *Obstruction-Free Synchronization: Double-Ended Queues as an Example*, 1절 |
 | Obstruction-free | "guarantees progress for any thread that eventually executes in isolation" | 같은 논문 1절 |
 
-식당으로 비유하면 wait-free는 손님마다 "다른 손님이 아무리 몰려도 내 주문은 정해진 수의 조리 단계를 거치면 나온다"는 약속이고, lock-free는 "주방 전체로는 계속 음식이 나간다"는 약속입니다. 후자에서는 한 손님의 주문이 계속 밀릴 수 있습니다. Obstruction-free는 "다른 손님이 없으면 나온다"는 더 약한 약속입니다. Hard real-time에서 필요한 것은 wait-free입니다. 한 task의 최악 단계 수를 다른 task의 행동과 무관하게 셀 수 있어야 하기 때문입니다. 단계 수의 보장이지 시간의 보장은 아니어서, 선점·인터럽트로 미뤄지는 시간은 따로 셉니다.
+식당으로 비유하면 wait-free는 손님마다 "다른 손님이 아무리 몰려도 내 주문은 정해진 수의 조리 단계를 거치면 나온다"는 약속이고, lock-free는 "주방 전체로는 계속 음식이 나간다"는 약속입니다. 후자에서는 한 손님의 주문이 계속 밀릴 수 있습니다. Obstruction-free는 "다른 손님이 없으면 나온다"는 더 약한 약속입니다. Hard real-time에서 필요한 것은 deadline을 만족하는 응답 시간 상한입니다. Wait-free는 알고리즘 자체의 진행 상한을 따지는 한 방법이며, bounded blocking 분석으로 사용하는 lock도 가능합니다. Wait-free의 단계 수 보장을 시간 상한으로 옮기려면 각 primitive의 실행 시간과 선점·인터럽트 지연도 따로 분석해야 합니다.
 
-아래 실행은 모두 Apple M2 Pro(macOS 27.2.1)에서 Apple clang 21.0.0으로 했고, 각 블록의 첫 줄이 빌드 명령입니다.
+아래 host 스레드 실행 기록은 Apple M2 Pro(macOS 27.2.1), Apple clang 21.0.0 기준입니다. 교차 컴파일과 QEMU 실행은 해당 절에 별도 표시합니다. TSan 무경고와 관측한 재시도 최댓값은 그 실행의 검사 결과이며 wait-freedom의 증명은 아닙니다.
+
+진행 보장은 atomic primitive까지 포함해야 합니다. C11은 `atomic_bool`이나 `_Atomic unsigned`의 모든 연산을 wait-free로 요구하지 않습니다. `atomic_is_lock_free()`는 숨은 lock 사용 여부를 확인하는 수단이며 연산별 단계 상한을 증명하지 않습니다. 특히 exchange가 LL/SC 재시도 루프로 내려가는 타깃에서는 C 소스에 루프가 없어도 재시도가 있습니다([GCC atomic 문서](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html)).
 
 ## Atomic Flag Signaling
 
-가장 단순한 wait-free 신호는 슬롯 하나짜리 우편함입니다. 깃발이 올라가 있으면 우편물은 받는 쪽 것이고, 내려가 있으면 보내는 쪽 것입니다. 어느 함수도 루프를 돌지 않으므로 호출 한 번의 단계 수가 고정됩니다. 실패하면 그냥 `false`를 돌려주고, 다시 시도할지는 호출자가 정합니다.
+가장 단순한 wait-free 신호는 슬롯 하나짜리 우편함입니다. 깃발이 올라가 있으면 우편물은 받는 쪽 것이고, 내려가 있으면 보내는 쪽 것입니다. 아래 함수는 각 atomic load/store가 유한한 상한 안에 끝난다는 전제에서 호출 한 번의 알고리즘 단계 수가 고정됩니다. Producer 한 개와 consumer 한 개만 허용하며 같은 쪽의 재진입도 금지합니다. 실패하면 그냥 `false`를 돌려주고, 다시 시도할지는 호출자가 정합니다.
 
 ```c
 // flag.c
@@ -78,7 +80,7 @@ int main(void)
 {
     pthread_t p;
     uint32_t expect = 1, bad = 0;
-    pthread_create(&p, NULL, producer, NULL);
+    if (pthread_create(&p, NULL, producer, NULL) != 0) return 1;
     while (expect <= N) {
         sample_t s;
         if (!try_take(&s)) continue;
@@ -157,7 +159,7 @@ int main(void)
     pthread_t w;
     unsigned long torn = 0, total_retries = 0, max_retries = 0;
     const unsigned long reads = 2000000;
-    pthread_create(&w, NULL, writer, NULL);
+    if (pthread_create(&w, NULL, writer, NULL) != 0) return 1;
     for (unsigned long n = 0; n < reads; n++) {
         uint32_t d[FIELDS];
         unsigned r = read_sample(d);
@@ -184,7 +186,7 @@ reads 2000000, torn 0, retries total 16764683, max retries in one read 772370
 reads 2000000, torn 0, retries total 19575964, max retries in one read 527813
 ```
 
-200만 번 읽는 동안 찢어진 값은 한 번도 나오지 않았습니다. 그러나 한 번의 읽기가 다시 시도한 횟수의 최댓값은 실행마다 744~772,370번이었습니다. Writer가 쉬지 않고 쓰면 reader는 계속 홀수를 보거나 앞뒤 sequence가 달라 다시 읽습니다. 그래서 seqlock reader는 wait-free가 아닙니다. Writer가 언젠가 멈춘다면 끝나지만, 몇 번 만에 끝나는지는 writer가 정합니다. Reader의 최악 시간이 필요하면 재시도 상한을 두고, 상한에 걸리면 "이번 주기는 이전 값 사용"처럼 실패 경로를 정해야 합니다.
+200만 번 읽는 동안 찢어진 값은 한 번도 나오지 않았습니다. 그러나 한 번의 읽기가 다시 시도한 횟수의 최댓값은 실행마다 744~772,370번이었습니다. Writer가 쉬지 않고 쓰면 reader는 계속 홀수를 보거나 앞뒤 sequence가 달라 다시 읽습니다. 그래서 seqlock reader는 wait-free가 아닙니다. Writer가 언젠가 멈춘다면 끝나지만, 몇 번 만에 끝나는지는 writer가 정합니다. Reader가 멈춰 있는 동안 32비트 sequence가 한 바퀴 돌아 같은 값이 되지 않는다는 전제도 필요합니다. 이 구현은 write마다 2씩 올리므로 읽기 전후에 2^31번 이상의 write가 끼면 동일 sequence 검사만으로 변경을 검출할 수 없습니다. 단일 코어에서 높은 우선순위 reader가 홀수 상태의 writer를 선점한 채 spin하면 writer가 재개하지 못하는 문제도 있습니다. Reader의 최악 시간이 필요하면 atomic primitive의 상한과 재시도 상한을 함께 정하고, 상한에 걸리면 "이번 주기는 이전 값 사용"처럼 실패 경로를 정해야 합니다.
 
 ## Latest-Value — Double Buffer
 
@@ -221,7 +223,7 @@ int main(void)
     pthread_t w;
     unsigned long torn = 0;
     const unsigned long reads = 2000000;
-    pthread_create(&w, NULL, writer, NULL);
+    if (pthread_create(&w, NULL, writer, NULL) != 0) return 1;
     for (unsigned long n = 0; n < reads; n++) {
         int idx = atomic_load_explicit(&active, memory_order_acquire);
         sample_t s = buf[idx];                 /* writer may be refilling this slot */
@@ -313,7 +315,7 @@ int main(void)
     unsigned long torn = 0, fresh = 0, backwards = 0;
     uint32_t last = 0;
     const unsigned long reads = 2000000;
-    pthread_create(&w, NULL, writer, NULL);
+    if (pthread_create(&w, NULL, writer, NULL) != 0) return 1;
     for (unsigned long n = 0; n < reads; n++) {
         sample_t s;
         fresh += tb_read(&s);
@@ -340,13 +342,13 @@ reads 2000000, torn 0, went backwards 0, new samples seen 122169
 reads 2000000, torn 0, went backwards 0, new samples seen 140767
 ```
 
-찢어진 값도, 이전 값으로 되돌아간 경우도 없었고 TSan도 조용했습니다. `tb_write`와 `tb_read`에는 루프가 없습니다. 각자 exchange를 최대 한 번 하고 버퍼 하나를 복사하면 끝나므로, 상대가 무엇을 하든 단계 수가 고정됩니다. 이것이 이 글의 패턴 중 양쪽이 모두 wait-free인 경우입니다. 대가는 RAM(버퍼 세 개)과 "reader는 가장 최근 값만 본다"는 의미론입니다. 200만 번 읽는 동안 새 샘플을 받은 읽기는 122,169~915,817번이었고, 나머지 읽기는 직전과 같은 샘플을 다시 읽었습니다. Writer가 연달아 두 번 쓰면 앞의 값은 reader에게 가지 않습니다.
+찢어진 값도, 이전 값으로 되돌아간 경우도 없었고 TSan도 조용했습니다. `tb_write`와 `tb_read`에는 루프가 없습니다. 각자 exchange를 최대 한 번 하고 고정 크기 버퍼 하나를 복사합니다. 다만 exchange 자체가 유한한 단계 상한을 갖는 primitive라는 전제에서만 양쪽을 wait-free라고 부를 수 있습니다. Cortex-M3처럼 exchange를 `ldrex`/`strex` 재시도 루프로 구현하면 이 코드만으로 wait-free를 주장할 수 없습니다. TSan 결과는 payload 소유권 검사의 실행 근거이며 진행 상한의 증명은 아닙니다. 대가는 RAM(버퍼 세 개)과 "reader는 가장 최근 값만 본다"는 의미론입니다. 200만 번 읽는 동안 새 샘플을 받은 읽기는 122,169~915,817번이었고, 나머지 읽기는 직전과 같은 샘플을 다시 읽었습니다. Writer가 연달아 두 번 쓰면 앞의 값은 reader에게 가지 않습니다.
 
 ## Wait-Free Queue — Kogan-Petrank
 
 다중 생산자·다중 소비자 큐를 wait-free로 만든 대표적인 설계가 Kogan과 Petrank의 *Wait-Free Queues With Multiple Enqueuers and Dequeuers*(PPoPP '11)입니다. 논문은 Michael-Scott lock-free 큐를 확장하고, 연산마다 phase 번호를 받아 그보다 작은 phase의 다른 스레드 연산을 먼저 도와주는 helping 방식으로 wait-freedom을 얻습니다(초록, 3.1절). 구현과 평가는 Java로 했고, garbage collector가 메모리 회수를 맡는다는 점을 설계에 이용합니다(3절). 평가 결과에 대해서는 "the wait-free algorithm is typically slower than the lock-free implementation, but the slowdown depends on the operating system configuration"이라고 적습니다(1절).
 
-즉 wait-free 큐는 존재하지만, GC 없는 MCU에서 그대로 쓸 수 있는 형태는 아닙니다. 성능은 논문의 Java 측정에서 대체로 lock-free 큐보다 느렸고, 일부 설정에서는 더 빨랐습니다("even faster than the lock-free one, in some realistic cases", 1절). 이 글의 범위에서는 위의 triple buffer나 [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 SPSC ring처럼 생산자·소비자 수를 제한해 루프를 없애는 쪽이 현실적입니다. SPSC ring의 `push`·`pop`도 루프가 없어 각 호출은 wait-free입니다. 다만 가득 차거나 비었을 때 기다리는 것은 호출자의 몫입니다.
+즉 wait-free 큐는 존재하지만, GC 없는 MCU에서 그대로 쓸 수 있는 형태는 아닙니다. 성능은 논문의 Java 측정에서 대체로 lock-free 큐보다 느렸고, 일부 설정에서는 더 빨랐습니다("even faster than the lock-free one, in some realistic cases", 1절). 이 글의 범위에서는 위의 triple buffer나 [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 SPSC ring처럼 생산자·소비자 수를 제한해 루프를 없애는 쪽이 현실적입니다. SPSC ring의 `push`·`pop`도 사용한 atomic load/store의 단계 상한이 보장되는 구현에서 각 시도를 wait-free로 볼 수 있습니다. 다만 가득 차거나 비었을 때 기다리는 것은 호출자의 몫입니다.
 
 ## Cortex-M Single-Word Atomic
 
@@ -505,7 +507,7 @@ x = 8000000, failed CAS 6843825 (0.86 per op), worst single op 11964 retries
 x = 8000000, failed CAS 8612574 (1.08 per op), worst single op 5198 retries
 ```
 
-연산당 평균 실패는 0.86~1.10번이었지만, 운이 나쁜 한 연산은 5,198~11,964번 다시 시도했습니다. 전체 카운터는 매번 정확히 800만이 됐으므로 시스템 전체로는 계속 진행합니다(lock-free). 그러나 *특정* 연산의 시도 횟수에는 상한이 없습니다(wait-free 아님). 이 숫자는 이 Mac의 값이고, 코어 수와 경합 정도에 따라 달라집니다.
+연산당 평균 실패는 0.86~1.10번이었지만, 운이 나쁜 한 연산은 5,198~11,964번 다시 시도했습니다. 전체 카운터가 매번 정확히 800만으로 끝난 것은 이 실행의 결과입니다. 이 CAS 알고리즘의 lock-free 분류는 타깃 CAS primitive의 진행 보장 등 구현 전제를 바탕으로 하며, 유한 번의 실행 성공만으로 증명하지 않습니다. 그러나 *특정* 연산의 시도 횟수에는 상한이 없습니다(wait-free 아님). 이 숫자는 이 Mac의 값이고, 코어 수와 경합 정도에 따라 달라집니다.
 
 ## Read-Copy-Update (Read-Side)
 
@@ -520,7 +522,10 @@ if (p)
 rcu_read_unlock();
 
 /* updater */
+/* old is protected by the updater protocol; updates are serialized. */
 new = kmalloc(sizeof(*new), GFP_KERNEL);
+if (!new)
+    return -ENOMEM;
 *new = *old;                     /* copy */
 new->a = 42;                     /* update the copy */
 rcu_assign_pointer(gp, new);     /* publish */
@@ -528,7 +533,7 @@ synchronize_rcu();               /* wait for pre-existing readers */
 kfree(old);
 ```
 
-같은 문서의 Quick Quiz #2 답은 단일 CPU 비선점 커널에서 IRQ 문맥이 갱신하는 routing table을 예로 들고, RCU를 쓰면 프로세스 문맥이 표를 검색하는 동안 인터럽트를 끌 필요가 없어진다고 설명합니다(1256–1262행). Reader가 루프 없이 끝나는 이 성질이 wait-free signaling과 같은 계열입니다. Grace period와 quiescent state는 [9-03: RCU 기초](/blog/embedded/modern-recipes/part9-03-rcu-basics)에서 다룹니다.
+같은 문서의 Quick Quiz #2 답은 단일 CPU 비선점 커널에서 IRQ 문맥이 갱신하는 routing table을 예로 들고, RCU를 쓰면 프로세스 문맥이 표를 검색하는 동안 인터럽트를 끌 필요가 없어진다고 설명합니다(1256–1262행). 이 사례는 reader가 updater의 해제를 기다리지 않는다는 성질을 보여 줍니다. Reader 본문의 탐색 길이와 호출 함수, RCU 구성별 read-side 구현까지 확인하지 않고 전체 reader를 wait-free라고 분류할 수는 없습니다. Grace period와 quiescent state는 [9-03: RCU 기초](/blog/embedded/modern-recipes/part9-03-rcu-basics)에서 다룹니다.
 
 ## ISR↔Task Wait-Free Pattern
 
@@ -606,7 +611,7 @@ exit=0
 
 `0xFFFFFF00`에서 100,004번 올라 `0x185a4`가 됐고(0x100000000 − 0xFFFFFF00 = 256, 100,004 − 256 = 99,748 = 0x185A4), task는 wrap을 지나면서도 100,001개를 빠짐없이 셌습니다(루프를 빠져나온 뒤 ISR이 3번 더 돌았습니다). 한 번에 처리한 개수는 최대 3개였습니다. ISR 본문은 `ldr`·`adds`·`str` 두 쌍뿐이라 ISR 쪽 비용은 고정입니다. `io.c`, `libc/`, `link.ld`는 [6-12](/blog/embedded/modern-recipes/part6-12-rtos-debugging)의 재현 환경과 같은 파일이고, QEMU `-icount shift=5`라 시간은 실제 보드의 시간이 아닙니다.
 
-이 패턴은 개수만 넘깁니다. 이벤트마다 데이터가 따라오면 [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 SPSC ring을 씁니다. 또 task가 카운터 한 바퀴(2^32번)보다 늦게 오면 차이를 셀 수 없지만, 그 정도 지연이면 다른 문제가 먼저입니다.
+이 패턴은 개수만 넘깁니다. 이벤트마다 데이터가 따라오면 [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 SPSC ring을 씁니다. 연속 관측 사이의 이벤트 수는 반드시 2^32보다 작아야 합니다. 정확히 한 바퀴 돌면 차이가 0이 되어 유실을 숨깁니다. 최대 이벤트율과 최대 관측 간격으로 이 조건을 확인합니다. Relaxed 카운터는 개수만 전달하며, 다른 payload의 공개·수명은 보장하지 않습니다.
 
 ## RP2040 — HW Spinlock
 
@@ -618,7 +623,7 @@ update_shared_state();
 spin_unlock(spin_lock_instance(0), saved);
 ```
 
-그래서 대기 시간의 상한은 "다른 코어가 lock을 쥐고 있는 가장 긴 구간"으로 정해지고, 그 구간 동안 이 코어의 인터럽트도 막힙니다. Deadline이 있는 경로라면 그 최장 구간을 따로 재야 합니다. 이 글에서는 RP2040 보드로 실행하지 않았습니다.
+기다리는 동안에도 이 코어의 인터럽트가 막힙니다. 다른 코어의 한 번의 lock 보유 시간만으로 대기 상한이 정해지지는 않습니다. 재획득 경쟁·선점·공정성·진행 조건을 포함해야 하고, 상한을 증명하지 못하면 deadline 경로의 bounded 대기로 취급할 수 없습니다. 이 글에서는 RP2040 보드로 실행하지 않았습니다.
 
 ## 자주 하는 실수
 
@@ -629,7 +634,7 @@ uint32_t old = atomic_load_explicit(&x, memory_order_relaxed);
 while (!atomic_compare_exchange_weak(&x, &old, old + 1)) { }   /* lock-free, not wait-free */
 ```
 
-위 측정에서 한 연산이 11,964번까지 다시 돌았습니다. 시도 횟수에 상한이 필요하면 LSE `ldadd` 같은 RMW 명령을 쓰거나, 쓰는 쪽을 하나로 줄여 load + store로 바꿉니다.
+위 측정에서 한 연산이 11,964번까지 다시 돌았습니다. 시도 횟수에 상한이 필요하면 쓰는 쪽을 하나로 줄이고 타깃의 load/store 구현을 확인합니다. LSE `ldadd`는 소프트웨어 재시도를 없애지만 위 절처럼 실행 시간 상한까지 자동으로 증명하지는 않습니다.
 
 > ⚠️ Double buffer를 경합 없는 구조로 믿음
 
@@ -639,14 +644,14 @@ while (!atomic_compare_exchange_weak(&x, &old, old + 1)) { }   /* lock-free, not
 
 Cortex-M0+에서 `volatile uint64_t` 읽기는 `ldr` 두 번입니다. ISR이 그 사이에 값을 바꾸면 상위·하위 절반이 서로 다른 시점의 값이 됩니다. `_Atomic uint64_t`는 라이브러리 함수가 필요하므로, 인터럽트를 잠깐 막고 읽거나 seqlock처럼 앞뒤 확인으로 읽습니다.
 
-> ⚠️ Wait-free라고 가정만 하고 재지 않음
+> ⚠️ 관측한 재시도 최댓값을 상한으로 사용함
 
-Seqlock reader가 한 번 읽는 데 772,370번 재시도한 것처럼, 루프가 있는 코드는 최악 시도 횟수를 직접 세 봐야 압니다. 위 테스트들처럼 재시도 횟수의 최댓값을 카운터로 남기는 것이 가장 싼 측정입니다.
+재시도 계수는 경합을 조사하는 자료입니다. 실행에서 관측한 최댓값보다 더 오래 도는 실행을 배제하지 않으므로 wait-free의 증명이나 WCET 상한으로 쓸 수 없습니다. 호출한 atomic의 구현과 알고리즘의 단계 상한을 분석하고, seqlock에는 유한 시도 후 실패 반환 정책을 정합니다.
 
 ## 정리
 
 - **Wait-free**는 각 연산이 남의 속도와 무관하게 유한한 단계에 끝난다는 보장입니다(Herlihy 1991). Lock-free는 시스템 전체의 진행만 보장합니다.
-- 루프 없는 flag 우편함과 triple buffer는 양쪽 모두 wait-free였고, TSan도 조용했습니다.
+- Flag 우편함과 triple buffer는 TSan 실행에서 오류가 관찰되지 않았습니다. Wait-free 분류에는 각각의 atomic primitive에 대한 단계 상한 전제가 필요합니다.
 - Seqlock reader는 찢어진 값을 걸러 냈지만 한 번에 최대 772,370번 재시도했습니다. Wait-free가 아닙니다.
 - 단순 double buffer는 TSan race와 실제로 섞인 샘플을 냈습니다.
 - `atomic_fetch_add`는 ARMv8.1에서 `ldadd`, ARMv8.0과 Cortex-M3에서 재시도 루프, Cortex-M0+에서 라이브러리 호출이 됩니다.

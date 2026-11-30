@@ -17,7 +17,7 @@ topics: ["embedded"]
 
 Routing table, 설정 객체, 모듈 목록처럼 *읽기는 자주, 쓰기는 가끔*인 데이터가 대상입니다. 도서관 열람실에 비유하면, 개정판이 나왔다고 지금 읽고 있는 사람의 책을 빼앗지 않고 새 책을 서가에 꽂아 둡니다. 옛 책은 그때 읽던 사람이 모두 자리를 뜬 뒤에 치웁니다. 새로 오는 사람은 처음부터 새 책을 집습니다.
 
-Linux 커널 문서는 v4.20부터 한 커널에 RCU flavor가 하나만 있고, `PREEMPTION=n`이면 RCU-sched, `PREEMPTION=y`면 RCU-preempt라고 적습니다(v6.12 `Documentation/RCU/checklist.rst` 230행). 사용자 공간에서는 liburcu(Userspace RCU)가 같은 API 이름을 제공합니다.
+Linux 커널 문서는 v4.20부터 한 커널에 RCU flavor가 하나만 있고, `PREEMPTION=n`이면 RCU-sched, `PREEMPTION=y`면 RCU-preempt라고 적습니다(v6.12 `Documentation/RCU/checklist.rst` 230행). 사용자 공간에서는 liburcu(Userspace RCU)가 비슷한 API를 제공합니다. 커널과 사용자 공간의 실행 문맥·등록·blocking 규칙은 별도로 확인해야 합니다.
 
 ## 핵심 개념
 
@@ -39,7 +39,11 @@ Linux 커널 문서는 v4.20부터 한 커널에 RCU flavor가 하나만 있고,
 
 이 순서 덕분에 갱신 전부터 옛 객체를 들고 있던 reader가 끝나기 전에는 그 객체가 해제되지 않습니다. 대가는 세 가지입니다. Writer가 grace period만큼 기다리거나 callback이 그만큼 늦게 돕니다. 그동안 옛 객체와 새 객체가 함께 메모리에 있습니다. 그리고 writer끼리는 여전히 별도 lock이 필요합니다.
 
-Grace period가 끝났는지는 quiescent state로 압니다. Read-side 구간 안에서는 block할 수 없으므로, 어떤 CPU가 context switch를 했다면 그 CPU는 그 전에 시작한 read-side 구간을 모두 마쳤고, 모든 CPU가 context switch를 한 번씩 하면 그 전의 read-side 구간은 모두 끝납니다(`whatisRCU.rst` 762–766행). Tree RCU 문서는 CPU가 context switch를 하면 `rcu_note_context_switch()`가, user mode에서 scheduler-clock 인터럽트를 받으면 `rcu_sched_clock_irq()`가 quiescent state를 기록한다고 적습니다(`Documentation/RCU/Design/Memory-Ordering/Tree-RCU-Memory-Ordering.rst` 449–452행). 모든 CPU가 grace period 시작 뒤 quiescent state를 한 번씩 지나면 그 grace period가 끝납니다.
+Grace period는 새 reader가 더는 들어오지 못하게 막는 구간이 아닙니다. 대기 시작 전에 진행 중이던 read-side 구간이 모두 끝나면 회수가 가능하며, 이후 시작한 reader까지 모두 끝나기를 기다릴 필요는 없습니다([Linux v6.12 RCU 설명](https://docs.kernel.org/6.12/RCU/whatisRCU.html)). 포인터 교체만으로 모든 reader가 즉시 새 객체를 본다는 보장도 하지 않습니다.
+
+Non-preemptible RCU에서는 context switch 등이 quiescent state의 근거가 됩니다. 그러나 `CONFIG_PREEMPT_RCU`에서는 read-side 구간 도중에도 선점될 수 있으므로 모든 CPU가 context switch를 했다는 사실만으로 충분하지 않습니다. 선점된 reader가 구간을 빠져나오는 것까지 추적해야 합니다. 자발적인 sleep은 일반 커널 RCU 구간에서 허용하지 않으며, sleep이 필요한 커널 reader는 SRCU를 검토합니다.
+
+RCU는 객체의 수명을 지켜 주지만 필드의 동시 쓰기를 자동으로 보호하지는 않습니다. 아래 설정 객체의 필드는 publish 전에 완성하고 공개 후에는 바꾸지 않습니다. Writer 직렬화는 lock·단일 updater 같은 별도 계약으로 해결합니다([RCU 검토 체크리스트](https://docs.kernel.org/6.12/RCU/checklist.html)).
 
 ## 코드 / 실제 사용 예
 
@@ -84,6 +88,17 @@ static int cmp_u64(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
+static void config_cleanup(void)
+{
+	struct config *c = rcu_dereference_protected(cfg, 1);
+
+	/* This demo has one updater and no external reader entry points. */
+	RCU_INIT_POINTER(cfg, NULL);
+	synchronize_rcu();
+	kfree(c);
+	rcu_barrier();                      /* drain callbacks even when init fails */
+}
+
 static int __init rcu_bench_init(void)
 {
 	u64 t[21], t0;
@@ -100,7 +115,7 @@ static int __init rcu_bench_init(void)
 	for (i = 0; i < 21; i++) {
 		new = kzalloc(sizeof(*new), GFP_KERNEL);
 		if (!new)
-			return -ENOMEM;
+			goto fail;
 		new->max_threads = i;
 		spin_lock(&cfg_lock);
 		old = rcu_dereference_protected(cfg, lockdep_is_held(&cfg_lock));
@@ -119,7 +134,7 @@ static int __init rcu_bench_init(void)
 	for (i = 0; i < 8; i++) {
 		new = kzalloc(sizeof(*new), GFP_KERNEL);
 		if (!new)
-			return -ENOMEM;
+			goto fail;
 		spin_lock(&cfg_lock);
 		old = rcu_dereference_protected(cfg, lockdep_is_held(&cfg_lock));
 		rcu_assign_pointer(cfg, new);
@@ -161,15 +176,14 @@ static int __init rcu_bench_init(void)
 	pr_info("rcu_bench: per read (ps): rcu_read_lock %llu, read_lock %llu, spin_lock %llu (sum %lu)\n",
 		t[0] * 1000 / LOOPS, t[1] * 1000 / LOOPS, t[2] * 1000 / LOOPS, sum);
 	return 0;
+fail:
+	config_cleanup();
+	return -ENOMEM;
 }
 
 static void __exit rcu_bench_exit(void)
 {
-	struct config *c = rcu_dereference_protected(cfg, 1);
-
-	RCU_INIT_POINTER(cfg, NULL);
-	synchronize_rcu();
-	kfree(c);
+	config_cleanup();
 }
 
 module_init(rcu_bench_init);
@@ -180,7 +194,7 @@ MODULE_LICENSE("GPL");
 ```makefile
 obj-m += rcu_bench.o rcu_list.o
 all:
-	$(MAKE) -C /lib/modules/$(shell uname -r)/build M=$(PWD) modules
+	$(MAKE) -C /lib/modules/$(shell uname -r)/build M=$(CURDIR) modules
 ```
 
 ```text
@@ -210,9 +224,13 @@ $ dmesg
 
 `rwlock`·`spinlock` 숫자는 경합 없는 단일 스레드 값입니다. 여러 reader가 동시에 읽을 때의 차이는 아래 사용자 공간 측정에서 봅니다.
 
+위 로그는 기존 실행 기록입니다. 이번에 실패 처리를 보완한 모듈을 다시 빌드·로드한 결과는 아닙니다. 짧은 read-side 반복은 최적화·타이머 해상도·커널 설정에 민감하므로 이 수치를 RCU primitive 자체의 latency나 다른 시스템의 상한으로 쓰지 않습니다.
+
 ### URCU (User-space RCU)
 
 liburcu의 기본 flavor(`urcu.h`를 그대로 include하면 `urcu-memb`)에서는 read-side 구간이 있는 스레드가 `rcu_register_thread()`로 등록해야 합니다(liburcu 0.15.2 `urcu/urcu-memb.h` 40행 "Each thread containing read-side critical sections must be registered"). 같은 헤더는 `rcu_init()`을 "library constructors" 안에서 RCU를 일찍 쓸 때를 위한 명시적 초기화로 설명하므로, 일반 `main()`에서는 부르지 않아도 됩니다.
+
+`urcu-memb`의 read-side 구간에서는 blocking 호출이 가능하므로 아래 `usleep(10)`은 커널의 `msleep()` 금지 예와 다른 계약입니다. 다만 reader가 오래 머물면 grace period와 회수가 늦어집니다. 구간 안에서 `synchronize_rcu()`를 호출하거나 updater가 쥔 lock을 기다리는 순환 의존성은 피해야 합니다([liburcu의 mutex 상호작용 규칙](https://liburcu.org/#interaction-with-mutexes)).
 
 아래 프로그램에서는 reader 4개가 설정 객체를 잡고 10 µs 동안 쓰는 사이 updater가 객체를 1,998번 갈아 끼웁니다. `-DBUG_FREE_EARLY`로 빌드하면 `synchronize_rcu()`를 빼고 바로 `free()`합니다.
 
@@ -255,12 +273,16 @@ int main(void)
 {
     pthread_t t[4];
     cfg = malloc(sizeof *cfg);
+    if (cfg == NULL) return 1;
     *cfg = (struct config){ 1, 10 };
-    pthread_barrier_init(&start, NULL, 5);
-    for (int i = 0; i < 4; i++) pthread_create(&t[i], NULL, reader, NULL);
+    if (pthread_barrier_init(&start, NULL, 5) != 0) { free(cfg); return 1; }
+    /* On partial thread creation, fail the process: started readers wait at start. */
+    for (int i = 0; i < 4; i++)
+        if (pthread_create(&t[i], NULL, reader, NULL) != 0) exit(1);
     pthread_barrier_wait(&start);
     for (int v = 2; v < 2000; v++) {
         struct config *new = malloc(sizeof *new);
+        if (new == NULL) exit(1);
         *new = (struct config){ v, v * 10 };
         struct config *old = rcu_xchg_pointer(&cfg, new);
 #ifndef BUG_FREE_EARLY
@@ -270,6 +292,8 @@ int main(void)
     }
     atomic_store(&stop, 1);
     for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    free(cfg);                          /* all readers have joined */
+    pthread_barrier_destroy(&start);
     puts("updater: 1998 updates done");
     return 0;
 }
@@ -278,14 +302,14 @@ int main(void)
 Debian 13 guest에서 gcc 14.2.0과 liburcu 0.15.2(`apt install liburcu-dev`)로 AddressSanitizer를 켜고 돌린 결과입니다.
 
 ```text
-$ gcc -O2 -g -fsanitize=address urcu_cfg.c -o ok -lurcu && ./ok
+$ gcc -O2 -g -fsanitize=address urcu_cfg.c -o ok -pthread -lurcu && ./ok
 reader: 2015 reads, 0 inconsistent
 reader: 2020 reads, 0 inconsistent
 reader: 2020 reads, 0 inconsistent
 reader: 2028 reads, 0 inconsistent
 updater: 1998 updates done
 exit=0
-$ gcc -O2 -g -fsanitize=address -DBUG_FREE_EARLY urcu_cfg.c -o bug -lurcu && ./bug
+$ gcc -O2 -g -fsanitize=address -DBUG_FREE_EARLY urcu_cfg.c -o bug -pthread -lurcu && ./bug
 =================================================================
 ==786258==ERROR: AddressSanitizer: heap-use-after-free on address 0x502000000250 at pc 0xaaaaad1b1b20 bp 0xffffb47ee640 sp 0xffffb47ee658
 READ of size 4 at 0x502000000250 thread T2
@@ -311,11 +335,11 @@ SUMMARY: AddressSanitizer: heap-use-after-free /root/p9fix/903/urcu_cfg.c:24 in 
 exit=1
 ```
 
-`synchronize_rcu()`가 있으면 reader 네 개가 각자 2,015~2,028번 읽는 동안 어긋난 값도 ASan 경고도 없었습니다. 빼면 reader가 아직 쓰는 객체를 updater가 해제해, ASan이 reader의 `c` 읽기에서 heap-use-after-free를 잡았습니다. 위 로그는 24행(`c->max_threads`) 읽기입니다. "freed by thread T0" 스택은 `main`의 `free(old)`(50행)를, "previously allocated" 스택은 updater 루프의 `malloc`(44행)을 가리킵니다. 두 실행 모두 `pthread_barrier`로 reader 네 개가 읽기를 시작한 뒤에 updater가 돌게 했습니다. 실제 장비에서는 이 버그가 경고 없이 엉뚱한 설정값으로 나타납니다.
+`synchronize_rcu()`가 있으면 reader 네 개가 각자 2,015~2,028번 읽는 동안 어긋난 값도 ASan 경고도 없었습니다. 빼면 reader가 아직 쓰는 객체를 updater가 해제해, ASan이 reader의 `c` 읽기에서 heap-use-after-free를 잡았습니다. 위 ASan 로그의 행 번호는 실패 처리를 보완하기 전 소스 기준입니다. Reader의 객체 접근, updater의 `free(old)`와 `malloc`이 각각 사용·해제·할당 지점입니다. 두 실행 모두 `pthread_barrier`로 reader 네 개가 barrier에 도달한 뒤 updater도 진행하게 했습니다. 이것이 reader가 이미 포인터를 잡았다는 것까지 보장하지는 않습니다. 실제 장비에서는 이 버그가 경고 없이 엉뚱한 설정값으로 나타납니다.
 
 ### Reader 수가 늘 때 — rwlock vs URCU
 
-같은 guest에서 설정 객체 하나를 reader 1·2·4·5개가 1초 동안 읽고, writer 하나가 1 ms마다 갱신하는 동안 읽은 횟수를 셌습니다.
+같은 guest에서 설정 객체 하나를 reader 1·2·4·5개가 1초 동안 읽고, writer 하나가 갱신을 완료한 뒤 1 ms씩 쉬는 동안 읽은 횟수를 셌습니다.
 
 ```c
 // readscale.c — read throughput of one shared config under rwlock vs URCU
@@ -358,11 +382,12 @@ static void *reader(void *arg)
     return NULL;
 }
 
-static void *writer(void *arg)                   /* one update per millisecond */
+static void *writer(void *arg)                   /* sleep 1 ms after each update */
 {
     (void)arg;
     for (long v = 1; !atomic_load_explicit(&stop, memory_order_relaxed); v++) {
         struct config *new = malloc(sizeof *new);
+        if (new == NULL) exit(1);
         new->a = v; new->b = -v;
         if (use_rcu) {
             struct config *old = rcu_xchg_pointer(&cfg, new);
@@ -381,17 +406,25 @@ static void *writer(void *arg)                   /* one update per millisecond *
 
 int main(int argc, char **argv)
 {
-    int readers = atoi(argv[2]);
+    if (argc != 3 || (strcmp(argv[1], "rcu") != 0 && strcmp(argv[1], "rwlock") != 0))
+        return 1;
+    char *end;
+    long parsed = strtol(argv[2], &end, 10);
+    if (end == argv[2] || *end != '\0' || parsed < 1 || parsed > 16) return 1;
+    int readers = (int)parsed;
     use_rcu = strcmp(argv[1], "rcu") == 0;
     pthread_t t[16], w;
     unsigned long cnt[16], total = 0;
     cfg = calloc(1, sizeof *cfg);
-    for (int i = 0; i < readers; i++) pthread_create(&t[i], NULL, reader, &cnt[i]);
-    pthread_create(&w, NULL, writer, NULL);
+    if (cfg == NULL) return 1;
+    for (int i = 0; i < readers; i++)
+        if (pthread_create(&t[i], NULL, reader, &cnt[i]) != 0) exit(1);
+    if (pthread_create(&w, NULL, writer, NULL) != 0) exit(1);
     sleep(1);
     atomic_store(&stop, 1);
     for (int i = 0; i < readers; i++) { pthread_join(t[i], NULL); total += cnt[i]; }
     pthread_join(w, NULL);
+    free(cfg);
     printf("%-6s readers=%d  %6.1f M reads/s\n", argv[1], readers, total / 1e6);
     return 0;
 }
@@ -399,7 +432,7 @@ int main(int argc, char **argv)
 
 ```text
 host: Debian 13 arm64 guest (QEMU -accel hvf, 6 vCPU) on Apple M2 Pro; kernel 6.12.116+deb13-arm64; gcc 14.2.0; liburcu 0.15.2 (urcu-memb flavor)
-$ gcc -O2 -Wall readscale.c -o readscale -lurcu
+$ gcc -O2 -Wall readscale.c -o readscale -pthread -lurcu
 $ for r in 1 2 3; do echo "# round $r"; for n in 1 2 4 5; do ./readscale rwlock $n; ./readscale rcu $n; done; done
 # round 1
 rwlock readers=1   106.4 M reads/s
@@ -430,15 +463,15 @@ rwlock readers=5     9.7 M reads/s
 rcu    readers=5  3720.4 M reads/s
 ```
 
-`pthread_rwlock`은 reader가 하나일 때 초당 106~115M 번이었다가 둘이 되자 39.8~40.5M 번으로 떨어졌고, 다섯이면 9.7~10.1M 번이었습니다. Guest의 glibc 2.41에서 읽기 lock은 `rwlock->__data.__readers`에 `atomic_fetch_add_acquire`를 합니다(`nptl/pthread_rwlock_common.c` 353–355행). Reader가 모두 같은 word에 쓰므로 그 cache line이 코어 사이를 오갑니다. URCU reader는 공유 word에 쓰지 않아 reader 수에 따라 늘었습니다(1개 748~760M, 5개 3720~3724M). 이것은 이 guest의 숫자이고, 측정 루프가 하는 일이 포인터 두 번 읽기뿐이라 lock 비용이 그대로 드러나는 조건입니다.
+`pthread_rwlock`은 reader가 하나일 때 초당 106~115M 번이었다가 둘이 되자 39.8~40.5M 번으로 떨어졌고, 다섯이면 9.7~10.1M 번이었습니다. Guest의 glibc 2.41에서 읽기 lock은 `rwlock->__data.__readers`에 `atomic_fetch_add_acquire`를 합니다(`nptl/pthread_rwlock_common.c` 353–355행). Reader가 모두 같은 word에 쓰므로 그 cache line이 코어 사이를 오갑니다. 이 `urcu-memb` reader 경로는 같은 공유 reader count를 갱신하지 않으며, 관측 처리량은 reader 수에 따라 늘었습니다(1개 748~760M, 5개 3720~3724M). 이것은 이 guest의 기존 기록이며 이번에 liburcu로 재실행하지 않았습니다. Writer는 갱신·grace period 대기 뒤에 1 ms를 쉬므로 두 모드의 갱신율은 같다고 보장되지 않습니다. 실행 시간도 `sleep(1)`로 근사해 읽기 횟수를 1초로 나눈 값이며 정확한 경과 시간을 잰 throughput은 아닙니다. 따라서 이 표를 동일 갱신율·동일 부하에서의 일반 성능비로 사용하지 않습니다.
 
 ### call_rcu (비동기 free)
 
-`synchronize_rcu()`는 sleep하므로 sleep할 수 없는 문맥에서는 쓸 수 없습니다. 문서는 `call_rcu()`를 "Instead of blocking, it registers a function and argument which are invoked after all ongoing RCU read-side critical sections have completed"라고 설명하고, block이 금지된 곳이나 update 쪽 성능이 중요한 곳에 쓰라고 적습니다(`whatisRCU.rst` 232–238행). 위 `rcu_bench.c`의 `config_free_cb()`가 그 형태입니다. 객체 안에 `struct rcu_head`를 두고, callback에서 `container_of()`로 바깥 객체를 찾아 해제합니다. 모듈을 내리기 전에는 `rcu_barrier()`로 남은 callback이 모두 돌 때까지 기다려야 합니다. 그래야 callback 코드가 사라진 뒤에 불리는 일이 없습니다.
+`synchronize_rcu()`는 sleep하므로 sleep할 수 없는 문맥에서는 쓸 수 없습니다. 문서는 `call_rcu()`를 "Instead of blocking, it registers a function and argument which are invoked after all ongoing RCU read-side critical sections have completed"라고 설명하고, block이 금지된 곳이나 update 쪽 성능이 중요한 곳에 쓰라고 적습니다(`whatisRCU.rst` 232–238행). 위 `rcu_bench.c`의 `config_free_cb()`가 그 형태입니다. 객체 안에 `struct rcu_head`를 두고, callback에서 `container_of()`로 바깥 객체를 찾아 해제합니다. Callback은 sleep할 수 없으며, 회수가 늦어질 때 메모리가 무한히 쌓이지 않도록 갱신율·대기 객체 수를 제한해야 합니다. 모듈을 내리기 전에는 새 callback 등록을 중단하고 `rcu_barrier()`로 남은 callback이 모두 돌 때까지 기다려야 합니다. 그래야 callback 코드가 사라진 뒤에 불리는 일이 없습니다.
 
 ### List 변경 (rculist.h)
 
-RCU는 reader와 writer 사이만 정리해 줄 뿐 writer끼리의 충돌은 막지 않습니다. 그래서 리스트를 고치는 쪽은 spinlock을 잡고, 읽는 쪽은 `rcu_read_lock()`만 잡습니다. 아래 모듈은 원소 세 개를 넣고 key 2를 지운 뒤 합계를 다시 셉니다. 같은 모듈에서 per-CPU 카운터도 보여 줍니다.
+RCU는 reader와 writer 사이만 정리해 줄 뿐 writer끼리의 충돌은 막지 않습니다. 그래서 리스트를 고치는 쪽은 spinlock을 잡고, 읽는 쪽은 `rcu_read_lock()`만 잡습니다. 아래 모듈은 원소 세 개를 넣고 key 2를 지운 뒤 합계를 다시 셉니다. 같은 모듈에서 per-CPU 카운터도 보여 줍니다. 이 예는 init 함수만 리스트를 갱신하므로 victim을 찾고 지우는 동안 다른 updater가 개입하지 않습니다. 다중 updater로 확장하려면 검색부터 삭제까지 lock으로 묶거나 별도 수명 보호를 해야 합니다.
 
 ```c
 // rcu_list.c — RCU-protected list: writers serialize on a spinlock, readers do not lock
@@ -493,6 +526,18 @@ static int scan(void)
 	return sum;
 }
 
+static void list_cleanup(void)
+{
+	struct entry *e, *tmp;
+
+	/* No concurrent updater or externally callable reader in this demo. */
+	list_for_each_entry_safe(e, tmp, &g_list, list) {
+		list_del_rcu(&e->list);
+		synchronize_rcu();
+		kfree(e);
+	}
+}
+
 static int __init rcu_list_init(void)
 {
 	struct entry *e, *victim = NULL;
@@ -500,8 +545,10 @@ static int __init rcu_list_init(void)
 	int cpu, i;
 
 	for (i = 1; i <= 3; i++)
-		if (add_entry(i))
+		if (add_entry(i)) {
+			list_cleanup();
 			return -ENOMEM;
+		}
 	pr_info("rcu_list: sum before %d\n", scan());
 
 	spin_lock(&list_lock);
@@ -521,13 +568,7 @@ static int __init rcu_list_init(void)
 
 static void __exit rcu_list_exit(void)
 {
-	struct entry *e, *tmp;
-
-	list_for_each_entry_safe(e, tmp, &g_list, list) {
-		list_del_rcu(&e->list);
-		synchronize_rcu();
-		kfree(e);
-	}
+	list_cleanup();
 }
 
 module_init(rcu_list_init);
@@ -552,7 +593,7 @@ MODULE_LICENSE("GPL");
 | `spin_lock` + 읽기 + unlock | 4.62~12.93 ns/반복 | 같음 |
 | `synchronize_rcu()` 1회 | 13.2~44.8 ms (중앙값 16.1~16.5 ms) | `CONFIG_HZ=250` |
 | `call_rcu()` 반환 | 최대 1,000 ns | callback은 14.6~18.5 ms 뒤 |
-| reader 5개 처리량, `pthread_rwlock` | 9.7~10.1M reads/s | liburcu 0.15.2, writer 1 ms 주기 |
+| reader 5개 처리량, `pthread_rwlock` | 9.7~10.1M reads/s | liburcu 0.15.2, 갱신 후 1 ms sleep |
 | reader 5개 처리량, URCU | 3720~3724M reads/s | 같음 |
 
 환경은 모두 Debian 13 arm64 guest, 커널 `6.12.116+deb13-arm64`(`CONFIG_PREEMPT_VOLUNTARY=y`), gcc 14.2.0입니다. 가상 머신이라 host 부하에 따라 흔들리고, 다른 보드에서는 다시 재야 하는 숫자입니다. 표가 보여 주는 방향은 분명합니다. Reader 쪽은 lock보다 훨씬 싸고 reader 수에 따라 늘어나지만, writer 쪽은 수십 ms를 기다리거나 그만큼 늦게 해제합니다. 쓰기가 잦으면 이 대가가 커지므로 read-mostly일 때 고릅니다.
@@ -609,7 +650,7 @@ rcu_read_lock();    /* this thread never called rcu_register_thread() */
 - RCU reader는 이 커널에서 사실상 컴파일러 장벽뿐이라 반복당 0.31~0.40 ns였고, `rwlock`과 달리 reader 수에 따라 처리량이 늘었습니다.
 - 대가는 writer 쪽입니다. `synchronize_rcu()`는 13.2~44.8 ms 잤고, `call_rcu()` callback은 그만큼 늦게 돌았습니다.
 - Grace period를 건너뛰고 free하면 ASan이 heap-use-after-free를 잡았습니다.
-- Writer끼리는 별도 lock이 필요하고, read-side 구간에서는 block할 수 없습니다. Block이 필요하면 SRCU를 씁니다.
+- Writer 직렬화와 publish 후 필드의 불변성은 별도 계약입니다. 일반 커널 RCU 구간에서 sleep이 필요하면 SRCU를 검토합니다. `urcu-memb`의 blocking 규칙과 구분합니다.
 - 사용자 공간은 liburcu로 같은 패턴을 쓰고, reader 스레드는 등록해야 합니다.
 - 쓰기가 잦은 데이터에는 grace period 비용이 쌓이므로 rwlock 같은 다른 방법을 고릅니다.
 

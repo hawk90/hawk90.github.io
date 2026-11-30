@@ -11,7 +11,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Hazard pointer는 reader가 *내가 지금 이 객체 쓰는 중*을 광고하는 표지판입니다."** Writer는 어떤 표지판도 가리키지 않는 객체만 free합니다. 이 글은 Michael(2004)의 알고리즘을 그대로 따라 lock-free stack에 붙이고, 붙이기 전후를 AddressSanitizer로 비교합니다.
+> **"Hazard pointer는 reader가 *내가 지금 이 객체 쓰는 중*을 광고하는 표지판입니다."** Writer는 어떤 표지판도 가리키지 않는 객체만 free합니다. 이 글은 Michael(2004)의 보호·retire·scan 원리를 제한된 예제에 적용해 lock-free stack에 붙이고, 붙이기 전후를 AddressSanitizer로 비교합니다.
 
 ## 어떤 상황에서 쓰나
 
@@ -21,7 +21,7 @@ Lock-free stack이나 queue에서 가장 어려운 질문은 *언제 free할 수
 
 ## 핵심 개념
 
-정의와 수치는 Maged M. Michael, *Hazard Pointers: Safe Memory Reclamation for Lock-Free Objects*(IEEE TPDS, Vol. 15, No. 6, 2004년 6월) 3절에서 가져옵니다.
+정의와 수치는 [Maged M. Michael의 논문 원문](https://www.eecg.utoronto.ca/~amza/ece1747h/papers/hazard_pointers.pdf), *Hazard Pointers: Safe Memory Reclamation for Lock-Free Objects*(IEEE TPDS, Vol. 15, No. 6, 2004년 6월) 3절에서 가져옵니다.
 
 | 요소 | 역할 |
 |------|------|
@@ -29,7 +29,7 @@ Lock-free stack이나 queue에서 가장 어려운 질문은 *언제 free할 수
 | retired list | 지울 예정인 node를 모아 두는 스레드별 목록(`rlist`) |
 | scan | retired list가 문턱 R에 닿으면 모든 hazard pointer를 모아, 어디에도 없는 node만 해제 |
 
-논문의 수치 보장은 두 가지입니다. 하나는 R을 R = H + Ω(H)로 잡으면 retired node 하나당 처리 시간이 평균 상수가 된다는 것이고, 다른 하나는 아직 해제할 수 없는 retired node 수의 상한이 NR이라는 것입니다. 후자는 "일부 또는 모든 스레드가 지연되거나 죽어도" 성립한다고 적습니다. RCU에서는 reader 하나가 멈추면 grace period가 끝나지 않아 회수가 통째로 멈추지만, hazard pointer에서는 그 reader가 가리키는 node만 남습니다.
+논문의 수치 보장은 두 가지입니다. 하나는 R을 R = H + Ω(H)로 잡으면 retired node 하나당 처리 시간이 평균 상수가 된다는 것이고, 다른 하나는 아직 해제할 수 없는 retired node 수의 상한이 NR이라는 것입니다. 후자는 "일부 또는 모든 스레드가 지연되거나 죽어도" 성립한다고 적습니다. RCU에서는 진행 중인 reader가 멈추면 해당 grace period와 그에 의존하는 회수가 지연됩니다. Hazard pointer에서는 멈춘 reader가 공개한 슬롯이 보호하는 객체를 남기고 다른 retired 객체를 회수할 수 있습니다. 이 상한은 논문의 슬롯 수·retire 문턱·scan 및 종료 스레드의 목록 관리 전제에서 성립하며, 아래 교육용 코드나 C++ 표준 API 전체에 그대로 적용하는 수치는 아닙니다.
 
 **Reader** 순서는 다음과 같습니다.
 
@@ -49,92 +49,128 @@ RCU와 비교하면 다음과 같습니다.
 
 | 항목 | RCU (9-03) | Hazard pointer |
 |------|-----|----------------|
-| reader 비용 | 이 글이 잰 커널에서는 컴파일러 장벽뿐 | 공유 슬롯에 seq_cst store + 재확인 load (아래 절) |
+| reader 비용 | 9-03의 특정 non-preemptible 커널 설정에서는 낮은 비용 | 이 예는 슬롯 seq_cst store + 재확인 load, 재시도 가능 |
 | writer 비용 | grace period 대기 또는 callback | retired list가 R에 닿을 때마다 scan |
-| 미해제 객체 상한 | reader가 멈추면 없음 | NR (Michael 2004, 3.1절) |
-| reader가 block | 금지 | 가능. 그 node만 남음 |
+| 미해제 객체 상한 | 갱신율 제한 등 별도 정책에 달림 | 논문 전제에서 NR; 아래 예는 고정 슬롯별 retire 용량 |
+| reader가 block | 일반 커널 RCU의 자발적 sleep 금지; SRCU·urcu-memb는 별도 규칙 | 가능. 공개한 슬롯이 보호하는 객체의 회수를 지연 |
 | 표준 C++ | 없음 | 현재 working draft의 `<hazard_pointer>` (아래 절) |
 
 ## 코드 / 실제 사용 예
 
 ### 최소 hazard pointer
 
-스레드마다 슬롯 하나를 갖는 가장 작은 구현입니다. 슬롯은 전역 배열에 두어 scan이 모든 스레드의 값을 읽을 수 있게 하고, 각 스레드는 처음 쓸 때 빈 슬롯 하나를 CAS로 차지합니다. 문턱은 논문의 R = H + Ω(H)를 따라 H의 두 배로 잡았습니다.
+스레드마다 슬롯 하나를 갖는 제한된 교육용 구현입니다. 슬롯은 전역 배열에 두어 scan이 모든 스레드의 값을 읽을 수 있게 하고, 각 스레드는 처음 쓸 때 빈 슬롯 하나를 CAS로 차지합니다. 문턱은 논문의 R = H + Ω(H)를 따라 H의 두 배로 잡았습니다.
 
 ```cpp
-// hp.h — one hazard pointer per thread, Michael (2004) Fig. 2/3 style retire + scan
+#pragma once
+// hp.h — bounded educational domain: one hazard slot per registered thread
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cassert>
 #include <cstdio>
 #include <cstdlib>
-#include <vector>
+#include <functional>
 
 constexpr int MAX_THREADS = 16;
-constexpr int R = 2 * MAX_THREADS;              // scan threshold: R = H + Omega(H), H = 16
+constexpr int R = 2 * MAX_THREADS;
 
-struct alignas(128) hp_slot {                   // 128 B = cache line on the test Mac
+struct retired_entry {
+    void *ptr;
+    void (*deleter)(void *);
+};
+struct alignas(128) hp_slot {                   // chosen padding, not a portable line size
     std::atomic<bool> used{false};
     std::atomic<void *> ptr{nullptr};
+    std::array<retired_entry, R> retired{};     // persists after the owner exits
+    std::size_t count = 0;                     // accessed only by the current slot owner
 };
-hp_slot g_hp[MAX_THREADS];
+inline hp_slot g_hp[MAX_THREADS];
 
-struct hp_owner {                               // claims a slot on first use in each thread
+struct hp_owner {
     hp_slot *slot = nullptr;
-    std::vector<void *> retired;
-    void (*deleter)(void *) = nullptr;
     hp_owner() {
         for (auto &s : g_hp) {
             bool expected = false;
-            if (s.used.compare_exchange_strong(expected, true)) { slot = &s; return; }
+            if (s.used.compare_exchange_strong(expected, true)) {
+                slot = &s;
+                scan();                       // adopt any leftovers from the previous owner
+                return;
+            }
         }
         std::fprintf(stderr, "out of hazard pointer slots\n");
         std::abort();
     }
-    ~hp_owner() {                               // hand back the slot; leftovers are scanned once more
+    hp_owner(const hp_owner &) = delete;
+    hp_owner &operator=(const hp_owner &) = delete;
+    ~hp_owner() {
         slot->ptr.store(nullptr);
         scan();
-        slot->used.store(false);
+        slot->used.store(false);              // leftovers stay in the domain, not in TLS
     }
     void scan() {
-        std::atomic_thread_fence(std::memory_order_seq_cst);  // pairs with the seq_cst slot store in hp_protect
-        std::vector<void *> live;
+        std::array<void *, MAX_THREADS> live{};
+        std::size_t nlive = 0;
         for (auto &s : g_hp)
-            if (void *p = s.ptr.load()) live.push_back(p);       // seq_cst load
-        std::sort(live.begin(), live.end());
-        std::vector<void *> keep;
-        for (void *n : retired) {
-            if (std::binary_search(live.begin(), live.end(), n)) keep.push_back(n);
-            else deleter(n);
+            if (void *p = s.ptr.load()) live[nlive++] = p;
+        auto end = live.begin() + nlive;
+        const std::less<void *> less{};        // total order, including unrelated allocations
+        std::sort(live.begin(), end, less);
+        std::size_t keep = 0;
+        for (std::size_t i = 0; i < slot->count; ++i) {
+            auto e = slot->retired[i];
+            if (std::binary_search(live.begin(), end, e.ptr, less))
+                slot->retired[keep++] = e;
+            else e.deleter(e.ptr);
         }
-        retired.swap(keep);
+        slot->count = keep;
     }
 };
-thread_local hp_owner tl_hp;
+inline thread_local hp_owner tl_hp;
 
 template <class T>
 T *hp_protect(const std::atomic<T *> &src)
 {
     T *p = src.load();
     for (;;) {
-        tl_hp.slot->ptr.store(p);              // seq_cst: must not pass the reload below
+        tl_hp.slot->ptr.store(p);              // seq_cst
         T *again = src.load();                 // seq_cst
         if (again == p) return p;
-        p = again;
+        p = again;                            // do not dereference before validation
     }
 }
-
-inline void hp_clear() { tl_hp.slot->ptr.store(nullptr, std::memory_order_release); }
+inline void hp_clear() { tl_hp.slot->ptr.store(nullptr); }
 
 template <class T>
 void hp_retire(T *n)
 {
-    tl_hp.deleter = [](void *q) { delete static_cast<T *>(q); };
-    tl_hp.retired.push_back(n);
-    if (tl_hp.retired.size() >= static_cast<size_t>(R)) tl_hp.scan();
+    auto &s = *tl_hp.slot;
+    assert(s.count < s.retired.size());
+    s.retired[s.count++] = {n, [](void *q) { delete static_cast<T *>(q); }};
+    if (s.count == s.retired.size()) tl_hp.scan();
+}
+
+inline void hp_cleanup_quiescent()
+{
+    // Caller must stop and join every domain user first; no main-thread owner may remain.
+    for (auto &s : g_hp) {
+        assert(!s.used.load());
+        assert(s.ptr.load() == nullptr);
+        for (std::size_t i = 0; i < s.count; ++i) s.retired[i].deleter(s.retired[i].ptr);
+        s.count = 0;
+    }
 }
 ```
 
-`hp_protect`의 store와 재확인 load가 기본값인 `memory_order_seq_cst`이고 `scan()`이 seq_cst fence로 시작하는 데는 이유가 있습니다. 바로 다음 절에서 봅니다.
+이 domain은 동시 사용자 최대 16개, 사용자당 보호 슬롯 1개만 허용합니다. 같은 스레드에서 보호 구간을 중첩하면 앞의 보호가 덮어써지므로 금지합니다. 객체는 한 번만 retire하며 삭제자는 예외를 던지거나 이 domain에 재진입하지 않아야 합니다. `hp_protect`가 반환한 객체만 역참조하고 마지막 사용 뒤 슬롯을 비웁니다.
+
+Retire 기록마다 삭제 함수를 보관하므로 서로 다른 타입을 섞어도 맞는 `delete`가 호출됩니다. 종료 시 다른 reader가 보호 중인 객체는 전역 슬롯의 목록에 남겨 새 소유자가 인계받게 합니다. 모든 사용자를 join한 뒤 `hp_cleanup_quiescent()`로 잔여 목록을 비웁니다. 종료 스레드의 TLS 벡터를 그냥 버리면 이 객체들의 회수 경로가 사라집니다.
+
+Retire 용량은 슬롯마다 R개이며 scan 뒤 남는 서로 다른 객체는 공개 슬롯 수 H 이하입니다. R = 2H이므로 다음 retire 공간이 생깁니다. 정렬과 이진 검색을 쓰는 이 구현에 논문의 평균 상수 시간 주장을 그대로 붙이지 않습니다. 또한 `new`·`delete`와 스레드 런타임까지 lock-free라는 보장은 없습니다. 이 코드는 생산용 reclamation 라이브러리나 ISR용 코드가 아닙니다.
+
+순서 분석을 단순하게 하려고 슬롯 store·scan load·공유 head 변경·재확인 load를 모두 seq_cst로 둡니다. 아래 stack도 이 계약을 따릅니다.
+
+아래 ASan·TSan·처리량 로그는 기존 수정 전 예제의 실행 기록입니다. 수명 관리와 memory order를 보완한 예제의 이번 검증은 별도 작업 기록에 남기며, 기존 숫자를 수정판의 성능으로 사용하지 않습니다.
 
 ### 왜 release/acquire로는 부족한가
 
@@ -144,6 +180,7 @@ Hazard pointer의 정확성은 "내가 슬롯에 쓴 값을 scan하는 쪽이 �
 // sb.cpp — store-buffering litmus: can both threads miss each other's store?
 #include <atomic>
 #include <cstdio>
+#include <functional>
 #include <thread>
 
 #ifdef SEQ_CST
@@ -191,7 +228,7 @@ $ clang++ -std=c++17 -O2 -DSEQ_CST sb.cpp -o sb_sc && ./sb_sc
 5000000 rounds, both loads saw 0 in 0
 ```
 
-Apple M2 Pro에서 release store + acquire load로는 500만 번 중 4,986,231번 두 load가 모두 0을 봤습니다. 두 스레드가 같은 시점에 출발하도록 맞춰 놓았기 때문에 거의 매번 겹친 결과입니다. 두 스레드 모두 "상대가 안 쓰고 있다"고 판단한 셈입니다. Hazard pointer로 옮기면 reader는 "scan이 내 슬롯을 못 봤는데, 나도 바뀐 `src`를 못 봤다"가 되어 해제된 node를 씁니다. Seq_cst로 바꾸면 0번이었습니다. seq_cst 연산은 모든 스레드가 동의하는 하나의 전체 순서 S에 놓이므로(C++ working draft [atomics.order]p4, C11은 N1570 7.17.3p6) 두 load가 모두 상대의 store보다 앞설 수 없습니다. Michael의 논문도 실험 구현에 "Fence instructions were inserted ... wherever memory ordering is required"라고 적습니다(5절).
+기존 Apple M2 Pro 실행 기록에서는 release store + acquire load로 500만 번 중 4,986,231번 두 load가 모두 0을 봤습니다. 이 빈도는 compiler·ISA·코어 배치·스케줄링 조건에 달린 관찰값입니다. 출발 flag를 맞춘 것만으로 두 연산의 물리적 동시 실행을 보장하지는 않습니다. 두 스레드 모두 "상대가 안 쓰고 있다"고 판단한 셈입니다. Hazard pointer로 옮기면 reader는 "scan이 내 슬롯을 못 봤는데, 나도 바뀐 `src`를 못 봤다"가 되어 조기 해제를 배제할 수 없습니다. Seq_cst로 바꾸면 0번이었습니다. seq_cst 연산은 모든 스레드가 동의하는 하나의 전체 순서 S에 놓이므로(C++ working draft [atomics.order]p4, C11은 N1570 7.17.3p6) 두 load가 모두 상대의 store보다 앞설 수 없습니다. Michael의 논문도 실험 구현에 "Fence instructions were inserted ... wherever memory ordering is required"라고 적습니다(5절).
 
 ### Hazard pointer가 없으면 — Treiber stack
 
@@ -201,6 +238,7 @@ Apple M2 Pro에서 release store + acquire load로는 500만 번 중 4,986,231�
 // stack.cpp — Treiber stack whose pop() is protected by hp.h
 #include "hp.h"
 #include <thread>
+#include <vector>
 
 struct snode { snode *next; int val; };
 std::atomic<snode *> top{nullptr};
@@ -208,11 +246,10 @@ std::atomic<snode *> top{nullptr};
 void push(int v)
 {
     snode *n = new snode{nullptr, v};
-    snode *old = top.load(std::memory_order_relaxed);
+    snode *old = top.load();
     do {
         n->next = old;
-    } while (!top.compare_exchange_weak(old, n, std::memory_order_release,
-                                        std::memory_order_relaxed));
+    } while (!top.compare_exchange_weak(old, n, std::memory_order_seq_cst));
 }
 
 bool pop(int *out)
@@ -225,8 +262,7 @@ bool pop(int *out)
 #endif
         if (!old) { hp_clear(); return false; }
         snode *next = old->next;               // the dereference that needs protection
-        if (top.compare_exchange_strong(old, next, std::memory_order_acquire,
-                                        std::memory_order_relaxed)) {
+        if (top.compare_exchange_strong(old, next, std::memory_order_seq_cst)) {
             *out = old->val;
             hp_clear();
 #ifdef NO_HAZARD_POINTER
@@ -257,6 +293,7 @@ int main()
             sum += local;
         });
     for (auto &th : t) th.join();
+    hp_cleanup_quiescent();
     long expect = static_cast<long>(THREADS) * OPS * (OPS - 1) / 2;
     std::printf("popped sum %ld, expected %ld\n", sum.load(), expect);
     return sum.load() != expect;
@@ -287,7 +324,7 @@ READ of size 8 at 0x60200002a070 thread T3
 SUMMARY: AddressSanitizer: heap-use-after-free stack.cpp:27 in pop(int*)
 ```
 
-세 번 모두 27행 `old->next` 읽기에서 heap-use-after-free였습니다. 다른 스레드가 같은 node를 먼저 꺼내 `delete`한 뒤입니다. 보호를 켠 판은 ASan과 TSan 모두 조용했고, 꺼낸 값의 합도 기댓값과 같았습니다.
+기존 세 번의 실행은 당시 소스 27행 `old->next` 읽기에서 heap-use-after-free였습니다. 다른 스레드가 같은 node를 먼저 꺼내 `delete`한 뒤입니다. 보호를 켠 판은 ASan과 TSan 모두 조용했고, 꺼낸 값의 합도 기댓값과 같았습니다.
 
 ```text
 $ clang++ -std=c++17 -O2 -g -fsanitize=address stack.cpp -o hp_asan && ./hp_asan
@@ -302,7 +339,7 @@ exit=0
 
 ### Multiple hazard pointers per thread
 
-연결 리스트를 따라가며 지우는 알고리즘은 "현재 node"와 "다음 node"를 동시에 붙잡아야 하므로 스레드당 슬롯이 둘 이상 필요합니다. 논문의 H = NK에서 K가 그 수이고, 위 `hp.h`의 `hp_slot`에 `ptr`를 배열로 두고 scan이 모두 모으면 됩니다. K는 자료구조가 동시에 dereference하는 포인터 수로 정해지므로 알고리즘마다 다릅니다. 이 글의 stack은 K = 1입니다.
+연결 리스트를 따라가며 지우는 알고리즘은 "현재 node"와 "다음 node"를 동시에 붙잡아야 하므로 스레드당 슬롯이 둘 이상 필요합니다. 논문의 H = NK에서 K가 그 수입니다. 슬롯을 늘릴 때는 보호·재검증 절차, scan 범위와 retire 용량도 함께 다시 설계해야 합니다. K는 자료구조가 동시에 dereference하는 포인터 수로 정해지므로 알고리즘마다 다릅니다. 이 글의 stack은 K = 1입니다.
 
 ### C++ 표준 `<hazard_pointer>`
 
@@ -310,7 +347,7 @@ exit=0
 
 ```cpp
 struct Name : std::hazard_pointer_obj_base<Name> { /* fields */ };
-std::atomic<Name *> name;
+std::atomic<Name *> name{nullptr};
 
 void print_name()
 {
@@ -322,7 +359,7 @@ void print_name()
 void update_name(Name *new_name)
 {
     Name *ptr = name.exchange(new_name);
-    ptr->retire();                        // reclaimed once no hazard pointer protects it
+    if (ptr) ptr->retire();               // retire exactly once; nullptr is not an object
 }
 ```
 
@@ -345,6 +382,7 @@ Hazard pointer가 *빠른* 방법인지 Mac에서 쟀습니다. 같은 Treiber s
 #include <chrono>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 struct snode { snode *next; int val; };
 std::atomic<snode *> top{nullptr};
@@ -354,9 +392,8 @@ snode *mtop = nullptr;
 void hp_push(int v)
 {
     snode *n = new snode{nullptr, v};
-    snode *old = top.load(std::memory_order_relaxed);
-    do { n->next = old; } while (!top.compare_exchange_weak(old, n, std::memory_order_release,
-                                                            std::memory_order_relaxed));
+    snode *old = top.load();
+    do { n->next = old; } while (!top.compare_exchange_weak(old, n, std::memory_order_seq_cst));
 }
 bool hp_pop(int *out)
 {
@@ -364,8 +401,7 @@ bool hp_pop(int *out)
         snode *old = hp_protect(top);
         if (!old) { hp_clear(); return false; }
         snode *next = old->next;
-        if (top.compare_exchange_strong(old, next, std::memory_order_acquire,
-                                        std::memory_order_relaxed)) {
+        if (top.compare_exchange_strong(old, next, std::memory_order_seq_cst)) {
             *out = old->val; hp_clear(); hp_retire(old); return true;
         }
     }
@@ -387,6 +423,7 @@ double run(int threads, Push push, Pop pop)
     for (int i = 0; i < threads; i++)
         t.emplace_back([&] { int v; for (int k = 0; k < OPS; k++) { push(k); pop(&v); } });
     for (auto &th : t) th.join();
+    hp_cleanup_quiescent();
     std::chrono::duration<double> s = std::chrono::steady_clock::now() - t0;
     return threads * OPS / s.count() / 1e6;
 }
@@ -415,7 +452,7 @@ threads=4  hazard-pointer 5.6 M pairs/s   mutex 15.8 M pairs/s
 threads=8  hazard-pointer 3.4 M pairs/s   mutex 13.3 M pairs/s
 ```
 
-이 Mac에서는 mutex 판이 모든 경우에 빨랐고, 스레드 8개에서는 hazard pointer 판의 약 3.9~6.0배였습니다. Hazard pointer stack은 모든 스레드가 `top` 하나에 CAS를 걸고, 실패할 때마다 slot store·reload·CAS를 다시 하므로 경합이 심한 단일 지점에서는 이득이 없습니다. 이 결과가 hazard pointer를 쓰지 말라는 뜻은 아닙니다. 이 기법이 주는 것은 *lock 없이도 안전하게 해제한다*와 *멈춘 스레드가 있어도 미해제 객체가 NR개를 넘지 않는다*는 보장이고, 처리량은 자료구조와 경합 정도에 따라 따로 재야 합니다.
+이 Mac에서는 mutex 판이 모든 경우에 빨랐고, 스레드 8개에서는 hazard pointer 판의 약 3.9~6.0배였습니다. Hazard pointer stack은 모든 스레드가 `top` 하나에 CAS를 걸고, 실패할 때마다 slot store·reload·CAS를 다시 하므로 경합이 심한 단일 지점에서는 이득이 없습니다. 이 결과가 hazard pointer를 쓰지 말라는 뜻은 아닙니다. 논문의 진행·공간 보장은 해당 알고리즘과 allocator 등 전제 아래 해석해야 하며, 위 예제의 전체 연산이 lock-free이거나 같은 처리량을 낸다는 보장은 아닙니다.
 
 ## 자주 보는 함정
 
@@ -431,7 +468,7 @@ return p;                 /* no re-check: src may already have moved on and p be
 
 > ⚠️ 슬롯 store와 재확인 load를 release/acquire로 약하게 씀
 
-위 SB 실험처럼 store 뒤의 load가 store를 앞질러 보일 수 있습니다. 조건은 양쪽에 다 걸립니다. reader는 슬롯에 쓴 뒤 `src`를 다시 읽고, writer는 node를 떼어 낸 뒤(제거 CAS) scan에서 슬롯을 읽습니다. reader 쪽 두 연산은 seq_cst로 두고, writer 쪽은 제거 CAS가 acquire이므로 `scan()` 첫 줄에 seq_cst fence를 둡니다. [atomics.order]의 Note 4(p7)는 seq_cst의 순차 일관성이 seq_cst 연산만 쓰는 프로그램에 한한다며 "Any use of weaker ordering will invalidate this guarantee unless extreme care is used"라고 적습니다. fence를 두면 제거 CAS가 fence보다 먼저 일어나므로, p4.2의 fence 규칙으로 scan의 load와 reader의 seq_cst 연산이 같은 순서 S 안에서 비교됩니다.
+Release/acquire만으로는 두 load가 상대의 store를 모두 놓치는 SB 결과를 일반적으로 금지하지 않습니다. 이 예는 reader의 보호·재확인, writer의 head 변경과 scan을 모두 seq_cst로 묶습니다. 성공한 재확인이 제거보다 먼저라면, 그 reader가 아직 슬롯을 비우지 않았을 때 뒤의 scan이 보호를 놓칠 수 없습니다. 반대로 scan이 보호 공개보다 먼저라면 재확인이 제거를 보게 되어 객체를 사용하지 않습니다. 이 설명은 제거한 node를 직접 재삽입하지 않는 위 stack의 계약을 전제로 합니다. Seq_cst만이 유일한 구현법이라는 뜻은 아니며, 더 약한 순서나 fence 조합은 별도 증명이 필요합니다([C++ atomics.order](https://eel.is/c++draft/atomics.order)).
 
 > ⚠️ 매 retire마다 scan
 
@@ -440,7 +477,7 @@ hp_retire(n);
 tl_hp.scan();             /* scans all H slots for every single node */
 ```
 
-Scan은 hazard pointer H개를 모두 읽고 정렬하므로, retire마다 부르면 node 하나당 비용이 H에 비례합니다. 논문의 평균 상수 시간은 R = H + Ω(H)개를 모았다가 한 번에 scan할 때 나옵니다.
+Scan은 H개 슬롯을 읽고 정렬하며 retired 객체마다 이진 검색합니다. 위 구현의 scan 비용은 대략 O(H log H + R log H)이므로 retire마다 부르면 batch의 이점을 잃습니다. 논문의 평균 상수 시간 보장은 논문이 정한 scan 방법과 R 조건에 대한 것이며 이 코드의 복잡도 분석을 대체하지 않습니다.
 
 > ⚠️ 해제된 객체를 슬롯에 직접 다시 씀
 
@@ -455,8 +492,8 @@ tl_hp.slot->ptr.store(n);    /* n may already be gone; publishing it now protect
 
 - Hazard pointer는 reader가 보호 중인 포인터를 공개 슬롯에 쓰고, writer는 어떤 슬롯에도 없는 retired node만 해제합니다(Michael 2004).
 - 보호 없는 Treiber stack은 ASan에서 세 번 모두 heap-use-after-free였고, 보호를 켜면 ASan·TSan이 조용했습니다.
-- 슬롯 store와 재확인 load는 seq_cst여야 합니다. Release/acquire로는 M2에서 SB 결과가 500만 번 중 4,986,231번 나왔습니다.
-- Scan 문턱은 R = H + Ω(H), 미해제 node 상한은 NR이고, 멈춘 스레드가 있어도 성립합니다.
+- 이 예는 슬롯·head 변경·재확인을 seq_cst로 통일합니다. Release/acquire만으로 SB 결과를 배제할 수 없으며 다른 순서 조합은 별도 증명이 필요합니다.
+- 공간·진행 보장은 구현 전제에 달립니다. 예제는 고정 retire 용량, 타입별 삭제자, 종료 시 목록 인계와 join 후 cleanup을 포함합니다.
 - GC 아래에서 ABA-safe인 알고리즘이라면 hazard pointer로 ABA도 막힙니다. Node가 리스트 사이를 옮겨 다니는 경우는 예외입니다.
 - 표준 `<hazard_pointer>`는 working draft에 있지만 이 글이 시험한 두 표준 라이브러리에는 아직 없었습니다.
 - 처리량은 별개 문제입니다. 이 Mac에서는 단일 hot stack에서 mutex가 더 빨랐습니다.

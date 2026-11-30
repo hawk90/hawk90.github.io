@@ -30,6 +30,9 @@ UART 수신처럼 한쪽(ISR)은 넣기만 하고 다른 쪽(task)은 빼기만 
 
 #define RING_SIZE 64u                 /* power of 2 */
 #define RING_MASK (RING_SIZE - 1u)
+_Static_assert(RING_SIZE >= 2u && (RING_SIZE & RING_MASK) == 0u,
+               "ring size must be a power of two, at least two");
+_Static_assert(RING_SIZE <= UINT16_MAX, "indices must represent every slot");
 
 typedef struct {
     uint8_t buf[RING_SIZE];
@@ -59,6 +62,8 @@ static inline bool ring_pop(ring_t *r, uint8_t *out)
 }
 ```
 
+`r`은 초기화된 유효 객체이고 `out`은 쓰기 가능한 별도 바이트를 가리켜야 합니다. 초기화·reset·파괴는 두 사용자가 접근하지 않을 때만 합니다. 같은 쪽의 중첩 호출도 허용하지 않습니다.
+
 `head`는 producer만, `tail`은 consumer만 씁니다. 상대 index는 읽기만 하므로 같은 변수를 두 쪽이 동시에 쓰는 일은 없습니다. 그래도 *읽기와 쓰기*가 동시에 일어나므로 index는 atomic이어야 합니다. C11의 정의는 이렇습니다. 서로 다른 스레드의 두 접근이 같은 위치를 건드리고 하나라도 쓰기이면 conflict이고, 그중 하나라도 atomic이 아니면서 어느 쪽도 다른 쪽보다 happens-before가 아니면 data race입니다. data race는 undefined behavior입니다(N1570 5.1.2.4p4, p25).
 
 ### 확인: 1,000만 바이트를 두 스레드로
@@ -86,7 +91,7 @@ int main(void)
 {
     pthread_t p;
     uint32_t errors = 0;
-    pthread_create(&p, NULL, producer, NULL);
+    if (pthread_create(&p, NULL, producer, NULL) != 0) return 1;
     for (uint32_t i = 0; i < N; i++) {
         uint8_t b;
         while (!ring_pop(&ring, &b)) { }                  /* spin while empty */
@@ -117,6 +122,9 @@ exit=0
 
 #define RING_SIZE 64u
 #define RING_MASK (RING_SIZE - 1u)
+_Static_assert(RING_SIZE >= 2u && (RING_SIZE & RING_MASK) == 0u,
+               "ring size must be a power of two, at least two");
+_Static_assert(RING_SIZE <= UINT16_MAX, "indices must represent every slot");
 
 typedef struct {
     uint8_t buf[RING_SIZE];
@@ -200,7 +208,7 @@ $ clang -std=c11 -O2 test.c -o test_o2   # 10 runs
 10000000 bytes, 0 out of order
 ```
 
-`volatile`은 컴파일러가 접근을 지우거나 합치지 못하게 할 뿐(N1570 6.7.3p7, 5.1.2.3), CPU가 바이트 쓰기와 `head` 쓰기를 다른 코어에 어떤 순서로 보여 줄지는 정하지 않습니다. AArch64인 M2에서는 consumer가 새 `head`를 먼저 보고 아직 도착하지 않은 바이트를 읽는 경우가 1,000만 개 중 474~10,036번 나왔습니다. 횟수는 실행마다 크게 달라서, 글의 코드 블록을 다시 뽑아 세 번 돌린 마지막 재현 확인에서는 129,887~206,316번이었습니다. 이 글을 쓰며 돌린 `volatile` 판 실행 가운데 0이 나온 것은 없었습니다.
+`volatile`은 컴파일러가 접근을 지우거나 합치지 못하게 할 뿐(N1570 6.7.3p7, 5.1.2.3), CPU가 바이트 쓰기와 `head` 쓰기를 다른 코어에 어떤 순서로 보여 줄지는 정하지 않습니다. AArch64인 M2에서 관찰한 불일치는 1,000만 개 중 474~10,036번이었습니다. Data race가 있는 프로그램의 결과만으로 원인을 CPU store 순서 하나로 특정할 수는 없습니다. 컴파일러 재배치도 가능하므로 생성 코드와 별도 실험 없이 둘을 구분하지 않습니다. 횟수는 실행마다 크게 달라서, 글의 코드 블록을 다시 뽑아 세 번 돌린 마지막 재현 확인에서는 129,887~206,316번이었습니다. 이 글을 쓰며 돌린 `volatile` 판 실행 가운데 0이 나온 것은 없었습니다.
 
 ## Power-of-2 — 왜 중요한가
 
@@ -291,7 +299,7 @@ arm-none-eabi-gcc (GCC) 16.2.0
 
 `ring_push`의 마지막 줄 `atomic_store_explicit(&r->head, next, memory_order_release)`가 이 글의 핵심입니다. Release store와, 그 값을 읽는 acquire load가 짝을 이루면 *store 앞의 모든 쓰기*(`r->buf[h] = b`)가 *load 뒤의 모든 읽기*(`*out = r->buf[t]`)보다 먼저 일어난 것으로 보장됩니다. 표준의 말로는 release 연산 A가 같은 객체에 대한 acquire 연산 B와 synchronizes-with 관계를 맺고(N1570 5.1.2.4p11, 7.17.3p3–4), 그래서 data write → release store → acquire load → data read가 happens-before로 이어집니다.
 
-택배로 비유하면 producer는 상자를 문 앞에 놓은 *다음에* 도착 문자를 보내고, consumer는 문자를 받은 *다음에* 문을 엽니다. 문자를 먼저 보내면 문을 열어도 상자가 없을 수 있습니다. 위 `volatile` 판에서 나온 "out of order"가 바로 그 경우입니다.
+택배로 비유하면 producer는 상자를 문 앞에 놓은 *다음에* 도착 문자를 보내고, consumer는 문자를 받은 *다음에* 문을 엽니다. 문자를 먼저 보내면 문을 열어도 상자가 없을 수 있습니다. 이 비유는 필요한 순서를 설명합니다. 위 `volatile` 판의 불일치만으로 실제 재배치 지점을 특정한 것은 아닙니다.
 
 반대 방향도 같은 원리입니다. Consumer가 바이트를 다 읽은 *뒤에* `tail`을 release로 올리고, producer가 그것을 acquire로 읽은 *뒤에* 그 칸을 덮어씁니다. 그래서 `ring_push`의 `tail` 읽기도 acquire입니다. 자기 index를 읽는 두 곳은 자기만 쓰는 값이라 relaxed로 충분합니다.
 
@@ -319,7 +327,7 @@ exit=1
 
 ## ARM Cortex-M Single Core
 
-ISR과 task가 한 코어에서 ring을 나눠 쓸 때도 같은 `_Atomic` 코드를 그대로 쓸 수 있습니다. 위 `spsc.h`를 Cortex-M0+와 Cortex-M3용으로 컴파일하면 atomic load/store가 일반 `ldrh`/`strh`와 `dmb ish`로 내려가고, 라이브러리 호출은 생기지 않습니다(`nm -u` 출력이 비어 있음). Cortex-M3의 `push`는 다음과 같습니다.
+ISR과 task에서 쓰려면 대상 컴파일러·ABI가 해당 atomic load/store를 ISR에서도 안전하게 구현해야 합니다. C11의 스레드 모델만으로 MCU 인터럽트 ABI까지 보장되지는 않습니다. 실제 객체의 `atomic_is_lock_free()`와 생성 코드·최종 링크를 확인하고, 숨은 lock이나 helper를 쓰는 구현은 ISR에서 사용하지 않습니다. Lock-free 확인만으로 wait-free나 실행 시간 상한까지 증명되지는 않습니다([GCC atomic 문서](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html)). 위 `spsc.h`를 Cortex-M0+와 Cortex-M3용으로 컴파일하면 atomic load/store가 일반 `ldrh`/`strh`와 `dmb ish`로 내려가고, 라이브러리 호출은 생기지 않습니다(`nm -u` 출력이 비어 있음). Cortex-M3의 `push`는 다음과 같습니다.
 
 ```text
 00000000 <push>:
@@ -413,7 +421,7 @@ exit=0
 
 ## ARM SMP — 같은 코드, 다른 이유
 
-Cortex-A SMP나 이 글의 M2처럼 코어가 여럿이면 `dmb`(AArch64에서는 `ldar`/`stlr` 등)가 실제로 순서를 지킵니다. 위의 `volatile` 판이 M2에서 틀린 결과를 낸 것이 그 증거입니다. 코드는 `_Atomic` 판 그대로이고, 바뀌는 것은 컴파일러가 고르는 명령뿐입니다.
+Cortex-A SMP나 이 글의 M2처럼 코어가 여럿이면 `dmb`(AArch64에서는 `ldar`/`stlr` 등)가 실제로 순서를 지킵니다. 위의 `volatile` 판 불일치는 그 코드가 안전하지 않다는 관찰이며, 특정 barrier 명령의 효과를 분리해 측정한 결과는 아닙니다. 코드는 `_Atomic` 판 그대로이고, 바뀌는 것은 컴파일러가 고르는 명령뿐입니다.
 
 ## Cache Alignment — False Sharing 방지
 
@@ -463,7 +471,7 @@ int main(void)
     struct timespec t0, t1;
     uint64_t sum = 0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    pthread_create(&p, NULL, producer, NULL);
+    if (pthread_create(&p, NULL, producer, NULL) != 0) return 1;
     for (uint32_t i = 0; i < N; i++) {
         uint32_t t = atomic_load_explicit(&r.tail, memory_order_relaxed);
         while (t == atomic_load_explicit(&r.head, memory_order_acquire)) { }
@@ -514,7 +522,7 @@ typedef struct {
 
 ## Multi-Byte Push
 
-UART 한 줄이나 CAN frame처럼 여러 바이트를 한 번에 넣을 때는 wrap 지점에서 복사를 둘로 나눕니다. `head`는 두 복사가 끝난 뒤 한 번만 release로 올리므로 consumer는 덩어리 전체를 한꺼번에 봅니다.
+UART 한 줄이나 CAN frame처럼 여러 바이트를 한 번에 넣을 때는 wrap 지점에서 복사를 둘로 나눕니다. `head`는 두 복사가 끝난 뒤 한 번만 release로 올립니다. 공개 단위는 복사한 바이트 전체이지만 `ring_pop`은 여전히 한 바이트씩 꺼내며, 메시지 경계를 보존하지는 않습니다. 공간이 부족하면 일부만 넣고 반환하므로 반환 길이도 확인해야 합니다.
 
 ```c
 // pushn.h
@@ -527,6 +535,7 @@ static inline size_t ring_push_n(ring_t *r, const uint8_t *data, size_t n)
     uint16_t t = atomic_load_explicit(&r->tail, memory_order_acquire);
     size_t room = (uint16_t)(t - h - 1u) & RING_MASK;
     if (n > room) n = room;
+    if (n == 0) return 0;
 
     size_t first = RING_SIZE - h;                 /* bytes before the wrap */
     if (first > n) first = n;
@@ -537,6 +546,8 @@ static inline size_t ring_push_n(ring_t *r, const uint8_t *data, size_t n)
     return n;
 }
 ```
+
+`data`는 실제 복사 길이만큼 읽을 수 있고 ring 저장소와 겹치지 않아야 합니다. 길이가 0이거나 공간이 없으면 포인터 연산과 `memcpy` 전에 반환하므로 그 경우에는 `NULL`도 허용합니다.
 
 23바이트(일부러 64의 약수가 아닌 크기)씩 넣고 `ring_pop`으로 하나씩 꺼내는 테스트입니다(`test_n.c`는 위 `test.c`에 `#include "pushn.h"`를 더하고 producer를 이 루프로 바꾼 것).
 
@@ -566,7 +577,7 @@ exit=0
 
 ## ISR↔Task 사용
 
-FreeRTOS task에서 ring을 비울 때 가장 단순한 형태는 비었으면 한 tick 쉬는 polling입니다. 이 형태는 데이터가 들어와도 최대 한 tick 늦게 처리하고, 비어 있는 동안에도 매 tick 깨어납니다.
+FreeRTOS task에서 ring을 비울 때 가장 단순한 형태는 비었으면 한 tick 쉬는 polling입니다. 이 형태는 비어 있는 동안 매 tick 다시 ready가 됩니다. 실제 처리 시작은 task 우선순위·선점·실행 시간에 달리므로 최대 지연이 한 tick이라는 보장은 없습니다.
 
 ```c
 void uart_task(void *p)
@@ -624,12 +635,21 @@ void uart_task(void *arg)
     }
 }
 
-void uart_rx_init(void)
+bool uart_rx_init(void)
 {
+    /* UART IRQ must stay disabled until this returns true. */
     uart_sem = xSemaphoreCreateBinary();
-    xTaskCreate(uart_task, "uart", 256, NULL, 3, NULL);
+    if (uart_sem == NULL) return false;
+    if (xTaskCreate(uart_task, "uart", 256, NULL, 3, NULL) != pdPASS) {
+        vSemaphoreDelete(uart_sem);
+        uart_sem = NULL;
+        return false;
+    }
+    return true;
 }
 ```
+
+초기화는 한 번만 수행하며 성공한 뒤 UART IRQ를 활성화합니다. IRQ 우선순위는 해당 FreeRTOS port의 `FromISR` 호출 허용 범위여야 합니다. Full일 때는 이미 읽은 수신 바이트가 버려지므로 실제 제품에서는 drop 계수·복구 정책도 둡니다.
 
 `data_ready`를 읽고 쓰는 쪽은 ISR이고, task는 깨어난 직후 `false`로만 되돌립니다. 한 코어에서는 task가 ISR의 load와 store 사이에 끼어들 수 없으므로 load 후 store로 충분합니다. Task가 `false`로 되돌린 *뒤에* ring을 비우므로, 비우는 도중 들어온 바이트는 다시 give를 일으켜 놓치지 않습니다. 이 파일은 FreeRTOS-Kernel V11.2.0 헤더와 [6-12](/blog/embedded/modern-recipes/part6-12-rtos-debugging)의 `FreeRTOSConfig.h`로 다음과 같이 컴파일만 확인했고, UART 보드에서 실행하지는 않았습니다.
 
@@ -686,29 +706,18 @@ rte_ring_sc_dequeue(r, &obj);
 
 DMA를 circular mode로 두면 DMA가 producer가 되고, ISR 없이 task가 consumer가 될 수 있습니다. 이때 `head`는 DMA가 직접 알려 주지 않으므로 "남은 전송 수"에서 계산합니다. STM32H7 HAL의 `__HAL_DMA_GET_COUNTER()`는 "the number of remaining data units in the current DMAy Streamx transfer"를 돌려주고(stm32h7xx_hal_driver v1.11.3 `stm32h7xx_hal_dma.h` 1159–1165행), 그 값은 stream의 `NDTR` 레지스터입니다(cmsis_device_h7 v1.10.4 `stm32h743xx.h` 562행).
 
-```c
-/* DMA (circular mode) writes rx_buf; the task only reads */
-static _Alignas(32) uint8_t rx_buf[RING_SIZE];   /* 32 B D-cache line */
-static uint16_t rx_tail;
+이 경로는 CPU끼리의 SPSC ring과 계약이 다릅니다. DMA는 C11 release store로 데이터를 공개하지 않으며, NDTR의 나머지 위치만으로는 한 바퀴 이상 덮어쓴 사실을 판별할 수 없습니다. 따라서 NDTR snapshot을 읽고 실행 중인 수신 버퍼 전체를 invalidate한 뒤 복사하는 루프만으로는 안전한 UART 수신을 구성할 수 없습니다.
 
-void uart_dma_task(void *p)
-{
-    (void)p;
-    HAL_UART_Receive_DMA(&huart, rx_buf, RING_SIZE);
-    for (;;) {
-        uint16_t head = RING_SIZE - __HAL_DMA_GET_COUNTER(huart.hdmarx);
-        if (head == RING_SIZE) head = 0;
-        SCB_InvalidateDCache_by_Addr(rx_buf, sizeof rx_buf);   /* Cortex-M7 D-cache */
-        while (rx_tail != head) {
-            process(rx_buf[rx_tail]);
-            rx_tail = (rx_tail + 1u) & RING_MASK;
-        }
-        vTaskDelay(1);
-    }
-}
-```
+[ST AN4839](https://www.st.com/resource/en/application_note/DM00272913-.pdf)는 CPU와 DMA의 공유 메모리를 MPU로 non-cacheable 영역에 두거나 cache 유지보수로 일관성을 관리하는 방법을 설명합니다. 32바이트 정렬만으로는 DMA 완료·소유권·일관성이 보장되지 않습니다. Cacheable RX 버퍼를 쓴다면 DMA 시작 전 준비와 완료 후 CPU 읽기 전 invalidate, 다른 데이터와 cache line을 공유하지 않는 배치까지 함께 설계해야 합니다.
 
-`HAL_UART_Receive_DMA(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)`의 원형은 `stm32h7xx_hal_uart.c` 1470행입니다. STM32H743의 device header는 `__DCACHE_PRESENT`를 1로 두고(222행), CMSIS 5.9.0 `cachel1_armv7.h`의 `SCB_InvalidateDCache_by_Addr`는 32바이트 단위로 invalidate합니다(320–328행). 그래서 `rx_buf`는 32바이트 정렬·32의 배수 크기로 둡니다. 이 구조에는 "가득 참" 판정이 없습니다. Task가 한 바퀴(`RING_SIZE` 바이트) 이상 늦으면 DMA가 아직 읽지 않은 바이트를 덮어쓰고, task는 그것을 알 방법이 없습니다. 이 코드는 STM32 보드가 없어 실행하지 않았고, 위 함수 이름과 의미는 인용한 헤더와 소스에서만 확인했습니다.
+실제 수신 경로에서는 다음 조건을 먼저 정합니다.
+
+1. 선택한 DMA가 접근할 수 있는 SRAM에 버퍼를 배치하고 MPU/cache 속성을 확정합니다. 링커 배치만으로 MPU 속성이 설정되지는 않습니다.
+2. Half/full 완료 등의 방식으로 CPU가 읽을 수 있는 완료 범위와 DMA가 다시 쓸 수 있는 시점을 구분합니다. ISR과 task가 완료 상태를 공유한다면 그 상태에도 별도 동기화가 필요합니다.
+3. Circular DMA가 그 범위를 재사용하기 전에 소비를 끝낸다는 상한을 입증하거나, 수신 중지·버퍼 교체·overrun 검출과 복구 정책을 구현합니다. 완료 인터럽트 자체가 DMA의 재사용을 막지는 않습니다.
+4. HAL 수신 시작 실패와 UART/DMA 오류를 처리하고, 경계·연속 입력·task 지연 시 데이터 유실과 복구를 보드에서 검증합니다.
+
+이 글은 STM32 보드에서 이 경로를 실행하지 않았습니다. HAL counter와 CMSIS cache API의 존재를 확인한 것을 UART 수신 경로의 검증 완료로 해석하지 않습니다.
 
 ## Stream Buffer — FreeRTOS Built-in
 
