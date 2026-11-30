@@ -96,7 +96,7 @@ usb@32e40000 usbmisc@32e40200 chosen wdt-reboot
 
 (`dtc` 출력의 노드 이름을 한 줄로 모아 일부 줄임)
 
-UART, eMMC/SD, PMIC를 위한 I2C, 클록·핀 설정, 그리고 USB(SDP 다운로드용)입니다. `bootph-pre-ram`을 붙이지 않은 장치는 SPL에서 보이지 않습니다. 이 속성은 커널과 같이 쓰는 `imx8mm-evk.dts`·`imx8mm-evk.dtsi`·`imx8mm.dtsi`에는 하나도 없습니다. U-Boot 쪽 `arch/arm/dts/imx8mm-evk-u-boot.dtsi`(26개)와 `imx8mm-u-boot.dtsi`(19개)에 있고, 합이 위 표의 45개입니다. 같은 DTS를 쓰면서 U-Boot 전용 속성은 `*-u-boot.dtsi`로 덧붙이는 구조입니다.
+UART, eMMC/SD, PMIC를 위한 I2C, 클록·핀 설정, 그리고 USB(SDP 다운로드용)입니다. SPL의 선별 조건은 `bootph-pre-ram` 하나만이 아닙니다. 위 명령은 `bootph-all`도 남기고 필요한 부모와 `/chosen`·`/config`도 보존합니다. 따라서 `bootph-pre-ram`이 없다는 이유만으로 노드가 반드시 빠진다고 할 수는 없습니다. 위 표의 `bootph-*` 속성은 커널과 같이 쓰는 `imx8mm-evk.dts`·`imx8mm-evk.dtsi`·`imx8mm.dtsi`에는 하나도 없습니다. U-Boot 쪽 `arch/arm/dts/imx8mm-evk-u-boot.dtsi`(26개)와 `imx8mm-u-boot.dtsi`(19개)에 있고, 합이 위 표의 45개입니다. 같은 DTS를 쓰면서 U-Boot 전용 속성은 `*-u-boot.dtsi`로 덧붙이는 구조입니다.
 
 ## OS DTB를 고치기 — fdt 명령
 
@@ -187,7 +187,7 @@ overlay는 `fdt apply`로 적용할 수 있지만 `CONFIG_OF_LIBFDT_OVERLAY`가 
 - **`fdt resize 4096`** — 16진수로 읽혀 16 KiB가 더해집니다. 4 KiB는 `fdt resize 1000`입니다.
 - **정리된 DTB에 바로 `fdt set`** — `FDT_ERR_NOSPACE`입니다. `fdt resize`를 먼저 하거나 bootm의 자동 패딩에 맡깁니다.
 - **control DTB를 고친다고 커널 DTB가 바뀐다고 생각함** — `fdt addr`로 어느 DTB를 작업 대상으로 잡았는지 확인합니다. QEMU에서 control DTB는 0x7e596d90, 올린 OS DTB는 0x48000000이었습니다.
-- **SPL에서 장치가 안 보임** — 그 노드에 `bootph-pre-ram`이 없으면 SPL DTB에서 빠집니다. `spl/u-boot-spl.dtb`를 `dtc`로 열어 봅니다.
+- **SPL에서 장치가 안 보임** — 해당 단계의 `bootph-*` 선별 조건과 부모·의존 노드 보존 여부를 확인합니다. `spl/u-boot-spl.dtb`를 `dtc`로 열어 실제 남은 노드와 속성을 봅니다.
 - **`booti`에서 initrd 자리를 비움** — initrd가 없으면 `booti <kernel> - <fdt>`처럼 `-`를 넣습니다.
 
 ## 정리

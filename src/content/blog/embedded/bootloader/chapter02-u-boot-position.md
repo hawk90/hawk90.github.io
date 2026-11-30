@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-U-Boot, TF-A, EDK II, OpenSBI는 경쟁 제품이 아니라 부트 체인의 서로 다른 자리에 들어가는 부품입니다. U-Boot v2024.04로 `imx8mm_evk`를 빌드하면 최종 이미지 `flash.bin` 하나에 U-Boot SPL, NXP DDR PHY 펌웨어, TF-A BL31, U-Boot Proper가 binman으로 묶입니다. 서로 다른 세 출처의 바이너리입니다. 같은 자리를 다른 아키텍처에서는 다른 프로젝트가 맡습니다. RISC-V QEMU를 켜면 TF-A 대신 OpenSBI v1.8.1이 M-mode에서 먼저 올라옵니다.
+U-Boot, TF-A, EDK II, OpenSBI는 경쟁 제품이 아니라 부트 체인의 서로 다른 자리에 들어가는 부품입니다. U-Boot v2024.04의 `imx8mm_evk`에서 부팅 가능한 `flash.bin`을 만들려면 U-Boot SPL·Proper 외에 NXP DDR PHY 펌웨어와 TF-A BL31도 필요합니다. 서로 다른 세 출처입니다. 이 글에서는 외부 파일이 없는 상태의 binman 맵과 `non-functional` 경고로 그 조립 관계를 확인합니다. 같은 자리를 다른 아키텍처에서는 다른 프로젝트가 맡습니다. RISC-V QEMU를 켜면 TF-A 대신 OpenSBI v1.8.1이 M-mode에서 먼저 올라옵니다.
 
 ## 네 프로젝트의 자리
 

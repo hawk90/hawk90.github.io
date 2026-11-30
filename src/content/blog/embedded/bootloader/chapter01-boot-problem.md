@@ -163,9 +163,12 @@ Welcome to Debian GNU/Linux 13 (trixie)!
 
 | 단계 | 재는 방법 |
 | --- | --- |
-| BootROM·SPL·U-Boot | U-Boot `bootstage`(`CONFIG_BOOTSTAGE`), GPIO 토글과 오실로스코프 |
+| BootROM을 포함한 초기 구간 | 벤더가 제공하는 timestamp·trace, 외부 reset 신호와 첫 관측 가능한 단계의 표시. 여러 단계가 섞인 구간을 BootROM 단독 시간으로 단정하지 않음 |
+| SPL·U-Boot | 각 단계에서 활성화한 `bootstage`(`CONFIG_BOOTSTAGE` 등), GPIO 토글과 오실로스코프 |
 | 커널 | dmesg 타임스탬프, `initcall_debug` |
 | user space | `systemd-analyze` 등 |
+
+`bootstage`는 실행 중인 코드가 시점을 기록하는 기능입니다. 앞 단계에서 전달한 기록이나 별도 계측이 없으면 U-Boot에서 이 기능을 켜는 것만으로 이미 끝난 BootROM 내부 작업을 나눠 잴 수는 없습니다.
 
 U-Boot가 병목이면 SPL이 커널을 바로 올리는 [Falcon Mode](/blog/embedded/bootloader/chapter05-falcon-mode)를 검토할 수 있습니다.
 

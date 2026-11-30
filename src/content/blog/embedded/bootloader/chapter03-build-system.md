@@ -131,7 +131,7 @@ generated_defconfig:117:warning: unexpected data:  # CONFIG_USB_STORAGE is not s
 
 clang 전처리기가 `# CONFIG_... is not set` 줄 앞에 공백을 넣었고, Kconfig는 그 줄을 주석으로도 설정으로도 읽지 못해 버렸습니다. 결과적으로 "끄라"는 지시 5개가 사라져 Kconfig 기본값으로 돌아갔습니다. 빌드는 성공했습니다. 그러나 그 기본값 중 하나가 SPL 스택 위치를 바꿔, SPL 스택 포인터가 0x401FFE50이라는 엉뚱한 곳을 가리키는 이미지가 나왔습니다. 경고 몇 줄 외에는 실패 신호가 없었습니다. 그 뒤로는 defconfig 단계에도 항상 `CROSS_COMPILE`을 넘기고, 출력에서 "unexpected"를 grep합니다.
 
-### savedefconfig는 원본을 그대로 돌려준다
+### 같은 조건에서 savedefconfig 왕복을 확인한다
 
 defconfig는 기본값과 다른 옵션만 적은 축약본입니다. `make <board>_defconfig`가 Kconfig 기본값을 채워 전체 `.config`를 만들고, `make savedefconfig`가 반대로 축약합니다. 수정하지 않은 `qemu_arm64` 빌드에서 `savedefconfig`를 돌려 원본과 비교했습니다.
 
@@ -148,7 +148,7 @@ IDENTICAL
 | `savedefconfig` 결과 | 70 (원본과 동일) |
 | `.config`의 `CONFIG_` 줄 | 1,382 |
 
-업스트림 defconfig가 `savedefconfig`의 출력 형식 그대로 관리된다는 뜻입니다. 옵션 순서도 알파벳순이 아니라 Kconfig 트리 순서입니다. 손으로 정렬하거나 빈 줄을 넣으면 다음 `savedefconfig`에서 원래 모양으로 돌아갑니다. 보드 defconfig를 고칠 때는 `menuconfig`로 바꾸고 `savedefconfig` 결과를 `configs/`에 복사하는 흐름이 diff를 깔끔하게 유지합니다.
+이 보드·소스·컴파일러 조건에서는 원본과 동일한 축약본이 나왔습니다. 모든 보드나 도구 버전에서 원본과 일치한다는 보장은 아닙니다. 설정을 바꾸면 그 변경이 반영되고, 컴파일러가 바뀌어 Kconfig 판정이 달라져도 결과를 확인해야 합니다. 옵션 순서는 알파벳순이 아니라 Kconfig 트리 순서입니다. 보드 defconfig를 고칠 때는 `menuconfig`로 바꾸고 `savedefconfig` 결과를 `configs/`에 복사하는 흐름이 diff를 깔끔하게 유지합니다.
 
 ## Makefile — 같은 .config, 두 번의 빌드
 
@@ -225,7 +225,7 @@ $ aarch64-elf-size spl/u-boot-spl u-boot
 
 (경로 줄임)
 
-`spl/u-boot-spl.bin`은 152,599바이트이고 한계 0x27000(159,744바이트)의 95.5%입니다. 남은 여유는 7,145바이트입니다. 이 한계는 SPL 링커 스크립트 `arch/arm/cpu/armv8/u-boot-spl.lds`가 지킵니다.
+`spl/u-boot-spl.bin`의 152,599바이트를 0x27000(159,744바이트)과 비교하면 95.5%이고 차이는 7,145바이트입니다. 다만 링커가 제한하는 것은 ELF의 SRAM 영역입니다. SPL 링커 스크립트 `arch/arm/cpu/armv8/u-boot-spl.lds`는 다음과 같이 영역을 정합니다.
 
 ```text
 MEMORY { .sram : ORIGIN = IMAGE_TEXT_BASE,
@@ -234,7 +234,7 @@ MEMORY { .sdram : ORIGIN = CONFIG_SPL_BSS_START_ADDR,
 		LENGTH = CONFIG_SPL_BSS_MAX_SIZE }
 ```
 
-`scripts/Makefile.spl` 199행이 `-DIMAGE_MAX_SIZE=$(CONFIG_$(SPL_TPL_)MAX_SIZE)`로 값을 넣습니다. SPL에 기능을 더해 0x27000을 넘기면 링크가 실패합니다. 크기를 줄일 때는 `aarch64-elf-size`와 `u-boot-spl.map`으로 큰 오브젝트를 찾고, 그 기능의 `CONFIG_SPL_*`를 끄는 것부터 봅니다. 이 SRAM 배치 전체는 [Ch 24](/blog/embedded/bootloader/chapter24-spl-deep)에서 다룹니다.
+`scripts/Makefile.spl` 199행이 `-DIMAGE_MAX_SIZE=$(CONFIG_$(SPL_TPL_)MAX_SIZE)`로 값을 넣습니다. 이 SRAM 영역에 배치하는 섹션이 0x27000을 넘으면 링크가 실패합니다. 링크 뒤 붙이는 DTB나 포장 데이터는 이 ELF 영역 검사에 자동으로 포함되지 않습니다. 최종 바이너리 크기는 별도로 확인하고, 설정한 `CONFIG_SPL_SIZE_LIMIT`에 따른 빌드 후 크기 검사도 구분해서 봅니다. 크기를 줄일 때는 `aarch64-elf-size`와 `u-boot-spl.map`으로 큰 오브젝트를 찾고, 그 기능의 `CONFIG_SPL_*`를 끄는 것부터 봅니다. 이 SRAM 배치 전체는 [Ch 24](/blog/embedded/bootloader/chapter24-spl-deep)에서 다룹니다.
 
 ## 자주 하는 실수
 

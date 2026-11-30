@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const work = resolve(process.env.BOOT_REVIEW_WORK ?? '/private/tmp/bootloader-review-20261130');
+const src = process.env.UBOOT_REVIEW_SOURCE ?? '/Users/hawk/Workspaces/code-review-sources/u-boot-v2024.04';
+const build = join(work, 'uboot-memtest');
+const lab = join(work, 'ch07-09'); mkdirSync(lab, { recursive: true });
+const put = (n, s) => writeFileSync(join(lab, n), s);
+const results = [];
+const pass = text => { results.push('PASS ' + text); console.log(results.at(-1)); };
+const hashes = {};
+for (const name of ['chapter07-driver-model.md', 'chapter08-board-init.md', 'chapter09-dram-init.md']) {
+ const path = 'src/content/blog/embedded/bootloader/' + name;
+ const current = readFileSync(join(repo, path), 'utf8');
+ const before = spawnSync('git', ['show', 'HEAD:' + path], { cwd: repo, encoding: 'utf8' });
+ assert.equal(before.status, 0); assert.equal(current.split('---')[1], before.stdout.split('---')[1]);
+ assert.match(current, /^draft: false$/m);
+ hashes[name] = { beforeSha256: createHash('sha256').update(before.stdout).digest('hex'), afterSha256: createHash('sha256').update(current).digest('hex') };
+}
+const readelf = spawnSync('aarch64-elf-readelf', ['-S', join(build, 'u-boot')], { encoding: 'utf8' });
+assert.equal(readelf.status, 0); put('sections.log', readelf.stdout + readelf.stderr);
+assert.match(readelf.stdout, /\.rela\.dyn\s+RELA/); assert.doesNotMatch(readelf.stdout, /\s\.rel\.dyn\s/);
+assert.match(readFileSync(join(src, 'arch/arm/lib/relocate_64.S'), 'utf8'), /Fix \.rela\.dyn relocations/);
+pass('actual AArch64 U-Boot ELF and relocation assembly use RELA');
+const binding = readFileSync(join(src, 'drivers/core/lists.c'), 'utf8');
+assert.match(binding, /!ofnode_pre_reloc\(node\)\s*&&\s*!\(entry->flags & DM_FLAG_PRE_RELOC\)/);
+assert.match(readFileSync(join(src, 'drivers/serial/serial_pl01x.c'), 'utf8'), /\.flags\s*=\s*DM_FLAG_PRE_RELOC/);
+pass('real bind predicate permits driver PRE_RELOC flag independently of node bootph tag');
+const board = readFileSync(join(src, 'board/freescale/imx8mm_evk/spl.c'), 'utf8');
+assert.match(board, /pmic_reg_write\(dev, PCA9450_BUCK3OUT_DVS0, 0x1C\)/);
+assert.ok(board.indexOf('power_init_board();') < board.indexOf('spl_dram_init();'));
+const timing = readFileSync(join(src, 'board/freescale/imx8mm_evk/lpddr4_timing.c'), 'utf8');
+const entries = [...timing.matchAll(/\.drate\s*=\s*(\d+),\s*\.fw_type\s*=\s*(FW_[12]D_IMAGE)/g)].map(m => [Number(m[1]), m[2]]);
+assert.deepEqual(entries, [[3000,'FW_1D_IMAGE'],[400,'FW_1D_IMAGE'],[100,'FW_1D_IMAGE'],[3000,'FW_2D_IMAGE']]);
+pass('pinned board source configures PMIC outside timing table and has four training messages');
+const disk = join(lab, 'nvme.raw'); const fd = openSync(disk, 'w'); ftruncateSync(fd, 8 * 1024 * 1024); closeSync(fd);
+const commandList = ['echo DM_BEFORE','dm tree','nvme scan','echo DM_AFTER','dm tree','dm uclass nvme','bdinfo','bootstage report','mtest 0x40200000 0x40300000 0 2','echo REVIEW_DONE'];
+const commands = commandList.join('\n') + '\n';
+put('commands.txt', commands);
+let output = '', sent = false, expired = false, commandIndex = 0;
+const args = ['-machine','virt','-cpu','cortex-a57','-m','1024','-nographic','-monitor','none','-nic','none','-bios',join(build,'u-boot.bin'),'-drive','if=none,file='+disk+',format=raw,id=review-disk','-device','nvme,drive=review-disk,serial=boot-review'];
+put('qemu-args.json', JSON.stringify(args,null,2));
+const child = spawn('qemu-system-aarch64',args,{cwd:lab,stdio:['pipe','pipe','pipe']});
+const timer = setTimeout(()=>{expired=true;child.kill('SIGTERM');},25000);
+function collect(data){
+ output+=data.toString();
+ if(!sent && /Hit any key to stop autoboot/.test(output)){sent=true;child.stdin.write('\n');}
+ const prompts=(output.match(/(?:^|[\r\n])=> /g)??[]).length;
+ if(sent && prompts>commandIndex && commandIndex<commandList.length)child.stdin.write(commandList[commandIndex++]+'\n');
+ if(/\r?\nREVIEW_DONE\r?\n/.test(output))child.kill('SIGTERM');
+}
+child.stdout.on('data',collect);child.stderr.on('data',collect);
+await new Promise((ok,fail)=>{child.on('error',fail);child.on('close',ok);});clearTimeout(timer);put('runtime.log',output);
+assert.equal(expired,false,'QEMU command run timed out');
+const before = output.match(/\nDM_BEFORE\r?\n([\s\S]*?)\nDM_AFTER\r?\n/)?.[1];
+const after = output.match(/\nDM_AFTER\r?\n([\s\S]*)/)?.[1];
+assert.ok(before && after);
+assert.match(before,/nvme\s+\d+\s+\[\s+\]\s+nvme/);
+assert.match(after,/nvme\s+\d+\s+\[\s*\+\s*\]\s+nvme/);
+assert.match(after,/nvme-blk/);
+pass('real QEMU NVMe transitions from bound-only to probed and gains block device');
+const addr = output.match(/relocaddr\s*=\s*(0x[0-9a-f]+)/i)?.[1];
+const offset = output.match(/reloc off\s*=\s*(0x[0-9a-f]+)/i)?.[1];
+assert.ok(addr && offset); assert.equal(BigInt(addr),BigInt(offset));
+assert.ok(BigInt(addr)>0x40000000n && BigInt(addr)<0x80000000n);
+pass('real bdinfo relocation address and offset agree for TEXT_BASE=0 within guest RAM');
+assert.match(output,/Unknown command 'bootstage'/);
+assert.match(output,/Tested 2 iteration\(s\) with 0 errors/);
+pass('default bootstage unavailable; enabled mtest completes two iterations in QEMU RAM');
+put('results.log',results.join('\n')+'\n');
+put('manifest.json',JSON.stringify({hashes,scope:'real AArch64 ELF, QEMU Driver Model/NVMe and memory-test commands; pinned board source',excluded:['physical DDR/PHY execution','training margin','PMIC voltage measurement','boot-time measurement']},null,2)+'\n');

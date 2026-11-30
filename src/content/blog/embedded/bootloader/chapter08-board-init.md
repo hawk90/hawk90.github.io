@@ -13,7 +13,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> U-Boot는 **DRAM을 쓸 수 없는 상태에서 DRAM을 준비하는 코드**(`board_init_f`)와 **DRAM으로 옮겨 간 뒤 나머지를 초기화하는 코드**(`board_init_r`)를 나눕니다. 두 함수 사이에서 U-Boot는 자기 자신을 RAM 위쪽으로 복사하고, 그 뒤에야 BSS·전역 변수·전체 `malloc`을 쓸 수 있습니다.
+> 이 글의 ARM64 U-Boot Proper 재배치 경로는 **초기 실행 제약 안에서 RAM 정보와 배치를 준비하는 코드**(`board_init_f`)와 **재배치 후 나머지를 초기화하는 코드**(`board_init_r`)로 나뉩니다. 두 함수 사이에서 자기 이미지를 RAM으로 복사하고 BSS를 초기화합니다. DRAM 자체는 앞선 SPL이나 QEMU가 이미 준비했을 수도 있습니다.
 
 이 글은 U-Boot **v2024.04**의 `common/board_f.c`, `common/board_r.c`, `arch/arm/lib/crt0_64.S`를 기준으로 합니다. 함수 이름과 순서는 이 태그의 소스에서 확인한 것이고, 다른 태그에서는 항목이 더하거나 빠질 수 있습니다.
 
@@ -43,7 +43,7 @@ topics: ["embedded"]
 
 첫째, `initf_malloc`이 준비하는 heap은 `CONFIG_SYS_MALLOC_F_LEN` 크기의 단순 할당기(`common/malloc_simple.c`)입니다. 해제(`free`)가 사실상 없고, 크기도 작습니다. v2024.04 루트 `Kconfig`의 기본값은 아키텍처에 따라 `0x400`부터 `0x10000`(i.MX8·i.MX8M)까지이고, 지정이 없으면 `0x2000`입니다. pre-relocation에서 driver를 많이 bind하다가 "alloc space exhausted" 같은 메시지로 멈춘다면 이 값을 먼저 봅니다.
 
-둘째, `initf_dm`은 모든 device를 bind하지 않습니다. `doc/develop/driver-model/design.rst`의 "Pre-Relocation Support"에 따르면 `DM_FLAG_PRE_RELOC`가 붙은 driver나 DT에 `bootph-all` 속성이 있는 노드만 이 단계에서 초기화됩니다. 그래서 UART를 relocation 전에 쓰려면 그 UART 노드에 `bootph-all`(또는 해당 단계의 `bootph-*`)이 있어야 합니다. 이 속성이 빠지면 relocation 전 console이 조용한 원인이 됩니다.
+둘째, `initf_dm`은 모든 device를 bind하지 않습니다. v2024.04의 `drivers/core/lists.c`는 해당 단계의 DT 속성 조건과 드라이버의 `DM_FLAG_PRE_RELOC`를 함께 봅니다. 둘 다 충족하지 못하면 pre-relocation bind를 건너뜁니다. UART 노드의 속성만 필수인 것은 아닙니다. 예를 들어 PL011 드라이버에는 `DM_FLAG_PRE_RELOC`가 있습니다. 초기 콘솔이 없으면 드라이버·노드의 선택 조건과 부모 bus 경로를 함께 확인합니다.
 
 ## 메모리 예약과 relocation 목적지
 
@@ -67,7 +67,7 @@ ARM64에서 `board_init_f()`가 돌아오면 `_main`(`arch/arm/lib/crt0_64.S`)�
 
 1. stack과 GD를 `board_init_f()`가 DRAM에 잡아 둔 새 위치로 옮깁니다. 이때도 BSS는 아직 쓸 수 없습니다.
 2. U-Boot proper는 `relocate_code`로 자기 이미지를 `gd->relocaddr`로 복사합니다. SPL은 이 단계가 없고 `board_init_f()`에서 그대로 돌아옵니다.
-3. 복사본의 주소를 고칩니다. `doc/README.arm-relocation`에 따르면 ARM U-Boot는 `-pie`로 링크되어 `.rel.dyn` fixup 표를 이미지에 담고, relocation loop가 이 표를 읽어 절대 주소를 새 위치 기준으로 바꿉니다.
+3. 복사본의 주소를 고칩니다. 이 ARM64 구성의 `arch/arm/lib/relocate_64.S`는 **`.rela.dyn`** 항목을 읽어 새 위치에 맞게 주소를 수정합니다. `doc/README.arm-relocation`의 32-bit ARM 설명에 나오는 `.rel.dyn`과 구분합니다. 실제 ELF에서는 `aarch64-elf-readelf -S u-boot`로 섹션 형식을 확인합니다.
 4. 일부 CPU를 위해 `c_runtime_cpu_setup`을 부르고, BSS를 0으로 채운 뒤 `board_init_r()`로 점프합니다. 이 함수는 돌아오지 않습니다.
 
 이사로 치면 3단계가 "주소록의 옛 주소를 새 주소로 고쳐 쓰는 일"입니다. 이 표가 빠지거나 손상되면 복사는 성공해도 첫 함수 포인터 호출에서 옛 주소로 뛰어 멈춥니다.

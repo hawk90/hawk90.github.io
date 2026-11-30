@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-Falcon Mode는 SPL이 U-Boot Proper를 건너뛰고 커널을 직접 시작하는 U-Boot 기능입니다. 켜는 것은 `CONFIG_SPL_OS_BOOT` 한 줄이지만, 그것만으로는 아무 일도 일어나지 않습니다. i.MX 8M Mini에 켜 보면 SPL이 4,368바이트 커지고 "Please implement spl_start_uboot() for your board"라는 문자열이 들어갈 뿐, 매번 U-Boot로 갑니다. 실제로 커널로 가려면 보드의 분기 함수, 매체별 적재 설정, 그리고 U-Boot Proper가 미리 만들어 둔 "인자 DTB"가 필요합니다. 이 장은 그 세 가지를 v2024.04 소스와 빌드, 그리고 QEMU에서 bootm 하위 명령으로 재현한 인자 DTB로 확인합니다.
+Falcon Mode는 SPL이 U-Boot Proper를 건너뛰고 커널을 직접 시작하는 U-Boot 기능입니다. `CONFIG_SPL_OS_BOOT`만 켜서는 보드의 직접 부팅 경로가 완성되지 않습니다. 이 글의 i.MX 8M Mini 빌드에서는 SPL이 4,368바이트 커지고 "Please implement spl_start_uboot() for your board"라는 문자열이 들어갔으며, 기본 분기 함수는 U-Boot로 가는 값1을 반환합니다. 실물 부팅으로 확인한 결과는 아닙니다. 이 글에서 다루는 FDT 방식으로 커널에 가려면 보드의 분기 함수, 매체별 적재 설정, 그리고 미리 준비한 "인자 DTB"가 필요합니다. 이 장은 그 세 가지를 v2024.04 소스와 빌드, 그리고 QEMU에서 bootm 하위 명령으로 재현한 인자 DTB로 확인합니다.
 
 ## 흐름
 
@@ -75,7 +75,7 @@ SPL: Please implement spl_start_uboot() for your board
 SPL: Direct Linux boot not active!
 ```
 
-`board/freescale/imx8mm_evk/`와 `arch/arm/mach-imx/`에 `spl_start_uboot()`가 없어서 weak 구현이 링크됐습니다. 이 SPL은 부팅할 때마다 이 두 줄을 찍고 U-Boot로 갑니다. 옵션을 켰다고 Falcon이 되는 것이 아닙니다.
+`board/freescale/imx8mm_evk/`와 `arch/arm/mach-imx/`에 `spl_start_uboot()`가 없어서 weak 구현이 링크됐습니다. 이 함수가 실행되면 두 줄을 출력하고 U-Boot로 가는 값1을 반환합니다. 여기서 사용한 외부 파일 누락 이미지를 보드에서 부팅했다는 뜻은 아닙니다. 옵션을 켰다고 Falcon이 되는 것이 아닙니다.
 
 ## MMC에서 SPL이 실제로 읽는 것
 
@@ -180,7 +180,7 @@ chosen {
 
 인자 DTB와 커널을 매체의 정해진 섹터에 써야 SPL이 읽습니다. 빌드 B의 값이라면 인자 DTB는 섹터 0x800부터 0x80섹터(64 KiB) 안에, 커널은 섹터 0x1000부터입니다. MMC 쓰기 명령은 원본 저장 장치를 직접 바꾸므로, 먼저 별도 이미지 파일에 쓰고 offset·길이·내용을 확인한 뒤 실제 매체로 옮기는 순서를 권합니다. 이 글은 실제 보드의 매체에 쓰는 실행을 하지 않았습니다.
 
-부팅 시간 절감은 U-Boot Proper가 쓰던 시간만큼입니다. 이 시리즈에는 Falcon을 지원하는 보드의 실측이 없으므로 수치는 적지 않습니다. 측정은 같은 보드·이미지·매체에서 GPIO 토글이나 `bootstage`로 SPL 시작부터 커널 첫 출력까지를 잽니다([Ch 1](/blog/embedded/bootloader/chapter01-boot-problem)).
+U-Boot Proper를 거치는 작업은 줄지만 순수 절감 시간이 그 단계의 실행 시간과 정확히 같지는 않습니다. SPL 쪽 이미지 적재·검증·인자 처리 경로도 달라지기 때문입니다. 이 시리즈에는 Falcon을 지원하는 보드의 실측이 없으므로 수치는 적지 않습니다. 같은 보드·이미지·매체에서 일반 경로와 Falcon 경로의 SPL 시작부터 커널 첫 출력까지를 같은 기준으로 비교합니다([Ch 1](/blog/embedded/bootloader/chapter01-boot-problem)).
 
 ## 확인 목록
 

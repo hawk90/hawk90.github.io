@@ -22,7 +22,7 @@ topics: ["embedded"]
 | mask ROM은 고칠 수 없다 | 고칠 수 있는 코드를 그다음 단계에 둔다 | BootROM → SPL / BL1 |
 | 권한이 다르다 | EL3 상주 코드는 따로 작게 만든다 | BL31 49,255바이트(release) |
 
-TF-A QEMU에서는 BL1·BL2·BL31이 모두 secure SRAM 1 MiB 안에 있습니다. imx8mm에서는 SPL이 TCM에서 돌고, BL31은 OCRAM, U-Boot Proper는 DRAM으로 갑니다. 같은 "다단 부트"라도 무엇이 어디에 있는지는 플랫폼이 정합니다.
+TF-A QEMU에서는 BL1 코드가 ROM으로 매핑한 flash의 0x0에 있고, BL1 데이터와 BL2·BL31은 secure SRAM 1 MiB 안에 있습니다. imx8mm에서는 SPL이 TCM에서 돌고, BL31은 OCRAM, U-Boot Proper는 DRAM으로 갑니다. 같은 "다단 부트"라도 무엇이 어디에 있는지는 플랫폼이 정합니다.
 
 ## 배치 A — QEMU, TF-A가 BL1부터
 
