@@ -74,7 +74,7 @@ CXL 3.1 §1.5는 CXL 모드 link width를 x16·x8·x4로 두고 x2·x1을 degrad
 | 정의 | 여러 물리 CXL device port를 하나의 논리 entity로 묶음. enumeration 모델은 바꾸지 않음 | 백서 |
 | 연결 대상 | host Root Port 하나 이상, 또는 switch upstream port | 백서 |
 | 구성 | 묶음마다 full-capability port 하나 이상, Streamlined Port는 추가 가능. 장치 하나에 묶음 여러 개 가능 (Figure 2) | 백서 |
-| SLD-B | BPD의 각 port가 노출하는 SLD. Bus에서는 여러 endpoint이고, driver/application 관점에서 하나의 가속기로 관리 | 백서 |
+| SLD-B | Bundled Port를 구현한 SLD. 여러 device port를 한 logical port로 묶어 시스템에는 장치 하나로 보이고, 대역폭은 묶인 링크 수만큼 늘어남 | 백서 |
 | enumeration | bus enumeration 소프트웨어에는 SLD-B 여러 개가 보이고, device driver가 이들을 한 가속기로 관리 | Q&A Q6 |
 | 트래픽 분산 | Bundled Port Device가 모든 port에 트래픽을 분산. driver는 interleave 힌트를 줄 수 있음 | Q&A Q6 |
 | flit | 각 port가 독립 링크. flit 하나를 여러 port로 쪼개지 않음 | Q&A Q10 |
