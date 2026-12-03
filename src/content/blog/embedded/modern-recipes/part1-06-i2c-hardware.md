@@ -113,7 +113,7 @@ while (gpio_read(SCL) == 0) { }        // wait slave to release too
 
 ## 코드 / 실제 사용 예
 
-가속도계(MPU-6050) WHO_AM_I 레지스터 read입니다. I2C1의 clock·GPIO AF open-drain·외부 pull-up을 준비하고 peripheral이 정지한 단일 controller 초기화 구간을 전제로 합니다. polling timeout·AF/NACK·BERR/ARLO 처리와 오류 시 STOP/복구는 생략한 정상 경로 예제입니다. MPU-6050의 AD0가 low면 7비트 주소0x68, high면0x69이며 WHO_AM_I 기본값0x68은 AD0를 반영하지 않습니다.
+가속도계(MPU-6050) WHO_AM_I 레지스터 read입니다. I2C1의 clock·GPIO AF open-drain·외부 pull-up을 준비하고 peripheral이 정지한 단일 controller 초기화 구간을 전제로 합니다. polling timeout·AF/NACK·BERR/ARLO 처리와 오류 시 STOP/복구는 생략한 정상 경로 예제입니다. MPU-6050의 AD0가 low면 7비트 주소 0x68, high면 0x69이며(PS-MPU-6000A-00 Rev 3.1, 6.4절 I²C ADDRESS 항목), WHO_AM_I 기본값 0x68은 AD0를 반영하지 않습니다(RM-MPU-6000A-00 Rev 4.0, 4.34절 Register 117).
 
 ```c
 #include "stm32f407xx.h"

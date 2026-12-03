@@ -43,7 +43,7 @@ topics: ["embedded"]
 
 ### 2) In-order vs Out-of-Order
 
-In-order 코어는 명령을 프로그램 순서대로 issue합니다. 앞 명령이 issue를 막으면 뒤 명령도 그 지점에서 기다립니다. 다만 nonblocking load 등으로 일부 지연을 가릴 수 있으므로 모든 load miss가 뒤 명령 전체를 정지시킨다는 뜻은 아닙니다. Out-of-order 코어는 의존성이 없는 뒤 명령을 먼저 실행해 그 대기 시간을 가립니다. 대신 register renaming과 재정렬 버퍼 같은 하드웨어가 더 필요합니다. Cortex-A9 TRM도 "register renaming scheme facilitates out-of-order execution"이라고 설명합니다.
+In-order 코어는 명령을 프로그램 순서대로 issue합니다. 앞 명령이 issue를 막으면 뒤 명령도 그 지점에서 기다립니다. 다만 nonblocking load 등으로 일부 지연을 가릴 수 있으므로 모든 load miss가 뒤 명령 전체를 정지시킨다는 뜻은 아닙니다. Out-of-order 코어는 의존성이 없는 뒤 명령을 먼저 실행해 그 대기 시간을 가립니다. 대신 register renaming과 재정렬 버퍼 같은 하드웨어가 더 필요합니다.
 
 식당에 비유하면 in-order는 주문 순서대로만 요리하는 주방이고, out-of-order는 재료가 먼저 준비된 주문부터 내보내는 주방입니다. 표에서 A7·A53·A55가 in-order, A9·A72·A78·V1이 out-of-order입니다.
 
