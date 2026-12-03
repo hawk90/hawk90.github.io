@@ -138,23 +138,23 @@ export function roofline({bytes, seconds, flops, peakGBs, peakGFLOPs}) {
 }
 ```
 
-FP64 Triad 원소 하나(24 byte, 2 FLOP)를 H100 SXM의 공칭 3,350 GB/s로 읽는다고 두고, 아래 roofline 절의 dense FP16 peak(약 989.5 TFLOPS)를 넣어 실행한 결과입니다.
+FP64 Triad 원소 하나(24 byte, 2 FLOP)를 H100 SXM의 공칭 3,350 GB/s로 읽는다고 두고, [NVIDIA H100 제품 사양](https://www.nvidia.com/en-us/data-center/h100/)의 일반 FP64 peak인 34 TFLOPS를 넣어 실행한 결과입니다. 원소별 multiply·add를 다루므로 FP64 Tensor Core의 67 TFLOPS나 FP16 Tensor peak를 쓰지 않습니다.
 
 ```js
 console.log(roofline({bytes: 24, seconds: 24 / 3350e9, flops: 2,
-                      peakGBs: 3350, peakGFLOPs: 1979e3 / 2}));
+                      peakGBs: 3350, peakGFLOPs: 34e3}));
 ```
 
 ```text
 {
   intensity: 0.08333333333333333,
   logicalGBs: 3350,
-  knee: 295.3731343283582,
+  knee: 10.149253731343284,
   ceilingGFLOPs: 279.16666666666663
 }
 ```
 
-Triad는 intensity가 0.083이라, 공칭 대역폭을 다 쓴다고 해도 상한이 약 279 GFLOPS입니다. 연산 peak의 `279 ÷ 989,500 ≈ 0.03%`입니다. 정밀도가 다른 두 값(FP64 Triad와 FP16 Tensor peak)을 한 그림에 놓은 것은 memory bound의 정도를 보이기 위한 산술이며 H100 측정이 아닙니다.
+Triad는 intensity가 0.083이라, 공칭 대역폭을 다 쓴다고 해도 상한이 약 279 GFLOPS입니다. 같은 FP64 연산 peak의 `279.17 ÷ 34,000 ≈ 0.82%`입니다. 이것은 H100의 공칭값으로 계산한 상한이며 H100 측정이 아닙니다. 앞의 Mac CPU 실행에 이 GPU peak를 적용해 효율을 계산할 수도 없습니다. 뒤에서 다룰 FP16 Tensor 연산은 별도의 roofline과 knee를 사용합니다.
 
 ## Roofline 모델
 
