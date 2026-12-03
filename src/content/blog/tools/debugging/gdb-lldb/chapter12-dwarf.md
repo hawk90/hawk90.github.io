@@ -340,7 +340,7 @@ $ size -A tips-g | grep -E "^\.(text|debug)"
 
 ### 1. -gsplit-dwarf / split-DWARF
 
-분리 가능한 디버그 정보를 별도 `.dwo` 파일에 두고, 링크한 실행 파일에는 *skeleton* 유닛만 남깁니다. DWARF 5 표준 서문은 split object를 "reducing executable program size and by improving link times"를 위한 것으로 설명합니다.
+분리 가능한 디버그 정보를 별도 `.dwo` 파일에 두고, 링크한 실행 파일에는 *skeleton* 유닛만 남깁니다. DWARF 5 표준 §1.4(Changes from Version 4 to Version 5)는 split object를 "reducing executable program size and by improving link times"를 위한 것으로 설명합니다.
 
 ```text
 $ g++ -g -O2 -gsplit-dwarf -c tips.cpp -o tips.o
