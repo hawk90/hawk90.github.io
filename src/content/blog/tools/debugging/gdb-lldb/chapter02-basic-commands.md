@@ -31,38 +31,52 @@ topics: ["tools", "tools/debugging"]
 
 ### 실습 프로그램
 
-이 장의 모든 세션은 아래 `basics.cpp` 하나로 돌렸습니다. 줄 번호가 출력에 그대로 나오므로 번호를 함께 붙였습니다. 빌드는 `g++ -g -O0 basics.cpp -o basics`입니다.
+이 장의 모든 세션은 아래 `basics.cpp` 하나로 돌렸습니다. 아래 전체 파일을 그대로 저장하면 뒤의 출력과 줄 번호가 맞습니다. 빌드는 `g++ -g -O0 basics.cpp -o basics`입니다.
 
-```cpp title="basics.cpp (15~40행)"
-15  int add(int a, int b) {
-16      return a + b;
-17  }
-18
-19  int Parser::parse(const char* buf) {
-20      if (strcmp(buf, "ERROR") == 0) return -1;
-21      return (int)strlen(buf);
-22  }
-23
-24  int main(int argc, char** argv) {
-25      int x = 1;
-26      int y = 2;
-27      int z = add(x, y);
-28      int arr[5] = {10, 20, 30, 40, 50};
-29      Point p = {3, 4};
-30      Point* pp = &p;
-31      const char* msgs[] = {"ok", "warn", "ERROR", "ok"};
-32      Parser parser;
-33      int total = 0;
-34      for (int i = 0; i < 4; i++) {
-35          total += parser.parse(msgs[i]);
-36      }
-37      Box<int> box{42};
-38      printf("z=%d total=%d box=%d argc=%d\n", z, total, box.get(), argc);
-39      return 0;
-40  }
+```cpp title="basics.cpp"
+#include <cstdio>
+#include <cstring>
+
+struct Point { int x; int y; };
+
+class Parser {
+public:
+    int parse(const char* buf);
+};
+
+
+template <typename T>
+struct Box { T v; T get() const { return v; } };
+
+int add(int a, int b) {
+    return a + b;
+}
+
+int Parser::parse(const char* buf) {
+    if (strcmp(buf, "ERROR") == 0) return -1;
+    return (int)strlen(buf);
+}
+
+int main(int argc, char** argv) {
+    int x = 1;
+    int y = 2;
+    int z = add(x, y);
+    int arr[5] = {10, 20, 30, 40, 50};
+    Point p = {3, 4};
+    Point* pp = &p;
+    const char* msgs[] = {"ok", "warn", "ERROR", "ok"};
+    Parser parser;
+    int total = 0;
+    for (int i = 0; i < 4; i++) {
+        total += parser.parse(msgs[i]);
+    }
+    Box<int> box{42};
+    printf("z=%d total=%d box=%d argc=%d\n", z, total, box.get(), argc);
+    return 0;
+}
 ```
 
-1~14행에는 `#include <cstdio>`·`<cstring>`, `struct Point { int x; int y; }`, `Parser` 클래스 선언, `template <typename T> struct Box { T v; T get() const { return v; } };`(13행)가 있습니다.
+`Box::get()`은 13행, `add()`는 15행, `main()`은 24행입니다.
 
 ---
 
@@ -277,9 +291,9 @@ $4 = 3
 
 정리하면 다음과 같습니다.
 
-- **`next`** — 한 줄 진행하고, 함수 호출은 *통째로* 실행합니다.
-- **`step`** — 한 줄 진행하되, 함수 호출이 있으면 *안으로 진입*합니다.
-- **`finish`** — 현재 함수가 *반환할 때까지* 실행하고 반환값을 `$N`에 담습니다. 호출한 줄의 나머지(대입 등)는 아직 남아 있습니다.
+- **`next`** — 현재 프레임의 다음 소스 줄까지 진행하며, 함수 호출은 넘어갑니다. 호출 안의 breakpoint나 signal에는 먼저 멈출 수 있습니다.
+- **`step`** — 다른 소스 줄까지 진행하며, 줄 번호 정보가 있는 호출 함수에는 진입합니다. GDB 기본값에서는 줄 번호 정보가 없는 함수는 넘어갑니다.
+- **`finish`** — 현재 함수가 반환할 때까지 실행합니다. 반환 타입·값을 알 수 있으면 `$N`에 표시합니다. 이 예제에서는 호출한 줄의 대입이 남아 있었으며, 정지 위치와 값 표시 여부는 빌드와 디버그 정보에 따라 달라집니다. breakpoint나 signal로 반환 전에 멈출 수도 있습니다.
 
 `step`으로 깊은 함수에 잘못 들어갔을 때 `finish`로 빠져나오는 것이 가장 흔한 쓰임입니다.
 

@@ -92,7 +92,7 @@ Breakpoint 1 at 0x7b4: file hello.c, line 5.
 Breakpoint 1, factorial (n=5) at hello.c:5
 ```
 
-cgdb 매뉴얼(`info cgdb`)에 따르면 소스 창과 GDB 창은 vi처럼 `Esc`와 `i`로 오가고, GDB와의 통신은 gdbwire 라이브러리가 맡습니다. 위 화면의 `New UI allocated`는 GDB 16.3 `gdb/ui.c`(237행)의 `new-ui` 명령 처리기가 찍는 메시지로, cgdb가 GDB에 `new-ui`로 별도 UI를 연 흔적입니다.
+cgdb 매뉴얼(`info cgdb`)에 따르면 소스 창과 GDB 창은 vi처럼 `Esc`와 `i`로 오가고, GDB와의 통신은 gdbwire 라이브러리가 맡습니다. 위 화면의 `New UI allocated`는 GDB 16.3 `gdb/ui.c`의 `new-ui` 명령 처리기가 찍는 메시지로, cgdb가 GDB에 `new-ui`로 별도 UI를 연 흔적입니다.
 
 ### 설정
 
@@ -124,7 +124,7 @@ pip install pygments
 | 도구 | README의 설명 |
 |------|------|
 | [GEF](https://github.com/hugsy/gef) | x86/64, ARM, MIPS, PowerPC, SPARC용 명령 모음. exploit 개발자와 리버스 엔지니어를 돕고, GDB 10.0 이상과 Python 3.10 이상 바인딩이 필요 |
-| [pwndbg](https://github.com/pwndbg/pwndbg) | 리버스 엔지니어링과 exploit 개발용. GDB와 LLDB를 모두 지원하지만 LLDB 구현은 아직 초기 단계라고 명시. qemu-user 에뮬레이션은 GDB에서만 |
+| [pwndbg](https://github.com/pwndbg/pwndbg) | 리버스 엔지니어링과 exploit 개발용. GDB와 LLDB용 도구. 현재 설치 문서는 `pwndbg-gdb`·`pwndbg-lldb`를 구분하므로 백엔드별 기능·지원 버전을 확인 |
 | [PEDA](https://github.com/longld/peda) | Linux/Unix exploit 개발용 Python GDB 스크립트. README의 버전 1.0은 Black Hat USA 2012 공개판이고, 요구 사항이 GDB 7.x와 Python 2.6+ |
 
 설치는 README대로 합니다. GEF는 `bash -c "$(curl -fsSL https://gef.blah.cat/sh)"` 같은 설치 스크립트를, pwndbg는 [설치 문서](https://pwndbg.re/stable/setup)를 안내합니다. 원격 스크립트를 셸로 바로 실행하는 방식이므로, 내용을 먼저 받아 읽어 본 뒤 실행하는 편이 안전합니다.
@@ -198,7 +198,7 @@ dap.listeners.before.event_terminated.dapui_config = function() dapui.close() en
 | 어댑터 ↔ 디버거 | GDB/MI 등 | cppdbg의 `MIMode` ([Ch 9](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)의 MI 세션) |
 | 디버거 ↔ 타깃 | RSP | gdbserver, OpenOCD ([Ch 8](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging)) |
 
-GDB 16.3 매뉴얼은 Python 지원으로 빌드된 GDB가 DAP도 지원하며 `--interpreter=dap`으로 켠다고 적습니다. 즉 GDB 자신이 어댑터가 될 수 있습니다.
+GDB의 DAP는 Python 지원에 더해 DAP 인터프리터가 포함된 빌드와 호환 Python 버전이 필요합니다. 이 장의 Debian GDB 16.3은 `--interpreter=dap`으로 실행했으며, Python 지원만 보고 모든 배포판 빌드에서 같은 동작을 보장하지 않습니다. GDB 자신이 어댑터가 되는 구성입니다.
 
 ### DAP 메시지
 
@@ -230,11 +230,13 @@ DAP 개요 문서의 Base Protocol 절에 따르면 메시지는 `Content-Length
 <<< {"type": "event", "event": "stopped", "body": {"threadId": 1, "allThreadsStopped": true, "hitBreakpointIds": [1], "reason": "breakpoint"}, "seq": 17}
 ```
 
-프로토콜은 같아도 편집기가 받는 메시지의 순서와 이름은 어댑터에 따라 다르다는 것을 두 로그가 보여 줍니다.
+프로토콜은 같아도 편집기가 받는 메시지의 순서와 이름은 어댑터에 따라 다르다는 것을 두 로그가 보여 줍니다. 클라이언트는 요청의 `seq`와 응답의 `request_seq`를 대응시키고, 응답 사이에 들어오는 이벤트도 처리해야 합니다. launch 응답만 기다리며 설정을 미루면 `configurationDone`을 기다리는 어댑터와 서로 대기할 수 있습니다. `initialize`의 capability와 `initialized` 이벤트를 확인해 breakpoint·설정 완료 요청을 보냅니다.
+
+2026-12-02의 Debian13·lldb-dap19.1.7 재검증에서는 `n = 5` 조회, 대상의 종료 코드0과 `disconnect` 성공 응답 뒤에 어댑터가 SIGABRT로 종료했습니다. 자체 어댑터 core의 종료 핸들러 경로에서 `free(): invalid pointer`를 확인했습니다. 따라서 위 변수 조회 성공을 어댑터의 정상 종료 보장으로 해석하지 않습니다. 같은 클라이언트의 GDB16.3 DAP는 정상 종료했고 `readMemory`로 `n`의 4바이트도 읽었습니다. LLDB19의 초기화 응답에는 이 메모리 capability가 없어 해당 요청을 보내지 않았습니다.
 
 ## 데이터·메모리 시각화
 
-터미널에서 메모리를 보는 기본 도구는 [Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)의 `x`와 LLDB의 `memory read`입니다. 위 DAP 절의 `scopes` 응답처럼 어댑터는 `Registers` 같은 범위도 함께 넘기므로, 편집기 쪽 레지스터·메모리 창은 이런 요청 위에 그려집니다. 큰 자료구조를 그림으로 보고 싶다면 [Ch 9](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)의 `viz_tree`처럼 Python으로 DOT 파일을 떨어뜨리는 방법이 있습니다.
+터미널에서 메모리를 보는 기본 도구는 [Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)의 `x`와 LLDB의 `memory read`입니다. 어댑터가 `Registers` scope를 제공하면 `scopes` → `variables`로 레지스터를 읽을 수 있지만 모든 어댑터의 필수 scope는 아닙니다. 메모리 조회는 별도의 `readMemory` 요청이며 `supportsReadMemoryRequest` capability와 `memoryReference`를 확인해야 합니다. `variablesReference`는 자식 변수 조회용 핸들이므로 메모리 주소처럼 사용하지 않습니다. 큰 자료구조를 그림으로 보고 싶다면 [Ch 9](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)의 `viz_tree`처럼 Python으로 DOT 파일을 떨어뜨리는 방법이 있습니다.
 
 ## Cortex-Debug — Cortex-M을 붙일 때
 

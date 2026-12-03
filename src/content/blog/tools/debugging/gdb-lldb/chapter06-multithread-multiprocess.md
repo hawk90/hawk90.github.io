@@ -21,7 +21,7 @@ topics: ["tools", "tools/debugging"]
 
 ## Linux의 스레드 — 실은 프로세스
 
-Linux 커널에서 *스레드*는 별도 개념이 아닙니다. 새 태스크를 만들 때 무엇을 부모와 공유할지 플래그로 고르고, 전부 공유하면 스레드, 거의 아무것도 공유하지 않으면 프로세스가 됩니다. 한 집에 사는 가족(주소 공간·파일·시그널 처리를 공유)과 분가한 가족(사본만 들고 나감)의 차이와 비슷합니다.
+Linux 커널은 프로세스와 스레드를 모두 태스크로 표현하고, 주소 공간·파일 테이블 등 무엇을 공유할지 clone 플래그로 정합니다. `CLONE_THREAD`로 같은 스레드 그룹에 속하며 각 태스크에는 고유 TID가 있고, 그룹의 TGID가 보통 말하는 프로세스 PID입니다. 단순히 공유 자원이 많다는 것만으로 같은 스레드 그룹이 되는 것은 아닙니다. 한 집에 사는 가족(주소 공간·파일·시그널 처리를 공유)과 분가한 가족(사본만 들고 나감)의 차이와 비슷합니다.
 
 말로 하기보다 `strace`로 직접 보는 편이 정확합니다. 이 장의 실습 프로그램 `mt.c`(스레드 4개)와 `fork.c`(`fork` 한 번, `vfork` 한 번)를 `strace -f`로 돌리면 glibc 2.41이 실제로 부르는 시스템 콜이 나옵니다.
 
@@ -35,7 +35,7 @@ clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|CLONE_CHILD_SETTID|SIGCHLD, c
 clone(child_stack=0xfffff2e342e0, flags=CLONE_VM|CLONE_VFORK|SIGCHLD) = 7674
 ```
 
-`pthread_create`는 `clone3`에 공유 플래그를 모두 켜고 `CLONE_THREAD`로 같은 스레드 그룹(같은 PID)에 넣습니다. `fork()`는 공유 플래그 없이 `SIGCHLD`만 주고, `vfork()`는 `CLONE_VM`(주소 공간 공유)에 `CLONE_VFORK`(자식이 `exec`하거나 끝날 때까지 부모 정지)를 더합니다. 플래그 하나하나의 의미는 `man 2 clone`에 있습니다.
+이 glibc 2.41 arm64 실습의 `pthread_create`는 `clone3`에 필요한 공유 플래그와 `CLONE_THREAD`를 지정해 같은 스레드 그룹에 태스크를 만들었습니다. `clone3` 사용 여부는 libc·커널·실행 정책에 따라 달라질 수 있으며, 모든 clone 플래그를 켜는 것은 아닙니다. `fork()`는 공유 플래그 없이 `SIGCHLD`만 주고, `vfork()`는 `CLONE_VM`(주소 공간 공유)에 `CLONE_VFORK`(자식이 `exec`하거나 끝날 때까지 부모 정지)를 더합니다. 플래그 하나하나의 의미는 `man 2 clone`에 있습니다.
 
 **LWP**(Light Weight Process) 번호가 커널의 스레드 ID(tid)이고, `pthread_self()`가 돌려주는 `pthread_t`는 그와 다른 값입니다. POSIX는 `pthread_t`의 표현을 정하지 않고, glibc는 스레드 descriptor의 주소를 씁니다. `mt.c`의 `main`이 출력한 두 값과 GDB에서 본 값이 그 관계를 보여 줍니다.
 
@@ -61,7 +61,7 @@ GDB의 `Thread 0x...`는 glibc의 `pthread_t` 값과 같고, `LWP 7593`은 `gett
 
 GDB의 기본은 *all-stop* 모드입니다. 한 스레드가 breakpoint에 닿으면 나머지 스레드도 멈추고, 그 상태에서 모든 스레드의 위치를 볼 수 있습니다. 운동회 사진처럼 셔터를 누른 순간의 장면입니다. 다만 GDB 매뉴얼 All-Stop Mode 절은 다른 스레드가 문장 경계가 아니라 "in the middle of a statement"에서 멈춘다고 적고 있습니다. 같은 절은 `step`·`next` 한 번 동안 다른 스레드가 여러 문장을 실행할 수 있다고도 적고 있습니다.
 
-`set non-stop on`이면 멈춘 스레드만 멈추고 나머지는 계속 달립니다. `mt.c`를 non-stop으로 실행해 53행에 멈추면 메인 스레드만 서 있고 나머지는 `(running)`입니다.
+non-stop을 지원하는 target에서 실행 전에 `set non-stop on`을 설정하면 정지 사건이 발생한 스레드만 멈추고 나머지는 계속 달릴 수 있습니다. `interrupt -a`처럼 전체 정지를 요청하는 명령은 별개입니다. `mt.c`를 non-stop으로 실행해 53행에 멈추면 메인 스레드만 서 있고 나머지는 `(running)`입니다.
 
 ```text
 (gdb) set non-stop on
@@ -301,7 +301,7 @@ $4 = 7855
 
 스레드 2(LWP 7855)가 기다리는 Cache 락(`0x...6c8`)의 주인은 LWP 7854이고, 스레드 3(LWP 7854)이 기다리는 Logger 락(`0x...730`)의 주인은 LWP 7855입니다. 서로가 서로의 락을 쥐고 기다리는 사이클이 확인됐으므로 이제야 데드락이라고 말할 수 있습니다.
 
-이 확인을 매번 손으로 하는 대신, 실행 중 락 순서를 기록해 역전을 경고하는 도구가 [Helgrind](/blog/tools/debugging/valgrind/chapter04-helgrind-drd)와 [TSan](/blog/tools/debugging/sanitizers/chapter04-tsan)입니다. 둘은 데드락이 실제로 일어나지 않은 실행에서도 순서 역전을 찾아냅니다.
+이 확인을 매번 손으로 하는 대신, 실행 중 락 순서를 기록해 역전을 경고하는 도구가 [Helgrind](/blog/tools/debugging/valgrind/chapter04-helgrind-drd)와 [TSan](/blog/tools/debugging/sanitizers/chapter04-tsan)입니다. Helgrind는 데드락이 실제로 일어나지 않아도 관찰한 잠금 순서의 사이클을 보고합니다. TSan의 lock-order 검사는 런타임과 `detect_deadlocks` 지원·설정에 따라 달라지며, Apple 런타임을 포함한 차이는 [Sanitizers Ch 4](/blog/tools/debugging/sanitizers/chapter04-tsan)에서 비교합니다.
 
 ## scheduler-locking
 
@@ -394,9 +394,13 @@ Catchpoint 1 (forked process 7653), arch_fork (ctid=0xfffff7fef0f0) at ../sysdep
 Thread 2.1 "fork" hit Breakpoint 3, child_work (x=21) at fork.c:6
 ```
 
-부모와 자식을 *둘 다* 잡아 두려면 `set detach-on-fork off`를 씁니다. 이때 함정이 하나 있습니다. GDB는 새로 생긴 쪽(이 경우 자식)을 멈춘 채로 두는데, `fork.c`의 부모는 `waitpid`로 자식을 기다리므로, `catch fork` 없이 `run`하면 자식이 멈춘 채라 프로그램이 진행하지 않았습니다. `catch fork`로 멈춘 뒤 `inferior 2`로 전환해 자식을 직접 진행시켜야 합니다.
+부모와 자식을 *둘 다* 잡아 두려면 `set detach-on-fork off`를 씁니다. 이때 함정이 하나 있습니다. 기본 `follow-fork-mode parent`에서는 GDB가 자식을 멈춘 채 두는데, `fork.c`의 부모는 `waitpid`로 자식을 기다리므로, `catch fork` 없이 `run`하면 자식이 멈춘 채라 프로그램이 진행하지 않았습니다. 아래처럼 `catch fork` 뒤 부모·자식을 확인하고 `inferior 2`로 전환해 자식을 직접 진행할 수 있습니다. `follow-fork-mode child`라면 반대로 부모가 정지합니다. 두 inferior를 함께 재개하려면 `set schedule-multiple on`도 선택할 수 있으며, 기본값 `off`와 현재 `scheduler-locking` 설정을 함께 확인합니다.
+
+앞 절의 child 설정이 남지 않도록 새 GDB 세션에서 추적 모드와 재개 범위를 명시합니다. 아래의 inferior 번호는 이 새 세션의 예입니다.
 
 ```text
+(gdb) set follow-fork-mode parent
+(gdb) set schedule-multiple off
 (gdb) set detach-on-fork off
 (gdb) catch fork
 (gdb) break child_work
@@ -519,8 +523,9 @@ GDB로 데드락을 확인하는 것은 *지금 멈춘 상태*를 보는 일입�
 | 도구 | 보는 것 | 이 블로그의 해당 글 |
 |------|---------|--------------------|
 | **GDB** | 지금 멈춘 스레드의 스택과 락 소유자 | 이 장 |
-| **TSan** | 컴파일러 계측으로 data race와 lock-order 역전 | [Sanitizers Ch 4](/blog/tools/debugging/sanitizers/chapter04-tsan) |
-| **Helgrind/DRD** | Valgrind 위에서 race와 락 순서 | [Valgrind Ch 4](/blog/tools/debugging/valgrind/chapter04-helgrind-drd) |
+| **TSan** | 컴파일러 계측으로 data race. lock-order 검사는 런타임·옵션 지원에 따름 | [Sanitizers Ch 4](/blog/tools/debugging/sanitizers/chapter04-tsan) |
+| **Helgrind** | Valgrind 위에서 data race·잠금 순서 역전·pthread API 오용 | [Valgrind Ch 4](/blog/tools/debugging/valgrind/chapter04-helgrind-drd) |
+| **DRD** | data race·lock contention·pthread API 오용. lock-order 검출기는 아님 | [Valgrind Ch 4](/blog/tools/debugging/valgrind/chapter04-helgrind-drd) |
 | **rr** | 실패한 실행 한 번의 기록과 역방향 재생 | 이 장 (이 VM에서는 실행 불가) |
 
 ## LLDB 차이 요약
@@ -540,7 +545,7 @@ LLDB의 `target list`는 실행 파일 단위의 target을 보여 주며, GDB in
 
 ## 정리
 
-- Linux 스레드는 `clone3`의 공유 플래그 + `CLONE_THREAD`입니다. glibc 2.41 arm64에서 `fork`는 `clone(SIGCHLD|...)`, `vfork`는 `clone(CLONE_VM|CLONE_VFORK|...)`이었습니다.
+- Linux 태스크는 clone 플래그로 자원을 공유하고 `CLONE_THREAD`로 같은 스레드 그룹에 속합니다. 각 태스크의 TID와 그룹 TGID를 구분합니다. glibc 2.41 arm64에서 `fork`는 `clone(SIGCHLD|...)`, `vfork`는 `clone(CLONE_VM|CLONE_VFORK|...)`이었습니다.
 - GDB의 `Thread 0x...`는 glibc `pthread_t`, `LWP`는 커널 tid입니다. 스레드 이름은 NUL 포함 16바이트까지입니다.
 - non-stop에서는 멈춘 스레드만 멈추고, 나머지 카운터는 계속 올라갔습니다.
 - 데드락은 `thread apply all bt`로 대기 위치를, mutex의 `__owner`로 소유자를 찍어 사이클을 확인합니다.
@@ -558,7 +563,7 @@ LLDB의 `target list`는 실행 파일 단위의 target을 보여 주며, GDB in
 - [Ch 5: 브레이크포인트와 워치포인트](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints)
 - [Ch 7: core dump 분석](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)
 - [Sanitizers Ch 4: TSan](/blog/tools/debugging/sanitizers/chapter04-tsan) — 동시성 버그 탐지
-- [Valgrind Ch 4: Helgrind / DRD](/blog/tools/debugging/valgrind/chapter04-helgrind-drd) — race / lock-order
+- [Valgrind Ch 4: Helgrind / DRD](/blog/tools/debugging/valgrind/chapter04-helgrind-drd) — race와 도구별 lock-order 지원
 - [rr 프로젝트](https://rr-project.org/) — record-and-replay
 - [Pernosco](https://pernos.co/) — rr trace 인덱싱
 - `man 2 clone` — 모든 CLONE_* 플래그 의미

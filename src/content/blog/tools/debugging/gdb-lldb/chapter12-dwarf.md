@@ -15,7 +15,7 @@ topics: ["tools", "tools/debugging"]
 :::
 
 
-GDB가 `print x`라고 했을 때 `x`의 *타입*, *위치(메모리 주소 또는 레지스터)*, *어느 소스 파일의 몇 번째 줄에 정의됐는지*를 어떻게 알까요. 답은 ELF 파일 안에 들어 있는 **DWARF**라는 디버그 정보 형식입니다. 실행 파일이 건물이라면 DWARF는 그 건물의 설계도와 층별 안내도입니다. 설계도가 없어도 건물에는 들어갈 수 있지만(일반 심볼·레지스터·메모리 조사), 어느 방이 무슨 용도인지(지역 변수, 소스 줄)는 알 수 없습니다.
+GDB가 `print x`라고 했을 때 `x`의 *타입*, *위치(메모리 주소 또는 레지스터)*, *어느 소스 파일의 몇 번째 줄에 정의됐는지*를 어떻게 알까요. 이 Linux ELF 실습에서는 **DWARF**라는 디버그 정보 형식이 그 정보를 제공합니다. DWARF는 별도 debug 파일이나 macOS의 Mach-O·dSYM에도 담길 수 있으며 ELF 자체의 필수 요소는 아닙니다. 실행 파일이 건물이라면 DWARF는 그 건물의 설계도와 층별 안내도입니다. 설계도가 없어도 건물에는 들어갈 수 있지만(일반 심볼·레지스터·메모리 조사), 어느 방이 무슨 용도인지(지역 변수, 소스 줄)는 알 수 없습니다.
 
 이 장은 DWARF가 무엇을 표현하고, 크기를 어떻게 줄이며, 흔한 문제("심볼이 없다", "value optimized out")를 어떻게 진단하는지를 실제 출력으로 봅니다. 예제는 Debian 13 arm64에서 GCC 14.2.0과 clang 19로 빌드했고, `readelf`(binutils), `llvm-dwarfdump-19`, GDB 16.3으로 읽었습니다. 첫 예제는 함수 둘과 인라인 함수 하나짜리 `main.c`입니다.
 
@@ -63,7 +63,7 @@ $ readelf --debug-dump=info main-O0 | grep -m2 -E "Version|DW_AT_producer"
 
 ## DIE — Debugging Information Entry
 
-`.debug_info`의 기본 단위는 *DIE*입니다. 컴파일 유닛(소스 파일 하나) 아래에 함수, 그 아래에 인자·변수가 매달린 트리입니다. `llvm-dwarfdump-19 --debug-info main-O0`의 일부입니다.
+`.debug_info`의 기본 단위는 *DIE*입니다. 이 예제의 컴파일 유닛 아래에 함수, 그 아래에 인자·변수가 매달린 트리입니다. 컴파일 유닛과 소스 파일이 항상 일대일인 것은 아니며, 헤더·여러 파일의 정보가 한 유닛에 들어갈 수 있습니다. `llvm-dwarfdump-19 --debug-info main-O0`의 일부입니다.
 
 ```text
 0x0000000c: DW_TAG_compile_unit
@@ -102,7 +102,9 @@ $ readelf --debug-dump=info main-O0 | grep -m2 -E "Version|DW_AT_producer"
                   DW_AT_location	(DW_OP_fbreg -4)
 ```
 
-일부 속성(`DW_AT_decl_file` 등)은 줄였습니다. 읽는 법은 간단합니다. 전역 `global_counter`는 고정 주소 `0x20030`에 있고, `compute`의 `a`와 `local`은 frame base(CFA)에서 각각 -20, -4바이트 떨어진 스택 슬롯에 있으며, 둘 다 `0x44`의 `int` 타입을 가리킵니다. GDB의 `print local`은 이 DIE를 찾아 CFA를 계산하고, 4바이트를 읽어 `int`로 해석하는 일입니다.
+일부 속성(`DW_AT_decl_file` 등)은 줄였습니다. 읽는 법은 간단합니다. 전역 `global_counter`의 링크 주소는 `0x20030`이며, PIE의 실행 중 주소는 로드 바이어스를 더해 구합니다. `compute`의 `a`와 `local`은 frame base(CFA)에서 각각 -20, -4바이트 떨어진 스택 슬롯에 있으며, 둘 다 `0x44`의 `int` 타입을 가리킵니다.
+
+이 빌드의 `DW_AT_frame_base`는 CFA를 사용하므로 GDB는 해당 프레임의 CFA와 `DW_OP_fbreg` 오프셋으로 값을 읽습니다. 다른 빌드의 frame base가 항상 CFA인 것은 아닙니다. `DW_AT_high_pc`는 form에 따라 절대 주소 또는 low_pc에 더할 크기이므로 raw 속성을 해석할 때 form도 확인합니다.
 
 ### TAG 카탈로그
 
@@ -211,7 +213,7 @@ DWARF 5 표준 6.2.2절은 `is_stmt`를 "the current instruction is a recommende
                   DW_AT_call_column	(12)
 ```
 
-*abstract origin*은 인라인되지 않은 원본 정의(`0xb1`, `compute`)를 가리키고, `DW_AT_call_file`/`call_line`이 호출한 자리(12행)입니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `inlined into frame 1` 가상 프레임이 바로 이 정보로 만들어집니다.
+*abstract origin*은 속성을 공유하는 추상 정의(`0xb1`, `compute`)를 가리키고, `DW_AT_call_file`/`call_line`이 호출한 자리(12행)입니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `inlined into frame 1` 가상 프레임이 바로 이 정보로 만들어집니다.
 
 ## .debug_loclists — 변수 위치
 
@@ -234,9 +236,9 @@ DW_AT_location	(0x00000040:
  7d0:	ret
 ```
 
-그래서 `0x7c8` 이후의 `a`는 `DW_OP_entry_value(DW_OP_reg0 W0)`, 곧 "함수에 들어올 때의 w0 값"으로 기술됩니다. 이 값은 호출한 쪽의 정보로만 되살릴 수 있고, 되살리지 못하면 GDB는 `<optimized out>`이라고 답합니다([Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)). DWARF 5 표준의 연산자 표에는 `DW_OP_entry_value`가 "New in DWARF Version 5" 표시와 함께 올라 있습니다.
+그래서 `0x7c8` 이후의 `a`는 `DW_OP_entry_value(DW_OP_reg0 W0)`, 곧 "함수에 들어올 때의 w0 값"으로 기술됩니다. GDB는 호출 지점의 디버그 정보 등으로 진입 값을 복원할 수 있지만, 되살리지 못하면 GDB는 `<optimized out>`이라고 답합니다([Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)). DWARF 5 표준의 연산자 표에는 `DW_OP_entry_value`가 "New in DWARF Version 5" 표시와 함께 올라 있습니다.
 
-`main` 안에 인라인된 `compute`의 사본에서는 인자가 상수였습니다. 값이 메모리 어디에도 없지만 컴파일 시간에 알려져 있으므로 DWARF가 값 자체를 적어 둡니다.
+`main` 안에 인라인된 `compute`의 사본에서는 인자가 상수였습니다. 상수 식 `DW_OP_lit2, DW_OP_stack_value`가 보이지만, 아래 출력의 구간은 `[0x640, 0x640)`으로 길이가 0입니다. 이 항목은 어느 PC도 포함하지 않으므로 이 식만으로 실행 중 `a = 2`를 읽을 수 있다고 해석하면 안 됩니다.
 
 ```text
 0x00000088:       DW_TAG_formal_parameter
@@ -284,11 +286,11 @@ DW_AT_location	(0x00000040:
 00000000000007c0 sp+0     u     u
 ```
 
-`0x780`(함수 첫 명령)에서는 CFA가 `sp+0`이고 아무 레지스터도 저장되지 않았습니다(`u`). 첫 명령 `stp x29, x30, [sp, #-48]!`이 끝난 `0x784`부터는 CFA가 `sp+48`이고, 호출자의 x29는 CFA-48에, 반환 주소(ra = x30)는 CFA-40에 있습니다. 함수 끝(`0x7c0`)에서 복원이 끝나 다시 `sp+0`이 됩니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `info frame`이 보여 준 `x29 at ..., x30 at ...`이 이 계산의 결과입니다. [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)에서 `-fomit-frame-pointer`로 빌드해도 `bt`가 다섯 프레임을 모두 풀었던 것도, GDB가 프레임 포인터가 아니라 이 CFI로 스택을 풀기 때문입니다.
+`0x780`(함수 첫 명령)에서는 CFA가 `sp+0`이고 표의 x29·ra 규칙이 `undefined`(`u`)입니다. `u`는 복구 규칙상 값을 알 수 없다는 뜻이며, 단순히 아직 스택에 저장하지 않았다는 표시는 아닙니다. 저장 위치가 바뀌지 않았다는 규칙은 `same_value`(`s`)로 구분합니다. 첫 명령 `stp x29, x30, [sp, #-48]!`이 끝난 `0x784`부터는 CFA가 `sp+48`이고, 호출자의 x29는 CFA-48에, 반환 주소(ra = x30)는 CFA-40에 있습니다. 함수 끝(`0x7c0`)에서 복원이 끝나 다시 `sp+0`이 됩니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `info frame`이 보여 준 `x29 at ..., x30 at ...`이 이 계산의 결과입니다. [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)에서 `-fomit-frame-pointer`로 빌드해도 `bt`가 다섯 프레임을 모두 풀었던 것도, GDB가 프레임 포인터가 아니라 이 CFI로 스택을 풀기 때문입니다.
 
 ### CIE / FDE 구조
 
-FDE(Frame Description Entry)는 함수 하나의 PC 범위와 차분 CFI 명령을 담고, 공통 정보는 CIE(Common Information Entry)가 갖습니다. 이 파일의 CIE는 하나였고, 코드 정렬 4, 데이터 정렬 -8, 반환 주소 열 30(x30)을 정의합니다.
+FDE(Frame Description Entry)는 연속한 PC 범위와 그 범위의 CFI 명령을 담고, 공통 정보는 CIE(Common Information Entry)가 갖습니다. 한 함수의 코드가 분리되면 FDE도 여럿일 수 있어 함수와 FDE가 항상 일대일은 아닙니다. 이 파일의 CIE는 하나였고, 코드 정렬 4, 데이터 정렬 -8, 반환 주소 열 30(x30)을 정의합니다.
 
 ```text
 00000000 00000010 00000000 CIE
@@ -338,7 +340,7 @@ $ size -A tips-g | grep -E "^\.(text|debug)"
 
 ### 1. -gsplit-dwarf / split-DWARF
 
-DWARF 본체를 `.o`가 아니라 별도 `.dwo` 파일에 두고, 링크한 실행 파일에는 *skeleton* 유닛만 남깁니다. DWARF 5 표준 서문은 split object를 "reducing executable program size and by improving link times"를 위한 것으로 설명합니다.
+분리 가능한 디버그 정보를 별도 `.dwo` 파일에 두고, 링크한 실행 파일에는 *skeleton* 유닛만 남깁니다. DWARF 5 표준 서문은 split object를 "reducing executable program size and by improving link times"를 위한 것으로 설명합니다.
 
 ```text
 $ g++ -g -O2 -gsplit-dwarf -c tips.cpp -o tips.o
@@ -356,7 +358,7 @@ $ llvm-dwarfdump-19 --debug-info tips-split
               DW_AT_dwo_name	("tips.dwo")
 ```
 
-실행 파일의 `.debug_info`가 67,870바이트에서 49바이트가 됐고, 남은 skeleton이 `tips.dwo`의 이름과 ID만 가리킵니다. 그래서 `.dwo`를 옮기면 GDB가 타입을 잃습니다.
+실행 파일의 `.debug_info`가 67,870바이트에서 49바이트가 됐고, 남은 skeleton에는 `tips.dwo` 참조와 주소·소스 매핑 등에 필요한 정보가 남습니다. 그래서 `.dwo`를 옮기면 GDB가 타입을 잃습니다.
 
 ```text
 $ mv tips.dwo tips.dwo.away
@@ -366,7 +368,7 @@ DWARF Error: unexpected tag 'DW_TAG_skeleton_unit' at offset 0x0
 No symbol "Graph" in current context.
 ```
 
-배포할 때는 `.dwo` 파일들을 실행 파일과 함께 보관하거나, 표준이 정의한 package 형식(`.debug_cu_index`를 가진 package 파일)으로 묶습니다. 이 시리즈에서 package 파일은 만들지 않았습니다.
+배포할 때는 `.dwo` 파일들을 실행 파일과 함께 보관하거나, 표준이 정의한 package 형식(`.debug_cu_index`를 가진 package 파일)으로 묶습니다. 초기 실습에서는 package 파일을 만들지 않았습니다. 2026-12-02 재검증에서는 `llvm-dwp-19`로 `.dwp`를 만들고 원래 `.dwo`를 숨긴 상태에서도 GDB16.3이 `Graph` 타입을 읽는 것을 확인했습니다. package도 참조하는 실행 파일과 같은 빌드의 산출물이어야 합니다.
 
 ### 2. dwz — 중복 제거
 
@@ -411,7 +413,7 @@ $1 = {int (const char *, const char *)} 0xfffff7be34e0 <step>
 
 ### "No symbol table" / 함수가 `??`
 
-디버그 정보와 심볼을 모두 못 찾은 상태입니다. 원인과 확인 방법은 다음과 같습니다.
+두 증상을 구분해야 합니다. `No symbol table`은 요청한 디버그 심볼 정보가 없다는 진단이고, `??` 프레임은 해당 PC의 함수 이름을 해석하지 못한 상태입니다. 줄 정보 없이 일반 심볼만 남은 파일에서도 함수 이름은 보일 수 있습니다. 원인과 확인 방법은 다음과 같습니다.
 
 - `-g` 없이 빌드했다 → `readelf -S`에 `.debug_*`가 없습니다. 다시 빌드합니다.
 - strip된 바이너리 + 디버그 정보 없음 → 디버그 패키지를 깔거나 `set debug-file-directory`를 지정합니다.
@@ -419,7 +421,7 @@ $1 = {int (const char *, const char *)} 0xfffff7be34e0 <step>
 
 ### "value optimized out"
 
-현재 PC가 그 변수의 위치 목록 어느 구간에도 없거나, `DW_OP_entry_value`를 되살리지 못한 경우입니다. 위 `a`의 예가 그렇습니다. 대처는 [Ch 11](/blog/tools/debugging/gdb-lldb/chapter11-practical-tips)과 [Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)에서 다뤘습니다.
+현재 PC에 적용되는 위치·값 정보를 얻지 못한 경우입니다. 위치 목록의 빈 구간이나 `DW_OP_entry_value` 복원 실패가 원인일 수 있고, 디버그 정보 누락 등도 함께 확인합니다. 위 `a`의 예가 그렇습니다. 대처는 [Ch 11](/blog/tools/debugging/gdb-lldb/chapter11-practical-tips)과 [Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)에서 다뤘습니다.
 
 ### 줄 번호가 이상하게 보일 때
 
