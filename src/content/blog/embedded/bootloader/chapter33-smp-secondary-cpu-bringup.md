@@ -17,11 +17,15 @@ topics: ["embedded"]
 
 실험 환경은 Ch 31·32와 같은 TF-A **v2.15.0** `PLAT=qemu` release + U-Boot v2024.04, QEMU 11.1.3 `virt,secure=on`, `cortex-a57` 4코어(`-smp 4`), 1 GiB입니다. 커널은 [Ch 16](/blog/embedded/bootloader/chapter16-verified-boot)·[Ch 19](/blog/embedded/bootloader/chapter19-kernel-handoff)에서 쓴 Debian `6.12.107+deb13-arm64` Image를 `-device loader`로 `0x40400000`에 올려 `booti 0x40400000 - ${fdtcontroladdr}`로 실행했습니다. root 파일 시스템은 주지 않았으므로 마지막에는 `Unable to mount root fs`로 멈추지만, CPU를 올리는 단계는 그 전에 끝납니다.
 
+아래 로그는 당시 `6.12.107` 실행 기록입니다. 이번 재검증에서는 같은 방식으로 Debian `6.12.118+deb13-arm64` Image를 사용해 4코어 정상·잘못된 보조 CPU 설정 시 2코어 결과를 다시 확인했습니다. 새 시험은 SMP 초기화 결과까지 관측하고 QEMU를 종료했습니다.
+
 ## 계약서는 DTB에 있다
 
 여러 사람이 함께 쓰는 회의실을 생각하면 쉽습니다. 문 앞에 "예약은 관리실(펌웨어)에 전화"라고 붙어 있는 방이 있고, "열쇠는 2층 사물함(메모리 주소)에 둘 테니 가져가라"라고 붙어 있는 방이 있습니다. 앞쪽이 PSCI, 뒤쪽이 spin-table입니다. Linux는 이 안내문을 CPU 노드의 `enable-method`에서 읽습니다.
 
 Linux 6.12의 `Documentation/arch/arm64/booting.rst`는 부트로더 쪽 의무를 이렇게 적습니다. 주 CPU가 넘기는 DTB에는 "an 'enable-method' property for each cpu node"가 있어야 하고, "It is expected that the bootloader will generate these device tree properties and insert them into the blob prior to kernel entry." 이 구성에서 그 일을 한 것은 [Ch 25](/blog/embedded/bootloader/chapter25-tfa-optee)에서 본 TF-A BL2의 `dt_add_psci_cpu_enable_methods()`입니다.
+
+Linux 구현에서는 주 CPU와 보조 CPU의 취급을 구분합니다. `arch/arm64/kernel/cpu_ops.c`는 주 CPU의 `enable-method`가 없는 경우에는 경고를 내지 않습니다. 이번 QEMU 시험에서 `/cpus/cpu@0`의 속성만 지워도 보조 CPU 1~3은 모두 올라와 4코어를 유지했습니다. 보조 CPU에서 속성이 빠진 경우와 같은 장애로 해석하면 안 됩니다.
 
 ## PSCI 방식 — 커널이 CPU_ON을 보낸다
 
@@ -79,7 +83,7 @@ CPU 1은 안내문이 아예 없고, CPU 2는 "사물함에서 열쇠를 가져�
 [    0.191708] SMP: Total of 2 processors activated.
 ```
 
-두 CPU는 커널이 부팅 직후(타임스탬프 0초) DTB를 읽는 단계에서 이미 걸러졌고, `Bringing up secondary CPUs` 단계에서는 CPU 3에만 `CPU_ON`을 보냈습니다. 시스템은 경고 두 줄만 남기고 2코어로 정상 부팅을 계속합니다. 실제 제품에서 "코어 수가 이상하게 적다"는 증상이 있으면 부팅 로그 맨 앞에서 이 두 형태의 메시지를 먼저 찾을 이유입니다.
+두 CPU는 커널이 부팅 직후(타임스탬프 0초) DTB를 읽는 단계에서 이미 걸러졌고, `Bringing up secondary CPUs` 단계에서는 CPU 3에만 `CPU_ON`을 보냈습니다. 시스템은 경고 두 줄을 남기고 2코어로 SMP 초기화를 계속합니다. 실제 제품에서 "코어 수가 이상하게 적다"는 증상이 있으면 부팅 로그 맨 앞에서 이 두 형태의 메시지를 먼저 찾을 이유입니다.
 
 ## spin-table 방식 — 사물함과 wfe
 
@@ -108,7 +112,11 @@ ENDPROC(spin_table_secondary_jump)
 
 DTB 쪽은 `arch/arm/cpu/armv8/spin_table.c`의 `spin_table_update_dt()`가 채웁니다. 이 함수는 첫 루프에서 **모든** CPU 노드의 `enable-method`가 `"spin-table"`인지 확인하고, 하나라도 아니면 "just return successfully to not disturb other methods, like psci"라는 주석대로 아무것도 하지 않습니다. 모두 spin-table이면 각 노드에 `cpu-release-addr`를 `spin_table_cpu_release_addr`의 주소로 쓰고, `spin_table_reserve_begin`~`spin_table_reserve_end`를 `fdt_add_mem_rsv()`로 `/memreserve/`에 넣은 뒤 `Reserved memory region for spin-table: addr=%lx size=%lx`를 찍습니다. 문서가 요구한 "reserved area"와 "contained in the reserved region"이 이 두 줄입니다.
 
-이 구현은 이 장의 QEMU 구성에서 실행하지 않았습니다. `qemu_arm64_defconfig`에는 `CONFIG_ARMV8_SPIN_TABLE`이 없고, `arch/arm/cpu/armv8/Kconfig:44`의 도움말이 요구하는 조건을 이 구성은 만족하지 않습니다. 도움말은 secondary CPU를 "into U-Boot proper in a board specific manner"로, 그것도 relocation 뒤에 데려와야 한다고 적습니다. 그러지 않으면 "the secondary CPUs will spin in unprotected memory area"라는 것입니다. 이 구성의 secondary CPU는 U-Boot가 아니라 TF-A BL1의 대기 루프에 있으므로, U-Boot의 spin 코드가 그들을 데려올 길이 없습니다. spin-table은 펌웨어가 PSCI를 제공하지 않는 보드에서, 보드 코드가 secondary CPU를 U-Boot의 이 루프로 보내 줄 때 쓰는 방식입니다.
+DT 수정 함수는 이번에 원본 C 코드를 host libfdt에 연결해 별도로 실행했습니다. 링커 심볼 주소만 시험 버퍼로 치환했으며, 모든 CPU가 spin-table일 때 공유 `cpu-release-addr`와 예약 영역이 생기는 것, PSCI 혼합·속성 누락 시 DT가 그대로인 것, `/cpus` 부재와 공간 부족 시 각각 `-ENODEV`·`-ENOSPC`가 되는 것을 확인했습니다.
+
+대기 루프도 실제 U-Boot `spin_table_v8.o`를 RAM에 링크해, 별도의 2코어 QEMU EL3 harness에서 실행했습니다. release 값이 0인 동안 `sev`를 보내도 CPU 1은 진입 표식을 남기지 않았고, primary가 entry 주소를 쓰고 `dsb sy`·`sev`를 실행한 뒤에는 CPU 1이 그 entry에서 자기 MPIDR을 기록했습니다. 이 시험은 원본 루프의 대기·분기를 확인한 것이며, `qemu_arm64` 전체를 spin-table로 Linux까지 부팅시킨 결과는 아닙니다.
+
+기본 QEMU 보드에서는 이 경로로 secondary를 U-Boot에 데려오는 통합을 수행하지 않았습니다. `qemu_arm64_defconfig`에는 `CONFIG_ARMV8_SPIN_TABLE`이 없고, `arch/arm/cpu/armv8/Kconfig:44`의 도움말이 요구하는 조건을 이 구성은 만족하지 않습니다. 도움말은 secondary CPU를 "into U-Boot proper in a board specific manner"로, 그것도 relocation 뒤에 데려와야 한다고 적습니다. 그러지 않으면 "the secondary CPUs will spin in unprotected memory area"라는 것입니다. 이 구성의 secondary CPU는 U-Boot가 아니라 TF-A BL1의 대기 루프에 있으므로, U-Boot의 spin 코드가 그들을 데려올 길이 없습니다. 이 U-Boot 구현으로 spin-table을 쓰려면, 보드 코드가 secondary CPU를 보호된 이 루프로 보내 줄 수 있어야 합니다. DT 속성만 바꾸어 TF-A가 관리하는 CPU를 이 루프로 옮길 수는 없습니다.
 
 ## 둘의 차이
 
@@ -118,9 +126,9 @@ DTB 쪽은 `arch/arm/cpu/armv8/spin_table.c`의 `spin_table_update_dt()`가 채�
 | 기다리는 곳 | 펌웨어(이 구성에서 TF-A BL1의 polling loop) | 부트로더가 남겨 둔 예약 메모리의 루프(U-Boot `spin_table_secondary_jump`) |
 | 깨우는 방법 | 커널이 SMC/HVC로 `CPU_ON` | 커널이 release 주소에 entry를 쓰고 `sev` |
 | 다시 끄기 | `CPU_OFF`로 펌웨어에 돌려줌 | 문서에 되돌리는 절차가 없음 |
-| 이 장에서 확인한 것 | 4코어 부팅 로그, 계약 위반 시 거절 | 문서 조항과 U-Boot 코드, 계약 위반 시 거절 |
+| 이 장에서 확인한 것 | 4코어 SMP 초기화, 잘못된 DT의 보조 CPU 거절 | 원본 DT helper·별도 QEMU의 원본 루프 시험, 잘못된 DT의 보조 CPU 거절 |
 
-"다시 끄기" 줄은 문서에서 읽은 차이입니다. Ch 32의 표에 `PSCI_CPU_OFF`가 있었던 것처럼 PSCI는 CPU를 펌웨어에 돌려보내는 함수가 있지만, booting.rst의 spin-table 절에는 커널에 들어온 CPU를 다시 내보내는 절차가 없습니다. CPU hotplug나 CPU별 전원 차단이 필요하면 PSCI가 필요한 이유입니다.
+"다시 끄기" 줄은 문서에서 읽은 차이입니다. Ch 32의 표에 `PSCI_CPU_OFF`가 있었던 것처럼 PSCI는 CPU를 펌웨어에 돌려보내는 함수가 있지만, booting.rst의 spin-table 절에는 커널에 들어온 CPU를 다시 내보내는 절차가 없습니다. Linux 6.12의 일반 `smp_spin_table_ops`에는 `.cpu_die`가 없고, `op_cpu_disable()`은 이 hook이 없으면 `-EOPNOTSUPP`로 CPU offline을 거절합니다. PSCI 경로에는 해당 hook이 있지만 `CPU_OFF` 지원 여부와 Trusted OS 조건도 검사합니다. 따라서 이 두 Linux 구현의 hotplug 지원 차이를 확인해야 하며, PSCI가 있다는 사실만으로 모든 CPU offline 요청의 성공을 보장하지는 않습니다.
 
 ![spin-table과 PSCI 비교: spin-table은 primary가 cpu-release-addr에 entry를 기록하고 SEV를 보내면 대기 중인 CPU가 non-zero 값을 읽고 이동하며, PSCI는 primary가 SMC 또는 HVC로 CPU_ON을 호출하고 firmware와 플랫폼 코드가 대상 CPU를 시작](/images/blog/bootloader/diagrams/chapter33-spin-vs-psci.svg)
 
@@ -132,15 +140,16 @@ DTB 쪽은 `arch/arm/cpu/armv8/spin_table.c`의 `spin_table_update_dt()`가 채�
 
 1. 부팅 로그 맨 앞(타임스탬프 0초)에서 `missing enable-method property`나 `missing or invalid cpu-release-addr property`를 찾습니다. 있으면 커널이 DTB 단계에서 그 CPU를 버린 것이므로, 부트로더가 넘긴 DTB를 봅니다. U-Boot에서는 `booti` 직전에 `fdt print /cpus`로 확인할 수 있습니다.
 2. PSCI라면 `psci: PSCIv... detected`와 `SMC Calling Convention`이 찍혔는지 봅니다. `/psci` 노드의 `method`가 펌웨어와 맞지 않으면 이 단계에서 어긋납니다.
-3. `smp: Brought up ... N CPUs`의 N과 `Booted secondary processor` 줄 수를 DTB의 CPU 노드 수와 비교합니다. DTB 단계를 통과했는데 빠진 CPU가 있으면 펌웨어 쪽입니다. [Ch 32](/blog/embedded/bootloader/chapter32-psci-smccc)처럼 U-Boot에서 `AFFINITY_INFO`로 그 CPU 상태를 물어볼 수 있고, `ON_PENDING`에 갇혀 있다면 플랫폼의 `pwr_domain_on` 쪽을 봐야 합니다.
+3. `smp: Brought up ... N CPUs`의 N과 `Booted secondary processor` 줄 수를 DTB의 CPU 노드 수와 비교합니다. DTB 단계가 정상이어도 곧바로 펌웨어 장애라고 단정하지 않습니다. 이번 시험에서는 정상 DT 그대로 커널 명령줄에 `maxcpus=2`를 넣자 2코어만 올라왔고 DT 오류 메시지는 없었습니다. 먼저 커널의 부팅 CPU 수 정책과 secondary 초기화 오류를 확인한 뒤 펌웨어 상태를 함께 봅니다. [Ch 32](/blog/embedded/bootloader/chapter32-psci-smccc)처럼 U-Boot에서 `AFFINITY_INFO`로 그 CPU 상태를 물어볼 수 있고, `ON_PENDING`에 갇혀 있다면 플랫폼의 `pwr_domain_on` 쪽을 봐야 합니다.
 
 ## 정리
 
-- AArch64 Linux는 CPU 노드의 `enable-method`로 깨우는 방법을 정하며, Linux 6.12 booting.rst는 부트로더가 모든 CPU 노드에 이를 넣으라고 요구합니다.
+- DT로 부팅하는 AArch64 Linux는 CPU 노드의 `enable-method`로 보조 CPU를 깨우는 방법을 정합니다. Linux 구현은 주 CPU의 속성 누락을 별도로 허용합니다.
 - TF-A v2.15.0 위에서 Debian 6.12 커널은 PSCI 1.1·SMCCC v1.5를 확인하고 `CPU_ON`으로 CPU 1~3을 올려 `Brought up 1 node, 4 CPUs`가 됐습니다.
 - `enable-method`를 지운 CPU는 `missing enable-method property`, `cpu-release-addr` 없는 spin-table CPU는 `missing or invalid cpu-release-addr property`로 거절되고, 시스템은 2코어로 부팅을 계속했습니다.
+- 정상 DT에서도 `maxcpus=2`처럼 커널 정책으로 부팅 CPU 수가 줄 수 있으므로, 코어 수 부족을 곧바로 펌웨어 오류로 단정하지 않습니다.
 - U-Boot의 spin-table 루프는 `wfe` / `ldr` / `cbz` / `br` 네 줄이고, `spin_table_update_dt()`는 모든 CPU가 spin-table일 때만 `cpu-release-addr`와 `/memreserve/`를 채웁니다.
-- spin-table은 secondary CPU를 보드 코드가 U-Boot 루프로 데려와야 쓸 수 있어서, TF-A가 CPU를 붙잡고 있는 이 구성에서는 실행하지 않았습니다.
+- 원본 spin-table DT helper와 루프는 각각 host·별도 QEMU harness에서 검증했습니다. 이 기본 TF-A 구성의 secondary를 U-Boot 루프로 데려와 Linux까지 부팅하는 통합 시험은 수행하지 않았습니다.
 
 ## 다음 편
 

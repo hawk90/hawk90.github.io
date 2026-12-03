@@ -12,19 +12,19 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> RAUC와 SWUpdate는 **서명된 업데이트 묶음을 검증해 쉬고 있는 슬롯에 쓰고, U-Boot 환경 변수를 바꿔 다음 부팅 대상을 넘기는** Linux 쪽 도구입니다. 둘 다 [17장](/blog/embedded/bootloader/chapter17-ab-update)의 U-Boot 스크립트가 읽을 변수를 `fw_setenv`로 씁니다. 다만 무엇을 서명하고 언제 검사하는지, 기본 설정에서 무엇을 하지 않는지가 서로 다릅니다.
+> 이 실험에서 RAUC는 **선언된 A/B 슬롯 중 비활성 슬롯에 설치하고, U-Boot 환경 변수로 다음 부팅 대상을 지정**합니다. SWUpdate는 설명 파일에 적힌 장치에 쓰므로 비활성 슬롯을 고르는 정책도 제품이 구성해야 합니다. 두 도구가 갱신한 환경 변수는 [17장](/blog/embedded/bootloader/chapter17-ab-update)의 U-Boot 스크립트가 읽습니다. 다만 무엇을 서명하고 언제 검사하는지, 기본 설정에서 무엇을 하지 않는지가 서로 다릅니다.
 
 이 글의 결과는 모두 실제로 실행한 것입니다. QEMU 11.1.3 `virt`(EDK2 펌웨어)에서 Debian 13.7 arm64 nocloud 이미지(SHA512를 Debian `SHA512SUMS`와 대조)를 띄우고 Debian 패키지를 설치했습니다. 버전은 RAUC 1.13(`rauc`, `rauc-service` 1.13-3+deb13u1), SWUpdate 2024.12.1(`2024.12.1+dfsg-3+deb13u2`), libubootenv 0.3.5입니다. 디스크는 넷을 붙였습니다. 시스템(`vda`), 슬롯 A(`vdb`), 슬롯 B(`vdc`), 그리고 [13장](/blog/embedded/bootloader/chapter13-env-bootcmd)에서 U-Boot가 `saveenv`로 저장한 NOR flash 이미지(`vdd`)입니다.
 
 ## U-Boot 환경을 Linux에서 읽고 쓰기
 
-두 도구 모두 U-Boot 환경을 libubootenv의 `fw_printenv`/`fw_setenv`로 다룹니다. 설정 파일 한 줄로 위치를 알려 줍니다.
+이 실험은 libubootenv와 호환되는 환경을 사용합니다. `fw_printenv`·`fw_setenv`는 수동 확인·설정에 쓰는 명령이며, SWUpdate의 U-Boot backend는 라이브러리를 직접 호출합니다. 설정 파일 한 줄로 환경의 위치를 알려 줍니다.
 
 ```bash
 echo '/dev/vdd 0x0 0x40000' > /etc/fw_env.config
 ```
 
-장치, 오프셋, 크기는 U-Boot 쪽 `CONFIG_ENV_ADDR` 기준 오프셋과 `CONFIG_ENV_SIZE=0x40000`과 같아야 합니다. 맞게 적자 U-Boot가 저장한 21개 변수(`arch=arm`, `board=qemu-arm`, `boot_targets=…`)가 그대로 읽혔습니다. 13장에서 본 "CRC 4 byte + `이름=값\0`" 형식을 Linux 쪽 라이브러리도 똑같이 해석합니다. 슬롯 변수를 초기화했습니다.
+장치·오프셋·크기는 U-Boot가 실제로 환경을 저장한 위치와 맞아야 합니다. 여기서 `/dev/vdd`는 두 번째 NOR의 backing 이미지이므로, U-Boot 물리 주소 `CONFIG_ENV_ADDR=0x04000000`은 이 파일의 오프셋 `0x0`에 해당합니다. 절대 물리 주소를 파일 오프셋으로 그대로 옮기면 안 됩니다. 크기는 `CONFIG_ENV_SIZE=0x40000`입니다. 맞게 적자 U-Boot가 저장한 21개 변수(`arch=arm`, `board=qemu-arm`, `boot_targets=…`)가 그대로 읽혔습니다. 13장에서 본 "CRC 4 byte + `이름=값\0`" 형식을 Linux 쪽 라이브러리도 똑같이 해석합니다. 슬롯 변수를 초기화했습니다.
 
 ```text
 # fw_setenv BOOT_ORDER "A B"; fw_setenv BOOT_A_LEFT 3; fw_setenv BOOT_B_LEFT 3
@@ -96,7 +96,7 @@ Creating 'verity' format bundle
 Failed to create bundle: squashfs size (4096) must be larger than 4096 bytes
 ```
 
-번들 본체는 squashfs로 압축되는데, 빈 ext4는 압축하면 4 KiB가 되어 verity 형식의 최소 크기에 걸렸습니다. 실제 rootfs라면 생기지 않는 일이지만, 빈 이미지로 파이프라인을 먼저 시험해 보는 CI에서는 그대로 걸립니다. 2 MB 난수 파일을 넣자 2.1 MB 번들이 만들어졌습니다.
+번들 본체는 squashfs로 압축되는데, 빈 ext4는 압축하면 4 KiB가 되어 verity 형식의 최소 크기에 걸렸습니다. 압축된 squashfs의 크기 조건이므로 원본 파일의 논리 크기만으로 통과를 보장할 수 없습니다. 빈 이미지로 파이프라인을 먼저 시험하는 CI에서도 확인할 조건입니다. 2 MB 난수 파일을 넣자 2.1 MB 번들이 만들어졌습니다.
 
 ```text
 # rauc info --keyring=/etc/rauc/keyring.pem demo.raucb
@@ -145,7 +145,7 @@ BOOT_B_LEFT=3
 rootfs version 1.0.0
 ```
 
-부팅한 슬롯이 A이므로 RAUC는 B(`/dev/vdc`)에 썼고, `BOOT_ORDER`를 `B A`로 바꿨습니다. 다음 부팅 때 17장의 U-Boot 스크립트가 B부터 시도한다는 뜻입니다. `rauc status --detailed`에는 설치한 번들의 버전·manifest hash·체크섬·설치 시각이 슬롯마다 기록됩니다.
+부팅한 슬롯이 A이므로 RAUC는 B(`/dev/vdc`)에 썼고, `BOOT_ORDER`를 `B A`로 바꿨습니다. 다음 부팅 때 17장의 U-Boot 스크립트가 B부터 시도한다는 뜻입니다. 이 결과는 RAUC의 기본값 `activate-installed=true`에 해당합니다. 이를 `false`로 구성하면 설치 후 활성화는 별도로 해야 하므로 항상 같은 순서 변경이 일어나는 것은 아닙니다. `rauc status --detailed`에는 설치한 번들의 버전·manifest hash·체크섬·설치 시각이 슬롯마다 기록됩니다.
 
 B가 실패했다고 OS가 판단한 상황을 `mark-bad`로 흉내 냈습니다.
 
@@ -196,7 +196,9 @@ openssl cms -sign -in sw-description -out sw-description.sig \
 printf 'sw-description\nsw-description.sig\nimage.raw\n' | cpio -o -H crc > signed.swu
 ```
 
-같은 문서는 서명 인증서에 `keyUsage=digitalSignature`, `extendedKeyUsage=emailProtection`을 요구한다고 적고, 확장이 없는 인증서를 쓰려면 `CONFIG_CMS_IGNORE_CERTIFICATE_PURPOSE`로 검사를 끄라고 안내합니다. 확장이 없는 RAUC용 인증서로 서명해 봤더니 이 Debian 빌드에서는 `Verified OK`로 통과했습니다. 문서의 요구와 실제 빌드 설정이 다를 수 있으므로, 제품에서는 확장을 넣은 인증서를 쓰는 편이 어느 빌드에서도 안전합니다.
+인증서의 purpose 검사는 crypto backend도 함께 확인해야 합니다. 공식 문서의 `digitalSignature`·`emailProtection` 설명은 OpenSSL CMS의 기본 목적 검사에 관한 것으로, `codeSigning`을 쓸 때는 purpose 설정도 맞춰야 합니다. 이 Debian 패키지의 배포판 설정은 `CONFIG_SSL_IMPL_WOLFSSL=y`이며 PKCS#7 검증 경로를 사용합니다.
+
+같은 Debian 버전에서 실제로 재검증한 결과, 확장이 없는 인증서뿐 아니라 `emailProtection`·`codeSigning` 인증서도 기본 옵션에서 통과했습니다. `--cert-purpose codeSigning`을 명시해도 두 EKU가 모두 통과했습니다. 반면 신뢰하지 않는 인증서·변조한 설명 파일·체크섬이 다른 이미지는 거절됐습니다. 따라서 확장 없는 인증서의 통과만으로 `CONFIG_CMS_IGNORE_CERTIFICATE_PURPOSE`가 켜졌다고 판단하거나, 이 결과를 OpenSSL 빌드의 동작으로 일반화할 수 없습니다. 제품에서 요구하는 EKU가 실제 backend에서 강제되는지는 정상·부적합 인증서를 각각 넣어 확인합니다.
 
 **3. 하드웨어 호환 정보가 필수입니다.** 서명이 통과한 뒤 `HW compatibility not found`로 멈췄습니다. 장치의 `/etc/hwrevision`(`qemu-virt 1.0`)과 `sw-description`의 `hardware-compatibility: [ "1.0" ]`을 맞추자 진행되었습니다. 다른 보드용 업데이트를 잘못 넣는 사고를 막는 장치입니다.
 
@@ -258,7 +260,7 @@ U-Boot는 Linux 쪽이 다시 계산한 CRC를 정상으로 받아들였고, 17�
 
 | 기준 | RAUC | SWUpdate |
 | --- | --- | --- |
-| 슬롯을 누가 아는가 | 장치의 `system.conf`가 슬롯을 선언하고, 부팅한 슬롯의 반대편에 자동으로 씀 | `sw-description`이 대상 장치를 직접 적음. 반대편 선택은 collection/`-e` 등으로 직접 설계 |
+| 슬롯을 누가 아는가 | 장치의 `system.conf`가 슬롯을 선언하고, 이 A/B 구성에서는 비활성 슬롯에 씀 | `sw-description`이 대상 장치를 직접 적음. 반대편 선택은 collection/`-e` 등으로 직접 설계 |
 | 서명 | CMS. verity 형식은 manifest만 서명하고 블록은 dm-verity가 설치 중 검사 | CMS(이 빌드). `sw-description` 서명 + 이미지별 `sha256` |
 | U-Boot 변수 | `bootloader=uboot`면 설치·mark-good/bad가 `BOOT_ORDER`·`BOOT_<이름>_LEFT`를 씀 | `bootenv`에 적은 변수를 씀. 단 `-B uboot`(또는 설정 파일) 없이는 쓰지 않음 |
 | 성공 확인 | `rauc status mark-good` | 제품이 직접 설계(`ustate` 등) |
@@ -284,3 +286,4 @@ U-Boot는 Linux 쪽이 다시 계산한 CRC를 정상으로 받아들였고, 17�
 - [RAUC v1.13 reference — bundle formats](https://github.com/rauc/rauc/blob/v1.13/docs/reference.rst)
 - [RAUC integration — U-Boot](https://github.com/rauc/rauc/blob/master/docs/integration.rst)
 - [SWUpdate 2024.12 — signed images](https://github.com/sbabic/swupdate/blob/2024.12/doc/source/signed_images.rst)
+- [SWUpdate 2024.12 wolfSSL PKCS#7 검증 구현](https://github.com/sbabic/swupdate/blob/2024.12/corelib/swupdate_pkcs7_verify.c) — OpenSSL CMS 경로와 구분

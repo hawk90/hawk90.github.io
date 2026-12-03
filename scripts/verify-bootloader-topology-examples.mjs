@@ -30,7 +30,7 @@ for (const name of names) {
     }
   }
 }
-assert.equal(files.size, 6, 'all six named source examples extracted');
+assert.deepEqual([...files.keys()].sort(), ['create-ram-region.sh', 'memory-bar-size.mjs', 'secureboot-inventory.sh'], 'all current named source examples extracted');
 const {memoryBarSize} = await import(pathToFileURL(files.get('memory-bar-size.mjs')));
 assert.equal(memoryBarSize(0xfff00000n), 1n << 20n);
 assert.equal(memoryBarSize(0xfff00008n), 1n << 20n);
@@ -45,21 +45,4 @@ for (const [mask, width] of [
 ]) assert.throws(() => memoryBarSize(mask, width), RangeError);
 console.log('PASS extracted BAR arithmetic: 32/64-bit, prefetch flag, minimum size; ambiguous/invalid/type/non-contiguous mask rejection');
 
-const {validateMemoryLeaves} = await import(pathToFileURL(files.get('memory-leaves.mjs')));
-const a = {base: 0x100000000n, size: 0x80000000n};
-const b = {base: 0x180000000n, size: 0x80000000n};
-assert.deepEqual(validateMemoryLeaves([b, a]), [
-  {base: a.base, end: b.base}, {base: b.base, end: 0x200000000n},
-]);
-assert.deepEqual(validateMemoryLeaves([]), []);
-assert.deepEqual(validateMemoryLeaves([{base: (1n << 64n) - 1n, size: 1n}]), [
-  {base: (1n << 64n) - 1n, end: 1n << 64n},
-]);
-for (const leaves of [
-  [a, {base: b.base - 1n, size: b.size}], [a, a],
-  [a, {base: a.base + 1n, size: 1n}], [{base: -1n, size: 1n}],
-  [{base: 0n, size: 0n}], [{base: 0n, size: -1n}],
-  [{base: 1n << 64n, size: 1n}], [{base: 0, size: 1n}],
-]) assert.throws(() => validateMemoryLeaves(leaves), RangeError);
-console.log('PASS extracted leaf ranges: unsorted adjacent ranges, 64-bit end; one-byte overlap/nesting/duplicate/zero/negative/overflow/type rejection');
-console.log('PASS preserved routing metadata. NOT RUN: PCI config writes, U-Boot/EDK II/QEMU builds, Linux CXL/ACPI/EFI tools, firmware variable updates or physical hardware.');
+console.log('PASS preserved routing metadata. NOT RUN by this example-only checker: PCI config writes, U-Boot/EDK II/QEMU builds, Linux CXL/ACPI/EFI tools, firmware variable updates or physical hardware.');

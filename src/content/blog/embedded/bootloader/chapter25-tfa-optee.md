@@ -20,7 +20,7 @@ QEMU virt에서 TF-A는 BL1 → BL2 → (BL1을 거쳐) BL31 → BL33(U-Boot) �
 
 ## TF-A의 단계 이름
 
-TF-A가 이미지를 BL1, BL2, BL31, BL32, BL33으로 나누는 것은 공항의 보안 구역 나누기와 비슷합니다. 활주로(EL3)에는 BL1과 BL31만 들어가고, BL2는 보안 구역 안의 탑승 수속 창구(Secure EL1)에서 일하며, 승객 구역(Normal world)에는 BL33인 U-Boot가 있습니다. 구역을 오가는 문은 `SMC` 명령 하나입니다.
+TF-A가 이미지를 BL1, BL2, BL31, BL32, BL33으로 나누는 것은 공항의 보안 구역 나누기와 비슷합니다. 활주로(EL3)에는 BL1과 BL31만 들어가고, BL2는 보안 구역 안의 탑승 수속 창구(Secure EL1)에서 일하며, 승객 구역(Normal world)에는 BL33인 U-Boot가 있습니다. 하위 EL에서 EL3에 요청할 때는 `SMC`를 쓰고, EL3가 다음 실행 상태로 넘기거나 복귀할 때는 예외 복귀 경로를 사용합니다.
 
 TF-A 문서 `docs/plat/qemu.rst`는 QEMU 포트를 이렇게 설명합니다. "BL1 is used as the BootROM, supplied with the -bios argument." 실제 SoC에서는 칩의 mask ROM이 이 자리를 차지하고, i.MX8MM처럼 BL1·BL2 없이 SPL이 BL31을 바로 올리는 플랫폼도 있습니다. QEMU 포트는 BL1·BL2·BL31을 모두 TF-A 코드로 채우므로, 리셋부터 BL33까지 단계 사이의 넘김을 TF-A 로그로 끝까지 따라갈 수 있습니다.
 
@@ -41,7 +41,7 @@ make CROSS_COMPILE=aarch64-elf- PLAT=qemu \
      BL33=u-boot.bin all fip
 ```
 
-macOS에서는 두 가지를 더 지정해야 했습니다. 지정하지 않으면 TF-A가 호스트의 `ar`을 쓰고, Apple `ranlib`이 `archive member 'fdt.o' not a mach-o file`이라고 경고하며 ELF 아카이브의 인덱스를 만들지 못합니다. 그러면 BL1 링크에서 `memcpy`·`memset`이 `undefined reference`로 실패합니다. `AR=aarch64-elf-ar OC=aarch64-elf-objcopy`를 함께 주자 빌드가 끝났습니다. 산출물 크기는 `bl1.bin` 22,832 B, `bl2.bin` 25,072 B, `bl31.bin` 49,255 B, `fip.bin` 1,121,847 B입니다.
+macOS에서는 호스트 도구와 cross 도구 선택을 추가로 확인해야 했습니다. 지정하지 않으면 TF-A가 호스트의 `ar`을 쓰고, Apple `ranlib`이 `archive member 'fdt.o' not a mach-o file`이라고 경고하며 ELF 아카이브의 인덱스를 만들지 못합니다. 그러면 BL1 링크에서 `memcpy`·`memset`이 `undefined reference`로 실패합니다. 이 장의 TF-A 전체 빌드는 GNU make·GNU sed를 사용하고 `AR=aarch64-elf-ar OC=aarch64-elf-objcopy OD=aarch64-elf-objdump`를 명시해 빌드했습니다. 당시 Homebrew OpenSSL 3 경로인 `OPENSSL_DIR=/opt/homebrew/opt/openssl@3`도 지정했습니다. 설치 경로나 major 버전이 바뀌면 기존 호스트 도구가 실행되지 않을 수 있으므로, 호환되는 라이브러리 경로로 다시 빌드해야 합니다. 호스트 도구 선택은 환경에 따라 달라지므로 `CROSS_COMPILE`만으로 모두 cross 도구가 선택됐다고 가정하지 않습니다. 산출물 크기는 `bl1.bin` 22,832 B, `bl2.bin` 25,072 B, `bl31.bin` 49,255 B, `fip.bin` 1,121,847 B입니다.
 
 FIP(Firmware Image Package)는 여러 이미지를 담는 상자입니다. 빌드에 포함된 `fiptool`로 열어 보면 상자 안 목록이 나옵니다.
 
@@ -100,7 +100,7 @@ INFO:    SPSR = 0x3c5
 
 읽을 거리가 많습니다. 먼저 **`BL1: Booting BL31`이 BL2 로그 뒤에 나옵니다.** BL2는 Secure EL1에서 돌기 때문에 EL3인 BL31로 직접 점프할 수 없습니다. 그래서 BL31과 BL33을 메모리에 올려 놓은 뒤 `bl2/bl2_main.c:147`의 `smc(BL1_SMC_RUN_IMAGE, ...)`로 BL1에 돌아가고, EL3의 BL1이 BL31로 넘깁니다. 은행 창구 직원(BL2)이 금고(EL3)에 직접 못 들어가서 지점장(BL1)에게 열쇠를 넘기는 구조입니다.
 
-**SPSR**은 다음 단계가 어떤 EL과 스택으로 시작할지를 정하는 값입니다. 하위 4비트(M[3:0])가 모드이고, `0x3c0`은 DAIF 네 비트로 모든 예외를 막은 상태입니다.
+**SPSR**은 다음 단계가 어떤 EL과 스택으로 시작할지를 정하는 값입니다. 하위 4비트(M[3:0])가 모드이고, `0x3c0`은 DAIF 네 비트로 Debug·SError·IRQ·FIQ를 마스크한 상태입니다. 동기 예외까지 모두 막는다는 뜻은 아닙니다.
 
 | 넘김 | SPSR | M[3:0] | 의미 |
 |------|------|--------|------|
@@ -155,7 +155,7 @@ psci {
 
 ## reset 한 번이 지나가는 길
 
-U-Boot의 `reset` 명령은 직접 하드웨어를 건드리지 않습니다. 이 빌드의 `.config`에는 `CONFIG_ARM_PSCI_FW=y`, `CONFIG_SYSRESET_PSCI=y`가 있어서, U-Boot의 PSCI 드라이버(`drivers/firmware/psci.c`)가 위 노드의 `method` 문자열을 읽어(206행 `!strcmp("hvc", method)`) 호출 방식을 정하고 SYSTEM_RESET을 요청합니다. 여기서는 `smc`이므로 BL31로 들어갑니다.
+이 빌드에서 U-Boot의 `reset`은 PSCI를 통해 앞 단계 firmware에 요청합니다. 이 빌드의 `.config`에는 `CONFIG_ARM_PSCI_FW=y`, `CONFIG_SYSRESET_PSCI=y`가 있어서, U-Boot의 PSCI 드라이버(`drivers/firmware/psci.c`)가 위 노드의 `method` 문자열을 읽어(206행 `!strcmp("hvc", method)`) 호출 방식을 정하고 SYSTEM_RESET을 요청합니다. 여기서는 `smc`이므로 BL31로 들어갑니다.
 
 BL31의 QEMU 포트는 `plat/qemu/common/qemu_pm.c:204`의 `qemu_system_reset()`에서 secure GPIO(`SECURE_GPIO_RESET`)를 Low에서 High로 토글합니다. QEMU는 이 GPIO를 머신 리셋에 연결해 두었으므로, 결과는 처음부터 다시 부팅입니다. 실제 로그입니다.
 
@@ -179,7 +179,7 @@ make CROSS_COMPILE=aarch64-linux-gnu- PLAT=qemu BL32=bl32.bin \
     BL33=bl33.bin BL32_RAM_LOCATION=tdram SPD=opteed all fip
 ```
 
-`BL32*`는 OP-TEE 빌드 산출물(`tee-header_v2.bin`, `tee-pager_v2.bin`, `tee-pageable_v2.bin`)이고, `SPD=opteed`는 BL31에 OP-TEE 디스패처를 넣어 Secure EL1과 SMC를 주고받게 합니다. 같은 절은 `TRUSTED_BOARD_BOOT=1 GENERATE_COT=1`을 추가해 인증서 체인으로 이미지를 검증하는 빌드도 보여 줍니다. 이 둘을 켜면 앞의 `fiptool info` 목록에 BL32와 인증서 항목이 생깁니다. 이 장에서는 OP-TEE를 빌드하지 않았으므로 BL32의 동작이나 로그는 다루지 않습니다. 인증서 체인은 [Ch 27](/blog/embedded/bootloader/chapter27-chain-of-trust)에서 다시 봅니다.
+`BL32*`는 OP-TEE 빌드 산출물(`tee-header_v2.bin`, `tee-pager_v2.bin`, `tee-pageable_v2.bin`)이고, `SPD=opteed`는 BL31에 OP-TEE 디스패처를 넣어 Secure EL1과 SMC를 주고받게 합니다. 같은 절은 `TRUSTED_BOARD_BOOT=1 GENERATE_COT=1`을 추가해 인증서 체인으로 이미지를 검증하는 빌드도 보여 줍니다. `BL32*` 산출물을 지정하면 BL32 관련 항목이, Trusted Board Boot와 인증서 생성을 켜면 인증서 항목이 추가됩니다. 두 검증 옵션만으로 OP-TEE 바이너리가 생성되지는 않습니다. 이 장에서는 OP-TEE를 빌드하지 않았으므로 BL32의 동작이나 로그는 다루지 않습니다. 인증서 체인은 [Ch 27](/blog/embedded/bootloader/chapter27-chain-of-trust)에서 다시 봅니다.
 
 ## 실제 SoC와 다른 점
 
