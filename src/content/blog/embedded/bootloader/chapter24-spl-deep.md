@@ -120,7 +120,7 @@ collect2: error: ld returned 1 exit status
 
 SPL에 전체 device tree를 넣으면 크기도 문제지만, driver model이 노드마다 드라이버를 bind하느라 시간과 malloc을 씁니다. 여행 가방을 쌀 때 옷장 전체가 아니라 첫날 입을 옷만 넣는 것처럼, SPL에는 부팅에 필요한 노드만 넣습니다.
 
-`doc/develop/spl.rst`는 빌드 중 fdtgrep이 `spl/u-boot-spl.dtb`를 만들 때 필수 노드(`/aliases`, `/chosen`, `/config`), `bootph-all` 또는 `bootph-pre-ram` 속성이 있는 노드와 이를 연결하는 부모 노드를 보존한다고 설명합니다. 그리고 `CONFIG_OF_SPL_REMOVE_PROPS`의 속성(이 빌드에서 `"interrupt-parent interrupts"`)과 `bootph-*` 속성 자체도 지웁니다. 같은 문서는 2023년에 `u-boot,dm-*` 태그가 `bootph-*`로 바뀌었다고 적습니다.
+`doc/develop/spl.rst`는 빌드 중 fdtgrep이 `spl/u-boot-spl.dtb`를 만들 때 필수 노드(`/alias`, `/chosen`, `/config`)와 `bootph-all` 또는 `bootph-pre-ram` 속성이 있는 노드를 남긴다고 설명합니다. 부모 노드도 함께 남는 것은 `scripts/Makefile.lib`의 SPL fdtgrep 규칙이 `-u`로 "the properties are implied in all parents of a matching node"를 적용하기 때문입니다. 그리고 `CONFIG_OF_SPL_REMOVE_PROPS`의 속성(이 빌드에서 `"interrupt-parent interrupts"`)과 `bootph-*` 속성 자체도 지웁니다. 같은 문서는 2023년에 `u-boot,dm-*` 태그가 `bootph-*`로 바뀌었다고 적습니다.
 
 i.MX8MM EVK에서 이 표시는 U-Boot 전용 `.dtsi`에 있습니다. `arch/arm/dts/imx8mm-evk-u-boot.dtsi`의 일부입니다.
 

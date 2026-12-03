@@ -41,7 +41,7 @@ make CROSS_COMPILE=aarch64-elf- PLAT=qemu \
      BL33=u-boot.bin all fip
 ```
 
-macOS에서는 호스트 도구와 cross 도구 선택을 추가로 확인해야 했습니다. 지정하지 않으면 TF-A가 호스트의 `ar`을 쓰고, Apple `ranlib`이 `archive member 'fdt.o' not a mach-o file`이라고 경고하며 ELF 아카이브의 인덱스를 만들지 못합니다. 그러면 BL1 링크에서 `memcpy`·`memset`이 `undefined reference`로 실패합니다. 이 장의 TF-A 전체 빌드는 GNU make·GNU sed를 사용하고 `AR=aarch64-elf-ar OC=aarch64-elf-objcopy OD=aarch64-elf-objdump`를 명시해 빌드했습니다. 당시 Homebrew OpenSSL 3 경로인 `OPENSSL_DIR=/opt/homebrew/opt/openssl@3`도 지정했습니다. 설치 경로나 major 버전이 바뀌면 기존 호스트 도구가 실행되지 않을 수 있으므로, 호환되는 라이브러리 경로로 다시 빌드해야 합니다. 호스트 도구 선택은 환경에 따라 달라지므로 `CROSS_COMPILE`만으로 모두 cross 도구가 선택됐다고 가정하지 않습니다. 산출물 크기는 `bl1.bin` 22,832 B, `bl2.bin` 25,072 B, `bl31.bin` 49,255 B, `fip.bin` 1,121,847 B입니다.
+macOS에서는 호스트 도구와 cross 도구 선택을 추가로 확인해야 했습니다. 지정하지 않으면 TF-A가 호스트의 `ar`을 쓰고, Apple `ranlib`이 `archive member 'fdt.o' not a mach-o file`이라고 경고하며 ELF 아카이브의 인덱스를 만들지 못합니다. 그러면 BL1 링크에서 `memcpy`·`memset`이 `undefined reference`로 실패합니다. 이 장의 TF-A 전체 빌드는 GNU make·GNU sed를 사용하고 `AR=aarch64-elf-ar OC=aarch64-elf-objcopy OD=aarch64-elf-objdump`를 명시해 빌드했습니다. 당시 Homebrew OpenSSL 3 경로인 `OPENSSL_DIR=/opt/homebrew/opt/openssl@3`도 지정했습니다. 호스트 도구 선택은 환경에 따라 달라지므로 `CROSS_COMPILE`만으로 모두 cross 도구가 선택됐다고 가정하지 않습니다. 산출물 크기는 `bl1.bin` 22,832 B, `bl2.bin` 25,072 B, `bl31.bin` 49,255 B, `fip.bin` 1,121,847 B입니다.
 
 FIP(Firmware Image Package)는 여러 이미지를 담는 상자입니다. 빌드에 포함된 `fiptool`로 열어 보면 상자 안 목록이 나옵니다.
 
