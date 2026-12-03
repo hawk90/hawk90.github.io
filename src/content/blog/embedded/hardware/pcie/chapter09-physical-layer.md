@@ -156,7 +156,7 @@ ASM2824 quirk는 2.5 GT/s로 내려야만 링크가 올라오는 장치를 다�
 
 ### "equalization 결과는 볼 수 없다"
 
-Link Status 2의 Equalization Complete·Phase 1~3 Successful 비트가 결과를 보여 줍니다. pciutils 3.13.0은 이를 `LnkSta2` 줄에 찍습니다. 이 글에서 대조한 Linux v6.12 표준 헤더에는 해당 다섯 정의가 없어서 이 표는 pciutils3.13.0의 정의를 기준으로 설명합니다. 한 헤더의 정의 부재만으로 모든 controller별 코드의 구현 부재를 판정하지 않습니다.
+Link Status 2의 Equalization Complete·Phase 1~3 Successful·Link Equalization Request 비트가 결과를 보여 줍니다. pciutils 3.13.0은 이를 `LnkSta2` 줄에 찍습니다. 이 글에서 대조한 Linux v6.12 표준 헤더에는 해당 다섯 정의가 없어서 이 표는 pciutils3.13.0의 정의를 기준으로 설명합니다. 한 헤더의 정의 부재만으로 모든 controller별 코드의 구현 부재를 판정하지 않습니다.
 
 ## 정리
 

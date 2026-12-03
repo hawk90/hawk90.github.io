@@ -43,7 +43,7 @@ BAR 하위 비트는 종류를 나타내고, 나머지는 주소입니다. Linux
 
 BAR 크기를 알아내는 방법은 간단합니다. 원래 값을 저장하고, 모두 1을 쓰고, 다시 읽고, 원래 값을 되돌립니다. 장치는 크기보다 작은 주소 비트를 0으로 고정해 두었으므로, 정상적인 sizing 응답이면 되읽은 값에서 종류 비트를 지우고 **32-bit 또는64-bit 주소 폭 안에서** 비트를 뒤집어1을 더하면 크기가 나옵니다. 64-bit BAR는 두 슬롯을 합친 뒤 계산합니다. 구현되지 않은 BAR의0 응답이나 config 읽기 오류를 이 식에 그대로 넣어 크기로 해석하지 않습니다. 우편함에 "이 칸 아래로는 못 씁니다"라는 칸막이가 미리 붙어 있어서, 전부 채워 보면 칸막이 위치로 크기를 아는 것과 같습니다.
 
-Linux v6.12 `__pci_read_base()`(`drivers/pci/probe.c:176-319`)가 그 순서를 따릅니다. 다만 `mmio_always_on` 예외가 아닌 장치에서만 기존 Memory·I/O decode enable을 잠시 끄고, 끝에서 원래 Command 값을 복원합니다.
+Linux v6.12 `__pci_read_base()`(`drivers/pci/probe.c:176-319`)가 그 순서를 따릅니다. 다만 `mmio_always_on` 예외가 아닌 장치에서만 기존 Memory·I/O decode enable을 잠시 끄고, BAR sizing 읽기 직후(`probe.c:250`) 원래 Command 값을 복원합니다.
 
 ```c
 	if (!dev->mmio_always_on) {
@@ -132,7 +132,7 @@ ReBAR는 장치가 지원하는 여러 크기 중 하나로 BAR를 바꾸게 해
 
 [Linux v6.12 sysfs ABI 문서](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/ABI/testing/sysfs-bus-pci)(471-501행)의 `resourceN_resize`가 사용자 인터페이스입니다. 읽으면 지원 크기 bitmap이 나오고 bit 0이 1 MB, bit 1이 2 MB입니다. 문서의 예 `00000000000001c0`은 64·128·256 MB를 지원한다는 뜻이고, `echo 7`은 2^(7+20) = 128 MB로 바꾸라는 요청입니다. `pci.h:728-731`의 `pci_rebar_size_to_bytes()`가 같은 식입니다.
 
-바꾸는 과정에는 조건이 많습니다. `__resource_resize_store()`(`pci-sysfs.c:1409-1463`)는 드라이버가 붙어 있으면 `-EBUSY`로 거절하고, memory decode를 끄고, 같은 종류의 BAR를 풀어 놓은 뒤 `pci_resize_resource()`를 부릅니다. 그 함수(`setup-res.c:430-`)는 firmware 배치를 보존해야 하는 host bridge(`preserve_config`), 아직 할당이 풀리지 않은 resource, decode가 켜진 장치에서 각각 실패하고, 지원하지 않는 크기는 `-EINVAL`입니다. 새 크기로 bridge 자원을 다시 잡지 못하면 원래 ReBAR size 설정과 resource 끝 주소를 되돌리고 실패를 돌려줍니다. sysfs store는 이후 자원 재할당·resource 파일 재생성과 Command 복원도 수행하므로, size 필드만 쓴 것을 전체 재배치 성공으로 보지 않습니다. ABI 문서도 같은 bridge 아래 다른 장치를 soft remove해야 할 수 있고 성공이 보장되지 않는다고 적습니다.
+바꾸는 과정에는 조건이 많습니다. `__resource_resize_store()`(`pci-sysfs.c:1408-1463`)는 드라이버가 붙어 있으면 `-EBUSY`로 거절하고, memory decode를 끄고, 같은 종류의 BAR를 풀어 놓은 뒤 `pci_resize_resource()`를 부릅니다. 그 함수(`setup-res.c:430-`)는 firmware 배치를 보존해야 하는 host bridge(`preserve_config`), 아직 할당이 풀리지 않은 resource, decode가 켜진 장치에서 각각 실패하고, 지원하지 않는 크기는 `-EINVAL`입니다. 새 크기로 bridge 자원을 다시 잡지 못하면 원래 ReBAR size 설정과 resource 끝 주소를 되돌리고 실패를 돌려줍니다. sysfs store는 이후 자원 재할당·resource 파일 재생성과 Command 복원도 수행하므로, size 필드만 쓴 것을 전체 재배치 성공으로 보지 않습니다. ABI 문서도 같은 bridge 아래 다른 장치를 soft remove해야 할 수 있고 성공이 보장되지 않는다고 적습니다.
 
 ## SR-IOV VF BAR
 

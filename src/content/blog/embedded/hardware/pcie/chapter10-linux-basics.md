@@ -33,7 +33,7 @@ nvme nvme0: pci function 0000:01:00.0
 
 (`journalctl -k -b` 발췌.) `assigned`가 없는 window·BAR 줄은 Linux가 읽은 firmware의 배치이고, `assigned`가 붙은 줄은 Linux가 새로 정한 주소입니다. NVMe BAR0이 0x10a00000에서 0x10000000으로 옮겨졌습니다.
 
-이 결과의 근거는 이 VM이 사용하는 Linux v6.12 generic ECAM/ACPI 경로의 `pci_acpi_scan_root()`(`drivers/pci/pci-acpi.c:1667-1711`)에 있습니다. host bridge의 `preserve_config`가 참이면 firmware 배치를 claim하고, 아니면 `pci_assign_unassigned_root_bus_resources()`가 주석대로 "reassign everything"합니다. `preserve_config`는 ACPI host bridge에 "PCI Boot Configuration" `_DSM`이 있고 0을 돌려줄 때만 참입니다(`pci_acpi_preserve_config()`, 123-143행). 이 VM은 그 조건을 만족하지 않아 전부 다시 배치됐습니다. [Bootloader Ch34](/blog/embedded/bootloader/chapter34-pcie-enumeration)처럼 DT로 Linux에 PCI 정보를 넘기는 경우 Linux 쪽에는 `linux,pci-probe-only` 처리도 있습니다. 이는 U-Boot 자신의 열거·BAR 할당 결정을 이 속성이 대신한다는 뜻은 아닙니다(`drivers/pci/of.c:255-283`, `probe.c:892-898`).
+이 결과의 근거는 이 VM이 사용하는 Linux v6.12 generic ECAM/ACPI 경로의 `pci_acpi_scan_root()`(`drivers/pci/pci-acpi.c:1667-1711`)에 있습니다. host bridge의 `preserve_config`가 참이면 firmware 배치를 claim하고, 아니면 `pci_assign_unassigned_root_bus_resources()`가 주석대로 "reassign everything"합니다. ACPI 경로에서 `preserve_config`는 host bridge에 "PCI Boot Configuration" `_DSM`이 있고 0을 돌려줄 때 참입니다(`pci_acpi_preserve_config()`, 123-143행). 이 VM은 그 조건을 만족하지 않아 전부 다시 배치됐습니다. [Bootloader Ch34](/blog/embedded/bootloader/chapter34-pcie-enumeration)처럼 DT로 Linux에 PCI 정보를 넘기는 경우 Linux 쪽에는 `linux,pci-probe-only` 처리도 있습니다. 이는 U-Boot 자신의 열거·BAR 할당 결정을 이 속성이 대신한다는 뜻은 아닙니다(`drivers/pci/of.c:255-283`, `probe.c:892-898`).
 
 | 단계 | 주체 | 시리즈 VM에서 확인한 것 |
 |------|------|------|

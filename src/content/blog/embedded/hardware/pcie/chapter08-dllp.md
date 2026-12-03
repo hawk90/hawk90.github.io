@@ -96,7 +96,7 @@ Bad DLLP는 받는 쪽(`Receiver ID`), Replay Timer Timeout은 보내는 쪽(`Tr
 
 ## Credit-Based Flow Control
 
-받는 쪽 buffer가 넘치지 않도록 credit을 주고받는 흐름 제어도 공개 자료에는 조각으로만 나옵니다. CXL 3.1 §7.7.7(Inter-Switch Links)은 "PCI Base Specification"의 Shared·Merged FC 초기화 규칙이 CXL switch 사이 링크에도 적용된다고 하면서 예를 듭니다. 이 절의 예는 CXL ISL의 **DSAR·USAR별 dedicated buffer**에 관한 특례입니다. `InitFC1/2`에서 Posted HDR·DATA credit을 각각 하나로 협상하면 DSAR와 USAR 각각에 해당 credit 하나가 있다고 가정합니다. 이를 일반 PCIe의 모든 트래픽에 credit 하나를 두 번 쓸 수 있다는 규칙으로 옮기면 안 됩니다. 같은 절은 ISL의 `Update-FC DLLP`도 DSAR·USAR buffer 해제를 구분하도록 수정한다고 적습니다(§7.7.7.1, 규격435~436쪽).
+받는 쪽 buffer가 넘치지 않도록 credit을 주고받는 흐름 제어도 공개 자료에는 조각으로만 나옵니다. CXL 3.1 §7.7.7.1(ISL의 .io deadlock 회피)은 "PCI Base Specification"의 Shared·Merged FC 초기화 규칙이 CXL switch 사이 링크에도 적용된다고 하면서 예를 듭니다. 이 절의 예는 CXL ISL의 **DSAR·USAR별 dedicated buffer**에 관한 특례입니다. `InitFC1/2`에서 Posted HDR·DATA credit을 각각 하나로 협상하면 DSAR와 USAR 각각에 해당 credit 하나가 있다고 가정합니다. 이를 일반 PCIe의 모든 트래픽에 credit 하나를 두 번 쓸 수 있다는 규칙으로 옮기면 안 됩니다. 같은 절은 ISL의 `Update-FC DLLP`도 DSAR·USAR buffer 해제를 구분하도록 수정한다고 적습니다(§7.7.7.1, 규격435~436쪽).
 
 이 문장들에서 확인되는 것은 세 가지입니다. 링크가 올라올 때 `InitFC1`·`InitFC2`로 credit을 초기화하고, 운영 중에는 buffer 해제에 따른 credit 정보를 갱신하고, Header와 Data credit을 나눠 센다는 것입니다. CXL ISL의 추가 규칙과 일반 PCIe FC 규칙을 같은 것으로 취급하지 않습니다. 식당 예약석으로 치면 "4인 테이블 2개, 2인 테이블 3개"처럼 자리 종류별로 남은 수를 알려 주고, 손님이 나가면 빈자리를 다시 알려 주는 방식입니다. 같은 CXL ISL의 Figure7-48은 Posted·Non-Posted·Completion별 dedicated/shared buffer를 보여 줍니다. 이 세 클래스의 확인과 credit 하나의 바이트 크기·전체 PCIe FC 규칙을 검증하는 것은 구분합니다. CXL 3.1 Table 6-6은 보낼 다른 flit이 없을 때도 CXL.io link layer가 DLLP만 실은 NOP flit을 주기적으로 넣는다고 하고, 그 이유를 "PCIe Base Specification requirement for a credit update interval"로 적습니다. credit 갱신에는 정해진 주기 요구가 있다는 뜻입니다. 흐름 제어 규칙 위반은 위의 `PCI_ERR_UNC_FCP`로 보고됩니다.
 
