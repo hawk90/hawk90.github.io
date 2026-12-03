@@ -197,7 +197,7 @@ public:
 Logger g_logger;   // static 객체
 ```
 
-동적 초기화가 실제로 필요하고 emit되는 경우 컴파일러는 TU 초기화 wrapper를 만들고 `.init_array`에 주소를 넣습니다. 위처럼 관찰 가능한 작업이 없는 빈 생성자는 정적 초기화로 대체되거나 제거돼 entry가 없을 수 있습니다. GCC 16.2.0은 이 함수를 TU의 첫 동적 초기화 객체 이름을 따서 `_GLOBAL__sub_I_g_logger`(지역 심볼 `t`)로 이름 붙였고, Clang 23.1.5는 파일 이름을 따서 `_GLOBAL__sub_I_dynamic_init.cpp`처럼 붙였습니다. 이 함수 안에서 `Logger::Logger()`를 부릅니다.
+동적 초기화가 실제로 필요하고 emit되는 경우 컴파일러는 TU 초기화 wrapper를 만들고 `.init_array`에 주소를 넣습니다. 위처럼 관찰 가능한 작업이 없는 빈 생성자는 정적 초기화로 대체되거나 제거돼 entry가 없을 수 있습니다. GCC 16.2.0은 이 함수를 TU에서 처음 정의된 전역 심볼 이름을 따서, 이 파일에서는 `_GLOBAL__sub_I_g_logger`(지역 심볼 `t`)로 이름 붙였고, Clang 23.1.5는 파일 이름을 따서 `_GLOBAL__sub_I_dynamic_init.cpp`처럼 붙였습니다. 이 함수 안에서 `Logger::Logger()`를 부릅니다.
 
 링커가 모든 입력의 `.init_array.*`·`.init_array` 섹션을 한 섹션으로 모으고, `__libc_init_array`가 순회하며 호출합니다. 결과적으로 `g_logger`는 `main` 호출 전에 생성됩니다.
 

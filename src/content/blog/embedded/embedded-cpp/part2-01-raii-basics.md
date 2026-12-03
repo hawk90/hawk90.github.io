@@ -380,7 +380,7 @@ move not noexcept          copies=7 moves=0
 ## 자주 보는 함정과 안티패턴
 
 ### 1. 소멸자에서 예외
-별도 예외 명세가 없는 소멸자는 기반·멤버 소멸자의 예외 명세에 영향을 받습니다. 이 예처럼 모두 non-throwing인 경우는 noexcept(true)이지만, noexcept(false)인 멤버를 가지면 암묵적으로 throwing 명세가 될 수 있습니다. 그래서 소멸자에서 던진 예외는 바깥 `catch`에 닿지 못하고 `std::terminate`로 끝납니다. `~Closer() { throw 1; }`를 `try { Closer c; } catch (int) {}` 안에서 쓰면 g++-16은 컴파일 때 `warning: 'throw' will always call 'terminate' [-Wterminate]`를 내고, 실행하면 `terminate called after throwing an instance of 'int'`와 함께 exit 134(SIGABRT)로 끝납니다. 해제 API도 예외를 던지지 않도록 계약을 정합니다. `-fno-exceptions`에서는 소스의 `throw`가 컴파일 오류입니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#1-예외-처리)).
+별도 예외 명세가 없는 소멸자는 기반·멤버 소멸자의 예외 명세에 영향을 받습니다. 이 예처럼 모두 non-throwing인 경우는 noexcept(true)이지만, noexcept(false)인 멤버를 가지면 암묵적으로 throwing 명세가 될 수 있습니다. 이 예의 소멸자는 noexcept(true)이므로, 소멸자에서 던진 예외는 바깥 `catch`에 닿지 못하고 `std::terminate`로 끝납니다. `~Closer() { throw 1; }`를 `try { Closer c; } catch (int) {}` 안에서 쓰면 g++-16은 컴파일 때 `warning: 'throw' will always call 'terminate' [-Wterminate]`를 내고, 실행하면 `terminate called after throwing an instance of 'int'`와 함께 exit 134(SIGABRT)로 끝납니다. 해제 API도 예외를 던지지 않도록 계약을 정합니다. `-fno-exceptions`에서는 소스의 `throw`가 컴파일 오류입니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#1-예외-처리)).
 
 ```cpp
 ~Resource() noexcept {
