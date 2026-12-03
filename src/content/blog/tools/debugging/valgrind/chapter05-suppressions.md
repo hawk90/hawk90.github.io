@@ -500,7 +500,7 @@ jobs:
 - **`--xml`** — 결과를 *기계 판독 가능*하게 남깁니다. 3.24.0의 XML은 `<protocolversion>4</protocolversion>`이고 에러마다 `<kind>`가 붙습니다(Ch 2).
 - **`upload-artifact`** — 실패 시 *분석을 위해* XML을 저장합니다.
 
-이 YAML은 이 시리즈에서 GitHub Actions로 돌려 보지는 않았습니다. 그 안의 `valgrind` 명령줄은 Debian 13 VM에서 같은 옵션으로 실행해 확인했습니다. 한 가지 차이는 버전입니다. `ubuntu-22.04`의 패키지는 `1:3.18.1-1ubuntu2`, `ubuntu-24.04`는 `1:3.22.0-0ubuntu3`입니다([packages.ubuntu.com](https://packages.ubuntu.com/jammy/valgrind)). 이 시리즈의 출력은 3.24.0이라 메시지가 다를 수 있습니다. 예를 들어 Ch 2의 `Mismatched new/delete size value` 검사는 3.22.0에서 들어왔습니다(Valgrind NEWS). 시리즈와 같은 버전으로 맞추려면 Debian 13 컨테이너 이미지를 씁니다.
+이 YAML은 이 시리즈에서 GitHub Actions로 돌려 보지는 않았습니다. 그 안의 `valgrind` 명령줄은 Debian 13 VM에서 같은 옵션으로 실행해 확인했습니다. 한 가지 차이는 버전입니다. `ubuntu-22.04`의 패키지는 `1:3.18.1-1ubuntu2`, `ubuntu-24.04`는 `1:3.22.0-0ubuntu3`입니다([packages.ubuntu.com](https://packages.ubuntu.com/jammy/valgrind)). 이 시리즈의 출력은 3.24.0이라 메시지가 다를 수 있습니다. 예를 들어 Ch 2의 `Mismatched new/delete size value` 검사는 3.22.0에서 들어왔습니다(Valgrind NEWS). 시리즈와 같은 버전이 필요하면 Debian 13 이미지에서도 `apt-cache policy`와 `valgrind --version`을 확인하고 패키지 버전 또는 이미지 digest를 고정합니다. 배포판 이름만으로 패치 버전까지 고정되지는 않습니다.
 
 ### GitLab CI
 
@@ -513,7 +513,7 @@ valgrind:nightly:
   timeout: 60m
   before_script:
     - apt-get update
-    - apt-get install -y valgrind cmake ninja-build
+    - apt-get install -y valgrind cmake ninja-build build-essential
   script:
     - cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
     - cmake --build build
@@ -532,9 +532,9 @@ valgrind:nightly:
 CMake 프로젝트라면 CTest가 테스트마다 Valgrind를 감싸 줍니다. `suppression-case.c`를 테스트 두 개로 등록했습니다.
 
 ```cmake title="CMakeLists.txt"
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 project(vgdemo C)
-find_program(MEMORYCHECK_COMMAND valgrind)
+find_program(MEMORYCHECK_COMMAND valgrind REQUIRED)
 set(MEMORYCHECK_COMMAND_OPTIONS "--leak-check=full --error-exitcode=97")
 set(MEMORYCHECK_SUPPRESSIONS_FILE "${CMAKE_SOURCE_DIR}/fixture.supp" CACHE FILEPATH "")
 include(CTest)

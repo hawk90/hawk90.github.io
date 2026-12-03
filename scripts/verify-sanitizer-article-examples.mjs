@@ -56,7 +56,7 @@ if(chapter==='04'){
 }
 if(chapter==='05'){
  const presets=JSON.parse(readFileSync(join(work,'CMakePresets.json'),'utf8'));assert.equal(presets.version,6);assert.equal(presets.cmakeMinimumRequired.minor,25);
- for(const preset of ['release','asan','tsan']){
+ for(const preset of ['release',process.env.SAN_ASAN_PRESET??'asan','tsan']){
   run('cmake',['--preset',preset,'-DCMAKE_CXX_COMPILER='+compiler]);
   run('cmake',['--build','--preset',preset]);
   if(preset==='release')run('ctest',['--test-dir','build/release','--output-on-failure','--no-tests=error']);
@@ -65,6 +65,9 @@ if(chapter==='05'){
  }
  run('cmake',['-S','.','-B','invalid','-DENABLE_ASAN=ON','-DENABLE_TSAN=ON'],{fail:/cannot coexist/});
  if(process.platform==='darwin')run('cmake',['-S','.','-B','msan','-DENABLE_MSAN=ON','-DCMAKE_CXX_COMPILER='+compiler],{fail:/requires Linux|requires upstream Clang/});
+ run('cmake',['-S','.','-B','probe-must-link','-G','Ninja','-DENABLE_ASAN=ON','-DCMAKE_CXX_COMPILER='+compiler,'-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY','-DCMAKE_REQUIRED_LINK_OPTIONS=-lmissing_sanitizer_probe'],{fail:/Sanitizer compile\/link probe failed/});
+ write('empty-tests/.keep','');
+ run('ctest',['--preset','tsan','--test-dir','empty-tests'],{fail:/No tests were found/});
  const main=readFileSync(join(work,'CMakeLists.txt'),'utf8').replace('enable_sanitizers(test_runner)','');write('CMakeLists.txt',main);
  run('cmake',['-S','.','-B','static-consumer','-G','Ninja','-DENABLE_ASAN=ON','-DCMAKE_CXX_COMPILER='+compiler]);run('cmake',['--build','static-consumer']);run('ctest',['--test-dir','static-consumer','--output-on-failure','--no-tests=error']);
 }

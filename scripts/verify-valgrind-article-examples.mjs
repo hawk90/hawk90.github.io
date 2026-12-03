@@ -20,7 +20,7 @@ function run(command,args,{fail,nonzero}={}){
 }
 const cc=process.env.VG_CC??'clang',cxx=process.env.VG_CXX??'clang++';
 console.log(`Workspace: ${work}`);run(cc,['--version']);
-for(const [,name]of blocks.filter(b=>/\.(c|cpp)$/.test(b[1])))run(name.endsWith('.cpp')?cxx:cc,['-g','-O0',name,'-o',name.replace(/\.(c|cpp)$/,''),'-pthread']);
+for(const [,name,body]of blocks.filter(b=>/\.(c|cpp)$/.test(b[1])))run(name.endsWith('.cpp')?cxx:cc,['-g','-O0',name,'-o',name.replace(/\.(c|cpp)$/,''),'-pthread',...(/#include\s*<openssl\//.test(body)?['-lssl','-lcrypto']:[])]);
 const execute=(name,args=[])=>run(join(work,name),args);
 if(chapter==='01')execute('leak',['free']);
 if(chapter==='02')assert.match(execute('bounds'),/value=42/);

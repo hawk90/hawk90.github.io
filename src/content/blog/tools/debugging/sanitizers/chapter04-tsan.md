@@ -74,7 +74,7 @@ TSan은 관찰한 메모리 접근과 동기화의 happens-before 관계를 추�
 4. **스레드 join**: 자식의 *모든 일*은 부모가 `join()` *이후에* happens.
 5. **condition variable**: 공유 조건은 mutex로 보호하고 wait 복귀 뒤 조건을 다시 검사합니다. notify만으로 임의의 비원자 데이터 접근이 보호되지는 않습니다.
 
-이 *명시적 동기화 없이* 두 스레드가 같은 메모리에 접근하고 그중 *하나라도 쓰기*라면 레이스입니다.
+서로 다른 스레드의 충돌 접근 중 하나 이상이 비원자 접근이고, 두 접근 사이에 happens-before가 없으면 데이터 레이스입니다. 같은 atomic에 대한 원자적 접근만으로는 데이터 레이스가 아닙니다.
 
 ```cpp
 int data = 0;
@@ -177,7 +177,7 @@ SUMMARY: ThreadSanitizer: data race /usr/include/c++/14/bits/stl_function.h:405 
 
 같은 파일을 macOS의 Apple clang 21(libc++)로 돌리면 한 실행에서 `ThreadSanitizer: reported 5 warnings`가 나왔습니다. 트리 루트, 노드 키, 자식 포인터처럼 서로 다른 주소마다 보고가 하나씩 생겼습니다.
 
-해결은 `std::mutex`를 추가하거나 `std::shared_mutex`로 읽기/쓰기를 나누는 것입니다. STL 컨테이너는 서로 다른 스레드의 동시 수정에 대해 스레드 안전하지 않습니다. 아래 수정본은 같은 Apple clang 21 TSan 빌드에서 경고 없이 종료 코드 0으로 끝났습니다.
+해결은 `std::mutex`를 추가하거나 `std::shared_mutex`로 읽기/쓰기를 나누는 것입니다. 이 예제의 map 삽입은 컨테이너 구조를 바꾸므로 동기화해야 합니다. 서로 다른 기존 원소의 내용 수정은 별도 규칙이며, vector<bool>을 제외한 표준 컨테이너에는 서로 다른 원소의 동시 수정 보장이 있습니다. 아래 수정본은 같은 Apple clang 21 TSan 빌드에서 경고 없이 종료 코드 0으로 끝났습니다.
 
 ```cpp
 std::map<int, int> cache;
@@ -201,7 +201,7 @@ atomic·읽기 전용 객체·외부 라이브러리라는 이름만으로 오�
 
 표준 라이브러리는 이 장의 예제에서 문제를 일으키지 않았습니다. `std::thread`·`std::mutex`·`std::map`을 쓰는 수정본 `mapfix.cpp`는 macOS의 libc++(Apple clang 21)에서, 이 장 끝의 `-DSAFE` 빌드는 libc++와 Debian의 libstdc++(clang 19) 모두에서 경고 없이 끝났습니다. libc의 `pthread_mutex_lock` 같은 동기화는 TSan 런타임의 인터셉터가 직접 봅니다.
 
-계측하지 않은 외부 C 라이브러리의 보고는 suppression으로 끕니다.
+계측하지 않은 외부 C 라이브러리에서 보고가 나면 실제 동기화와 소유권부터 확인합니다. 도구가 놓친 동기화임을 입증한 경우에만 좁은 suppression을 검토합니다.
 
 ```text
 # tsan.supp
@@ -371,7 +371,7 @@ if (flag.load(std::memory_order_acquire)) {
 
 ### `seq_cst`는 *기본값이자 가장 강한 것*
 
-C++ atomic의 *디폴트 메모리 순서*는 `seq_cst`(sequentially consistent)입니다. 모든 스레드가 *같은 순서*로 모든 atomic 연산을 본다는 가장 강한 보장.
+C++ atomic의 *디폴트 메모리 순서*는 `seq_cst`(sequentially consistent)입니다. seq_cst 연산들에 하나의 전체 순서를 두는 가장 강한 메모리 순서입니다. relaxed 등 다른 순서로 수행한 모든 atomic 연산까지 이 전체 순서에 포함되는 것은 아닙니다.
 
 ```cpp
 std::atomic<int> x;
@@ -450,7 +450,7 @@ SUMMARY: ThreadSanitizer: lock-order-inversion (potential deadlock) (/root/t/dea
 ThreadSanitizer: reported 1 warnings
 ```
 
-TSan은 "M0을 쥔 채 M1을 잡았다", "M1을 쥔 채 M0을 잡았다"라는 두 사실로 잠금 순서 그래프에 순환을 만들고, 두 스레드가 실제로 겹쳤는지와 상관없이 보고합니다. 이 경고는 *실제로 멈췄다*가 아니라 *타이밍만 맞으면 멈출 수 있다*는 뜻입니다. 힌트대로 `TSAN_OPTIONS=second_deadlock_stack=1`을 주면 각 mutex를 먼저 잡은 위치(`deadlock.cpp:5:33`, `deadlock.cpp:12:33`)도 `Mutex M0 previously acquired by the same thread here:` 아래에 붙었습니다.
+TSan은 "M0을 쥔 채 M1을 잡았다", "M1을 쥔 채 M0을 잡았다"라는 두 사실로 잠금 순서 그래프에 순환을 만들고, 두 스레드가 실제로 겹쳤는지와 상관없이 보고합니다. 이 경고는 *실제로 멈췄다*가 아니라 *두 경로가 겹칠 수 있다면 교착 위험이 있다*는 뜻입니다. 힌트대로 `TSAN_OPTIONS=second_deadlock_stack=1`을 주면 각 mutex를 먼저 잡은 위치(`deadlock.cpp:5:33`, `deadlock.cpp:12:33`)도 `Mutex M0 previously acquired by the same thread here:` 아래에 붙었습니다.
 
 해결: *모든 스레드에서 같은 순서로 락*. C++17의 `std::scoped_lock`을 쓰면 자동 처리.
 
