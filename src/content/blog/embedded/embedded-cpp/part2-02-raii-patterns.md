@@ -126,7 +126,7 @@ void transfer(Account& from, Account& to, int amount) {
 }
 ```
 
-표준은 `std::lock`과 같은 deadlock 회피 알고리즘을 쓴다고만 정하고 알고리즘은 구현에 맡깁니다([thread.lock.algorithm]). GCC 16.2의 libstdc++ `std::lock`(`<mutex>`)은 C++17 이상에서 mutex 타입이 모두 같으면(위 `m1`·`m2`) `unique_lock` 배열을 만들어 첫 mutex를 blocking `lock`으로 잡고 나머지를 `try_lock`합니다. 하나라도 실패하면 잡은 것을 풀고 실패한 mutex부터 다시 시작합니다. 타입이 서로 다르면 `__detail::__lock_impl`이 같은 일을 하되, 스레드 지원이 있으면 재시도 전에 `__gthread_yield()`로 양보합니다. 그래서 두 스레드가 서로 다른 순서로 호출해도 서로를 영원히 기다리지 않습니다.
+표준은 `std::lock`과 같은 deadlock 회피 알고리즘을 쓴다고만 정하고 알고리즘은 구현에 맡깁니다([thread.lock.algorithm]). GCC 16.2의 libstdc++ `std::lock`(`<mutex>`)은 C++17 이상에서 mutex 타입이 모두 같으면(위 `m1`·`m2`) `unique_lock` 배열을 만들어 첫 mutex를 blocking `lock`으로 잡고 나머지를 `try_lock`합니다. 하나라도 실패하면 잡은 것을 풀고 실패한 mutex부터 다시 시작합니다. 타입이 서로 다르면 `__detail::__lock_impl`이 같은 일을 하되, 스레드 지원이 있으면 재시도 전에 `__gthread_yield()`로 양보합니다. 이 방식은 서로 다른 순서의 lock 획득에서 생기는 순환 대기를 회피하지만 starvation·재시도 횟수·최대 대기 시간까지 보장하는 것은 아닙니다.
 
 ```cpp
 // Thread A
@@ -215,7 +215,7 @@ PoolPtr alloc_from_pool(Pool& p) {
 }
 ```
 
-`unique_ptr`이 pool에서 알아서 free하며, heap 자체는 사용하지 않습니다.
+`unique_ptr`은 별도 제어 블록을 할당하지 않고 deleter를 호출합니다. Pool의 backing 저장 공간과 내부 할당 정책은 별도입니다.
 
 ### 함수 포인터 deleter — runtime 비용 발생
 
@@ -528,7 +528,7 @@ int main() {
 - 임베디드에서는 Scoped enable/disable, Move-only handle, Critical section with preservation 패턴이 추가됩니다.
 - 상태 없는 deleter는 구현이 압축할 수 있으며, 실제 unique_ptr 크기는 deleter·포인터 타입·ABI에서 확인합니다.
 - ScopeGuard는 일회성 cleanup의 보편 패턴이며 `gsl::finally`도 같은 역할을 합니다.
-- 객체 크기는 deleter·guard가 들고 있는 상태가 정합니다. 빈 deleter는 0바이트, 함수 포인터·`Pool*` deleter와 `unique_lock`의 소유 플래그는 그만큼 더합니다.
+- 객체 크기는 deleter·guard가 들고 있는 상태가 정합니다. 위 구현에서 빈 deleter의 추가 저장 공간은 압축됐지만 deleter 타입 자체의 sizeof가0이라는 뜻은 아닙니다. 함수 포인터·상태와 padding을 포함한 최종 크기를 측정합니다.
 
 ## 관련 항목
 

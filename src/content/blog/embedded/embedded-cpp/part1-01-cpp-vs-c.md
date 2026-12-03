@@ -29,7 +29,7 @@ zero-cost는 해당 추상화를 손으로 구현한 코드보다 추가 비용�
 
 ## C++가 C에 더하는 것
 
-C++는 C의 superset에 가깝지만 동일하지는 않습니다. C++가 더하는 도구는 크게 네 가지입니다.
+C++는 C의 superset에 가깝지만 동일하지는 않습니다. 다음 표는 기능별로 확인할 비용과 조건입니다.
 
 | 도구 | 확인할 비용과 조건 |
 | --- | --- |
@@ -52,7 +52,7 @@ C++는 C의 superset에 가깝지만 동일하지는 않습니다. C++가 더하
 
 말로는 부족합니다. 어셈블리를 직접 봅니다.
 
-같은 동작을 하는 C와 C++를 Cortex-M4 ELF object로 교차 컴파일합니다. 검증 환경은 Homebrew Clang 23.1.5, `-O2 -ffreestanding`이며, GCC 13이나 실제 STM32 보드에서 실행한 결과로 제시하지 않습니다.
+같은 동작을 하는 C와 C++를 Cortex-M4 ELF object로 교차 컴파일합니다. 최초 검증은 Homebrew Clang 23.1.5, 이번 재검증은 23.1.6이며 옵션은 `-O2 -ffreestanding`이며, GCC 13이나 실제 STM32 보드에서 실행한 결과로 제시하지 않습니다.
 
 ```c title="comparison.c"
 typedef unsigned int u32;
@@ -160,18 +160,32 @@ exc.cpp:3:50: error: exception handling disabled, use '-fexceptions' to enable
 
 ### 2. RTTI
 
-`dynamic_cast`와 다형 객체의 `typeid`는 클래스마다 컴파일러가 만드는 type_info 객체를 씁니다. 단순 업캐스트와 가상 호출은 `-fno-rtti`에서도 됩니다. 추상 기반 `Sensor`와 파생 `Temp`·`Press` 두 개로 이루어진 계층을 같은 컴파일러로 컴파일하면 `.rodata` 차이가 이렇습니다.
+`dynamic_cast`와 다형 객체의 `typeid`는 클래스마다 컴파일러가 만드는 type_info 객체를 씁니다. 단순 업캐스트·다형 객체에서 `void*`로의 `dynamic_cast`·가상 호출은 `-fno-rtti`에서도 가능합니다. Runtime typeinfo가 필요한 downcast/crosscast와 구분합니다. 아래 소스는 vtable과 typeinfo가 필요한 객체를 함께 유지해 두 설정을 비교합니다.
 
-```text
-# -frtti                                  # -fno-rtti
-.rodata                 80                .rodata                 40
-.rodata._ZTI6Sensor      8
-.rodata._ZTS6Sensor      8
-_ZTI4Temp  12B  _ZTS4Temp   6B
-_ZTI5Press 12B  _ZTS5Press  7B
+```cpp title="rtti-layout.cpp"
+struct Sensor { virtual int read() const = 0; protected: ~Sensor() = default; };
+struct Temp final : Sensor { int read() const override { return 25; } };
+struct Press final : Sensor { int read() const override { return 1000; } };
+Temp temperature;
+Press pressure;
+extern "C" Sensor* select_sensor(bool use_temp) {
+    return use_temp ? static_cast<Sensor*>(&temperature) : static_cast<Sensor*>(&pressure);
+}
+extern "C" int via_base(const Sensor& s) { return s.read(); }
+extern "C" int via_final(const Temp& t) { return t.read(); }
 ```
 
-`_ZTI*`가 type_info 객체, `_ZTS*`가 타입 이름 문자열입니다. 세 클래스에서 56바이트가 늘었고, 이 비용은 다형 클래스 수와 이름 길이에 비례해 커집니다. `.text`는 두 경우 모두 같았습니다.
+`_ZTI*`는 typeinfo, `_ZTS*`는 타입 이름 문자열입니다. 아래 재검증 표의 object section 합계는 정렬·별도 section을 포함한 값이며 클래스 수나 이름 길이만으로 최종 firmware의 증가량을 계산하지 않습니다. RTTI를 꺼도 다형성을 위한 vtable은 남습니다.
+
+```bash
+arm-none-eabi-g++ -mcpu=cortex-m4 -mthumb -std=c++17 -Os -fno-exceptions -frtti -c rtti-layout.cpp -o rtti.o
+arm-none-eabi-g++ -mcpu=cortex-m4 -mthumb -std=c++17 -Os -fno-exceptions -fno-rtti -c rtti-layout.cpp -o no-rtti.o
+arm-none-eabi-size -A rtti.o no-rtti.o
+arm-none-eabi-nm -S rtti.o no-rtti.o
+```
+
+GCC16.2.0 재검증에서 `.rodata*` section size의 단순 합은 RTTI on/off 각각77/24 B, `.text`는 둘 다36 B였습니다. COMDAT 함수 등 별도 `.text.*`는 이36 B와 구분합니다. 이 입력의 readonly 차이53 B를 다른 클래스 구성이나 최종 ELF의 차이로 일반화하지 않습니다.
+
 
 ```makefile
 CXXFLAGS += -fno-rtti
@@ -187,7 +201,7 @@ CXXFLAGS += -fno-rtti
 
 ### 4. 가상 함수
 
-동적 호출이 남으면 vtable을 읽는 load 두 번과 간접 분기가 필요합니다. 반대로 컴파일러가 정확한 타입을 알면 devirtualization으로 호출 자체를 없앱니다. 같은 `read()`를 기반 참조와 `final` 클래스 참조로 부른 결과입니다(arm-none-eabi-g++ 16.2.0 `-Os`).
+아래 ARM ABI의 동적 호출 경로에는 vptr·vtable entry를 읽는 두 load와 간접 분기가 남았습니다. 반대로 컴파일러가 정확한 타입을 알면 devirtualization으로 호출 자체를 없앱니다. 같은 `read()`를 기반 참조와 `final` 클래스 참조로 부른 결과입니다(arm-none-eabi-g++ 16.2.0 `-Os`).
 
 ```text
 00000000 <_Z8via_baseRK6Sensor>:     # const Sensor& s → s.read()
@@ -206,7 +220,7 @@ CXXFLAGS += -fno-rtti
 
 ### 5. `std::function`
 
-type erasure를 쓰며, heap 할당 여부는 라이브러리의 작은 객체 버퍼 크기가 정합니다. GCC 16.2의 libstdc++(`bits/std_function.h`)는 callable이 `_Nocopy_types` 공용체(객체 포인터·함수 포인터·멤버 함수 포인터) 크기 안에 들어가고 정렬이 맞으며 위치 불변일 때만 내부 버퍼에 저장합니다. 64비트 호스트(aarch64 macOS, g++-16)에서 `operator new` 호출 수를 세면 경계가 그대로 보입니다.
+Type erasure를 쓰며, heap 할당 여부는 라이브러리의 작은 객체 버퍼 크기·정렬·저장 조건과 callable 타입이 정합니다. GCC 16.2의 libstdc++(`bits/std_function.h`)는 callable이 `_Nocopy_types` 공용체(객체 포인터·함수 포인터·멤버 함수 포인터) 크기 안에 들어가고 정렬이 맞으며 위치 불변일 때만 내부 버퍼에 저장합니다. 64비트 호스트(aarch64 macOS, g++-16)에서 `operator new` 호출 수를 세면 경계가 그대로 보입니다.
 
 ```text
 sizeof(std::function<int()>)=32
@@ -219,7 +233,7 @@ capture Big (24B)            sizeof(lambda)=24  operator new calls=1
 
 ## 코드 크기를 비교할 때 남길 자료
 
-STM32F4의 빈 main·UART·RTOS 등에 일률적인 바이트 수를 붙이려면 재현 소스와 linker script, 정확한 MCU·툴체인·라이브러리 버전, 빌드 옵션과 ELF/map이 필요합니다. 이 글의 검증은 위 세 함수의 object 코드에 한정합니다.
+STM32F4의 빈 main·UART·RTOS 등에 일률적인 바이트 수를 붙이려면 재현 소스와 linker script, 정확한 MCU·툴체인·라이브러리 버전, 빌드 옵션과 ELF/map이 필요합니다. 위 C/C++ 바이트 비교는 세 함수의 object 코드에 한정합니다. 아래 예외·RTTI·라이브러리 관측은 각각 별도 입력과 실행 환경의 결과입니다.
 
 전체 펌웨어를 비교할 때는 기능·오류 정책을 맞추고 독립된 빌드 디렉터리를 사용합니다. Flash 초기화 이미지와 정적 RAM, stack/heap의 최고 사용량을 분리하며, [코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)의 방법으로 차이가 생긴 심볼과 archive 멤버를 추적합니다.
 
@@ -247,7 +261,7 @@ STM32F4의 빈 main·UART·RTOS 등에 일률적인 바이트 수를 붙이려�
 
 ### 6. C++ 표준 라이브러리 전부 사용 가능하다고 가정
 
-표준은 OS 없이도 제공해야 하는 freestanding 헤더를 따로 정합니다. 현재 작업 초안의 [freestanding 헤더 표](https://eel.is/c++draft/compliance)(표 27)에는 `<array>`·`<atomic>`·`<optional>`·`<span>` 등이 있고 `<filesystem>`·`<thread>`·`<chrono>`는 없습니다. 표에 있는 헤더도 일부 항목만 freestanding인 경우가 있어, bare-metal 라이브러리가 무엇을 제공하는지는 그 구현의 문서로 확인합니다. ETL, EASTL 같은 임베디드 친화 라이브러리를 검토합니다.
+표준은 OS 없이도 제공해야 하는 freestanding 헤더를 따로 정합니다. 2026-12-01에 확인한 작업 초안의 [freestanding 헤더 표](https://eel.is/c++draft/compliance)(표 27)에는 `<array>`·`<atomic>`·`<optional>`·`<span>` 등이 있고 `<filesystem>`·`<thread>`·`<chrono>`는 없습니다. 이 초안의 최소 목록을 C++17 구현에도 그대로 적용하지 않습니다. 표에 있는 헤더도 일부 항목만 freestanding인 경우가 있어, bare-metal 라이브러리가 무엇을 제공하는지는 그 구현의 문서로 확인합니다. ETL, EASTL 같은 임베디드 친화 라이브러리를 검토합니다.
 
 ## Modern C++가 가져온 변화
 
@@ -309,7 +323,7 @@ C++의 강점인 추상화가 부담 없이 가능한지를 프로젝트마다 �
 
 ## 정리
 
-- 이 글의 세 함수는 Clang 23.1.5 `-O2`에서 C와 C++의 `.text`가 바이트 단위로 같았습니다. 전체 시스템 비용은 별도로 검증합니다.
+- 이 글의 세 함수는 최초 Clang 23.1.5·재검증 23.1.6 `-O2`에서 C와 C++의 `.text`가 바이트 단위로 같았습니다. 전체 시스템 비용은 별도로 검증합니다.
 - 비용이 발생하는 영역은 예외, RTTI, iostream, 동적 할당, `std::function`이며 알고 끄거나 대체합니다.
 - C는 부트 코드, 극소형 MCU, 인증 환경에서 여전히 적합합니다.
 - 결정은 언어 선택이 아니라 사용법 선택입니다. 위 네 가지 핵심 질문으로 매 결정을 평가합니다.

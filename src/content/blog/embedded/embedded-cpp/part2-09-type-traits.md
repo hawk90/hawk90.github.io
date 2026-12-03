@@ -121,11 +121,11 @@ void write_register(uintptr_t addr, T value) {
 }
 
 write_register<uint32_t>(GPIO_BASE + ODR, 0xFF);   // OK
-write_register<std::string>(...)                   // ERROR — not trivially copyable
+write_register<std::string>(...)                   // ERROR — unsigned 정수 아님
 write_register<uint64_t>(...)                      // ERROR — too large
 ```
 
-잘못된 사용을 컴파일 시점에 차단합니다. g++-16에서 `std::string`으로 부르면 `error: static assertion failed: Only trivially copyable types`와 크기 검사 실패가 함께 나오고, 그 뒤에도 `volatile std::string` 대입에 대한 `no match for 'operator='` 오류가 이어졌습니다. `static_assert`가 실패해도 함수 본문의 나머지 인스턴스화는 계속되기 때문입니다. `uint64_t`는 `error: static assertion failed: Register write up to 4 bytes only` 하나로 멈췄습니다.
+잘못된 타입과 폭을 컴파일 시점에 차단합니다. 현재 코드의 진단 문자열은 `unsigned integer register value required`와 `register width must be 1, 2 or 4 bytes`입니다. `std::string`은 타입·폭 검사를 실패하고 volatile 대입 오류도 추가될 수 있습니다. `static_assert`는 뒤의 문장 인스턴스화를 자동 중단하지 않습니다. `uint64_t`는 폭 검사로 거절합니다.
 
 ## SFINAE — Substitution Failure Is Not An Error
 
@@ -178,7 +178,7 @@ template<typename, typename = void>
 struct has_to_string : std::false_type {};
 
 template<typename T>
-struct has_to_string<T, std::void_t<decltype(std::declval<T>().to_string())>>
+struct has_to_string<T, std::void_t<decltype(std::declval<T&>().to_string())>>
     : std::true_type {};
 
 template<typename T>
@@ -201,6 +201,8 @@ void log(T value) {
     }
 }
 ```
+
+이 검출은 `log`가 실제 호출하는 lvalue 식을 검사합니다. rvalue의 `declval<T>()`로 검사하면 `to_string() &&`만 있는 타입을 잘못 허용할 수 있습니다.
 
 C++20의 concepts로 쓰면 특수화 두 개와 `void_t` 없이 요구 사항을 한 식으로 적고, 반환 타입 조건(`-> std::convertible_to<std::string>`)까지 함께 표현합니다.
 
@@ -279,7 +281,7 @@ using result_type = decltype(std::declval<T>().method());
 // T::method()의 반환 타입을 컴파일 타임에 알아냄
 ```
 
-`decltype`과 함께 사용합니다. 호출 시점이 아닌 declare 시점에 유효합니다.
+`decltype` 같은 unevaluated operand에서만 사용합니다. 실제 실행되는 식에서 호출할 수 없으며, 이 예제의 `declval<T>()`는 rvalue 식입니다. const·lvalue 메서드 계약이면 `declval<const T&>()`·`declval<T&>()`로 맞춥니다.
 
 ## Custom traits 만들기
 

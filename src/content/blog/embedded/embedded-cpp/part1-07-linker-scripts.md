@@ -103,7 +103,7 @@ Reset_Handler에서 Flash의 `_sidata`에서 RAM의 `_sdata`로 복사합니다(
 
 C 코드 빌드와 다른 C++ 특유의 섹션들입니다.
 
-### `.init_array` — static 생성자 포인터
+### `.init_array` — 동적 초기화 wrapper 포인터
 
 ```ld
 .init_array : {
@@ -120,7 +120,7 @@ C 코드 빌드와 다른 C++ 특유의 섹션들입니다.
 
 `__libc_init_array`가 `__init_array_start`부터 `__init_array_end`까지 함수 포인터를 차례로 호출합니다. 자세한 흐름은 [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code)에서 다룹니다.
 
-### `.fini_array` — 소멸자 포인터
+### `.fini_array` — 종료 함수 포인터
 
 ```ld
 .fini_array : {
@@ -135,7 +135,7 @@ C 코드 빌드와 다른 C++ 특유의 섹션들입니다.
 
 ### COMDAT 그룹 `.text._Z...` — 템플릿 인스턴스
 
-같은 템플릿이 여러 TU에서 인스턴스화되면 링커가 하나만 남깁니다. `.gnu.linkonce.*`는 COMDAT 그룹 이전의 GNU 방식 이름이고, arm-none-eabi-g++ 16.2.0은 COMDAT 그룹을 만듭니다. `template <class T> T twice(T)`를 쓰는 두 파일 중 하나의 오브젝트입니다.
+ODR을 만족하는 같은 인스턴스가 여러 TU에 emit된 이 사례에서는 링커가 COMDAT를 하나로 병합했습니다. 서로 다른 정의를 만들어도 안전하게 하나를 고른다는 의미는 아닙니다. `.gnu.linkonce.*`는 COMDAT 그룹 이전의 GNU 방식 이름이고, arm-none-eabi-g++ 16.2.0은 COMDAT 그룹을 만듭니다. `template <class T> T twice(T)`를 쓰는 두 파일 중 하나의 오브젝트입니다.
 
 ```text
 COMDAT group section [    1] `.group' [_Z5twiceIiET_S0_] contains 4 sections:
@@ -226,7 +226,7 @@ __attribute__((section(".rodata.const_lut")))
 const uint8_t lookup_table[256] = { /* ... */ };
 ```
 
-컴파일러는 해당 변수를 지정한 입력 섹션에 넣고, 링커 스크립트가 그 섹션을 메모리 영역에 배치합니다. 위 `memory.ld`에서는 `.dma`가 일반 SRAM(`>RAM`), `.ccmram`이 CCM(`>CCM`)으로 갑니다. `.rodata.const_lut`는 `*(.rodata .rodata.*)` 패턴에 걸려 `.text`와 함께 Flash로 갑니다.
+컴파일러는 해당 변수를 지정한 입력 섹션에 넣고, 링커 스크립트가 그 섹션을 메모리 영역에 배치합니다. `used`는 compiler의 emit을 요구하지만 linker GC의 retain을 보장하지 않습니다. 참조가 없는 예약 buffer를 남겨야 한다면 대상 section의 KEEP·지원되는 retain 속성·명시적 참조 등 linker 정책도 확인합니다. 위 `memory.ld`에서는 `.dma`가 일반 SRAM(`>RAM`), `.ccmram`이 CCM(`>CCM`)으로 갑니다. `.rodata.const_lut`는 `*(.rodata .rodata.*)` 패턴에 걸려 `.text`와 함께 Flash로 갑니다.
 
 STM32F407의 CCM은 CPU 데이터 버스에만 연결되며 DMA가 접근할 수 없습니다(RM0090). CPU 전용 scratch만 CCM에 두고 DMA buffer는 일반 SRAM에 둡니다. 이 글에서는 DMA 전송을 실행하지 않았으므로 CCM 주소를 DMA에 줬을 때의 증상은 적지 않습니다.
 

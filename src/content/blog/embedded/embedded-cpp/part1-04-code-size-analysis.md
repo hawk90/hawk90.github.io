@@ -20,7 +20,7 @@ topics: ["embedded"]
 
 bloat 추적은 추정이 아닌 측정의 영역입니다. 임베디드 표준 도구가 정확히 어느 함수가, 어느 라이브러리가, 어느 인스턴스가 자리를 먹는지 알려줍니다.
 
-이 글은 네 도구의 사용 패턴과 bloat 추적 워크플로를 정리합니다. 출력 예는 모두 실제로 만든 작은 펌웨어 `fw.elf`에서 나왔습니다. `fw.cpp`는 가상 함수 클래스 `ConcreteDevice`, 멤버 함수 `Logger::log_int`, 함수 템플릿 `process<T>`, 1KB 수신 버퍼, 64비트 나눗셈 하나와 최소 startup을 담고 있습니다. 링커 스크립트는 [Part 1-07](/blog/embedded/embedded-cpp/part1-07-linker-scripts#링커-스크립트-예시--sram과-ccm을-분리하기)의 `memory.ld`(STM32F407 Flash 0x08000000, SRAM 0x20000000)를 그대로 씁니다.
+이 글은 네 도구의 사용 패턴과 bloat 추적 워크플로를 정리합니다. 아래 주요 size/nm/objdump 출력은 실제로 링크한 작은 펌웨어 `fw.elf`에서 나왔고, 끝의 `sections.cpp`는 별도 object 실험입니다. `fw.cpp`는 가상 함수 클래스 `ConcreteDevice`, 멤버 함수 `Logger::log_int`, 함수 템플릿 `process<T>`, 1KB 수신 버퍼, 64비트 나눗셈 하나와 최소 startup을 담고 있습니다. 링커 스크립트는 [Part 1-07](/blog/embedded/embedded-cpp/part1-07-linker-scripts#링커-스크립트-예시--sram과-ccm을-분리하기)의 `memory.ld`(STM32F407 Flash 0x08000000, SRAM 0x20000000)를 그대로 씁니다.
 
 ```cpp title="fw.cpp"
 #include <stdint.h>
@@ -79,8 +79,8 @@ Homebrew arm-none-eabi-g++ 16.2.0으로 링크했고, 보드에서는 실행하�
 | `.rodata` | 읽기 전용 데이터 (const, string literal) | Flash |
 | `.data` | 초기값 있는 mutable 데이터 | RAM (init from Flash) |
 | `.bss` | 0으로 초기화되는 데이터 | RAM |
-| `.init_array` | static 생성자 포인터 | Flash |
-| `.fini_array` | static 소멸자 포인터 | Flash |
+| `.init_array` | 동적 초기화 wrapper 포인터 | Flash |
+| `.fini_array` | 종료 함수 포인터 (atexit 등록 소멸자와 별도) | Flash |
 | `.debug_*` | 디버그 정보 | (ELF에만, Flash X) |
 | `.comment`, `.ARM.attributes` | 툴체인·ABI 메타데이터 | (ELF에만, Flash X) |
 
@@ -240,7 +240,7 @@ $ arm-none-eabi-objdump -d --disassemble=main fw.elf
 
 ## 도구 4 — `bloaty`
 
-Google이 공개한 크기 분석기입니다([github.com/google/bloaty](https://github.com/google/bloaty)). 섹션·심볼·컴파일 유닛 단위로 파일 크기와 VM 크기를 나눠 보여 줍니다. 이 글을 쓴 Mac에는 bloaty가 설치되어 있지 않아 아래 명령은 실행하지 않았습니다.
+Google이 공개한 크기 분석기입니다([github.com/google/bloaty](https://github.com/google/bloaty)). 섹션·심볼·컴파일 유닛 단위로 파일 크기와 VM 크기를 나눠 보여 줍니다. 최초에는 미설치로 실행하지 않았고, 재검증에서는 Bloaty1.1을 설치해 sections·symbols·compileunits와 두 ELF 차이를 실제 확인했습니다. GCC16 기본 DWARF5의 compileunits 분석은 이 판에서 `Data is in new DWARF format`으로 실패해, 소스를 `-gdwarf-4`로 다시 빌드하고 libgcc의 로컬 복사본에서 debug만 제거한 별도 분석 ELF를 사용했습니다. 두 Flash binary는 byte 단위로 같았지만, compileunits 결과에서 libgcc의 원본 CU attribution은 빠집니다. Allocated section 크기와 debug 정보 형식·분석 coverage를 구분합니다.
 
 ```bash
 # 설치 (macOS)

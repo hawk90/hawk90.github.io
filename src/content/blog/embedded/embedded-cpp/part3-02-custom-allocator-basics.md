@@ -71,7 +71,7 @@ bool operator!=(const MyAllocator<T>&, const MyAllocator<U>&) { return false; }
 - `value_type` typedef를 제공합니다.
 - `allocate(n)`이 n * sizeof(T) 바이트를 반환합니다.
 - `deallocate(p, n)`으로 메모리를 돌려줍니다.
-- `operator==`, `operator!=`로 컨테이너끼리 비교가 가능합니다.
+- `operator==`, `operator!=`는 allocator의 상호 저장소 해제 가능성을 표현합니다. 컨테이너 원소 비교와는 별도입니다.
 
 위 예는 <cstddef>·<limits>·<new>를 포함하며 기본 new 정렬보다 큰 T는 거부합니다. 할당자는 n개 원소의 연속 저장소·정렬·고갈 처리와 동등성 계약을 만족해야 합니다. 객체 생성은 별도이며 컨테이너가 allocator_traits를 통해 처리합니다.
 
@@ -82,6 +82,7 @@ bool operator!=(const MyAllocator<T>&, const MyAllocator<U>&) { return false; }
 ```cpp
 template<typename T, size_t N>
 class PoolAllocator {
+    static_assert(N > 0, "pool capacity must be positive");
 public:
     using value_type = T;
     template<class U> struct rebind { using other = PoolAllocator<U, N>; };
@@ -111,9 +112,14 @@ private:
     alignas(T) static inline std::byte storage_[sizeof(T) * N]{};
     static inline std::bitset<N> in_use_{};
 };
+
+template<class T, class U, size_t N>
+bool operator==(const PoolAllocator<T, N>&, const PoolAllocator<U, N>&) noexcept { return true; }
+template<class T, class U, size_t N>
+bool operator!=(const PoolAllocator<T, N>&, const PoolAllocator<U, N>&) noexcept { return false; }
 ```
 
-이 구현은 n==1만 받는 단일 객체 실험용입니다. 컨테이너가 `allocate`에 넘기는 n을 기록하는 allocator로 재 보면 이유가 보입니다. `push_back`을 20번 하는 동안 `std::vector`는 n = 1, 2, 4, 8, 16, 32를 요청했고, `std::list`는 노드마다 n = 1을 요청했습니다(g++-16의 libstdc++, Clang 23.1.5의 libc++ 결과 동일). 그래서 이 pool은 `std::list<int, PoolAllocator<int, 8>>`에서는 노드 8개까지 들어가고 9번째에서 `bad_alloc`을 던졌지만, `std::vector`에서는 두 번째 `push_back`(n = 2 요청)에서 바로 `bad_alloc`이었습니다. 여러 원소를 연속으로 요구하는 vector·string의 일반 allocator로 쓸 수 없습니다. N은 슬롯 개수이며 노드 크기가 아닙니다. 비타입 매개변수 N을 포함하므로 rebind도 명시했습니다. 복사본은 같은 정적 저장소를 공유하고, 포인터는 해당 저장소에서 얻은 활성 슬롯이어야 합니다.
+이 구현은 n==1만 받는 단일 객체 실험용입니다. 컨테이너가 `allocate`에 넘기는 n을 기록하는 allocator로 재 보면 이유가 보입니다. `push_back`을 20번 하는 동안 `std::vector`는 n = 1, 2, 4, 8, 16, 32를 요청했고, `std::list`는 노드마다 n = 1을 요청했습니다(g++-16의 libstdc++, Clang 23.1.5의 libc++ 결과 동일). 그래서 이 pool은 `std::list<int, PoolAllocator<int, 8>>`에서는 노드 8개까지 들어가고 9번째에서 `bad_alloc`을 던졌지만, `std::vector`에서는 두 번째 `push_back`(n = 2 요청)에서 바로 `bad_alloc`이었습니다. 여러 원소를 연속으로 요구하는 vector·string의 일반 allocator로 쓸 수 없습니다. N은 슬롯 개수이며 노드 크기가 아닙니다. 비타입 매개변수 N을 포함하므로 rebind도 명시했습니다. 복사본은 같은 T·N의 정적 저장소를 공유하며 복사본끼리 교차 해제할 수 있습니다. 서로 다른 T의 rebind도 같은 allocator family로 비교하고 실제 해제는 해당 T 저장소에 맞춥니다. 포인터는 해당 저장소에서 얻은 활성 슬롯이어야 합니다.
 
 ## No-exception allocator — abort 사용
 
@@ -221,6 +227,9 @@ public:
         return p;
     }
 
+    Arena(const Arena&) = delete;
+    Arena& operator=(const Arena&) = delete;
+
     void reset() { current_ = base_; }   // 한 번에 모두 해제
 
     size_t used() const { return current_ - base_; }
@@ -230,7 +239,7 @@ std::array<std::byte, 4096> buffer;
 Arena arena(buffer.data(), buffer.size());
 ```
 
-할당은 정렬 계산(`std::align`)과 포인터 증가뿐이고, 해제가 없으므로 빈 구멍이 생기는 외부 fragmentation도 없습니다. 정렬 맞춤으로 버려지는 내부 padding만 있습니다. 단점은 개별 해제가 불가하다는 점입니다. 한 프레임·한 요청 동안만 사는 transient 객체에 맞습니다.
+할당은 정렬 계산(`std::align`)과 포인터 증가뿐이고, 해제가 없으므로 빈 구멍이 생기는 외부 fragmentation도 없습니다. 정렬 맞춤으로 버려지는 내부 padding만 있습니다. 단점은 개별 해제가 불가하다는 점입니다. 한 프레임·한 요청 동안만 사는 transient 객체에 맞습니다. buffer는 Arena보다 오래 살아 있어야 하고, reset은 관련 객체·컨테이너가 모두 소멸한 뒤에만 호출합니다. Arena의 독립 복사로 같은 버퍼를 겹쳐 할당하지 않도록 복사를 금지했습니다.
 
 ## 임베디드 — Static memory pool
 

@@ -132,7 +132,7 @@ State on_play(State s) {
             return Playing{0};
         }
         else {
-            return state;   // 이미 Playing
+            return state;   // Playing 또는 Paused — Play는 상태 유지
         }
     }, s);
 }
@@ -268,7 +268,7 @@ ETL 20.49.0에서 세 상태를 모두 정의하고 상태 ID와 배열 순서�
 
 ![HSM 계층 — Operating 하위에 Idle, Working(Reading/Writing), Error](/images/blog/embedded-cpp/diagrams/part4-06-hsm-hierarchy.svg)
 
-ETL 20.49.0의 계층 상태 기계는 `<etl/hfsm.h>`의 `etl::hfsm`입니다. Boost.SML도 계층 상태를 표현할 수 있습니다. 이 글에서는 두 라이브러리를 빌드하지 않았으므로 entry/exit와 부모 상태 event 처리 계약은 해당 버전의 문서·헤더에서 확인해야 합니다. 여러 상태가 같은 이벤트를 처리할 때 계층이 중복을 줄이고, 공유 전이가 없으면 flat FSM으로 충분합니다.
+ETL 20.49.0의 계층 상태 기계는 `<etl/hfsm.h>`의 `etl::hfsm`입니다. Boost.SML도 계층 상태를 표현할 수 있습니다. 재검토에서는 ETL20.49.0의 hfsm 타입과 Boost.SML1.1.11의 flat 전이 테이블을 빌드했습니다. 이는 계층 전파·entry/exit 순서의 실행 검증과는 다르므로 해당 계약은 선택 판으로 추가 확인해야 합니다. 여러 상태가 같은 이벤트를 처리할 때 계층이 중복을 줄이고, 공유 전이가 없으면 flat FSM으로 충분합니다.
 
 ## 임베디드 — Compile-time FSM
 
@@ -319,7 +319,7 @@ void transition(FsmType& fsm, StateId from, StateId to, const char* event) {
 }
 ```
 
-모든 전이가 이 함수를 지나므로, 로그만으로 현장에서 어떤 이벤트 순서로 어느 상태에 도달했는지 재구성할 수 있습니다.
+모든 전이가 이 함수를 지나고 로그 유실·순서 뒤바뀜이 없다면, 로그만으로 현장에서 어떤 이벤트 순서로 어느 상태에 도달했는지 재구성할 수 있습니다.
 
 ## 자주 보는 함정과 안티패턴
 
@@ -358,7 +358,7 @@ enum class switch라면 `default` 없이 `-Wswitch`(`-Wall`에 포함)를 `-Werr
 모든 state가 모든 데이터를 들고 있으면 RAM이 낭비됩니다. `std::variant`로 state별 데이터를 분리합니다.
 
 ### 5. 동시 event 처리
-ISR과 main이 동시에 receive하면 race가 발생합니다. mutex나 queue를 둡니다.
+ISR과 main이 동시에 receive하면 race가 발생합니다. ISR에서는 mutex를 기다리지 말고 FromISR API 등으로 이벤트를 전달하고, 지정된 실행 문맥에서 FSM을 직렬 처리합니다. action이 receive를 재진입하는 경로도 별도 정책이 필요합니다.
 
 ### 6. Hardcoded transition
 새 state를 추가할 때 영향을 받는 switch와 전이 정책을 점검합니다. table을 쓰면 비교·검증을 모을 수 있지만 action·guard·중복 pair 정책이 추가로 필요합니다.

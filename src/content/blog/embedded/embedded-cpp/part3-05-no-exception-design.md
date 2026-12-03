@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 예외를 켜면 무엇이 붙는지는 [Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#1-예외-처리)에서 오브젝트로 확인했습니다.
 
-- `-fexceptions`에서는 모든 함수에 `.ARM.exidx` 항목이 붙고, 소멸자가 있는 지역 객체를 둔 함수에는 landing pad와 `.ARM.extab`이 더 붙으며, `__cxa_*`·personality 루틴을 libsupc++에서 끌어옵니다.
+- Part 1-01의 ARM 측정 예제에서는 `-fexceptions`로 `.ARM.exidx` 항목이 생겼고, 소멸자가 있는 지역 객체를 둔 함수에는 landing pad와 `.ARM.extab`이 더 붙으며, `__cxa_*`·personality 루틴을 libsupc++에서 끌어옵니다.
 - throw의 지연은 unwinder가 테이블을 따라 frame을 하나씩 푸는 시간이라 호출 깊이에 따라 늘어납니다. 이 글에서는 그 시간을 재지 않았습니다.
 - Stack unwinding은 생성이 완료된 자동 객체를 소멸시키는 정의된 동작입니다.
 - 예외 허용 범위는 프로젝트의 안전 요구·코딩 규칙으로 정합니다.
@@ -94,7 +94,7 @@ if (auto v = read_register(0x10)) {
 
 장점은 반환값과 결과가 하나로 통합되어 간결하다는 점이고, 단점은 에러 종류를 알 수 없다는 점입니다.
 
-`std::optional`은 값과 "값이 있는가" 플래그를 객체 안에 담으므로 heap을 쓰지 않습니다. 크기는 플래그에 T의 정렬만큼 padding이 붙어 정해집니다. g++-16과 Clang 23.1.5(64비트 호스트, 결과 동일)에서 `optional<uint8_t>`는 2바이트, `optional<float>`는 8바이트였습니다.
+`std::optional` 자체는 값과 보유 상태를 객체 안에 담습니다. T의 생성·복사·이동이 내부적으로 할당하는지는 별도입니다. 크기는 플래그에 T의 정렬만큼 padding이 붙어 정해집니다. g++-16과 Clang 23.1.5(64비트 호스트, 결과 동일)에서 `optional<uint8_t>`는 2바이트, `optional<float>`는 8바이트였습니다.
 
 ### 임베디드 — Optional 활용
 
@@ -161,7 +161,7 @@ tl::expected<uint8_t, ReadError> read_register(uint8_t addr) {
 }
 ```
 
-기본 사용법(`unexpected`, `operator bool`, `*`, `error()`)은 `std::expected`와 같은 모양입니다. 이 글에서는 tl::expected를 빌드하지 않았습니다.
+기본 사용법(`unexpected`, `operator bool`, `*`, `error()`)은 `std::expected`와 같은 모양입니다. 재검토에서는 공식 tl::expected 1.3.1 헤더로 성공·실패·전파를 빌드·실행했습니다.
 
 ## 비교 표
 
@@ -246,7 +246,7 @@ void check_alarm() {
 }
 ```
 
-각 계층의 에러는 그 도메인 의미를 가지며, 상위 계층이 하위의 상세 정보를 wrap합니다.
+각 계층의 에러는 그 도메인 의미를 가지며, 위 예제는 하위 에러를 HardwareFault로 합치므로 상세 원인은 잃습니다. 원인을 보존하려면 Part 3-06의 ErrorContext 같은 별도 오류 타입이 필요합니다.
 
 ## 에러 전파 — and_then / or_else (C++23)
 
@@ -343,7 +343,7 @@ foo();   // ignored
 ```cpp
 std::optional<HugeStruct> result;   // sizeof(HugeStruct) + 플래그 + padding
 ```
-`uint32_t` 256바이트 구조체로 재면 `optional<HugeStruct>`는 260바이트였습니다(플래그 1바이트 + 정렬 padding 3바이트). 반환값으로 쓰면 이 크기가 호출마다 stack에 잡히므로, 큰 결과는 호출자가 준 버퍼에 쓰고 `expected<void, E>`처럼 상태만 반환합니다.
+`uint32_t` 256바이트 구조체로 재면 `optional<HugeStruct>`는 260바이트였습니다(플래그 1바이트 + 정렬 padding 3바이트). 반환값 자리와 임시 저장소는 ABI·최적화·복사 생략에 따라 달라지므로 실제 stack 사용량을 확인해야 합니다. 큰 반환 객체가 부담이면 큰 결과는 호출자가 준 버퍼에 쓰고 `expected<void, E>`처럼 상태만 반환합니다.
 
 ### 5. 에러를 boolean으로 통합
 ```cpp
@@ -415,7 +415,7 @@ Homebrew Clang 23.1.5와 g++-16 모두 `-fno-exceptions -Wall -Wextra -Werror`�
 
 ## 근거와 검증 범위
 
-2026-11-16에 `no-exception.cpp`, `sizeof` 측정, `stoi` 실험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·WCET·tl::expected 빌드는 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `no-exception.cpp`, `sizeof` 측정, `stoi` 실험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·WCET는 검증하지 않았습니다. 재검토에서 tl::expected 1.3.1 빌드를 추가 확인했습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [expected 관찰과 실패 계약](https://eel.is/c++draft/expected)
 - [from_chars 파싱 계약](https://eel.is/c++draft/charconv.from.chars)

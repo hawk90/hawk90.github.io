@@ -60,13 +60,15 @@ CXXFLAGS += -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16
 
 각 플래그가 무엇을 하는지 하나씩 살펴봅니다.
 
+`-ffreestanding`은 위 예외·RTTI·초기화 옵션이나 `-nostdlib`의 묶음이 아닙니다. 이 옵션으로 `__STDC_HOSTED__=0`이 돼도 compiler helper와 `memcpy` 같은 지원 함수가 필요할 수 있습니다. 재검증의 1024 B 객체 복사 object에도 `memcpy` 미정의 심볼이 남았습니다. Stack protector도 target의 guard·실패 handler가 준비돼야 링크·실행할 수 있습니다.
+
 ## 언어 표준 — `-std=c++17`
 
 C++ 표준을 명시합니다. 표준에 따라 사용 가능한 기능과 표준 라이브러리가 달라집니다.
 
 | 표준 | 주요 기능 예 |
 | --- | --- |
-| C++11/14 | RAII·constexpr·generic lambda 등 언어 기능과 라이브러리 구현을 함께 확인합니다. |
+| C++11/14 | RAII는 C++98부터 가능합니다. C++11/14의 unique_ptr·constexpr·generic lambda 등은 라이브러리 구현과 함께 확인합니다. |
 | C++17 | optional·variant·structured bindings 등을 지원하는 도구 체인을 선택합니다. |
 | C++20/23 | concepts·span·expected 등 필요한 기능별 구현 상태와 타깃 라이브러리를 확인합니다. |
 
@@ -120,7 +122,7 @@ if (idx < vec.size()) {
 
 ## `-fno-rtti` — RTTI 끄기
 
-Run-Time Type Information을 끕니다. `typeid`와 `dynamic_cast`가 무력화됩니다.
+Runtime typeinfo 생성·사용을 제한합니다. `typeid`와 runtime typeinfo가 필요한 `dynamic_cast`를 사용할 수 없지만, 가능한 캐스트가 모두 사라지는 것은 아닙니다.
 
 ```cpp
 // RTTI 켜짐: type info 테이블 생성
@@ -135,9 +137,11 @@ if (auto* d = dynamic_cast<Derived*>(b)) {
 
 `-fno-rtti` 효과:
 
-- 다형 클래스마다 만들던 type_info 객체(`_ZTI*`)와 이름 문자열(`_ZTS*`)이 사라집니다. 클래스 세 개짜리 계층에서 `.rodata`가 96 → 40바이트였습니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#2-rtti))
-- downcast·crosscast `dynamic_cast`와 `typeid`가 컴파일 오류가 됩니다. 접근 가능한 기반으로의 upcast `dynamic_cast`는 정적으로 풀리므로 그대로 컴파일됩니다(아래 직접 확인 절의 `up()`)
+- 다형 클래스마다 만들던 type_info 객체(`_ZTI*`)와 이름 문자열(`_ZTS*`)이 사라집니다. Part1-01의 재현 소스에서는 readonly section·typeinfo 심볼을 설정별로 대조했습니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#2-rtti))
+- runtime typeinfo를 요구하는 downcast·crosscast `dynamic_cast`와 `typeid`가 컴파일 오류가 됩니다. 접근 가능한 기반으로의 upcast와 다형 객체에서 `void*`로의 cast는 가능합니다(아래 직접 확인 절의 `up()`·`complete_object()`)
 - `std::function::target_type()`처럼 `typeid`에 기대는 멤버를 쓸 수 없습니다
+
+예외용 typeinfo는 별도입니다. `-fno-rtti -fexceptions`로 본문 `exc.cpp`를 컴파일해도 `throw int`가 요구하는 `_ZTIi`는 남았습니다. `-fno-rtti`를 ELF 전체의 typeinfo가 항상0이라는 보장으로 쓰지 않습니다.
 
 대안은 다음과 같습니다.
 
@@ -201,7 +205,7 @@ struct Logger { ~Logger(); };
 Logger global_logger;
 ```
 
-종료하지 않는 firmware라면 `.fini_array`나 `__aeabi_atexit` 등록은 실행되지 않는 코드입니다. 다만 호스트 단위 테스트처럼 같은 코드가 종료하는 환경에서도 돌면, 소멸자에 의존하는 정리(파일 flush 등)가 그쪽에서만 일어납니다.
+종료하지 않는 firmware에서도 `__aeabi_atexit` 등록 호출은 보통 정적 초기화 때 실행됩니다. 종료 시 소멸자를 호출하는 경로를 사용하지 않는 것과 초기 등록 비용이 없는 것은 다릅니다. `.fini_array` 방식도 정리 함수와 table이 ELF에 남을 수 있습니다. 다만 호스트 단위 테스트처럼 같은 코드가 종료하는 환경에서도 돌면, 소멸자에 의존하는 정리(파일 flush 등)가 그쪽에서만 일어납니다.
 
 ## `-Os` vs `-O2` vs `-O3`
 
@@ -430,7 +434,8 @@ ABI를 라이브러리와 맞춰야 링크가 가능합니다.
 ```makefile
 # Debug
 CXXFLAGS_DEBUG := -O0 -g3 -DDEBUG=1
-CXXFLAGS_DEBUG += -fstack-protector-strong
+# Stack protector는 __stack_chk_guard/__stack_chk_fail 등의 target 지원을 갖춘 뒤 선택
+# CXXFLAGS_DEBUG += -fstack-protector-strong
 
 # Release
 CXXFLAGS_RELEASE := -Os -g3 -flto -DNDEBUG=1
@@ -496,12 +501,13 @@ CXXFLAGS += -fno-asynchronous-unwind-tables
 
 ## 직접 확인 — 금지되는 코드와 남는 런타임 심볼
 
-다음 소스는 Homebrew Clang 23.1.5에서 x86-64 Linux ELF 오브젝트로 컴파일합니다. 링크와 실행은 하지 않습니다.
+다음 소스는 최초 Homebrew Clang 23.1.5·재검증 23.1.6에서 x86-64 Linux ELF 오브젝트로 컴파일합니다. 링크와 실행은 하지 않습니다.
 
 ```cpp title="flags.cpp"
 struct Base { virtual ~Base() = default; };
 struct Derived : Base {};
 Base* up(Derived* value) { return dynamic_cast<Base*>(value); }
+void* complete_object(Base* value) { return dynamic_cast<void*>(value); }
 #ifdef DOWNCAST
 Derived* down(Base* value) { return dynamic_cast<Derived*>(value); }
 #endif
@@ -530,8 +536,8 @@ llvm-nm -u cxa.o plain.o nodtor.o up.o
 DOWNCAST·THROW 구성은 이렇게 실패합니다.
 
 ```text
-flags.cpp:5:37: error: use of dynamic_cast requires -frtti
-flags.cpp:8:14: error: cannot use 'throw' with exceptions disabled
+error: use of dynamic_cast requires -frtti
+error: cannot use 'throw' with exceptions disabled
 ```
 
 나머지 오브젝트의 미정의 심볼입니다.

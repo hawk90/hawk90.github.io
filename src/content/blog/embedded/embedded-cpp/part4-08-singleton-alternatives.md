@@ -44,6 +44,8 @@ public:
 
 private:
     Logger() = default;
+    Logger(const Logger&) = delete;
+    Logger& operator=(const Logger&) = delete;
 };
 
 Logger::instance().log("hello");
@@ -154,6 +156,8 @@ void some_function() {
 - 여전히 전역이라 Singleton과 거의 같습니다.
 - register를 누락하면 nullptr이 되는 순서 의존이 있습니다.
 - 사용하는 쪽의 시그니처만 봐서는 어떤 service가 필요한지 알 수 없습니다. 위 `some_function()`이 logger를 쓴다는 사실은 본문을 읽어야 드러납니다.
+
+위 locator는 비소유 포인터를 보관합니다. service 소멸 전에 등록을 해제하고 실행 중 사용자가 없는지 확인해야 합니다. register와 조회의 동시 실행은 data race이므로 wiring을 동시 실행 전에 끝내거나 별도 동기화합니다. 포인터를 atomic으로 바꾸는 것만으로 service 수명이 보호되지는 않습니다.
 
 locator는 global registry라는 의존을 남깁니다. 교체 가능성의 이점과 등록·해제 순서·동시성 비용을 비교하고, 의존성을 드러낼 수 있는 경로는 생성자 주입을 사용합니다.
 

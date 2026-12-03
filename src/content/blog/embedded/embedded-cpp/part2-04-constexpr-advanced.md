@@ -52,7 +52,7 @@ constexpr std::array<int, 5> make_sorted() {
 constexpr auto sorted = make_sorted();   // {1, 2, 4, 5, 8} at compile time
 ```
 
-`sorted`는 정렬이 끝난 데이터로 `.rodata`에 들어가며 런타임 정렬은 사라집니다.
+상수 평가 결과에는 runtime 정렬이 필요하지 않습니다. 결과의 실제 emit·section·Flash 배치는 사용 방식과 linker가 결정하므로 constexpr 선언만으로 저장 공간을 단정하지 않습니다.
 
 ### C++20 — std::sort 사용
 
@@ -91,7 +91,7 @@ constexpr int idx = binary_search(sorted, 31);   // = 4, compile time
 static_assert(idx == 4);
 ```
 
-`idx`는 컴파일 타임에 4로 확정됩니다. `binary_search`를 런타임 인자로 부르는 곳이 없으면 그 함수의 코드는 만들어지지 않습니다.
+`idx`는 컴파일 타임에 4로 확정됩니다. `binary_search`를 상수식으로만 결과를 사용하고 함수 주소 등도 필요 없다면 그 함수 code를 emit하지 않을 수 있습니다. 실제 object의 심볼로 확인합니다.
 
 ## 컴파일 타임 문자열 처리
 
@@ -192,11 +192,17 @@ static_assert(kTotalStackMemory <= kAvailableRamForStacks,
 여러 비트 필드의 마스크를 함수로 표현합니다.
 
 ```cpp
-void invalid_pin();   // constexpr가 아닌 함수: 상수 평가에서 닿으면 컴파일 오류
+[[noreturn]] void invalid_pin();   // runtime에도 반드시 복귀하지 않는 오류 정책 필요
 
 constexpr uint32_t pin_mask(int pin) {
     if (pin < 0 || pin >= 32) invalid_pin();
     return uint32_t{1} << pin;
+}
+
+template<unsigned... Pins>
+constexpr uint32_t pins_mask() {
+    static_assert(((Pins < 32) && ...), "pin index out of range");
+    return ((uint32_t{1} << Pins) | ... | uint32_t{0});
 }
 
 constexpr uint32_t kLedMask = pins_mask<13, 14, 15>();   // 0xE000
@@ -205,7 +211,7 @@ constexpr uint32_t kLedMask = pins_mask<13, 14, 15>();   // 0xE000
 GPIOA->ODR |= kLedMask;   // 런타임에 그냥 상수 OR
 ```
 
-잘못된 핀 번호를 상수 평가에서 쓰면 `invalid_pin()` 호출에 닿아 컴파일이 멈춥니다. arm-none-eabi-g++ 16.2.0은 `pin_mask(40)`에 `error: call to non-'constexpr' function 'void invalid_pin()'`를 냈습니다. 런타임 인자로 부르면 `invalid_pin()`이 실제로 불리므로, 그 함수를 오류 처리기로 정의합니다.
+잘못된 핀 번호를 상수 평가에서 쓰면 `invalid_pin()` 호출에 닿아 컴파일이 멈춥니다. arm-none-eabi-g++ 16.2.0은 `pin_mask(40)`에 `error: call to non-'constexpr' function 'void invalid_pin()'`를 냈습니다. Runtime의 잘못된 인자도 invalid_pin에 도달하므로 반드시 복귀하지 않는 오류 정책으로 정의합니다. 오류 처리 뒤 돌아와 잘못된 shift를 계속 실행하는 구현은 허용하지 않습니다. pins_mask는 인자 pack이 비면0을 반환하고32 이상은 static_assert로 거절합니다.
 
 이전 버전은 이 자리에 `throw "invalid pin";`을 썼습니다. 이 시리즈의 기본 플래그인 `-fno-exceptions`에서는 그 함수가 상수 평가로만 쓰여도 컴파일되지 않습니다. arm-none-eabi-g++ 16.2.0은 `error: exception handling disabled, use '-fexceptions' to enable`, Clang 23.1.5는 `error: cannot use 'throw' with exceptions disabled`였습니다. 위 `invalid_pin()` 버전은 `-fno-exceptions -Wall -Wextra -pedantic-errors`에서 g++-16과 Clang 23.1.5 모두 통과했습니다.
 
@@ -328,7 +334,7 @@ C++17과 C++20 사이에 `constexpr` 범위가 크게 다릅니다. 위 `advance
 
 ## 작은 예제 — 빈 테이블과 상한 경계
 
-정렬·검색의 빈 입력, RAM 상한과 같은 값, 상한 초과를 나눠 확인합니다. 이 예제의 예산 검사는 stack 데이터만 검사하며 전체 RAM 사용량을 보장하지 않습니다.
+정렬·검색의 빈 입력, RAM 상한과 같은 값, 상한 초과를 나눠 확인합니다. TASKS의 음수·과도한 수를 곱셈 전에 제한해 설정의 의미와 integer overflow를 함께 다룹니다. 이 예제의 예산 검사는 stack 데이터만 검사하며 전체 RAM 사용량을 보장하지 않습니다.
 
 ```cpp title="advanced-check.cpp"
 #include <algorithm>
@@ -337,7 +343,7 @@ C++17과 C++20 사이에 `constexpr` 범위가 크게 다릅니다. 위 `advance
 #ifndef TASKS
 #define TASKS 32
 #endif
-static_assert(TASKS * 2048 <= 64 * 1024, "stack budget exceeded");
+static_assert(TASKS >= 0 && TASKS <= (64 * 1024) / 2048, "stack budget exceeded");
 template<class T, std::size_t N>
 constexpr void bubble(std::array<T,N>& a) {
     for (std::size_t i=0; i+1<N; ++i)

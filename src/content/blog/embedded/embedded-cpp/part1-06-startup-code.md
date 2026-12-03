@@ -140,7 +140,7 @@ boot_count=42 zeroed=0
 boot_count=0 zeroed=0
 ```
 
-QEMU에서는 `.bss` 정리를 빼도 증상이 보이지 않습니다. 에뮬레이터에서 통과했다고 2번이 필요 없는 것이 아닙니다.
+초기 RAM이0인 이 조건에서는 `.bss` 누락이 가려졌습니다. 재검증에서는 reset fixture가 RAM을 먼저 0xA5로 채워 copy·zero·constructor 단계의 누락을 각각 검출합니다. 에뮬레이터 기본값에 의존한 통과를 startup 검증으로 삼지 않습니다.
 
 ## `__libc_init_array` — C++ static 생성자 호출
 
@@ -197,7 +197,7 @@ public:
 Logger g_logger;   // static 객체
 ```
 
-컴파일러는 이 TU를 위한 지역 함수 하나를 만들고, 그 주소를 `.init_array` 섹션에 4바이트 entry로 넣습니다. GCC 16.2.0은 이 함수를 TU의 첫 동적 초기화 객체 이름을 따서 `_GLOBAL__sub_I_g_logger`(지역 심볼 `t`)로 이름 붙였고, Clang 23.1.5는 파일 이름을 따서 `_GLOBAL__sub_I_dynamic_init.cpp`처럼 붙였습니다. 이 함수 안에서 `Logger::Logger()`를 부릅니다.
+동적 초기화가 실제로 필요하고 emit되는 경우 컴파일러는 TU 초기화 wrapper를 만들고 `.init_array`에 주소를 넣습니다. 위처럼 관찰 가능한 작업이 없는 빈 생성자는 정적 초기화로 대체되거나 제거돼 entry가 없을 수 있습니다. GCC 16.2.0은 이 함수를 TU의 첫 동적 초기화 객체 이름을 따서 `_GLOBAL__sub_I_g_logger`(지역 심볼 `t`)로 이름 붙였고, Clang 23.1.5는 파일 이름을 따서 `_GLOBAL__sub_I_dynamic_init.cpp`처럼 붙였습니다. 이 함수 안에서 `Logger::Logger()`를 부릅니다.
 
 링커가 모든 입력의 `.init_array.*`·`.init_array` 섹션을 한 섹션으로 모으고, `__libc_init_array`가 순회하며 호출합니다. 결과적으로 `g_logger`는 `main` 호출 전에 생성됩니다.
 
@@ -216,7 +216,7 @@ Cache  g_cache(g_timer);  // 3번째 — g_timer 이미 OK
 
 ## Static 초기화 순서 — 다른 TU 사이
 
-문제는 다른 .cpp 파일 사이입니다. 표준은 다른 TU의 두 변수 초기화를 indeterminately sequenced, 즉 어느 쪽이 먼저인지 정하지 않습니다([basic.start.dynamic]/3).
+문제는 다른 .cpp 파일 사이입니다. 여기서는 다른 thread를 시작하지 않고 module 의존·inline/template 변수도 없는 ordinary ordered initialization을 가정합니다. 이런 두 TU 사이에서는 어느 쪽이 먼저인지 이 선언만으로 정하지 못합니다([basic.start.dynamic]/3).
 
 ```cpp
 // file_a.cpp
@@ -227,7 +227,7 @@ extern Logger g_logger;
 Timer g_timer(g_logger);   // g_logger가 먼저 초기화 보장 X
 ```
 
-GNU 툴체인에서는 실제 순서를 링크 순서가 정합니다. `Logger`의 생성자가 `level`을 3으로 두고, `Timer`의 생성자가 그 값을 복사하는 두 파일을 순서만 바꿔 링크해 QEMU에서 실행한 결과입니다.
+아래 GNU 툴체인과 linker script의 관측에서는 input 순서가 init entry 순서에 반영됐습니다. LTO·archive 추출·init priority·module 의존까지 포함한 모든 빌드의 언어 보장은 아닙니다. `Logger`의 생성자가 `level`을 3으로 두고, `Timer`의 생성자가 그 값을 복사하는 두 파일을 순서만 바꿔 링크해 QEMU에서 실행한 결과입니다.
 
 ```text
 # arm-none-eabi-g++ ... file_a.cpp file_b.cpp
@@ -241,7 +241,7 @@ ctor g_logger
 main: g_timer.copied=0
 ```
 
-두 ELF의 `.init_array`는 모두 8바이트(entry 2개)이고, entry 순서만 반대입니다. 두 번째 빌드에서 `g_timer`는 아직 zero-initialized 상태인 `g_logger`의 `level` 0을 복사했습니다. 컴파일 경고도 링크 에러도 없습니다. CMake가 소스 목록 순서를 바꾸거나 파일을 라이브러리로 옮기면 이런 변화가 생깁니다.
+두 ELF의 `.init_array`는 모두 8바이트(entry 2개)이고, entry 순서만 반대입니다. 두 번째 빌드에서 `g_timer`는 아직 zero-initialized 상태인 `g_logger`의 `level` 0을 복사했습니다. 그러나 non-trivial 생성자가 시작되기 전에 그 객체의 member를 참조하면 미정의 동작입니다([class.cdtor](https://eel.is/c++draft/class.cdtor)). 이0은 당시 실행의 관측일 뿐 안전하게 읽을 수 있는 초기값 보장이 아닙니다. 재검증의 순서 fixture는 생성 전 객체 대신 이미 정적 초기화된 별도 unsigned 상태와 trace를 사용합니다. 컴파일 경고도 링크 에러도 없습니다. CMake가 소스 목록 순서를 바꾸거나 파일을 라이브러리로 옮기면 이런 변화가 생깁니다.
 
 이것이 **Static Initialization Order Fiasco**입니다. [ISO C++ FAQ](https://isocpp.org/wiki/faq/ctors#static-init-order)가 제시하는 해결책은 Construct-On-First-Use입니다.
 
@@ -384,7 +384,7 @@ zero-init 가정 변수(`static int counter = 0;`)가 SRAM에 남아 있던 값�
 
 ### 3. `__libc_init_array` 호출 누락
 
-필요한 동적 초기화가 실행되지 않습니다. 결과는 `KEEP` 누락 실험과 같아서, 생성자가 하나도 돌지 않고 객체가 zero-initialized 상태로 `main`에 들어갑니다. 가상 함수가 있는 객체라면 vptr도 0입니다.
+필요한 동적 초기화가 실행되지 않습니다. 결과는 `KEEP` 누락 실험과 같아서, 생성자가 하나도 돌지 않고 객체가 zero-initialized 상태로 `main`에 들어갑니다. vptr도 object 초기화 방식에 따라 달라집니다. Constant initialization으로 이미 유효한 vptr이 배치될 수 있으므로 virtual 객체이면 항상0이라고 단정하지 않습니다. 생성 전 객체 접근이 유효한지를 별도로 판단합니다.
 
 ### 4. Constructor에서 다른 TU의 static에 의존
 
@@ -402,7 +402,7 @@ zero-init 가정 변수(`static int counter = 0;`)가 SRAM에 남아 있던 값�
 
 극도로 작은 환경에서 startup을 직접 작성하는 패턴입니다.
 
-```cpp
+```cpp title="minimal-startup.cpp"
 // minimal_startup.cpp: 생략된 platform hook은 아래 한계를 참고합니다.
 #include <stdint.h>
 extern "C" {
@@ -434,7 +434,7 @@ void Reset_Handler(void) {
 }   // extern "C"
 ```
 
-이 골격은 .preinit_array, 소멸자 등록, FPU·clock·vector 설정 등 제품별 요구를 생략했습니다. 이 글의 QEMU 실험은 이 골격에 `.preinit_array` 순회와 semihosting 함수만 더한 C 버전으로 했고, 실제 보드에서는 실행하지 않았습니다. 같은 C 버전을 arm-none-eabi-gcc 16.2.0 `-Os -ffreestanding`으로 컴파일한 오브젝트에는 미정의 심볼이 링커 심볼(`_sidata` 등)과 `main`뿐이었습니다. 같은 파일을 `-ffreestanding` 없이 `-O2`로 컴파일하면 GCC가 복사·정리 루프를 `memcpy`·`memset` 호출로 바꿔 두 심볼이 미정의로 남았습니다(`-Os`에서는 바꾸지 않았습니다). C 라이브러리 없이 링크하는 startup은 `-ffreestanding` 또는 `-fno-tree-loop-distribute-patterns`로 이 변환을 막고, 오브젝트에 `arm-none-eabi-nm -u`를 돌려 확인합니다.
+이 골격은 .preinit_array, 소멸자 등록, FPU·clock·vector 설정 등 제품별 요구를 생략했습니다. 이 글의 QEMU 실험은 이 골격에 `.preinit_array` 순회와 semihosting 함수만 더한 C 버전으로 했고, 실제 보드에서는 실행하지 않았습니다. 같은 C 버전을 arm-none-eabi-gcc 16.2.0 `-Os -ffreestanding`으로 컴파일한 오브젝트에는 미정의 심볼이 링커 심볼(`_sidata` 등)과 `main`뿐이었습니다. 같은 파일을 `-ffreestanding` 없이 `-O2`로 컴파일하면 GCC가 복사·정리 루프를 `memcpy`·`memset` 호출로 바꿔 두 심볼이 미정의로 남았습니다(`-Os`에서는 바꾸지 않았습니다). 이 루프 변환을 제한할 때 `-ffreestanding` 또는 `-fno-tree-loop-distribute-patterns`를 검토하고, 오브젝트에 `arm-none-eabi-nm -u`를 돌려 필요한 지원을 확인합니다. `-ffreestanding` 하나가 다른 코드에서도 memcpy/memset 호출을 전부 없앤다는 보장은 아닙니다([Part1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags)).
 
 ## 정리
 

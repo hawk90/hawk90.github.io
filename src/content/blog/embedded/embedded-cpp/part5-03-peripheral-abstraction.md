@@ -68,6 +68,7 @@ public:
     }
 
     static void send(const uint8_t* data, size_t len) {
+        if (len == 0) return;
         for (size_t i = 0; i < len; ++i) send_byte(data[i]);
         while (!(regs().SR & (1 << 6)));   // TC
     }
@@ -86,7 +87,7 @@ if (Uart2::init(115200, 42'000'000)) {   // 실제 APB1 PCLK를 전달
 }
 ```
 
-이 UART 스케치는 STM32F407식 SR/DR/CR1, OVER8=0을 가정하며 실제 APB1 PCLK를 전달해야 합니다. OVER8=0에서 BRR은 USARTDIV를 1/16 단위로 담으므로 `pclk / baud`가 그대로 BRR 값이 되고, 실제 baud는 `pclk / BRR`입니다. 위 예의 42 MHz·115200에서 정수 나눗셈은 BRR 364(0x16C)로 실제 baud 115,384.6(+0.16%), 반올림하면 365(0x16D)로 115,068.5(−0.11%)입니다. 이 예에서는 반올림 쪽 오차가 작습니다. baud=0·오류와 timeout·RCC/AF 핀 설정은 생략했으므로 완전한 드라이버가 아닙니다. Uart2/Uart3는 주소 인자가 다르면 다른 type이지만 자원 독점이나 초기화 완료까지 보장하지 않습니다.
+이 UART 스케치는 STM32F407식 SR/DR/CR1, OVER8=0을 가정하며 실제 APB1 PCLK를 전달해야 합니다. OVER8=0에서 BRR은 USARTDIV를 1/16 단위로 담으므로 `pclk / baud`가 그대로 BRR 값이 되고, 실제 baud는 `pclk / BRR`입니다. 위 예의 42 MHz·115200에서 정수 나눗셈은 BRR 364(0x16C)로 실제 baud 115,384.6(+0.16%), 반올림하면 365(0x16D)로 115,068.5(−0.11%)입니다. 이 예에서는 반올림 쪽 오차가 작습니다. baud=0과 BRR 범위는 검사하지만 baud 오차 허용치·UART 오류·timeout·RCC/AF 핀 설정은 생략했으므로 완전한 드라이버가 아닙니다. send는 len>0이면 len바이트를 읽을 수 있는 유효 포인터를 요구합니다. len=0은 UART TC를 기다리지 않고 즉시 반환합니다. recv는 parity/framing/overrun 오류를 별도 보고하지 않으며 CR2/CR3의 이전 설정도 정리하지 않습니다. 이 init만으로 주변장치의 전체 초기 상태가 보장되지는 않습니다. Uart2/Uart3는 주소 인자가 다르면 다른 type이지만 자원 독점이나 초기화 완료까지 보장하지 않습니다.
 
 ## Interrupt-driven UART
 
@@ -192,7 +193,7 @@ public:
 };
 ```
 
-SPI 특성상 전송과 수신이 함께 이뤄집니다. 한 함수에서 처리합니다.
+이 SPI 스케치는 8비트 full-duplex frame을 전제로 합니다. SpiMode/SpiSpeed는 실제 CR1 필드와 맞는 인코딩이어야 하고 NSS 관리·클록·frame 폭·DR 접근 폭·OVR/MODF·timeout을 완성하지 않았습니다. 수신 완료 RXNE와 마지막 wire 전송 완료 BSY 해제를 같다고 가정하지 않습니다.
 
 ## SPI device — Chip Select 통합
 
@@ -202,8 +203,8 @@ class SpiDevice {
 public:
     static void init() {
         Spi::init(SpiMode::Mode0, SpiSpeed::Fast);
+        CsPin::set();   // 출력 latch를 inactive high로 먼저 준비
         CsPin::configure(GpioMode::Output);
-        CsPin::set();   // CS inactive (high)
     }
 
     static void select() { CsPin::clear(); }    // CS active low

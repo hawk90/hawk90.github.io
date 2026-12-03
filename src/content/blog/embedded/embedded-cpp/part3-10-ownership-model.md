@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"객체마다 owner는 한 명이고 나머지는 non-owning 참조입니다."** 누가 해제하는지를 타입으로 드러내면 복사로 생기는 double free는 컴파일 오류가 되고, raw `new`/`delete` 경로는 clang-tidy `cppcoreguidelines-owning-memory`가 지적합니다. dangling 참조는 여전히 수명 계약으로 지켜야 합니다.
+> **"단일 owner를 우선하고, 공유 소유가 필요하면 그 수명 계약을 명시합니다."** 누가 해제하는지를 타입으로 드러내면 복사로 생기는 double free는 컴파일 오류가 되고, raw `new`/`delete` 경로는 clang-tidy `cppcoreguidelines-owning-memory`가 지적합니다. dangling 참조는 여전히 수명 계약으로 지켜야 합니다.
 
 ## 어떤 문제를 푸는가
 
@@ -185,7 +185,7 @@ class Service {
     Database db_;                       // owner, value
     std::unique_ptr<Logger> logger_;    // owner, optional (nullable)
     std::optional<Config> config_;      // Config 내부 저장; Config의 추가 할당은 별도
-    Bus* bus_;                          // non-owning, nullable
+    Bus* bus_ = nullptr;                // non-owning, nullable
     EventLoop& loop_;                   // non-owning, non-null (참조 멤버)
 };
 ```
@@ -194,7 +194,7 @@ class Service {
 
 multi-task RTOS에서는 객체 공유가 복잡해집니다. 자주 쓰는 패턴은 다음과 같습니다.
 
-### 1. Message passing — 소유권 이전
+### 1. Message passing — 값 복사
 
 ```cpp
 // <type_traits>와 FreeRTOS queue 선언이 필요한 API 조각입니다.

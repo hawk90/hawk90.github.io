@@ -25,7 +25,7 @@ topics: ["embedded"]
 
 - 전이 검증을 컴파일 타임에 합니다.
 - invalid 전이는 빌드 실패로 잡힙니다.
-- 각 전이가 컴파일러에 의해 인라인됩니다.
+- 고정된 전이 조회의 상수 평가·인라인 기회를 제공합니다. 모든 런타임 action의 인라인을 보장하지는 않습니다.
 
 ```cpp
 constexpr auto next = transition<State::Idle, Event::Start>();   // 컴파일 타임
@@ -146,6 +146,10 @@ State transition(Paused p, ResumeEvent) {
     return Running{p.since};
 }
 
+State transition(Paused, StopEvent) {
+    return Stopped{};
+}
+
 // runtime 정책: 미정의 (state, event)는 현재 state 유지
 template<typename S, typename E>
 State transition(S s, E) {
@@ -162,7 +166,7 @@ void send_event(State& current, E ev) {
 
 State machine = Idle{};
 send_event(machine, StartEvent{});   // Idle → Running
-send_event(machine, StopEvent{});   // 현재 state에 전이가 없으면 유지
+send_event(machine, StopEvent{});   // Running → Stopped
 ```
 
 std::visit는 현재 활성 alternative뿐 아니라 모든 alternative와 event 조합에 대해 visitor가 유효해야 합니다. catch-all에 무조건 실패하는 static_assert를 두면 정상 Start event도 다른 state 조합 때문에 컴파일 실패합니다. 이 예시는 fallback을 상태 유지로 정하고, 전이가 없는 조합을 정적으로 금지하려면 앞의 template 인자 API처럼 호출 시 state도 type/value로 고정합니다. get_time은 runtime 함수이므로 해당 전이를 constexpr라고 표시하지 않습니다.
@@ -231,7 +235,7 @@ fsm.process_event(Pause{});
 fsm.process_event(Resume{});
 ```
 
-이 글에서는 Boost.SML을 설치·빌드하지 않았습니다. 아래 장단점은 저장소 README의 설명입니다.
+재검토에서는 공식 Boost.SML v1.1.11 헤더로 본문의 flat 전이 테이블을 빌드하고 Start/Pause/Resume/Stop action 순서를 실행했습니다. 계층 전파·guard·예외·실제 I/O는 별도 계약이며 flat 실행으로 검증됐다고 간주하지 않습니다.
 
 장점은 다음과 같습니다.
 

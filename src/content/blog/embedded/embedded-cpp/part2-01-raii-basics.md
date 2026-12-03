@@ -41,7 +41,7 @@ void process() {
 }
 ```
 
-경로마다 정리 코드를 반복해야 하고, 새 경로를 추가할 때 빠뜨리기 쉽습니다. 예외가 도는 환경이라면 `read_data` 안에서 던진 예외가 이 함수를 지나가는 경로마다 따로 정리 코드가 필요해집니다.
+C에서도 공통 cleanup label·함수 분리로 반복을 줄일 수 있습니다. 위 스케치는 malloc/fopen 실패 검사도 생략했으므로 완성된 C 자원 관리 예제는 아닙니다. 경로마다 직접 정리 계약을 유지해야 하고, 새 경로를 추가할 때 빠뜨리기 쉽습니다. 예외가 도는 환경이라면 `read_data` 안에서 던진 예외가 이 함수를 지나가는 경로마다 따로 정리 코드가 필요해집니다.
 
 **RAII** (Resource Acquisition Is Initialization)는 이 문제를 언어 차원에서 해결합니다.
 
@@ -68,9 +68,9 @@ void process() {
 
 C++ 표준이 다음 시점에 소멸자 호출을 보장합니다.
 
-- 함수가 return하면 모든 local 객체의 소멸자가 호출됩니다.
+- 함수가 return하면 소멸 대상인 생성 완료 자동 저장 객체의 소멸자가 호출됩니다. 함수 내부 static 객체는 이 시점에 소멸하지 않습니다.
 - 처리할 예외로 stack unwinding이 진행되면 생성이 완료된 자동 객체를 역순으로 소멸시킵니다. 생성에 실패한 객체 자체의 소멸자는 호출되지 않습니다. 처리되지 않은 예외와 `terminate` 경로에는 같은 정리 보장을 적용하지 않습니다.
-- 객체가 delete되면 소멸자가 호출됩니다.
+- 유효한 delete 표현식의 대상 객체는 올바른 타입·소유권 계약에 따라 소멸합니다. 잘못된 base 삭제나 중복 delete를 RAII가 정상화하지는 않습니다.
 - `main`이 반환하거나 `exit`가 불리면 static 객체의 소멸자가 호출됩니다([basic.start.term]/1). `main`이 끝나지 않는 무한 루프 firmware에서는 이 시점이 오지 않습니다.
 
 ## 임베디드의 RAII — 5가지 자원
@@ -206,7 +206,7 @@ public:
 void shared() {
     InterruptGuard guard;   // disable
     counter++;
-    if (counter > MAX) return;   // 자동 enable
+    if (counter > MAX) return;   // 진입 PRIMASK로 복원
 }
 ```
 
@@ -300,7 +300,7 @@ public:
 };
 ```
 
-**Rule of Three (C++98)**: 소멸자, 복사 생성자, 복사 대입 중 하나를 정의하면 셋 다 정의합니다.
+**Rule of Three (C++98)**: 소멸자·복사 생성자·복사 대입 중 하나를 직접 다룰 때 나머지 복사 정책도 함께 검토합니다. 정의·default·delete 중 맞는 계약을 고르는 지침입니다.
 
 **Rule of Five (C++11)**: 위 셋에 이동 생성자와 이동 대입까지 포함해 복사·이동 정책을 함께 검토합니다. 반드시 모두 구현해야 한다는 뜻은 아니며, 자원 특성에 따라 delete하거나 이동도 금지할 수 있습니다.
 
@@ -380,7 +380,7 @@ move not noexcept          copies=7 moves=0
 ## 자주 보는 함정과 안티패턴
 
 ### 1. 소멸자에서 예외
-C++11부터 소멸자는 따로 적지 않으면 `noexcept`입니다. 그래서 소멸자에서 던진 예외는 바깥 `catch`에 닿지 못하고 `std::terminate`로 끝납니다. `~Closer() { throw 1; }`를 `try { Closer c; } catch (int) {}` 안에서 쓰면 g++-16은 컴파일 때 `warning: 'throw' will always call 'terminate' [-Wterminate]`를 내고, 실행하면 `terminate called after throwing an instance of 'int'`와 함께 exit 134(SIGABRT)로 끝납니다. 해제 API도 예외를 던지지 않도록 계약을 정합니다. `-fno-exceptions`에서는 소스의 `throw`가 컴파일 오류입니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#1-예외-처리)).
+별도 예외 명세가 없는 소멸자는 기반·멤버 소멸자의 예외 명세에 영향을 받습니다. 이 예처럼 모두 non-throwing인 경우는 noexcept(true)이지만, noexcept(false)인 멤버를 가지면 암묵적으로 throwing 명세가 될 수 있습니다. 그래서 소멸자에서 던진 예외는 바깥 `catch`에 닿지 못하고 `std::terminate`로 끝납니다. `~Closer() { throw 1; }`를 `try { Closer c; } catch (int) {}` 안에서 쓰면 g++-16은 컴파일 때 `warning: 'throw' will always call 'terminate' [-Wterminate]`를 내고, 실행하면 `terminate called after throwing an instance of 'int'`와 함께 exit 134(SIGABRT)로 끝납니다. 해제 API도 예외를 던지지 않도록 계약을 정합니다. `-fno-exceptions`에서는 소스의 `throw`가 컴파일 오류입니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#1-예외-처리)).
 
 ```cpp
 ~Resource() noexcept {

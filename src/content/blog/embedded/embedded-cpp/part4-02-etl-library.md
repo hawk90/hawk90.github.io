@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 어떤 문제를 푸는가
 
-`std::array`를 제외한 표준 컨테이너는 기본 allocator로 heap을 사용합니다([Part 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc)). heap을 쓰지 않기로 한 프로젝트에서는 이 컨테이너들을 쓸 수 없습니다. ETL은 STL과 비슷한 인터페이스를 fixed-size + zero heap으로 제공합니다.
+`std::array`와 C++26 `std::inplace_vector`를 제외한 표준 시퀀스·연관 컨테이너는 기본 allocator로 저장소를 동적 확보합니다([Part 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc)). heap을 쓰지 않기로 한 프로젝트에서는 이 컨테이너들을 쓸 수 없습니다. ETL은 STL과 비슷한 인터페이스를 fixed-size + zero heap으로 제공합니다.
 
 ```cpp
 #include <etl/vector.h>
@@ -34,7 +34,7 @@ if (v.full()) { /* */ }
 - `etl::observer` (Observer 패턴)
 - `etl::string` (fixed-size)
 
-홈은 [etlcpp.com](https://www.etlcpp.com/)이며 MIT 라이선스의 header-only 라이브러리입니다. 이 글의 확인은 2026-09-08에 공개된 20.49.0 release(GitHub API 기준 최신)의 헤더로 했습니다.
+홈은 [etlcpp.com](https://www.etlcpp.com/)이며 MIT 라이선스의 header-only 라이브러리입니다. 이 글의 확인은 2026-09-08에 공개된 고정한 20.49.0 release의 헤더로 했습니다.
 
 ## 기본 컨테이너
 
@@ -139,7 +139,7 @@ d(42);   // h.on_event(42) 호출
 
 delegate 자체는 호출 대상과 stub을 저장하며 동적으로 호출 wrapper를 할당하지 않습니다. 정확한 sizeof와 대상 객체의 수명은 ABI·판에 따라 확인합니다.
 
-함수와 lambda도 받을 수 있습니다.
+자유 함수와 정적 멤버 함수도 받을 수 있습니다. 이 delegate는 대상 객체를 소유하지 않으므로 상태 있는 callable·lambda는 해당 판의 생성 API와 대상 수명을 확인합니다.
 
 ```cpp
 auto d1 = etl::delegate<int(int, int)>::create<add_function>();
@@ -252,7 +252,7 @@ router.receive(TempMessage{25.0f});
 router.receive(PressureMessage{101.3f});
 ```
 
-message type별 dispatch가 컴파일 타임에 결정되며 RTTI를 쓰지 않습니다.
+수신 가능한 메시지 집합과 핸들러가 템플릿으로 정해지며 RTTI는 쓰지 않습니다. 실제 `receive`는 런타임 message ID를 보고 해당 핸들러로 분기합니다.
 
 ## etl::array vs std::array
 
@@ -367,7 +367,7 @@ header-only 라이브러리는 include하는 모든 TU가 헤더를 다시 파�
 | Header-only | 컴파일 시간 |
 | Fixed-size 명시 | 동적 크기 불가 |
 | FSM, router 포함 | 학습 곡선 |
-| 최신 release 20.49.0 (2026-09-08) | 기본 구성에서 오류 검사 꺼짐 |
+| 검증 판 20.49.0 (2026-09-08) | 기본 구성에서 오류 검사 꺼짐 |
 
 ## 정리
 

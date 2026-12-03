@@ -90,7 +90,7 @@ void push(Node* n) {
 3. CAS로 `head == old_head`면 `n`으로 교체합니다.
 4. 다른 thread가 끼어들어 `head`가 변경되었으면 CAS가 실패하므로 retry합니다.
 
-retry loop이 lock-free의 특징이며 deadlock이 없습니다. C++ 표준은 lock-free 실행이 다른 스레드가 모두 막혀 있을 때 완료되는 것만 요구하고, 동시에 돌 때 적어도 하나가 완료되는 것은 권고(should)로 둡니다([intro.progress]/2). 어느 쪽도 특정 스레드가 계속 CAS에 실패하는 starvation은 막지 않습니다.
+이 push가 lock-free인지 판단하려면 Node가 살아 있고 각 push가 독점 소유한 node만 쓰며 atomic pointer CAS도 lock-free라는 전제가 필요합니다. 재시도 루프 자체는 진행 보장의 증명이 아니며 node 회수·재사용은 별도 계약입니다. C++ 표준은 lock-free 실행이 다른 스레드가 모두 막혀 있을 때 완료되는 것만 요구하고, 동시에 돌 때 적어도 하나가 완료되는 것은 권고(should)로 둡니다([intro.progress]/2). 어느 쪽도 특정 스레드가 계속 CAS에 실패하는 starvation은 막지 않습니다.
 
 ## ABA Problem
 
@@ -230,7 +230,7 @@ void main_loop() {
 
 ## MPMC Queue — 복잡
 
-Multi-Producer Multi-Consumer는 producer끼리 slot을 다투므로 CAS와 ABA 대책이 필요합니다. Boost.Lockfree 같은 검증된 라이브러리를 활용합니다. 이 글에서는 Boost.Lockfree를 빌드하지 않았습니다.
+Multi-Producer Multi-Consumer는 producer끼리 slot을 다투므로 CAS와 ABA 대책이 필요합니다. Boost.Lockfree 같은 검증된 라이브러리를 활용합니다. 재검토에서는 Boost 1.87.0의 아래 고정 capacity queue를 host에서 빌드하고 고갈·재사용·다중 producer/consumer 전달을 실행했습니다. 이것은 보드의 lock-free property나 ISR 안전성 증거는 아닙니다. 별도 Apple Clang 21 ThreadSanitizer 검사에서는 Boost 1.87.0의 queue/freelist 내부 data race 경고가 발생했습니다. 기능 전달 성공·ASan/UBSan 통과와 TSan 무경고는 다른 판정입니다. 유사한 [upstream 보고 #78](https://github.com/boostorg/lockfree/issues/78)이 있지만 이 실행의 경고 원인이나 false positive 여부를 확정하지 않았으므로 제품 채택 전 추가 분석이 필요합니다.
 
 ```cpp
 // 직접 구현 어렵다 — 검증된 라이브러리 사용
@@ -285,7 +285,7 @@ extern "C" unsigned increment(unsigned* value) {
 | `__atomic_always_lock_free(4, 0)` (GCC) | true (`static_assert` 통과) | false (`static_assert failed`) |
 | Clang 23.1.5 `--target=arm-none-eabi` | `ldrex`/`strex` | load/store까지 모두 `__atomic_load_4`·`__atomic_store_4`·`__atomic_fetch_add_4` 호출, `warning: ... exceeds the max lock-free size (0 bytes) [-Watomic-alignment]` |
 
-M0 오브젝트를 `-nostdlib -lgcc`로 링크하면 `undefined reference to '__atomic_fetch_add_4'`로 실패했습니다. 이 툴체인의 libgcc가 ARMv6-M용 atomic helper를 제공하지 않기 때문입니다. M0에서 쓰려면 helper를 직접 구현해야 하는데, ARMv6-M에는 exclusive 명령이 없으니 그 구현은 PRIMASK로 인터럽트를 막는 critical section이 됩니다.
+M0 오브젝트를 `-nostdlib -lgcc`로 링크하면 `undefined reference to '__atomic_fetch_add_4'`로 실패했습니다. 이 툴체인의 libgcc가 ARMv6-M용 atomic helper를 제공하지 않기 때문입니다. 이 구성에서 M0로 링크하려면 해당 ABI의 atomic helper를 제공하는 런타임이 필요합니다. 단일 코어 ARMv6-M에서 IRQ를 저장·차단·복원하는 helper도 가능하지만 NMI·중첩·멀티코어·ISR 재진입 계약을 별도로 설계해야 합니다. PRIMASK 구현을 모든 플랫폼의 유일한 해법으로 일반화하지 않습니다.
 
 ## 자주 보는 함정과 안티패턴
 

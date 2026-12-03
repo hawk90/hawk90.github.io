@@ -38,7 +38,7 @@ void process(std::pmr::vector<int>& v) {
 }
 ```
 
-메모리 출처를 런타임 객체(`memory_resource*`)로 넘기므로 컨테이너 타입이 하나로 유지되고, `process`도 한 번만 컴파일됩니다. 대가는 할당마다 가상 호출 한 번입니다.
+메모리 출처를 런타임 객체(`memory_resource*`)로 넘기므로 컨테이너 타입이 하나로 유지되고, `process`도 한 번만 컴파일됩니다. resource 인터페이스에는 할당·해제·동등성 검사에 가상 호출 경계가 있습니다. 실제 간접 호출 수는 resource chain과 컴파일러의 devirtualization에 달립니다.
 
 ## 핵심 — memory_resource
 
@@ -57,7 +57,7 @@ public:
         do_deallocate(p, bytes, alignment);
     }
 
-    bool is_equal(const memory_resource& other) const {
+    bool is_equal(const memory_resource& other) const noexcept {
         return do_is_equal(other);
     }
 
@@ -133,11 +133,11 @@ void process_request() {
     process_orders(orders);
 
     // 함수 끝 — orders는 소멸하지만 buffer는 안 비워짐
-    // 다음 호출에 release 또는 reset 필요
+    // 모든 관련 컨테이너와 참조를 제거한 뒤 release 필요
 }
 
 void reset_pool() {
-    g_pool.release();   // 또는 buffer 재할당
+    g_pool.release();   // 살아 있는 사용자·외부 참조가 없을 때만
 }
 ```
 
@@ -330,7 +330,7 @@ std::pmr::vector<int>* make() {
 resource는 vector보다 오래 살아 있어야 합니다.
 
 ### 4. Virtual 호출 비용
-`std::pmr`은 할당·해제마다 `do_allocate`·`do_deallocate` 가상 호출을 거칩니다. 호출 횟수는 원소 수가 아니라 할당 횟수입니다. 호출을 세는 resource로 재 보면 `std::pmr::vector<int>`에 `push_back` 100번(reserve 없음)은 `do_allocate`를 8번 불렀습니다(libstdc++·libc++ 동일). 원소마다 노드를 할당하는 `pmr::list`·`pmr::map`은 원소 수만큼 부릅니다. 이 글에서는 호출당 cycle을 재지 않았습니다.
+`std::pmr`은 할당·해제 때 `do_allocate`·`do_deallocate` 가상 인터페이스를 사용합니다. 컴파일러가 resource 타입을 알면 직접 호출·인라인할 수 있습니다. 호출 횟수는 원소 수가 아니라 할당 횟수입니다. 호출을 세는 resource로 재 보면 `std::pmr::vector<int>`에 `push_back` 100번(reserve 없음)은 `do_allocate`를 8번 불렀습니다(libstdc++·libc++ 동일). 원소마다 노드를 할당하는 `pmr::list`·`pmr::map`은 원소 수만큼 부릅니다. 이 글에서는 호출당 cycle을 재지 않았습니다.
 
 ### 5. RTTI 의존 비교
 do_is_equal은 사용자 구현이 필요한 순수 가상 함수입니다. identity 비교에는 RTTI가 필요하지 않습니다.

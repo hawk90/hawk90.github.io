@@ -184,7 +184,7 @@ void register_driver(D& driver) {
 }
 ```
 
-Driver를 만족하지 않는 type은 시그니처에서 거부되므로 function body 안에서 검사를 할 필요가 없습니다.
+Driver를 만족하지 않는 타입은 시그니처에서 거부됩니다. 이는 호출식·반환 타입의 문법적 계약이며 실제 초기화 성공, 주소·길이의 유효성, 레지스터 상태 같은 런타임 검사는 여전히 필요합니다.
 
 ## 임베디드 — 컴파일 타임 dispatch with concepts
 
@@ -413,13 +413,13 @@ int main() {
 
 Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++20 -Wall -Wextra -pedantic-errors concept-check.cpp -o concept-check && ./concept-check`가 exit 0이었습니다. `-DBAD_CALL`은 위의 `constraints not satisfied` 진단으로, g++-16에서는 `error: no matching function for call to 'Bad::log()'`로 거부됩니다. 제약을 base 템플릿 매개변수로 옮기면 `Good`의 base 지정 시점에 검사가 실패한다는 것은 [Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism#c20-concepts--crtp)에서 두 컴파일러로 확인했습니다.
 
-[atomic constraint 규칙](https://eel.is/c++draft/temp.constr.atomic)과 [제약의 부분 순서 규칙](https://eel.is/c++draft/temp.constr.order)을 참고합니다. concept은 오버로드 후보를 고르는 컴파일 타임 장치라 생성 코드를 바꾸지 않습니다.
+[atomic constraint 규칙](https://eel.is/c++draft/temp.constr.atomic)과 [제약의 부분 순서 규칙](https://eel.is/c++draft/temp.constr.order)을 참고합니다. concept 검사 자체는 런타임 dispatch를 추가하지 않습니다. 다만 제약으로 선택되는 오버로드가 달라지면 실행 동작과 생성 코드도 달라질 수 있습니다.
 
 ## C++20 concepts의 실용 가치
 
 1. **에러 메시지** — 호출 위치에서 어떤 계약을 만족하지 않는지 드러냅니다. 위 측정처럼 메시지가 짧아지지는 않습니다.
 2. **자체 문서화** — 함수 시그니처가 제약을 명시합니다.
-3. **오버로드 명확화** — 더 specific한 concept이 우선합니다.
+3. **오버로드 명확화** — atomic constraint의 subsumption으로 더 제약된 후보가 우선하며, 서로 포함하지 않는 제약은 모호할 수 있습니다.
 4. **SFINAE 대체** — 짧고 읽기 좋습니다.
 
 ## 정리
