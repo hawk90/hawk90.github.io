@@ -89,7 +89,7 @@ cmake -B build -DENABLE_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/opt/myapp
 
 ### 이미 존재하는 캐시 변수
 
-캐시 변수는 **이미 존재하면 덮어쓰지 않습니다**. 이 동작 덕분에 사용자 설정이 보존됩니다.
+일반적인 `set(... CACHE STRING/BOOL/PATH ...)`는 `FORCE`가 없으면 기존 캐시 값을 보존합니다. `CACHE INTERNAL`은 예외로 FORCE를 암시하므로 기존 값도 갱신합니다. 타입과 FORCE를 구분해야 사용자 설정을 보존할 수 있습니다.
 
 ```cmake
 # 첫 번째 cmake 실행: MY_VAR = "default"가 캐시에 저장됨
@@ -766,7 +766,7 @@ set(ENABLE_TESTS OFF CACHE BOOL "" FORCE)
 - **캐시 변수**는 `CMakeCache.txt`에 저장되어 재설정 시 유지됩니다.
 - `option()`은 불리언 캐시 변수의 단축 문법입니다.
 - 명령줄에서 `-DVAR=value`로 캐시 변수를 설정합니다.
-- 캐시 변수는 **이미 존재하면 덮어쓰지 않습니다**.
+- 일반 CACHE 대입은 기존 값을 보존하지만 FORCE와 INTERNAL 대입은 덮어쓸 수 있습니다.
 - **일반 변수가 같은 이름의 캐시 변수보다 우선**합니다.
 - `configure_file()`로 CMake 변수를 C/C++ 헤더로 내보냅니다.
 - **CMakePresets.json**으로 빌드 설정을 미리 정의합니다.

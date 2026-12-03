@@ -370,7 +370,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 ```
 
-`-e`는 첫 실패에서 중단, `-u`는 미정의 변수 사용 시 에러, `-o pipefail`은 파이프라인 중 하나라도 실패하면 전체를 실패로 봅니다. 차이는 파이프라인과 미정의 변수에서 드러납니다.
+`-e`는 조건문·AND/OR 목록 등 셸의 예외 문맥을 제외한 실패에서 중단, `-u`는 미정의 변수 사용 시 에러, `-o pipefail`은 파이프라인 중 하나라도 실패하면 전체를 실패로 봅니다. 차이는 파이프라인과 미정의 변수에서 드러납니다.
 
 ```text
 $ make -f default.mk     # SHELL 기본값(/bin/sh -c)
@@ -516,7 +516,7 @@ build/output.txt.gz: input.txt
 	gzip -c $< > $@
 ```
 
-이제 레시피가 실패하면 *Make가 타겟 파일을 삭제*하고, 다음 빌드가 처음부터 다시 시도합니다. 아래 "직접 확인" 절에서 실제로 돌려 봅니다. [매뉴얼 5.5절](https://www.gnu.org/software/make/manual/html_node/Errors.html)은 이 동작이 "거의 항상 원하는 것"이지만 역사적 관행이 아니어서 호환성 때문에 명시적으로 켜야 한다고 설명합니다.
+이제 레시피가 실패하고 타겟의 mtime이 변경됐다면 *Make가 타겟 파일을 삭제*하고, 다음 빌드가 처음부터 다시 시도합니다. 아래 "직접 확인" 절에서 실제로 돌려 봅니다. [매뉴얼 5.5절](https://www.gnu.org/software/make/manual/html_node/Errors.html)은 이 동작이 "거의 항상 원하는 것"이지만 역사적 관행이 아니어서 호환성 때문에 명시적으로 켜야 한다고 설명합니다.
 
 ### 그 외 자주 보는 특수 타겟
 
@@ -642,7 +642,7 @@ $ test ! -e partial.txt; echo $?
 0
 ```
 
-`build/`에 파일이 추가돼도 두 번째 `make`는 `output.txt`를 다시 복사하지 않습니다. `partial.txt` 레시피는 파일을 쓴 뒤 실패하고, Make가 `Deleting file`을 출력하며 그 파일을 지웁니다. `.DELETE_ON_ERROR:` 줄을 지운 Makefile로 같은 명령을 실행하면 `Error 1`까지는 같지만 `Deleting file` 줄이 없고, `partial.txt`가 `partial` 한 줄을 담은 채 남았습니다.
+`build/`에 파일이 추가돼도 두 번째 `make`는 `output.txt`를 다시 복사하지 않습니다. `partial.txt` 레시피는 파일을 쓴 뒤 실패하고, Make가 `Deleting file`을 출력하며 그 파일을 지웁니다. `.PRECIOUS`로 지정한 타겟은 실패 삭제에서도 보호됩니다. `.DELETE_ON_ERROR:` 줄을 지운 Makefile로 같은 명령을 실행하면 `Error 1`까지는 같지만 `Deleting file` 줄이 없고, `partial.txt`가 `partial` 한 줄을 담은 채 남았습니다.
 
 ## 작은 예시 — 주요 요소 적용
 

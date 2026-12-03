@@ -436,7 +436,7 @@ CMake Error at /opt/homebrew/share/cmake/Modules/FindPkgConfig.cmake:1243 (messa
 **장점**
 - *소스 버전 통일*. 모든 개발자와 CI가 같은 소스를 빌드합니다. 다만 그 소스가 내 toolchain에서 컴파일되는지는 별개입니다(아래 ExternalProject 절의 zlib 1.3이 그 예).
 - *디버깅 가능*. 의존 라이브러리도 내 빌드에 같이 들어가서 *그 안까지 스텝 인*이 됨.
-- *버전 고정*. Git tag로 정확한 상태를 묶을 수 있음.
+- *버전 지정*. 릴리스 tag를 선택할 수 있습니다. 재현성이 엄격히 필요하면 이동 가능한 tag 이름 대신 전체 commit hash를 고정하고, 아카이브는 URL_HASH로 내용을 검증합니다.
 
 **단점**
 - *빌드 시간 증가*. 내 코드뿐 아니라 의존성도 같이 컴파일.
@@ -833,7 +833,7 @@ FetchContent_Declare(fmt
 - **FetchContent**로 구성 시점에 소스를 다운로드합니다.
 - 시스템 우선, FetchContent 폴백 패턴을 활용하세요.
 - `CMAKE_PREFIX_PATH`, `<Pkg>_ROOT`로 탐색 경로를 지정합니다.
-- Git 태그는 **고정된 버전**을 사용하세요.
+- Git은 릴리스 tag 또는 전체 commit hash를 선택하고, 같은 이름의 tag가 이동할 수 있다는 점을 구분합니다.
 
 ## 다음 장 예고
 

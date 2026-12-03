@@ -78,7 +78,7 @@ $(TARGET): $(OBJS)
 	@echo "[LINK] $@"
 	@$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILDDIR)/%.o: $(SRCDIR)/%.c | $(BUILDDIR)
+$(BUILDDIR)/%.o: $(SRCDIR)/%.c Makefile | $(BUILDDIR)
 	@echo "[CC] $<"
 	@$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
@@ -98,6 +98,8 @@ run: $(TARGET)
 
 -include $(DEPS)
 ```
+
+이 골격은 Makefile 파일 수정도 오브젝트 재빌드에 반영하지만, CC/CFLAGS 같은 명령줄 변경·소스 삭제를 별도 signature로 추적하지는 않습니다. 해당 변경은 clean/rebuild 또는 새 빌드 디렉터리로 검증합니다. `make -j clean all`처럼 독립 목표를 동시에 요청하지 않습니다.
 
 ### 한눈에 짚어 볼 점
 
@@ -215,7 +217,7 @@ $(TARGET): $(OBJS)
 	@echo "[LINK] $@"
 	@$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILDDIR)/%.o: $(SRCDIR)/%.cpp | $(OBJDIRS)
+$(BUILDDIR)/%.o: $(SRCDIR)/%.cpp Makefile | $(OBJDIRS)
 	@echo "[CXX] $<"
 	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
@@ -314,6 +316,7 @@ GNU binutils `ar`에는 오브젝트를 복사하지 않고 경로만 기록하�
 운영체제마다 확장자와 옵션이 다릅니다.
 
 ```makefile
+LIBNAME := mylib
 UNAME := $(shell uname -s)
 ifeq ($(UNAME),Darwin)
     LIBEXT := dylib
@@ -323,7 +326,6 @@ else
     LIBFLAGS := -shared -fPIC -Wl,-soname,lib$(LIBNAME).so.1
 endif
 
-LIBNAME := mylib
 LIBSRCS := $(wildcard lib/*.c)
 LIBOBJS := $(LIBSRCS:.c=.o)
 
@@ -337,7 +339,7 @@ lib/%.o: lib/%.c
 
 `-fPIC`가 정말 필요한지는 타겟에 따라 다릅니다. 이 macOS(arm64)의 Apple clang은 `-fPIC` 없이도 `clang -###` 출력에 `-mrelocation-model pic -pic-level 2`가 들어 있어 이미 위치 독립 코드를 만들었습니다. Linux 쪽 분기(`-shared -fPIC -Wl,-soname`)는 이 글에서 실행하지 않았습니다.
 
-> 💡 **라이브러리 이름 체인**: 실행 파일이 런타임에 찾는 이름은 라이브러리 파일 이름이 아니라 그 안에 기록된 이름입니다. Linux는 `-Wl,-soname`, macOS는 `-install_name`으로 기록합니다. 위 macOS 분기로 만든 `libmylib.dylib`에 `otool -D`를 실행하면 `@rpath/libmylib.1.dylib`가 나왔고, 이 라이브러리에 링크한 실행 파일은 바로 실행하자 `dyld: Library not loaded: @rpath/libmylib.1.dylib`로 실패했습니다. `ln -sf libmylib.dylib libmylib.1.dylib`로 그 이름의 링크를 만들자 정상 실행됐습니다. 버전 번호가 붙은 심볼릭 링크 체인을 설치 규칙에서 함께 만들어야 하는 이유입니다.
+> 💡 **라이브러리 이름 체인**: 실행 파일이 런타임에 찾는 이름은 라이브러리 파일 이름이 아니라 그 안에 기록된 이름입니다. Linux는 `-Wl,-soname`, macOS는 `-install_name`으로 기록합니다. 위 macOS 분기로 만든 `libmylib.dylib`에 `otool -D`를 실행하면 `@rpath/libmylib.1.dylib`가 나왔고, 이 라이브러리에 링크한 실행 파일은 바로 실행하자 `dyld: Library not loaded: @rpath/libmylib.1.dylib`로 실패했습니다. `ln -sf libmylib.dylib libmylib.1.dylib`로 그 이름의 링크를 만들고 실행 파일의 rpath가 라이브러리 디렉터리를 가리키면 정상 실행할 수 있습니다. 예를 들어 같은 디렉터리에 둘 때 링크 옵션 `-Wl,-rpath,@loader_path`를 사용합니다. 심볼릭 링크만으로 rpath 검색 경로가 생기지는 않습니다. 버전 번호가 붙은 심볼릭 링크 체인을 설치 규칙에서 함께 만들어야 하는 이유입니다.
 
 ---
 
@@ -498,8 +500,10 @@ test-verbose: $(TESTS)
 $(BUILDDIR)/tests/%: $(BUILDDIR)/tests/%.o $(LIBOBJS) | $(BUILDDIR)/tests
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILDDIR)/tests/%.o: $(TESTSRCDIR)/%.c | $(BUILDDIR)/tests
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+$(BUILDDIR)/tests/%.o: $(TESTSRCDIR)/%.c Makefile test-rules.mk | $(BUILDDIR)/tests
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+-include $(TESTOBJS:.o=.d)
 
 $(BUILDDIR)/tests:
 	@mkdir -p $@
@@ -522,7 +526,7 @@ $ echo $?
 
 실패가 Make의 종료 코드 2로 전달됐습니다. `test-verbose`도 각 테스트의 출력을 보여 준 뒤 `exit $$failed`로 같은 방식으로 실패했습니다. 출력을 보여 주려고 `$$t || true`처럼 실패를 버리면 CI는 이 빌드를 성공으로 기록합니다.
 
-마지막 `rm` 줄은 Ch 4의 중간 파일 삭제입니다. 테스트 `.o`는 패턴 규칙 사슬 중간에서만 생기므로 Make가 빌드 뒤에 지웠습니다. 테스트 실행 파일이 최신이면 다음 `make test`도 `.o`를 다시 만들지 않으므로 동작에는 문제가 없지만, `.o`를 남기려면 `.SECONDARY: $(TESTOBJS)`를 추가합니다.
+마지막 `rm` 줄은 Ch 4의 중간 파일 삭제입니다. 테스트 `.o`는 패턴 규칙 사슬 중간에서만 생기므로 Make가 빌드 뒤에 지웠습니다. 테스트 소스도 -MMD/-MP로 생성한 .d를 포함해야 헤더 변경을 추적할 수 있습니다. 테스트 실행 파일이 최신이면 다음 `make test`도 `.o`를 다시 만들지 않으며, `.o`를 남기려면 `.SECONDARY: $(TESTOBJS)`를 추가합니다.
 
 ---
 
@@ -571,7 +575,7 @@ Linux는 `nproc`, `nproc`이 없는 macOS는 `sysctl -n hw.ncpu`, 둘 다 실패
 make[1]: warning: -j4 forced in makefile: resetting jobserver mode.
 ```
 
-하위 Make가 상위의 jobserver를 버리고 자기 `-j4`를 쓰므로, 전체 동시 작업 수가 사용자가 준 `-j2`를 넘을 수 있습니다. 다른 Makefile에서 불릴 수 있는 Makefile에는 이 두 줄을 넣지 않고, 사용자가 직접 부르는 최상위 Makefile에만 둡니다.
+하위 Make가 상위의 jobserver를 버리고 자기 `-j4`를 쓰므로, 전체 동시 작업 수가 사용자가 준 `-j2`를 넘을 수 있습니다. 다른 Makefile에서 불릴 수 있는 Makefile에는 이 두 줄을 넣지 않습니다. 최상위에서도 사용자의 `-j` 선택을 존중하려면 자동 덮어쓰기 대신 호출 명령이나 CI 설정에서 병렬도를 지정합니다.
 
 ### `install` 표준 타겟
 
@@ -717,7 +721,7 @@ $(BUILDDIR)/%.o: src/%.c
 **해결**: 오브젝트가 디렉터리에 order-only로 의존하게 합니다.
 
 ```makefile
-$(BUILDDIR)/%.o: $(SRCDIR)/%.c | $(BUILDDIR)
+$(BUILDDIR)/%.o: $(SRCDIR)/%.c Makefile | $(BUILDDIR)
 	$(CC) -c $< -o $@
 
 $(BUILDDIR):
