@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"Linux PCI 코어는 장치를 찾아 `struct pci_dev`로 만들고, 드라이버의 `id_table`과 맞춰 `probe()`를 부르고, 그 결과를 sysfs로 보여 줍니다."** firmware가 먼저 배치한 BAR를 그대로 쓸지 다시 배치할지도 커널이 정합니다. 이 장은 QEMU `edu` 장치용으로 직접 짠 작은 드라이버로 probe·remove·bind·driver_override·rescan을 한 번씩 돌려 봅니다.
 
-[Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)·[Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 장치가 자기를 광고하는 레지스터를 봤습니다. 이 장은 Linux v6.12가 그 레지스터를 읽어 드라이버 모델로 엮는 흐름을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 따라갑니다.
+[Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)·[Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 장치가 자기를 광고하는 레지스터를 봤습니다. 이 장은 Linux v6.12가 그 레지스터를 읽어 드라이버 모델로 엮는 흐름을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 최초 커널6.12.116)에서 따라갑니다. 2026-12-01 재검증은 같은 모델의 별도 overlay와 Linux6.12.118용 headers로 EDU 모듈을 실제 빌드해 MSI handler·실패 unwind·bind/override/remove/rescan을 확인했습니다. 아래 NVMe I/O·trace도 같은 guest에서 다시 실행했습니다.
 
 ## Boot Enumeration — firmware 배치를 버리고 다시 놓다
 
@@ -33,12 +33,12 @@ nvme nvme0: pci function 0000:01:00.0
 
 (`journalctl -k -b` 발췌.) `assigned`가 없는 window·BAR 줄은 Linux가 읽은 firmware의 배치이고, `assigned`가 붙은 줄은 Linux가 새로 정한 주소입니다. NVMe BAR0이 0x10a00000에서 0x10000000으로 옮겨졌습니다.
 
-이유는 Linux v6.12 `pci_acpi_scan_root()`(`drivers/pci/pci-acpi.c:1667-1711`)에 있습니다. host bridge의 `preserve_config`가 참이면 firmware 배치를 claim하고, 아니면 `pci_assign_unassigned_root_bus_resources()`가 주석대로 "reassign everything"합니다. `preserve_config`는 ACPI host bridge에 "PCI Boot Configuration" `_DSM`이 있고 0을 돌려줄 때만 참입니다(`pci_acpi_preserve_config()`, 123-143행). 이 VM은 그 조건을 만족하지 않아 전부 다시 배치됐습니다. DT로 부팅하는 [Bootloader Ch 34](/blog/embedded/bootloader/chapter34-pcie-enumeration)의 U-Boot 경로에서는 같은 판단을 `_DSM` 대신 DT의 `linux,pci-probe-only` 속성이 합니다(`drivers/pci/of.c:255-283`, `probe.c:892-898`).
+이 결과의 근거는 이 VM이 사용하는 Linux v6.12 generic ECAM/ACPI 경로의 `pci_acpi_scan_root()`(`drivers/pci/pci-acpi.c:1667-1711`)에 있습니다. host bridge의 `preserve_config`가 참이면 firmware 배치를 claim하고, 아니면 `pci_assign_unassigned_root_bus_resources()`가 주석대로 "reassign everything"합니다. `preserve_config`는 ACPI host bridge에 "PCI Boot Configuration" `_DSM`이 있고 0을 돌려줄 때만 참입니다(`pci_acpi_preserve_config()`, 123-143행). 이 VM은 그 조건을 만족하지 않아 전부 다시 배치됐습니다. [Bootloader Ch34](/blog/embedded/bootloader/chapter34-pcie-enumeration)처럼 DT로 Linux에 PCI 정보를 넘기는 경우 Linux 쪽에는 `linux,pci-probe-only` 처리도 있습니다. 이는 U-Boot 자신의 열거·BAR 할당 결정을 이 속성이 대신한다는 뜻은 아닙니다(`drivers/pci/of.c:255-283`, `probe.c:892-898`).
 
 | 단계 | 주체 | 시리즈 VM에서 확인한 것 |
 |------|------|------|
 | 1 | UEFI | 장치 열거, BAR·bridge window 배치 (로그의 첫 배치) |
-| 2 | UEFI → ACPI | MCFG(ECAM), `_OSC` 협상 ([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)) |
+| 2 | UEFI → ACPI | MCFG(ECAM)과 `_OSC` method 제공, Linux와 제어권 협상 ([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)) |
 | 3 | Linux `pci_acpi_scan_root()` | bus를 훑어 `struct pci_dev` 생성 |
 | 4 | Linux | `preserve_config`가 거짓이라 전부 재배치 (`assigned` 줄) |
 | 5 | Linux `pci_bus_add_devices()` | sysfs 등록과 드라이버 매칭·probe |
@@ -58,7 +58,7 @@ nvme nvme0: pci function 0000:01:00.0
 
 ## struct pci_driver
 
-`struct pci_driver`(`include/linux/pci.h:947-964`)의 주석이 각 멤버의 계약을 짧게 적어 둡니다. `id_table`은 "Must be non-NULL for probe to be called", `remove`는 "NULL if not a hot-plug capable driver"입니다. 오류 복구 callback `err_handler`는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling), SR-IOV용 `sriov_configure`는 [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)에서 다룹니다.
+`struct pci_driver`(`include/linux/pci.h:947-964`)의 주석이 각 멤버의 계약을 짧게 적어 둡니다. `id_table` 주석에는 "Must be non-NULL for probe to be called"라고 적혀 있지만, 실제 `pci_match_device()`에는 동적 ID와 `driver_override`에 의한 예외 경로가 있습니다. 주석 한 줄을 전체 matching 계약으로 읽지 않습니다. `remove`는 driver가 장치 해제 때 수행할 정리 callback입니다. 오류 복구 callback `err_handler`는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling), SR-IOV용 `sriov_configure`는 [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)에서 다룹니다.
 
 실험 드라이버의 등록 부분입니다.
 
@@ -95,7 +95,8 @@ vendor·device는 정확히 맞고 subsystem·class 자리는 `*`라서 무엇�
 |------|------|
 | 1 | 장치에 `driver_override`가 있고 드라이버 이름이 다르면 매칭 안 함 (142-143행) |
 | 2 | sysfs `new_id`로 추가된 동적 ID 목록(`dynids`)을 먼저 봄 |
-| 3 | 드라이버의 정적 `id_table`을 `pci_match_id()`로 봄 |
+| 3 | 정적 `id_table`을 검사. `override_only` 항목은 override가 없으면 건너뜀 |
+| 4 | 이름이 일치하는 `driver_override`가 남아 있으면 table 불일치·NULL이어도 wildcard dummy ID를 반환 |
 
 `id_table` 항목을 만드는 매크로는 `PCI_DEVICE(vend, dev)`(978행), subsystem까지 보는 `PCI_DEVICE_SUB`(1021행), class로 보는 `PCI_DEVICE_CLASS`(1034행)가 있습니다.
 
@@ -108,7 +109,7 @@ driver after modprobe vfio-pci=vfio-pci
 driver after clearing override=edu_demo
 ```
 
-`edu_demo`의 `id_table`이 이 장치와 정확히 맞는데도, override가 `vfio-pci`라서 아무 드라이버도 붙지 않았습니다(`driver=` 빈칸). `vfio-pci` 모듈을 올리자 그쪽이 붙었고, override를 비우고 다시 probe하자 `edu_demo`로 돌아왔습니다. [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)의 VFIO passthrough가 이 방법으로 장치를 넘깁니다.
+`edu_demo`의 `id_table`이 이 장치와 정확히 맞는데도, override가 `vfio-pci`라서 아무 드라이버도 붙지 않았습니다(`driver=` 빈칸). 이름이 맞는 driver가 등록되면 그쪽으로 probe를 요청할 수 있고, override를 비우고 다시 probe하면 일반 ID 매칭으로 돌아갑니다. 재검증은 `edu_demo`와 일부러 다른 ID table을 가진 `edu_override` 두 driver를 등록했습니다. override를 `edu_override`로 바꾸자 table이 불일치해도 wildcard ID로 probe됐습니다. 강제 매칭이 MMIO·DMA·IRQ 초기화 성공을 보장하는 것은 아니므로 probe의 장치별 검사는 여전히 필요합니다. [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)의 VFIO passthrough가 이 방법으로 장치를 넘깁니다.
 
 ## probe·remove 생명 주기
 
@@ -124,7 +125,8 @@ driver after clearing override=edu_demo
 	writel(0x12345678, edu->bar + EDU_LIVE);
 	ret = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI | PCI_IRQ_INTX);
 	edu->irq = pci_irq_vector(pdev, 0);
-	ret = request_irq(edu->irq, edu_isr, 0, "edu_demo", edu);
+	ret = request_irq(edu->irq, edu_isr, pdev->msi_enabled ? 0 : IRQF_SHARED,
+			  "edu_demo", edu);
 	writel(0x1, edu->bar + EDU_IRQ_RAISE);
 ```
 
@@ -143,7 +145,7 @@ edu_demo 0000:06:00.0: step 6 1 vector, msi=1 irq=87
 edu_demo 0000:06:00.0: step 7 ISR registered, test irq status seen=0x1
 ```
 
-`enabling device (0000 -> 0002)`는 `pci_enable_device()`가 Command 레지스터의 Memory Space Enable(0x2)을 켰다는 뜻입니다. ID 0x010000ed는 major 1, minor 0이고, 0x12345678의 반전 0xedcba987이 돌아와 MMIO가 실제 장치에 닿는다는 것이 확인됩니다. `edu`는 PCI Express Capability가 없지만 MSI Capability가 있어 MSI vector 하나를 받았고, 장치의 interrupt raise 레지스터에 1을 쓰자 ISR이 상태값 1을 읽었습니다.
+`enabling device (0000 -> 0002)`는 `pci_enable_device()`가 Command 레지스터의 Memory Space Enable(0x2)을 켰다는 뜻입니다. ID 0x010000ed는 major 1, minor 0이고, 0x12345678의 반전 0xedcba987이 돌아와 MMIO가 실제 장치에 닿는다는 것이 확인됩니다. `edu`는 PCI Express Capability가 없지만 MSI Capability가 있어 MSI vector 하나를 받았고, 장치의 interrupt raise 레지스터에 1을 쓰자 ISR이 상태값 1을 읽었습니다. 위 발췌는 INTx fallback도 허용하므로 `request_irq()`의 flag를 실제 mode에 따라 고릅니다. INTx에서는 공유 line을 허용하는 `IRQF_SHARED`와 장치별 `dev_id`를 쓰고, handler는 자기 장치의 status가 없으면 `IRQ_NONE`을 반환합니다.
 
 probe 전후의 `lspci -vv`와 커널 자료 구조입니다.
 
@@ -163,9 +165,9 @@ probe 전후의 `lspci -vv`와 커널 자료 구조입니다.
 
 `Mem+ BusMaster+`는 1·4단계, `DisINTx+`는 MSI를 켜면서 INTx를 끈 결과, `/proc/iomem`의 `edu_demo`는 2단계의 region 요청입니다.
 
-`remove()`는 이 순서를 거꾸로 밟습니다. `free_irq` → `pci_free_irq_vectors` → `pci_iounmap` → `pci_clear_master` → `pci_release_regions` → `pci_disable_device`입니다. unbind 뒤 Command는 `Mem+ BusMaster-`였습니다. Memory Space Enable이 남은 이유는 Linux v6.12 `do_pci_disable_device()`(`drivers/pci/pci.c:2231-2242`)가 Bus Master만 끄고 decode 비트는 건드리지 않기 때문입니다. "disable"이 장치를 주소 공간에서 완전히 빼는 동작은 아닙니다.
+`remove()`는 자원 획득의 역순 해제를 기본으로 하되, 먼저 장치의 IRQ·DMA 발생원을 멈춰야 합니다. 재검증 드라이버는 DMA engine을 시작하지 않았고, bus mastering·INTx를 끈 뒤 pending IRQ를 ack하고 read-back한 다음 `free_irq` → `pci_free_irq_vectors` → `pci_iounmap` → `pci_release_regions` → `pci_disable_device`를 수행했습니다. unbind 뒤 Command는 `Mem+ BusMaster-`였습니다. Memory Space Enable이 남은 이유는 Linux v6.12 `do_pci_disable_device()`(`drivers/pci/pci.c:2231-2242`)가 Bus Master만 끄고 decode 비트는 건드리지 않기 때문입니다. "disable"이 장치를 주소 공간에서 완전히 빼는 동작은 아닙니다.
 
-이 드라이버는 DMA를 쓰지 않는 상태에서 remove를 했습니다. DMA나 인터럽트가 진행 중인 장치라면 발생원을 먼저 멈추고 handler를 동기화한 뒤 자원을 풀어야 합니다. `free_irq()`가 첫 줄인 것도 그 이유입니다.
+이 드라이버는 DMA를 쓰지 않는 상태에서 remove를 했습니다. DMA나 인터럽트가 진행 중인 장치라면 발생원을 먼저 멈추고 handler를 동기화한 뒤 자원을 풀어야 합니다. `free_irq()`는 handler 실행이 끝날 때까지 동기화하지만, 장치의 IRQ·DMA 발생원을 자동으로 멈추지는 않습니다. 따라서 handler 해제 자체를 하드웨어 정지 절차로 대신하지 않습니다. 재검증에서는 의도적인 probe 실패 뒤 region·IRQ가 남지 않는지도 따로 확인했습니다.
 
 ## remove와 rescan — 장치 객체를 다시 만들기
 
@@ -199,7 +201,7 @@ remove 뒤 sysfs 디렉터리가 사라졌고, rescan은 config space를 다시 
 | `devices/<BDF>/reset`, `reset_method` | NVMe FLR ([Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)) |
 | `drivers/<drv>/bind`·`unbind`, `/sys/bus/pci/drivers_probe` | 수동 binding |
 
-`lspci`는 Linux에서 sysfs를 통해 config를 읽습니다. `pci_read_config()`(`drivers/pci/pci-sysfs.c:675-680`)는 `CAP_SYS_ADMIN`이 없으면 앞 64바이트만 돌려주므로, root가 아니면 `lspci -vv`의 capability 정보가 빠집니다. 이 시리즈의 출력은 모두 root로 얻었습니다.
+`lspci`는 Linux에서 sysfs를 통해 config를 읽습니다. `pci_read_config()`(`drivers/pci/pci-sysfs.c:675-680`)는 초기 user namespace에 대해 해당 파일의 `CAP_SYS_ADMIN` 권한이 없으면 일반 header는 앞64바이트, CardBus는128바이트까지만 읽도록 제한합니다. 그래서 권한에 따라 `lspci -vv`의 capability 정보가 빠질 수 있습니다. 컨테이너 안에서 root라는 이름만으로 이 권한이 생기는 것은 아닙니다. 이 시리즈의 출력은 모두 root로 얻었습니다.
 
 ## 장치 하나의 상태를 순서대로 확인하기
 
@@ -344,7 +346,7 @@ dd if=/tmp/pcie-payload of=/dev/nvme0n1 bs=4096 seek=16384 count=1 \
   oflag=direct status=none
 ```
 
-결과는 `No space left on device`, 종료 코드 1이었습니다. 그 요청 구간의 `nvme_setup_cmd`는 0개였으므로 NVMe controller가 반환한 오류 status나 AER 주입 결과로 해석하지 않습니다. 이후 유효 범위의 16 KiB를 다시 읽어 비교한 결과는 여전히 일치했습니다. 요청이 block 경계에서 거절된 것과 장치가 명령을 받아 실패한 것은 다릅니다.
+결과는 `No space left on device`, 종료 코드 1이었습니다. 최초 최소 shell 실험에서는 그 구간의 `nvme_setup_cmd`가0개였습니다. 서비스가 실행 중인 재검증에서는 같은 구간에 udev가 LBA0을 읽는 별도 명령이 섞였습니다. 따라서 전체 trace가 비었는지를 필수 조건으로 삼지 않고, 요청 종류·namespace·시작 LBA·실행 문맥을 구분합니다. 이 쓰기의 시작 LBA는131072이며 해당 범위 밖 write 명령은 관측되지 않았습니다. `No space left on device`를 NVMe controller의 completion status나 AER 주입 결과로 해석하지 않습니다. 이후 유효 범위의 16 KiB를 다시 읽어 비교한 결과는 여전히 일치했습니다. 요청이 block 경계에서 거절된 것과 장치가 명령을 받아 실패한 것은 다릅니다.
 
 ### 이 실험이 확인한 범위
 
@@ -396,7 +398,7 @@ unbind 뒤에도 `Mem+`가 남았습니다. Linux는 Bus Master만 끕니다. �
 
 ### "firmware가 정한 BAR 주소가 최종"
 
-ACPI host bridge가 PCI Boot Configuration `_DSM`으로 보존을 요구하지 않으면 Linux가 전부 다시 배치합니다. 시리즈 VM의 NVMe BAR가 0x10a00000에서 0x10000000으로 옮겨졌습니다.
+이 VM의 generic ECAM/ACPI 경로에서는 firmware 자원을 claim하지 않아 새로 배치됐습니다. 다른 아키텍처·host bridge 정책까지 `_DSM` 하나로 일반화하지 않습니다. 시리즈 VM의 NVMe BAR가 0x10a00000에서 0x10000000으로 옮겨졌습니다.
 
 ### "unbind와 remove는 같다"
 
@@ -405,9 +407,9 @@ unbind는 드라이버만 떼고 sysfs 장치는 남습니다. remove는 장치 
 ## 정리
 
 - 시리즈 VM에서 Linux는 firmware 배치를 읽은 뒤 `preserve_config`가 거짓이라 BAR와 window를 전부 다시 배치했습니다.
-- 매칭은 `driver_override` → 동적 ID → `id_table` 순서입니다.
+- 매칭은 override 이름 제한 → 동적 ID → 정적 table → 일치하는 override의 wildcard ID 경로를 따릅니다.
 - probe는 enable → request_regions → DMA mask → bus master → iomap → IRQ vector → request_irq 순서로 돌았고, 각 단계의 결과가 Command·MSI·`/proc/iomem`·`/proc/interrupts`에 남았습니다.
-- remove는 역순이고, `pci_disable_device()`는 Bus Master만 끕니다.
+- remove는 발생원 정지·handler 동기화 뒤 자원을 해제합니다. 이 VM의 `pci_disable_device()` 뒤에는 decode가 남았습니다.
 - unbind·driver_override·remove·rescan은 각각 다른 층을 건드립니다.
 - `pcieport` 아래 AER·PME·hotplug 서비스가 별도 장치로 등록됩니다.
 

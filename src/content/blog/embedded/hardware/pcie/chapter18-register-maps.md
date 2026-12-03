@@ -18,7 +18,7 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 비트 위치를 찾은 뒤 접근 속성 확인하기
 
-이 reference는 비트 위치를 찾는 용도이며, 표에 있다는 이유로 같은 방식으로 읽고 쓸 수 있다는 뜻은 아닙니다. 예를 들어 AER Status에는 기록된 비트를 1로 써서 지우는 W1C(Write One to Clear) 동작이 있습니다. 읽은 값을 수정해 통째로 되쓰면 남기려던 다른 오류 기록까지 지울 수 있습니다. Mask·Severity·Control과 Status의 접근 규칙을 구분해야 합니다.
+이 reference는 비트 위치를 찾는 용도이며, 표에 있다는 이유로 같은 방식으로 읽고 쓸 수 있다는 뜻은 아닙니다. 예를 들어 AER Status에는 기록된 비트를 1로 써서 지우는 W1C(Write One to Clear) 동작이 있습니다. 읽은 값을 수정해 통째로 되쓰면 남기려던 다른 오류 기록까지 지울 수 있습니다. Mask·Severity·Control과 Status의 접근 규칙을 구분해야 합니다. `setpci 값:마스크`도 read-modify-write이므로 W1C 비트를 보존하는 원자적 bit 연산은 아닙니다. Offset뿐 아니라 register 폭도 맞춰야 합니다. COMMAND의 16비트 쓰기를 STATUS까지 포함하는 32비트 쓰기로 바꾸면 인접한 W1C 비트에도 영향을 줄 수 있습니다.
 
 [Linux v6.12 AER 구현](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/pci/pcie/aer.c)의 status clear와 [Ch 15](/blog/embedded/hardware/pcie/chapter15-tools)의 조회·제어 구분을 함께 봅니다. Capability의 시작 offset, register 폭, 장치 종류와 해당 비트의 접근 속성을 확인한 뒤 driver가 소유한 변경 경로를 사용합니다. 이 표는 오류 기록 보존이나 장치 상태 관리를 대신하는 write recipe가 아닙니다.
 
@@ -64,7 +64,7 @@ topics: ["embedded", "embedded/hardware"]
 | 9 | `PCI_COMMAND_FAST_BACK` | Enable back-to-back writes |
 | 10 | `PCI_COMMAND_INTX_DISABLE` | INTx Emulation Disable |
 
-시리즈 VM의 e1000e Command는 0x0406이었습니다([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)). bit 1·2(Memory, Bus Master)와 bit 10(INTx Disable, MSI-X 사용 중)이 켜진 값입니다. [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서는 igb에 `COMMAND=0100:0100`으로 bit 8만 켰습니다.
+시리즈 VM의 e1000e Command는 0x0406이었습니다([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)). bit 1·2(Memory, Bus Master)와 bit 10(INTx Disable)이 켜진 값입니다. MSI-X 사용 여부는 이 값만으로 판단하지 않고 해당 capability의 Enable과 실제 IRQ 할당을 함께 확인했습니다. [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서는 igb에 `COMMAND=0100:0100`으로 bit 8만 켰습니다.
 
 ## Status Register (0x06)
 
@@ -128,9 +128,9 @@ root port 00:03.0의 실제 값과 해석은 [Ch 3](/blog/embedded/hardware/pcie
 | +0x2C | `PCI_EXP_LNKCAP2` | Link Capabilities 2 |
 | +0x30 | `PCI_EXP_LNKCTL2` | Link Control 2 |
 | +0x32 | `PCI_EXP_LNKSTA2` | Link Status 2 |
-| +0x34 / +0x38 / +0x3A | `PCI_EXP_SLTCAP2` / `SLTCTL2` / `SLTSTA2` | Slot Capabilities·Control·Status 2 |
+| +0x34 / +0x38 / +0x3A | `PCI_EXP_SLTCAP2` / `PCI_EXP_SLTCTL2` / `PCI_EXP_SLTSTA2` | Slot Capabilities·Control·Status 2 |
 
-`setpci`에서는 `CAP_EXP+10.w`처럼 capability 시작 기준 offset으로 씁니다([Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer)).
+위 offset은 capability 시작에 더하는 상대 주소입니다. Slot register는 해당 slot을 가진 port, Root register는 해당 root 기능에서만 의미가 있고, `*2` register는 capability version과 구현 여부를 확인해야 합니다. `setpci`에서는 `CAP_EXP+10.w`처럼 capability 시작 기준 offset으로 씁니다([Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer)).
 
 ## Device Control (+0x08)
 
@@ -149,7 +149,7 @@ root port 00:03.0의 실제 값과 해석은 [Ch 3](/blog/embedded/hardware/pcie
 | 14:12 | `PCI_EXP_DEVCTL_READRQ` | Max_Read_Request_Size, 0~5 = 128~4096 바이트 |
 | 15 | `PCI_EXP_DEVCTL_BCR_FLR` | Bridge Configuration Retry / FLR |
 
-예를 들어 `0x2810`은 `(v & 0x00e0) >> 5 = 0`이라 MPS 128바이트, `(v & 0x7000) >> 12 = 2`라 MRRS 512바이트, bit 4·11이 켜져 RO·No Snoop입니다. [Ch 15](/blog/embedded/hardware/pcie/chapter15-tools)에서 이 값을 넣은 dump를 `lspci -F`로 해석해 같은 결과를 얻었습니다. bit 0~3이 쓰기 가능해야 장치가 오류 메시지를 보낸다는 점은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 봤습니다.
+예를 들어 `0x2810`은 `(v & 0x00e0) >> 5 = 0`이라 MPS 128바이트, `(v & 0x7000) >> 12 = 2`라 MRRS 512바이트, bit 4·11이 켜져 RO·No Snoop입니다. [Ch 15](/blog/embedded/hardware/pcie/chapter15-tools)에서 이 값을 넣은 dump를 `lspci -F`로 해석해 같은 결과를 얻었습니다. 보고 대상 enable·mask·상위 경로가 맞아야 메시지가 전달된다는 점은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 봤습니다.
 
 ## Link Status (+0x12)
 
@@ -176,9 +176,9 @@ root port 00:03.0의 실제 값과 해석은 [Ch 3](/blog/embedded/hardware/pcie
 | +0x14 | `PCI_ERR_COR_MASK` | Correctable Error Mask |
 | +0x18 | `PCI_ERR_CAP` | Advanced Error Capabilities & Ctrl |
 | +0x1C | `PCI_ERR_HEADER_LOG` | Header Log Register (16 bytes) |
-| +0x2C | `PCI_ERR_ROOT_COMMAND` | Root Error Command |
-| +0x30 | `PCI_ERR_ROOT_STATUS` | |
-| +0x34 | `PCI_ERR_ROOT_ERR_SRC` | Error Source Identification |
+| +0x2C | `PCI_ERR_ROOT_COMMAND` | Root Error Command (root port) |
+| +0x30 | `PCI_ERR_ROOT_STATUS` | Root Error Status (root port) |
+| +0x34 | `PCI_ERR_ROOT_ERR_SRC` | Error Source Identification (root port) |
 
 ### Uncorrectable Error Status·Mask·Severity (+0x04/+0x08/+0x0C)
 
@@ -240,7 +240,7 @@ root port 00:03.0의 실제 값과 해석은 [Ch 3](/blog/embedded/hardware/pcie
 | 7 | `PCI_MSI_FLAGS_64BIT` | 64-bit addresses allowed |
 | 8 | `PCI_MSI_FLAGS_MASKBIT` | Per-vector masking capable |
 
-MSI가 최대 32개라는 제한은 [Linux v6.12 MSI HOWTO](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/PCI/msi-howto.rst)(120-127행)에 있습니다([Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)).
+`QMASK`·`QSIZE`의 값은 vector 개수 자체가 아니라 2의 지수 인코딩이며, 지원/설정 개수를 구분합니다. Mask/Pending register는 Per-vector Masking Capable일 때만 존재합니다. MSI가 최대 32개라는 제한은 [Linux v6.12 MSI HOWTO](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/PCI/msi-howto.rst)(120-127행)에 있습니다([Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)).
 
 ## MSI-X Capability (ID 0x11)
 
@@ -267,7 +267,7 @@ MSI가 최대 32개라는 제한은 [Linux v6.12 MSI HOWTO](https://github.com/t
 | 0x8 | `PCI_MSIX_ENTRY_DATA` |
 | 0xC | `PCI_MSIX_ENTRY_VECTOR_CTRL`, bit 0 `PCI_MSIX_ENTRY_CTRL_MASKBIT` |
 
-시리즈 VM NVMe의 실제 table 내용은 [Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)에 있습니다.
+재검증 NVMe의 table capacity는 65개지만 실제 할당된 Linux MSI-X IRQ는 5개였습니다. QSIZE+1은 table 수용량이며 OS가 지금 쓰는 vector 개수가 아닙니다. Table/PBA의 BIR은 접근할 BAR를 고르고, offset은 그 BAR 내부의 상대 위치입니다. 시리즈 VM NVMe의 실제 table 내용은 [Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)에 있습니다.
 
 ## SR-IOV Capability (Extended ID 0x0010)
 
@@ -288,7 +288,7 @@ MSI가 최대 32개라는 제한은 [Linux v6.12 MSI HOWTO](https://github.com/t
 | +0x24~ | `PCI_SRIOV_BAR` | VF BAR0 부터 | VF BAR0·BAR3 각 16 KiB |
 | +0x3C | `PCI_SRIOV_VFM` | VF Migration State Array Offset | 0 |
 
-오른쪽 열은 [Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)의 `lspci -vv` SR-IOV 출력에서 옮겼습니다.
+재검증에서도 config의 InitialVFs·TotalVFs는 각각 8이지만 Linux `sriov_totalvfs`는 7이었습니다. 이 값은 driver가 사용 가능 수를 제한할 수 있으므로 config의 TotalVFs와 같다고 가정하지 않습니다. VF BAR 크기와 실제 켠 VF 수, 최대치도 구분합니다. 오른쪽 열은 [Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)의 `lspci -vv` SR-IOV 출력에서 옮겼습니다.
 
 ## ACS Capability (Extended ID 0x000D)
 
@@ -326,7 +326,7 @@ MSI가 최대 32개라는 제한은 [Linux v6.12 MSI HOWTO](https://github.com/t
 | 9:0 | `PCI_LTR_VALUE_MASK` 0x3ff | Value |
 | 12:10 | `PCI_LTR_SCALE_MASK` 0x1c00 | Scale |
 
-Scale 값의 단위는 pciutils 3.13.0 `cap_ltr_scale()`(`ls-ecaps.c:53-56`)이 `PCI_LTR_*` 필드를 해석할 때 쓰는 `1 << (scale * 5)` ns이고, Linux v6.12 `encode_l12_threshold()`(`drivers/pci/pcie/aspm.c:514-545`)도 L1.2 threshold에 같은 단위를 씁니다. 0=1 ns, 1=32 ns, 2=1024 ns, 3=32768 ns, 4=1048576 ns, 5=33554432 ns입니다. 시리즈 VM에는 LTR 장치가 없습니다.
+Scale 값의 단위는 pciutils 3.13.0 `cap_ltr_scale()`(`ls-ecaps.c:53-56`)이 `PCI_LTR_*` 필드를 해석할 때 쓰는 `1 << (scale * 5)` ns이고, Linux v6.12 `encode_l12_threshold()`(`drivers/pci/pcie/aspm.c:514-545`)도 L1.2 threshold에 같은 단위를 씁니다. 0=1 ns, 1=32 ns, 2=1024 ns, 3=32768 ns, 4=1048576 ns, 5=33554432 ns입니다. 이는 field 값을 먼저 추출한 뒤 적용하는 단위입니다. Linux의 scale mask `0x1c00`과 pciutils의 shift 후 mask `0x7`을 같은 식에 섞지 않습니다. 이번에는 scale 0~5의 합성 dump를 실제 `lspci -F`로 해석해 값×단위를 확인했습니다. 시리즈 VM에는 LTR 장치가 없으므로 실제 LTR 메시지나 절전 전환 검증은 아닙니다.
 
 ## ECAM 주소 계산
 
@@ -345,6 +345,10 @@ Linux v6.12 `include/linux/pci-ecam.h:23-34`의 정의입니다.
 | bus 256개 | 256 MiB |
 
 시리즈 VM의 ECAM base는 0x4010000000이었고, e1000e(bus 2)의 config는 0x4010200000에서 읽혔습니다([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)).
+
+## 표와 실제 decode를 대조한 범위
+
+표의 비트·offset 191개를 Linux v6.12 헤더 및 별도 표시한 7.4-rc3 정의와 compile-time assert로 대조했습니다. PCIe Slot register 2의 약칭도 전체 심볼로 풀어 실제 이름을 확인했습니다. 재검증 게스트에서는 DevCtl의 MPS·MRRS 0~5 조합 36개, LTR scale 0~5의 6개와 10-bit Tag·TPH 지원/enable을 켠 합성 dump 하나를 실제 pciutils 3.13.0으로 decode했습니다. 이 입력들은 decoder 시험용이며 실제 장치가 해당 기능을 실행했다는 증거가 아닙니다.
 
 ## 이 시리즈의 장 목록
 

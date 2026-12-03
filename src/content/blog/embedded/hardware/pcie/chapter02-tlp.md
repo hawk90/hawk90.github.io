@@ -14,7 +14,9 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"TLP는 Transaction Layer가 만드는 PCIe의 기본 packet이고, header 첫 바이트의 Fmt·Type이 그 종류를 정합니다."** 규격 본문 없이도 TLP를 볼 수 있는 창구가 셋 있습니다. 소프트웨어가 TLP를 직접 조립하는 Linux의 Altera root port 드라이버, 오류가 난 TLP의 header를 저장하는 AER Header Log, 그리고 Tag·Payload 크기를 정하는 Device Control 레지스터입니다.
 
-[Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)에서 3계층 구조를 봤습니다. 이 장은 Transaction Layer가 만드는 TLP를 위 세 창구로 들여다봅니다. 실험은 Ch 1의 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 했습니다.
+[Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)에서 3계층 구조를 봤습니다. 이 장은 Transaction Layer가 만드는 TLP를 위 세 창구로 들여다봅니다. 최초 실험은 Ch 1의 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 했습니다. 2026-12-01에는 커널 6.12.118의 별도 overlay로 Extended Tag 읽기값과 AER 주입·바이트 순서를 재현했습니다.
+
+이 장의 Fmt·Type과 header DW 해석은 Non-Flit 형식에 한정합니다. PCIe 6.0·7.0의 Flit Mode 형식과 로그 해석 차이는 [Ch 1의 Flit Mode 절](/blog/embedded/hardware/pcie/chapter01-fundamentals)과 구분해 읽어야 합니다.
 
 ## TLP를 손으로 만드는 드라이버
 
@@ -53,7 +55,7 @@ TLP 형식이 소프트웨어에 드러나는 드문 예가 Linux v6.12의 `driv
 | DW1 | 7:0 | Byte Enable | 같은 매크로 |
 | DW2 | 31:24·23:16·하위 | 대상 Bus·devfn·레지스터 offset | `TLP_CFG_DW2` |
 
-header가 3 DW라는 것도 `TLP_HDR_SIZE 3`에 있습니다. config 접근은 4바이트 하나를 읽고 쓰므로 Length가 1이고, 이 값이 DW 단위라는 것도 여기서 읽힙니다. Completion에서 상태와 byte count를 꺼내는 위치(`>> 13 & 7`, `& 0xfff`)도 같이 있습니다.
+header가 3 DW라는 것도 `TLP_HDR_SIZE 3`에 있습니다. 이 Configuration Request는 Length 1 DW로 만들지만 소프트웨어의 config 접근 크기가 항상 4바이트인 것은 아닙니다. `_altera_pcie_cfg_read()`는 1·2·4바이트 접근에 맞춰 Byte Enable을 정하고 offset을 DW 경계로 맞춘 뒤, 읽은 DW에서 필요한 바이트를 꺼냅니다(`pcie-altera.c:427-465`). Length와 CPU가 요청한 바이트 수를 구분해야 합니다. Completion에서 상태와 byte count를 꺼내는 위치(`>> 13 & 7`, `& 0xfff`)도 같이 있습니다.
 
 Fmt·Type 바이트를 비트로 펴면 규칙이 보입니다. 상위 3비트가 Fmt, 하위 5비트가 Type입니다.
 
@@ -90,7 +92,7 @@ ARI(Alternative Routing-ID Interpretation)를 켜면 Device 5비트를 따로 �
 
 ## Tag — outstanding request를 구분하는 번호
 
-Memory Read 같은 Non-Posted request는 Completion이 돌아와야 끝납니다. requester는 응답을 기다리는 동안 다른 request를 더 보낼 수 있고, 돌아온 Completion이 어느 request의 답인지는 Tag로 맞춥니다. 식당 진동벨 번호와 같은 역할입니다. 번호 개수가 동시에 기다릴 수 있는 주문 수의 상한이 됩니다.
+Memory Read 같은 Non-Posted request는 Completion이 돌아와야 끝납니다. requester는 응답을 기다리는 동안 다른 request를 더 보낼 수 있고, 돌아온 Completion이 어느 request의 답인지는 Requester ID와 Tag를 함께 사용해 맞춥니다. 서로 다른 requester는 같은 Tag 값을 사용할 수 있습니다. 식당 진동벨 번호와 같은 역할입니다. 번호 개수가 동시에 기다릴 수 있는 주문 수의 상한이 됩니다.
 
 Altera 드라이버는 한 번에 하나만 보내므로 읽기 Tag 0x1d, 쓰기 Tag 0x10을 고정으로 씁니다. 반대로 여러 request를 겹쳐 보내는 장치는 Tag 필드 폭이 중요합니다.
 
@@ -99,7 +101,7 @@ Altera 드라이버는 한 번에 하나만 보내므로 읽기 Tag 0x1d, 쓰기
 | 8비트 Extended Tag | Device Capabilities의 `PCI_EXP_DEVCAP_EXT_TAG`, Device Control의 `PCI_EXP_DEVCTL_EXT_TAG`(`pci_regs.h:491,514`) |
 | 10비트 Tag | pciutils 3.13.0이 `DevCap2`의 `10BitTagComp`·`10BitTagReq`를 표시함. Linux v6.12 `pci_regs.h`에는 해당 정의가 없음 |
 
-10비트 Tag의 사용 범위는 구현마다 다릅니다. 한 예로 [Altera R-Tile Avalon-ST IP 사용자 가이드 26.1](https://docs.altera.com/r/docs/683501/26.1/r-tile-avalon-streaming-ip-for-pci-express-user-guide/tag-allocation)은 x16 컨트롤러가 Tag 256~1023을 써서 최대 768개, x8·x4 컨트롤러는 256~768로 최대 512개의 Non-Posted request를 낸다고 적습니다. 이 숫자는 그 IP의 값이고, PCIe 전체의 한계로 일반화하지 않습니다.
+10비트 Tag의 사용 범위는 구현마다 다릅니다. 한 예로 [Altera R-Tile Avalon-ST IP 사용자 가이드 26.1](https://docs.altera.com/r/docs/683501/26.1/r-tile-avalon-streaming-ip-for-pci-express-user-guide/tag-allocation)은 x16 컨트롤러는 최대 768개, x8·x4 컨트롤러는 최대 512개의 outstanding Non-Posted request를 지원한다고 적습니다. 같은 문서의 x8·x4 Tag 범위는 256~768로 표기되어 있지만 양 끝을 포함하면 513개여서 최대 개수와 맞지 않습니다. 이 범위의 끝 번호는 이 글에서 확정하지 않습니다. 문서는 PF와 그 VF들이 Tag 공간을 공유한다고도 명시하므로, 컨트롤러 한도를 VF마다 독립적으로 더하지 않습니다. 이 숫자는 해당 IP의 값이며 PCIe 전체의 한계가 아닙니다.
 
 ### Linux는 Extended Tag를 켰다고 하는데 레지스터는 그대로
 
@@ -119,11 +121,11 @@ Linux v6.12의 `pci_configure_extended_tags()`(`drivers/pci/probe.c:2143-2187`)�
 			MaxPayload 128 bytes, MaxReadReq 128 bytes
 ```
 
-DevCap는 `ExtTag+`인데 DevCtl은 `ExtTag-`입니다. 원인은 QEMU 쪽에 있습니다. QEMU 11.1.3에서 PCIe Capability의 Device Control 중 쓰기 가능한 비트는 `pcie_cap_deverr_init()`(`hw/pci/pcie.c:369-371`)이 여는 오류 보고 enable 네 비트(`CERE`·`NFERE`·`FERE`·`URRE`)와, FLR을 지원하는 장치에서 `pcie_cap_flr_init()`(955-956행)이 여는 FLR 비트뿐입니다. 나머지 비트에 쓴 값은 버려지고, 커널은 쓴 뒤에 다시 읽어 확인하지 않습니다. `RlxdOrd`·`NoSnoop` 비트도 같은 이유로 이 VM에서는 써도 반영되지 않습니다. 로그 한 줄이 레지스터 상태를 보증하지 않는다는 점은 실제 하드웨어에서도 같아서, 설정을 확인할 때는 `lspci -vv`로 다시 읽습니다.
+DevCap는 `ExtTag+`인데 DevCtl은 `ExtTag-`입니다. 원인은 QEMU 쪽에 있습니다. 이 VM에서 사용한 QEMU 11.1.3 장치 모델은 공통 PCIe helper가 설정한 write mask를 사용합니다. 이 경로에서 Device Control의 쓰기를 여는 것은 `pcie_cap_deverr_init()`(`hw/pci/pcie.c:369-371`)이 여는 오류 보고 enable 네 비트(`CERE`·`NFERE`·`FERE`·`URRE`)와, FLR을 지원하는 장치에서 `pcie_cap_flr_init()`(955-956행)이 여는 FLR 비트뿐입니다. 여기서는 Extended Tag 비트가 write mask에 없어서 쓴 값이 반영되지 않으며, 커널의 해당 함수는 쓴 뒤에 다시 읽어 확인하지 않습니다. 장치별 모델이나 passthrough 장치까지 모두 같은 동작이라고 일반화하지 않습니다. `RlxdOrd`·`NoSnoop` 비트도 같은 이유로 이 VM에서는 써도 반영되지 않습니다. 로그 한 줄이 레지스터 상태를 보증하지 않는다는 점은 실제 하드웨어에서도 같아서, 설정을 확인할 때는 `lspci -vv`로 다시 읽습니다.
 
 ## Payload 크기 — Max_Payload_Size와 Max_Read_Request_Size
 
-TLP 하나가 실을 수 있는 data 크기는 Device Control의 두 필드가 정합니다. Linux v6.12 `pci_regs.h:507-524`의 인코딩입니다.
+쓰기·Completion 등의 data payload 상한과 한 Memory Read가 요청하는 크기는 별개의 제한입니다. Device Control의 MPS·MRRS를 같은 payload 길이로 읽으면 read 성능을 잘못 해석하게 됩니다. Linux v6.12 `pci_regs.h:507-524`의 인코딩입니다.
 
 | 필드 | 비트 | 값 0~5 |
 |------|------|------|
@@ -134,9 +136,9 @@ TLP 하나가 실을 수 있는 data 크기는 Device Control의 두 필드가 �
 
 ## AER Header Log — 오류가 난 TLP를 보는 창구
 
-TLP 오류가 나면 AER Capability의 Header Log(`PCI_ERR_HEADER_LOG`, offset 0x1c, 16바이트, `pci_regs.h:793`)에 그 TLP의 header가 남습니다. Linux는 이 네 DW를 `struct pcie_tlp_log`(`include/linux/aer.h:21-23`)로 읽어 `__print_tlp_header()`(`aer.c:667-671`)에서 16진수로 찍습니다.
+오류 종류와 Header Log 유효 조건에 해당하는 경우 AER Capability의 Header Log(`PCI_ERR_HEADER_LOG`, offset 0x1c, 16바이트, `pci_regs.h:793`)에 그 TLP의 header가 남습니다. Linux는 이 네 DW를 `struct pcie_tlp_log`(`include/linux/aer.h:21-23`)로 읽어 `__print_tlp_header()`(`aer.c:667-671`)에서 16진수로 찍습니다.
 
-QEMU monitor의 `pcie_aer_inject_error`는 오류 종류와 함께 header 네 DW를 받습니다. 위 Altera 매크로 그대로 "root port(bus 0, devfn 0)가 Tag 0x1d로 bus 7 장치의 offset 0x100을 Config Read Type 0으로 읽는" header를 만들어, switch 아래 virtio-net(07:00.0)에 Unsupported Request로 주입했습니다.
+QEMU monitor의 `pcie_aer_inject_error`는 오류 종류와 함께 header 네 DW를 받습니다. 위 Altera 매크로 그대로 "root port(bus 0, devfn 0)가 Tag 0x1d로 bus 7 장치의 offset 0x100을 Config Read Type 0으로 읽는" header를 만들어, switch 아래 virtio-net(07:00.0)에 Unsupported Request로 주입했습니다. monitor에 직접 지정한 합성 Header Log이며, 이 Configuration Read가 실제 링크에서 발생했다는 캡처는 아닙니다. 이 시험은 QEMU의 오류 주입·레지스터 기록·Linux 보고 경로를 확인합니다.
 
 | DW | 계산 | 값 |
 |------|------|------|
@@ -215,7 +217,7 @@ QEMU는 header를 big-endian으로 저장해 Linux 로그에 바이트가 뒤집
 
 ### "Length는 byte 단위"
 
-Altera 드라이버는 4바이트 config 접근에 Length 1을 씁니다. Length는 DW 단위입니다.
+Altera 드라이버는 Configuration Request의 Length를 1 DW로 둡니다. 1·2바이트 config 접근도 Byte Enable과 DW 내부 추출로 처리하므로, Length 1이 항상 4바이트의 유효 data를 뜻하지 않습니다.
 
 ## 정리
 

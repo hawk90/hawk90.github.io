@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"BAR는 장치가 '나에게 이만큼의 주소가 필요하다'고 알리고, 소프트웨어가 '그럼 여기를 써라'고 답을 적어 넣는 레지스터입니다."** 크기는 모두 1을 써 보고 되읽어서 알아냅니다. 64-bit BAR는 슬롯 두 개를 쓰고, prefetchable 비트는 읽어도 부작용이 없다는 표시입니다. SR-IOV VF의 BAR는 PF가 VF 전체 몫을 한 덩어리로 광고하고, VF 번호마다 그 안을 잘라 씁니다.
 
-[Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)의 Type 0 header 덤프에서 0x10~0x24가 BAR0~BAR5였습니다. 이 장은 그 여섯 슬롯을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 직접 재고, 커널이 배치한 결과와 SR-IOV VF BAR까지 따라갑니다.
+[Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)의 Type 0 header 덤프에서 0x10~0x24가 BAR0~BAR5였습니다. 이 장은 그 여섯 슬롯을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 직접 재고, 커널이 배치한 결과와 SR-IOV VF BAR까지 따라갑니다. 2026-12-01 재검증은 같은 장치 모델의 별도 overlay에서 Linux6.12.118·TCG/max로 진행했습니다. `edu`의 decode가 꺼진 상태에서 BAR0 크기 확인·원복, 실제 VF 두 개의 자원 배치를 확인했습니다.
 
 ## BAR의 비트 — 4가지 종류
 
@@ -41,9 +41,9 @@ BAR 하위 비트는 종류를 나타내고, 나머지는 주소입니다. Linux
 
 ## BAR Size 결정 — Probing
 
-BAR 크기를 알아내는 방법은 간단합니다. 원래 값을 저장하고, 모두 1을 쓰고, 다시 읽고, 원래 값을 되돌립니다. 장치는 크기보다 작은 주소 비트를 0으로 고정해 두었으므로, 되읽은 값에서 종류 비트를 지우고 비트를 뒤집어 1을 더하면 크기가 나옵니다. 우편함에 "이 칸 아래로는 못 씁니다"라는 칸막이가 미리 붙어 있어서, 전부 채워 보면 칸막이 위치로 크기를 아는 것과 같습니다.
+BAR 크기를 알아내는 방법은 간단합니다. 원래 값을 저장하고, 모두 1을 쓰고, 다시 읽고, 원래 값을 되돌립니다. 장치는 크기보다 작은 주소 비트를 0으로 고정해 두었으므로, 정상적인 sizing 응답이면 되읽은 값에서 종류 비트를 지우고 **32-bit 또는64-bit 주소 폭 안에서** 비트를 뒤집어1을 더하면 크기가 나옵니다. 64-bit BAR는 두 슬롯을 합친 뒤 계산합니다. 구현되지 않은 BAR의0 응답이나 config 읽기 오류를 이 식에 그대로 넣어 크기로 해석하지 않습니다. 우편함에 "이 칸 아래로는 못 씁니다"라는 칸막이가 미리 붙어 있어서, 전부 채워 보면 칸막이 위치로 크기를 아는 것과 같습니다.
 
-Linux v6.12 `__pci_read_base()`(`drivers/pci/probe.c:176-319`)가 그 순서를 그대로 따르고, 그 앞뒤로 decode를 끕니다.
+Linux v6.12 `__pci_read_base()`(`drivers/pci/probe.c:176-319`)가 그 순서를 따릅니다. 다만 `mmio_always_on` 예외가 아닌 장치에서만 기존 Memory·I/O decode enable을 잠시 끄고, 끝에서 원래 Command 값을 복원합니다.
 
 ```c
 	if (!dev->mmio_always_on) {
@@ -96,9 +96,9 @@ BAR0이 0x10000004(하위 4비트 0x4 = 64-bit, non-prefetchable), BAR1이 상�
 
 ## Prefetchable
 
-Linux `include/linux/ioport.h:46`은 `IORESOURCE_PREFETCH`에 "No side effects"라는 주석을 답니다. 읽는 것만으로 장치 상태가 바뀌지 않으니 미리 읽거나 합쳐 읽어도 된다는 뜻입니다. 반대로 읽으면 FIFO에서 값이 빠지거나 상태 비트가 지워지는 레지스터 영역은 non-prefetchable이어야 합니다. 도서관 열람용 책은 몇 번을 펼쳐도 그대로지만, 번호표 발급기는 한 번 누르면 번호가 넘어가는 것과 같습니다.
+Linux `include/linux/ioport.h:46`은 `IORESOURCE_PREFETCH`에 "No side effects"라는 주석을 답니다. 읽기에 따른 부작용이 없는 자원이라는 속성입니다. 이 비트 하나로 CPU의 일반 메모리처럼 cacheable 매핑을 선택하거나 `memcpy()`로 레지스터를 읽어도 된다고 결론 내릴 수는 없습니다. 매핑 속성과 접근 함수는 해당 아키텍처의 I/O API와 장치의 접근 규칙을 따라야 합니다. 반대로 읽으면 FIFO에서 값이 빠지거나 상태 비트가 지워지는 레지스터 영역은 non-prefetchable이어야 합니다. 도서관 열람용 책은 몇 번을 펼쳐도 그대로지만, 번호표 발급기는 한 번 누르면 번호가 넘어가는 것과 같습니다.
 
-bridge 쪽에서는 두 종류가 다른 window를 씁니다. [Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)의 root port 덤프에서 Memory Base/Limit(0x20)는 32-bit non-prefetchable window, Prefetchable Base/Limit(0x24, upper 0x28·0x2C)는 64-bit가 가능한 prefetchable window였습니다. 시리즈 VM의 `/proc/iomem`에서 32-bit 장치 BAR는 0x10000000대에, 64-bit prefetchable BAR는 0x8000000000대에 놓였습니다.
+bridge 쪽에서는 non-prefetchable·prefetchable 자원을 전달하는 window를 구분합니다. 이것이 모든 prefetchable BAR가 반드시 prefetchable window에만 배치된다는 뜻은 아닙니다. 아래는 이 VM에서 관측한 배치입니다. [Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)의 root port 덤프에서 Memory Base/Limit(0x20)는 32-bit non-prefetchable window, Prefetchable Base/Limit(0x24, upper 0x28·0x2C)는 64-bit가 가능한 prefetchable window였습니다. 시리즈 VM의 `/proc/iomem`에서 32-bit 장치 BAR는 0x10000000대에, 64-bit prefetchable BAR는 0x8000000000대에 놓였습니다.
 
 ## Resource Enumeration — 누가 주소를 정하나
 
@@ -128,11 +128,11 @@ e1000e는 `lspci`에 `Expansion ROM at 10200000 [disabled] [size=256K]`로 보�
 
 ## Resizable BAR (ReBAR)
 
-ReBAR는 장치가 지원하는 여러 크기 중 하나로 BAR를 바꾸게 해 주는 Extended Capability(ID 0x15)입니다. QEMU 11.1.3 소스에서 `REBAR`가 나오는 곳은 실제 장치를 넘겨주는 `hw/vfio/pci.c`와 Linux 헤더 사본뿐이고(`grep -rln REBAR hw include`), 에뮬레이션 장치에는 ReBAR Capability가 없습니다. 그래서 이 절은 실행하지 않았고 Linux 소스와 ABI 문서로만 설명합니다.
+ReBAR는 장치가 지원하는 여러 크기 중 하나로 BAR를 바꾸게 해 주는 Extended Capability(ID 0x15)입니다. 이 VM의 function들을 재검증했을 때 ReBAR Capability를 가진 장치는 없었습니다. 따라서 실제 `resourceN_resize`를 통한 장치 크기 변경은 실행하지 않았습니다. 아래 조건은 Linux v6.12 소스와 ABI 문서로 설명하며, 별도 host 시험에서 원본 `pci_resize_resource()`의 거부·성공·원복 분기를 실행했습니다. host 시험의 config 읽기와 bridge 재할당은 대역이므로 실제 ReBAR 장치 검증과 구분합니다.
 
 [Linux v6.12 sysfs ABI 문서](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/ABI/testing/sysfs-bus-pci)(471-501행)의 `resourceN_resize`가 사용자 인터페이스입니다. 읽으면 지원 크기 bitmap이 나오고 bit 0이 1 MB, bit 1이 2 MB입니다. 문서의 예 `00000000000001c0`은 64·128·256 MB를 지원한다는 뜻이고, `echo 7`은 2^(7+20) = 128 MB로 바꾸라는 요청입니다. `pci.h:728-731`의 `pci_rebar_size_to_bytes()`가 같은 식입니다.
 
-바꾸는 과정에는 조건이 많습니다. `__resource_resize_store()`(`pci-sysfs.c:1409-1463`)는 드라이버가 붙어 있으면 `-EBUSY`로 거절하고, memory decode를 끄고, 같은 종류의 BAR를 풀어 놓은 뒤 `pci_resize_resource()`를 부릅니다. 그 함수(`setup-res.c:430-`)는 firmware 배치를 보존해야 하는 host bridge(`preserve_config`), 아직 할당이 풀리지 않은 resource, decode가 켜진 장치에서 각각 실패하고, 지원하지 않는 크기는 `-EINVAL`입니다. 새 크기로 bridge window를 다시 잡지 못하면 실패를 돌려줍니다. ABI 문서도 같은 bridge 아래 다른 장치를 soft remove해야 할 수 있고 성공이 보장되지 않는다고 적습니다.
+바꾸는 과정에는 조건이 많습니다. `__resource_resize_store()`(`pci-sysfs.c:1409-1463`)는 드라이버가 붙어 있으면 `-EBUSY`로 거절하고, memory decode를 끄고, 같은 종류의 BAR를 풀어 놓은 뒤 `pci_resize_resource()`를 부릅니다. 그 함수(`setup-res.c:430-`)는 firmware 배치를 보존해야 하는 host bridge(`preserve_config`), 아직 할당이 풀리지 않은 resource, decode가 켜진 장치에서 각각 실패하고, 지원하지 않는 크기는 `-EINVAL`입니다. 새 크기로 bridge 자원을 다시 잡지 못하면 원래 ReBAR size 설정과 resource 끝 주소를 되돌리고 실패를 돌려줍니다. sysfs store는 이후 자원 재할당·resource 파일 재생성과 Command 복원도 수행하므로, size 필드만 쓴 것을 전체 재배치 성공으로 보지 않습니다. ABI 문서도 같은 bridge 아래 다른 장치를 soft remove해야 할 수 있고 성공이 보장되지 않는다고 적습니다.
 
 ## SR-IOV VF BAR
 
@@ -194,11 +194,11 @@ e1000e는 `lspci`가 0x10200000을 보여 주지만 config의 ROM BAR는 0xfffc0
 ## 정리
 
 - BAR 하위 비트는 memory/I/O, 32/64-bit, prefetchable을 나타냅니다. type 01은 Linux 헤더에서 obsolete "Below 1M"입니다.
-- 크기는 모두 1을 써서 되읽고 뒤집어 1을 더해 구합니다. Linux는 그동안 decode를 끕니다. `edu`에서 fff00000 → 1 MiB를 확인했습니다.
+- 크기는 모두 1을 써서 되읽고 뒤집어 1을 더해 구합니다. Linux는 `mmio_always_on` 예외를 제외하고 필요한 decode를 잠시 끈 뒤 복원합니다. `edu`에서 fff00000 → 1 MiB를 확인했습니다.
 - 64-bit BAR는 슬롯 두 개를 쓰고, 4 GiB 아래에 놓일 수도 있습니다.
 - `/proc/iomem`에 window → BAR → 드라이버 요청이 중첩되어 보입니다.
 - Linux는 enable되지 않은 Expansion ROM BAR를 쓰지 않습니다.
-- ReBAR는 sysfs `resourceN_resize`로 바꾸며, 드라이버 분리·decode off·window 재배치 조건이 있습니다. QEMU에는 ReBAR 장치가 없어 실행하지 않았습니다.
+- ReBAR는 sysfs `resourceN_resize`로 바꾸며, 드라이버 분리·decode off·window 재배치 조건이 있습니다. 이 VM에는 ReBAR Capability가 없어 실제 resize는 실행하지 않았고, 원본 커널 함수의 조건·원복은 host 대역 시험으로 확인했습니다.
 - SR-IOV VF는 PF capability의 VF BAR를 VF 수만큼 나눠 쓰고, Routing ID 간격(stride)과 MMIO 간격(VF BAR 크기)은 별개입니다.
 
 ## 다음 편

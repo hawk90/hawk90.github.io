@@ -12,9 +12,9 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"PCIe 장치의 인터럽트는 결국 '어느 주소에 어떤 값을 쓰는가'입니다."** INTx는 PCI의 공유 인터럽트 선을 흉내 낸 방식이고, MSI와 MSI-X는 장치가 인터럽트 컨트롤러의 doorbell 주소에 메모리 쓰기를 하는 방식입니다. MSI는 최대 32개를 연속으로, MSI-X는 BAR 안의 table로 최대 2048개를 각자 따로 잡습니다. IOMMU가 있으면 그 doorbell 주소마저 IOVA로 바뀝니다.
+> **"MSI·MSI-X는 장치가 지정된 주소에 값을 써서 인터럽트를 알리고, INTx는 선 인터럽트의 assert·deassert 상태를 흉내 냅니다."** INTx는 PCI의 공유 인터럽트 선을 흉내 낸 방식이고, MSI와 MSI-X는 장치가 인터럽트 컨트롤러의 doorbell 주소에 메모리 쓰기를 하는 방식입니다. MSI는 최대 32개를 연속으로, MSI-X는 BAR 안의 table로 최대 2048개를 각자 따로 잡습니다. 장치가 MSI 주소 변환을 사용하는 IOMMU DMA domain에 붙어 있으면 doorbell 주소도 IOVA로 바뀝니다. IOMMU 존재 자체와 주소 변환·인터럽트 격리는 구분해야 합니다.
 
-[Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 BAR 배치를 봤습니다. MSI-X table은 그 BAR 안에 있습니다. 이 장은 시리즈 VM(QEMU 11.1.3 virt + SMMUv3, Debian 13, 커널 6.12.116)에서 실제 MSI-X table을 읽고, 인터럽트가 어느 CPU에 떨어지는지 확인합니다.
+[Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 BAR 배치를 봤습니다. MSI-X table은 그 BAR 안에 있습니다. 이 장은 시리즈 VM(QEMU 11.1.3 virt + SMMUv3, Debian 13, 커널 6.12.116)에서 실제 MSI-X table을 읽고, 인터럽트가 어느 CPU에 떨어지는지 확인합니다. 2026-12-01 재검증은 Linux6.12.118·TCG/max의 같은 토폴로지에서 수행했습니다. 기존 GICv2m 경로·NVMe MSI-X table·CPU2 읽기의 IRQ 증가를 대조하고, e1000e의 실제 module option으로 INTx·MSI-X 선택과 MSI 요청 후 fallback도 확인했습니다.
 
 ## 이 VM의 인터럽트 컨트롤러
 
@@ -29,7 +29,7 @@ MSI 전용 SPI가 80~143, 모두 64개입니다. `/proc/interrupts`의 chip 이�
 
 ## INTx — Legacy Virtual Wire
 
-PCI는 장치마다 INTA~INTD 핀을 두고 여러 장치가 한 선을 나눠 썼습니다. PCIe에는 그 선이 없어서, 같은 모델을 메시지로 흉내 냅니다. 시리즈 VM에서 INTx로 동작하는 장치가 하나 있습니다. root bus의 virtio-net(00:01.0)은 MSI-X Capability가 없어 INTx를 씁니다.
+PCI는 장치마다 INTA~INTD 핀을 두고 여러 장치가 한 선을 나눠 썼습니다. PCIe에는 그 선이 없어서, 같은 모델을 메시지로 흉내 냅니다. 시리즈 VM에서 INTx로 동작하는 장치가 하나 있습니다. INTx 비교 실험에서는 root bus의 virtio-net(00:01.0)에 `vectors=0`을 명시해 MSI-X를 없애고 INTx를 사용했습니다. root bus에 있다는 사실만으로 MSI-X가 없는 것은 아닙니다. 재검증의 기본 `virtio-net-pci`는 root bus에서도 MSI-X Capability를 가졌으므로, 이 조건을 명시해야 같은 인터럽트 경로를 재현할 수 있습니다.
 
 ```text
  50:       1045          0          0          0     GICv3  36 Level     virtio0
@@ -65,6 +65,8 @@ per-vector mask는 선택 기능입니다. 시리즈 VM에서 두 NIC가 서로 
 ```
 
 igb(03:00.0)는 `Maskable+`라서 Mask·Pending 레지스터가 보이고, e1000e(02:00.0)는 없습니다. 둘 다 MSI-X를 쓰므로 MSI는 `Enable-`입니다.
+
+재검증에서는 e1000e를 다시 로드하며 `IntMode=1`로 MSI를 요청했습니다. 하지만 driver의 MSI 자체 시험이 실패해 `MSI interrupt test failed, using legacy interrupt.`를 남기고 INTx로 돌아왔습니다. `e1000_test_msi_interrupt()`·`e1000_test_msi()`(`drivers/net/ethernet/intel/e1000e/netdev.c`)의 fallback 경로이며, 요청한 mode와 실제 enable 비트가 다를 수 있다는 사례입니다. 이 구성에서 MSI의 정상 전달을 확인했다고 세지 않습니다.
 
 ## MSI-X — Per-vector Independent
 
@@ -140,7 +142,7 @@ NVMe 드라이버가 실제로 어떻게 부르는지가 좋은 예입니다. `n
 
 ## CPU 분산 — IRQ Affinity
 
-`PCI_IRQ_AFFINITY`를 주면 커널이 vector를 CPU에 나눠 고정합니다(managed affinity). 시리즈 VM의 NVMe 다섯 IRQ입니다.
+`PCI_IRQ_AFFINITY`는 커널에 사용 가능한 CPU로의 vector 분산을 요청합니다. NVMe는 여기에 `irq_affinity.pre_vectors = 1`을 사용해 admin vector를 분산에서 제외합니다. 분산 mask와 실제 effective affinity를 따로 읽어야 하며, flag 하나만으로 모든 vector가 서로 다른 CPU 하나에 영구 고정된다고 일반화하지 않습니다. 시리즈 VM의 NVMe 다섯 IRQ입니다.
 
 ```text
 irq 70 hwirq=0 aff=0-3 eff=0 chip=GICv2m-PCI-MSIX-0000:01:00.0
@@ -150,7 +152,7 @@ irq 73 hwirq=3 aff=2 eff=2 chip=GICv2m-PCI-MSIX-0000:01:00.0
 irq 74 hwirq=4 aff=3 eff=3 chip=GICv2m-PCI-MSIX-0000:01:00.0
 ```
 
-`aff`는 `/proc/irq/N/smp_affinity_list`, `eff`는 `effective_affinity_list`입니다. admin queue(q0)는 `pre_vectors = 1`로 분산에서 빠져 모든 CPU를 허락받았고, I/O queue 넷은 CPU 0~3에 하나씩 고정됐습니다. 이 고정이 실제로 동작하는지 CPU 2에서만 읽기를 냈습니다.
+`aff`는 `/proc/irq/N/smp_affinity_list`, `eff`는 `effective_affinity_list`입니다. admin queue(q0)는 `pre_vectors = 1`로 분산에서 빠져 모든 CPU를 허락받았고, I/O queue 넷은 CPU 0~3에 하나씩 고정됐습니다. 이 배치가 실제로 동작하는지 CPU2에서만 읽기를 냈습니다. 위 표의 `hwirq=0~4`는 장치에 가까운 MSI IRQ domain의 번호이며, table의 GICv2m SPI95~99나 Linux IRQ70~74와 같은 번호 공간이 아닙니다. domain마다 번호가 달라질 수 있어 숫자 하나만으로 인터럽트 전체 경로를 식별하지 않습니다.
 
 ```bash
 taskset -c 2 dd if=/dev/nvme0n1 of=/dev/null bs=4k count=2000 iflag=direct
@@ -162,7 +164,7 @@ taskset -c 2 dd if=/dev/nvme0n1 of=/dev/null bs=4k count=2000 iflag=direct
  73:          0          0       2000          0  GICv2m-PCI-MSIX-0000:01:00.0   3 Edge      nvme0q3
 ```
 
-4 KiB 읽기 2000번에 CPU 2 열의 nvme0q3이 정확히 2000 늘었고, 다른 queue는 변하지 않았습니다. 요청을 낸 CPU의 queue로 들어가고 그 queue의 완료 인터럽트가 같은 CPU로 돌아온 것입니다. 우체국 창구를 CPU마다 하나씩 두고, 접수한 창구에서 결과도 받는 구조입니다.
+최초 관측에서는4KiB 읽기2000번에 CPU2 열의 nvme0q3이 정확히2000 늘었고 다른 queue는 변하지 않았습니다. 이는 그 실행의 관측값이며 모든 I/O가 언제나 인터럽트 하나와1:1 대응한다는 보장은 아닙니다. 재검증도 해당 queue의 CPU2 카운트 증가와 나머지 CPU 열의 증가 여부를 확인합니다. 요청을 낸 CPU의 queue로 들어가고 그 queue의 완료 인터럽트가 같은 CPU로 돌아온 것입니다. 우체국 창구를 CPU마다 하나씩 두고, 접수한 창구에서 결과도 받는 구조입니다.
 
 ## Interrupt Remapping — IOMMU
 
@@ -178,11 +180,11 @@ x86에서는 위 flag를 세우는 Intel·AMD IOMMU 드라이버가 interrupt re
 
 ### "PCIe에는 INTx가 없다"
 
-시리즈 VM의 root bus virtio-net은 MSI-X가 없어 INTx(`GICv3 36 Level`)로 동작합니다. 새 드라이버가 MSI-X를 먼저 고르는 것은 맞지만, INTx는 `pci_alloc_irq_vectors()`의 마지막 fallback으로 남아 있습니다.
+`vectors=0`으로 실행한 root bus virtio-net은 MSI-X가 없어 INTx(`GICv3 36 Level`)로 동작합니다. 새 드라이버가 MSI-X를 먼저 고르는 것은 맞지만, INTx는 `pci_alloc_irq_vectors()`의 마지막 fallback으로 남아 있습니다.
 
 ### "MSI-X Count만큼 vector를 받는다"
 
-Count는 장치가 table에 가진 entry 수입니다. NVMe는 65개를 광고했지만 드라이버가 CPU 수에 맞춰 5개를 요청했고, 이 VM의 GICv2m은 MSI용 SPI가 64개뿐입니다. 장치·드라이버·컨트롤러 세 쪽의 상한 중 가장 작은 값이 실제 수입니다.
+Count는 장치가 table에 가진 entry 수입니다. NVMe는 65개를 광고했지만 드라이버가 CPU 수에 맞춰 5개를 요청했고, 이 VM의 GICv2m은 MSI용 SPI가 64개뿐입니다. 장치·드라이버·컨트롤러의 제한은 실제 수의 상한입니다. 사용 가능한 IRQ 자원·최소 요청 수·할당 실패와 fallback도 결과에 영향을 주므로, 실제 개수는 API 반환값과 `msi_irqs`·`/proc/interrupts`로 확인합니다.
 
 ### "Per-vector mask는 항상 있다"
 
@@ -190,7 +192,7 @@ MSI의 per-vector mask는 `PCI_MSI_FLAGS_MASKBIT`가 있는 장치만 가집니�
 
 ### "MSI 주소는 인터럽트 컨트롤러의 물리 주소다"
 
-IOMMU domain이 붙은 장치라면 MSI 주소는 IOVA입니다. 시리즈 VM의 NVMe table에는 GICv2m 물리 주소 0x08020040이 아니라 0xfffff040이 들어 있었습니다. 인터럽트가 오지 않을 때 table을 읽어 물리 주소와 비교하면 잘못된 결론을 냅니다. IOMMU 매핑까지 같이 봐야 합니다.
+MSI용 IOMMU DMA 매핑을 사용하는 장치라면 table의 주소가 IOVA일 수 있습니다. `iommu_dma_compose_msi_msg()`는 domain 또는 IOVA cookie가 없으면 주소를 바꾸지 않습니다. 시리즈 VM의 NVMe table에는 GICv2m 물리 주소 0x08020040이 아니라 0xfffff040이 들어 있었습니다. 인터럽트가 오지 않을 때 table을 읽어 물리 주소와 비교하면 잘못된 결론을 냅니다. IOMMU 매핑까지 같이 봐야 합니다.
 
 ### "IOMMU가 있으면 MSI도 격리된다"
 
