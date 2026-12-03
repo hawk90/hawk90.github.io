@@ -13,7 +13,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"SPI는 master가 만든 SCK에 맞춰 MOSI와 MISO로 한 비트씩 동시에 주고받는 동기식 직렬 버스입니다."** STM32F407 SPI1과 W25Q32JV를 3.3 V로 붙이면 두 부품의 fSCK 사양은 42 MHz를 허용하지만, 읽기 경로의 MISO 타이밍 예산이 42 MHz에서 모자라, 실제 상한은 이쪽이 정합니다.
+> **"SPI는 master가 만든 SCK에 맞춰 MOSI와 MISO로 한 비트씩 동시에 주고받는 동기식 직렬 버스입니다."** STM32F407 SPI1과 W25Q32JV를 3.3 V로 붙이면 두 부품의 fSCK 사양은 42 MHz를 허용하지만, 읽기 경로의 MISO 타이밍 예산이 42 MHz에서 모자라, 이 setup 계산만으로 21 MHz의 보드 동작까지 보장되지는 않습니다.
 
 이 글은 STM32F407의 SPI1에 Winbond W25Q32JV SPI flash를 붙일 때 어떤 모드를 쓰고, 명령을 CS로 어떻게 묶고, SCK를 어디까지 올릴 수 있는지를 두 부품의 데이터시트 수치로 판정합니다. 레지스터 맵을 읽을 줄 알고 [1-04: UART 하드웨어 동작 분석](/blog/embedded/modern-recipes/part1-04-uart-hardware)의 비동기 직렬 개념을 아는 독자를 가정합니다.
 
@@ -71,13 +71,13 @@ SPI1 SCK는 fPCLK2를 `BR[2:0]`로 나눈 값, 즉 fPCLK2 / 2^(BR+1)입니다(RM
 | W25Q32JV tCLQV max | 6 ns | 6 ns | 9.6절, 2.7–3.6 V |
 | SPI1 tsu(MI) min | 6.5 ns | 6.5 ns | DS8626 Table 55, master mode |
 | 배선 왕복 지연에 남는 시간 | −0.6 ns | 11.3 ns | 첫 행 − 둘째 행 − 셋째 행 |
-| 판정 | 불통과 | 배선 왕복 11.3 ns 이하에서 통과 | |
+| 판정 | 불통과 | 공칭 setup 예산만 양수, 실물 통과 미확인 | |
 
-42 MHz는 배선 지연을 0으로 두어도 0.6 ns 모자라고, tw(SCKL) min(TPCLK − 2 ns, 1.7–3.6 V 행)을 쓰면 2.6 ns 모자랍니다. 쓰기 방향은 다릅니다. master는 falling edge 뒤 tv(MO) 2.5 ns 안에 MOSI를 내고(DS8626 Table 55, SPI1, 2.7–3.6 V) flash는 rising edge 1 ns 전부터 DI가 안정되면 되므로(tDVCH, 9.6절), 42 MHz low 구간 11.9 ns에서 8.4 ns가 남습니다. 이 조합에서 가장 먼저 걸리는 상한은 fSCK 사양이 아니라 읽기 경로의 MISO 타이밍이고, 데이터시트 값으로 통과하는 가장 빠른 분주는 `BR` = `001`(21 MHz)입니다.
+42 MHz는 배선 지연을 0으로 두어도 0.6 ns 모자라고, tw(SCKL) min(TPCLK − 2 ns, 1.7–3.6 V 행)을 쓰면 2.6 ns 모자랍니다. 쓰기 방향은 다릅니다. master는 falling edge 뒤 tv(MO) 2.5 ns 안에 MOSI를 내고(DS8626 Table 55, SPI1, 2.7–3.6 V) flash는 rising edge 1 ns 전부터 DI가 안정되면 되므로(tDVCH, 9.6절), 42 MHz low 구간 11.9 ns에서 8.4 ns가 남습니다. 이 조합에서 가장 먼저 걸리는 상한은 fSCK 사양이 아니라 읽기 경로의 MISO 타이밍이고, 공칭 50% duty의 setup 계산이 양수가 되는 가장 빠른 후보 분주는 `BR` = `001`(21 MHz)입니다. /4 분주의 low-time 최솟값이 이 표에 직접 제시된 것은 아니므로 11.3 ns를 보장 여유로 쓰지 않습니다. 실제 low/high 폭·지터·배선·입력 hold 시간·CS setup/hold도 포함해 확인해야 합니다.
 
 ## 코드 — W25Q32JV JEDEC ID 읽기
 
-PA5·PA6·PA7을 AF5(SPI1_SCK·SPI1_MISO·SPI1_MOSI, DS8626 Table 9)로, PA4를 /CS용 GPIO 출력으로 씁니다. PCLK2를 84 MHz로 맞추는 RCC 클럭 트리 설정은 생략했습니다. 첫 bring-up이라 `BR` = `010`(/8, 10.5 MHz)으로 시작합니다.
+PA5·PA6·PA7을 AF5(SPI1_SCK·SPI1_MISO·SPI1_MOSI, DS8626 Table 9)로, PA4를 /CS용 GPIO 출력으로 씁니다. PCLK2를 84 MHz로 맞추는 RCC 클럭 트리 설정은 생략했습니다. SPI가 reset/disabled이고 DMA·인터럽트가 사용 중이지 않은 초기화 구간을 전제로 합니다. 예제의 polling에는 timeout·오류 복구를 생략했으므로 실제 드라이버에서는 추가해야 합니다. 첫 bring-up이라 `BR` = `010`(/8, 10.5 MHz)으로 시작합니다.
 
 ```c
 #include "stm32f407xx.h"
@@ -85,6 +85,9 @@ PA5·PA6·PA7을 AF5(SPI1_SCK·SPI1_MISO·SPI1_MOSI, DS8626 Table 9)로, PA4를 
 static void spi1_init(void) {
     RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN;
     RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
+    (void)RCC->APB2ENR;
+    (void)RCC->AHB1ENR;
+    GPIOA->OTYPER &= ~(0xF0u);                     // PA4-7 push-pull
 
     GPIOA->BSRR    = GPIO_BSRR_BS4;                                       // /CS high before PA4 becomes an output
     GPIOA->AFR[0]  = (GPIOA->AFR[0]  & ~(0xFFFu << 20)) | (0x555u << 20); // PA5-7 = AF5 (SPI1)
@@ -112,6 +115,8 @@ static void w25q_read_id(uint8_t id[3]) {
     id[0] = spi_xfer(0);       // manufacturer ID
     id[1] = spi_xfer(0);       // device ID bits 15-8
     id[2] = spi_xfer(0);       // device ID bits 7-0
+    while (!(SPI1->SR & SPI_SR_TXE)) { }
+    while (SPI1->SR & SPI_SR_BSY) { }  // wait until the last clock finishes
     cs_high();
 }
 ```
@@ -125,7 +130,7 @@ static void w25q_read_id(uint8_t id[3]) {
 | W25Q32JV-IQ/JQ | `0xEF` | `0x40` | `0x16` |
 | W25Q32JV-IM/JM | `0xEF` | `0x70` | `0x16` |
 
-보드에서는 실행하지 않았고, QEMU 11.1.3의 STM32F405 머신(`netduinoplus2`)에서 같은 코드를 돌려 보았습니다. 이 머신에는 SPI 컨트롤러 모델(`hw/ssi/stm32f2xx_spi.c`, 아래 행 번호는 v11.1.0 소스 기준)이 있고, QEMU의 SPI flash 모델 `m25p80`에는 JEDEC ID `0xef4016`인 `w25q32`가 있습니다(`hw/block/m25p80.c` 355행). `-device w25q32,bus=ssi`로 붙이면 QEMU가 이름이 같은 SSI 버스 중 0x40015400의 컨트롤러를 고르므로, 테스트 파일에서만 `SPI1`을 그 주소로 다시 정의하고 위 코드를 그대로 `#include`했습니다. GPIO는 모델링되지 않아 `cs_low()`·`cs_high()`는 효과가 없고, CS 입력을 연결하지 않은 `m25p80`은 계속 선택된 상태입니다.
+보드에서는 실행하지 않았고, QEMU 11.1.3의 STM32F405 머신(`netduinoplus2`)에서 같은 코드를 돌려 보았습니다. 이 머신에는 SPI 컨트롤러 모델([stm32f2xx_spi.c](https://github.com/qemu/qemu/blob/master/hw/ssi/stm32f2xx_spi.c))이 있고, QEMU의 SPI flash 모델 `m25p80`에는 JEDEC ID `0xef4016`인 `w25q32`가 있습니다(`hw/block/m25p80.c`의 모델 목록). `-device w25q32,bus=ssi`로 붙이면 QEMU가 이름이 같은 SSI 버스 중 0x40015400의 컨트롤러를 고르므로, 테스트 파일에서만 `SPI1`을 그 주소로 다시 정의하고 위 코드를 그대로 `#include`했습니다. GPIO는 모델링되지 않아 `cs_low()`·`cs_high()`는 효과가 없고, CS 입력을 연결하지 않은 `m25p80`은 계속 선택된 상태입니다.
 
 ```bash
 qemu-system-arm -M netduinoplus2 -nographic -semihosting-config enable=on,target=native \
@@ -138,7 +143,7 @@ m25p80_command_decoded new command:0x0
 JEDEC ID: 16 00 00
 ```
 
-flash 모델은 `0x9F`를 Read JEDEC ID로 해석했지만 결과는 `EF 40 16`이 아닙니다. QEMU 11.1의 `stm32f2xx_spi_read()`는 `DR`을 읽을 때도 `stm32f2xx_spi_transfer()`를 불러 바이트를 한 번 더 내보내므로(같은 파일 84~87행), `spi_xfer()` 한 번이 버스에서는 전송 두 번이 되어 응답이 밀립니다. 실제 STM32F407에서는 `DR` 읽기가 전송을 일으키지 않으므로(RM0090 28.3.5의 full-duplex 설명대로 전송은 `DR` 쓰기가 시작), 이 결과는 QEMU 모델의 특성입니다. 이 실행으로 확인한 것은 코드가 빌드되고 `0x9F` 명령이 flash까지 간다는 데까지입니다.
+flash 모델은 `0x9F`를 Read JEDEC ID로 해석했지만 결과는 `EF 40 16`이 아닙니다. QEMU 11.1의 `stm32f2xx_spi_read()`는 `DR`을 읽을 때도 `stm32f2xx_spi_transfer()`를 불러 바이트를 한 번 더 내보내므로(같은 파일의 DR read case), `spi_xfer()` 한 번이 버스에서는 전송 두 번이 되어 응답이 밀립니다. 실제 STM32F407에서는 `DR` 읽기가 전송을 일으키지 않으므로(RM0090 28.3.5의 full-duplex 설명대로 전송은 `DR` 쓰기가 시작), 이 결과는 QEMU 모델의 특성입니다. 수정한 CS 대기·출력 타입 설정을 포함한 QEMU 11.1.4 재검증에서도 `16 00 00`과 `0x9F` trace가 같았습니다. 이 실행은 실제 SPI1 주소·GPIO CS 연결·정상 JEDEC 응답의 검증이 아닙니다. 호스트 계약 모델에서는 올바른 DR read/write 동작을 가정해 두 ID 변형·한 CS 구간·BSY 해제 뒤 CS 종료를 확인했습니다.
 
 ## 전송 시간 하한
 
@@ -147,7 +152,7 @@ Read Data(03h) 한 번은 명령 1바이트와 주소 3바이트(Instruction Set
 | SCK | 근거 | 1 KiB 03h read | 데이터 구간 처리량 상한 (SCK/8) |
 | --- | --- | --- | --- |
 | 10.5 MHz | 위 코드의 `BR` = `010` | 783.2 µs | 1.3125 MB/s |
-| 21 MHz | "SCK 상한" 절에서 MISO 예산을 통과하는 가장 빠른 분주 | 391.6 µs | 2.625 MB/s |
+| 21 MHz | "SCK 상한" 절의 공칭 setup 예산이 양수인 가장 빠른 후보 분주 | 391.6 µs | 2.625 MB/s |
 
 DMA는 이 상한을 올리지 않습니다. 비트는 여전히 SCK 한 주기에 하나씩 나가고, DMA가 대신하는 것은 TXE·RXNE마다 `SPI_DR`을 쓰고 읽는 일입니다(RM0090 28.3.9). full-duplex(`RXONLY` = 0)에서는 `SPI_DR` 쓰기가 전송을 시작하므로(28.3.5) 이 모드로 03h 응답을 DMA로 받을 때도 TX 스트림이 dummy byte를 써 줘야 합니다.
 
@@ -173,7 +178,7 @@ W25Q32JV는 전원 투입·차단 동안 /CS가 VCC 레벨을 따라가야 하�
 
 - W25Q32JV의 지원 모드는 Mode 0과 3이고 비트 순서는 MSB first입니다. STM32F407 `SPI_CR1`의 reset 값(MSB first, 8비트 프레임) 위에 `CPOL`·`CPHA`를 맞춥니다.
 - 한 명령은 CS 한 번의 low 구간입니다. 명령 중간에 CS를 올리지 않습니다.
-- SPI1과 W25Q32JV를 3.3 V로 붙이면 읽기 경로의 MISO 타이밍이 fSCK 사양보다 먼저 걸리고, 데이터시트 값으로 통과하는 가장 빠른 분주는 `BR` = `001`입니다.
+- SPI1과 W25Q32JV를 3.3 V로 붙이면 읽기 경로의 MISO 타이밍이 fSCK 사양보다 먼저 걸리고, 공칭 setup 예산이 양수인 가장 빠른 후보 분주는 `BR` = `001`이며 실물 파형·hold·CS 조건 검증이 더 필요합니다.
 - 처리량 상한은 SCK/8 바이트/초이고, DMA는 이 상한이 아니라 CPU 부하를 바꿉니다.
 
 다음 편에서는 **I2C 하드웨어**를 다룹니다. 두 선으로 여러 디바이스를 묶는 방법입니다.

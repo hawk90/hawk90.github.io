@@ -80,22 +80,22 @@ def modulate(xs):
     return out
 ```
 
-DC 입력 세 개와, 0.5 FS sine을 OSR 64로 변조한 뒤 64개씩 단순 평균한 결과입니다(`python3 sd.py`).
+DC 입력 세 개와 sine을 계산한 결과입니다. sine 입력은 `x[i] = 0.5*sin(2*pi*1000*i/48000)`, i=0..255이며 각 값을64클럭 유지해 OSR64로 변조했습니다. 적분기와 직전 출력은 위 코드처럼0에서 시작하고, 출력64개씩 평균해 원래 x[i]와 비교했습니다(`python3 sd.py`).
 
 ```text
 DC +0.0: first 16 bits 1010101010101010, mean of 4096 = +0.0000
 DC +0.3: first 16 bits 1011011011010110, mean of 4096 = +0.2998
 DC -0.7: first 16 bits 0001000001000000, mean of 4096 = -0.7002
-sine 0.5 FS, OSR 64, boxcar decimation: rms error 0.0132 FS, max 0.0302 FS
+sine 0.5 FS, OSR 64, boxcar decimation: rms error 0.0070 FS, max 0.0142 FS
 ```
 
-+0.3을 넣으면 1이 0보다 조금 많은 펄스열이 나오고, 4096개 평균이 +0.2998입니다. 입력 크기가 펄스 밀도로 바뀌었습니다. 단순 평균은 가장 거친 LPF라 sine에서는 FS의 1.3% rms 오차가 남습니다. 이 오차를 줄이는 것이 고차 modulator와 더 가파른 디지털·아날로그 필터의 몫입니다. 1-bit 출력은 레벨이 둘뿐이라 R-2R처럼 가지 사이의 저항 비가 계단 크기를 정하지 않습니다.
++0.3을 넣으면 1이 0보다 조금 많은 펄스열이 나오고, 4096개 평균이 +0.2998입니다. 입력 크기가 펄스 밀도로 바뀌었습니다. 단순 평균은 가장 거친 LPF라 sine에서는 이 입력에서 FS의 약0.7% rms 오차가 남습니다. 이 오차를 줄이는 것이 고차 modulator와 더 가파른 디지털·아날로그 필터의 몫입니다. 1-bit 출력은 레벨이 둘뿐이라 R-2R처럼 가지 사이의 저항 비가 계단 크기를 정하지 않습니다.
 
 ### 3) Monotonicity와 DNL
 
 단조성은 입력 코드가 커질 때 출력이 줄어들지 않는 성질입니다. DNL은 이웃 코드 사이 계단이 이상적인 1 LSB에서 벗어난 양이므로 실제 계단은 (1 + DNL) LSB이고, DNL이 −1 LSB보다 크면 계단이 양수라 단조가 보장됩니다. 위 R-2R 계산에서 단조가 깨진 경우가 모두 DNL < −1인 것도 이 때문입니다. 반대로 DNL이 +1을 넘으면 계단이 클 뿐 단조성과는 무관합니다.
 
-데이터시트를 읽을 때는 두 값을 함께 봅니다. STM32F405/407 데이터시트(DS8626, DocID022152 Rev 4) Table 74는 내장 DAC의 DNL을 12비트 구성에서 최대 ±2 LSB, 10비트 구성에서 ±0.5 LSB로 적고, 같은 데이터시트의 기능 개요는 "8-bit or 12-bit monotonic output"이라고 적습니다. ±2 LSB라는 DNL 한계만으로는 단조성이 따라 나오지 않으므로, 단조성은 별도로 명시된 특성으로 읽어야 합니다. TI DAC8552(SLAS430A)는 DNL을 "16-bit monotonic" 조건에서 typ ±0.35, max ±1 LSB로 적습니다.
+데이터시트를 읽을 때는 두 값을 함께 봅니다. STM32F405/407 데이터시트(DS8626 Rev12) Table 74는 내장 DAC의 DNL을 12비트 구성에서 최대 ±2 LSB, 10비트 구성에서 ±0.5 LSB로 적고, 같은 데이터시트의 기능 개요는 "8-bit or 12-bit monotonic output"이라고 적습니다. ±2 LSB라는 DNL 한계만으로는 단조성이 따라 나오지 않으므로, 단조성은 별도로 명시된 특성으로 읽어야 합니다. TI DAC8552(SLAS430A)는 DNL을 "16-bit monotonic" 조건에서 typ ±0.35, max ±1 LSB로 적습니다.
 
 ### 4) Glitch energy
 
@@ -122,36 +122,45 @@ ZOH sinc droop at 24000 Hz (fs 48000): -3.92 dB
 
 ## 코드 / 실제 사용 예
 
-STM32F407 내장 DAC1(PA4)로 750 Hz sine을 내는 코드입니다. TIM6의 update 이벤트가 48 kHz마다 DAC를 트리거하고, DMA가 64개짜리 표를 순환하며 `DHR12R1`에 넣으므로 CPU는 시작한 뒤 관여하지 않습니다. 48000 / 64 = 750 Hz입니다.
+STM32F407 내장 DAC1(PA4)로 750 Hz sine을 내는 코드입니다. TIM6의 update 이벤트가 48 kHz마다 DAC를 트리거하고, DMA가 64개짜리 표를 순환하며 `DHR12R1`에 넣으므로 CPU는 정상 DMA 전송 중 샘플마다 관여하지 않습니다. DMA underrun 등 오류 감시·복구는 별도입니다. 48000 / 64 = 750 Hz입니다. V_DDA=V_REF+=3.3V, HCLK=168MHz이며 TIM6·DAC 두 채널·DMA1 Stream5를 단독 소유하고 관련 IRQ가 정지한 초기화 구간을 전제로 합니다.
 
-설정값의 근거는 다음과 같습니다. DAC1의 DMA 요청이 DMA1 Stream5 Channel 7이라는 것은 STM32CubeF4 `STM324xG_EVAL/Examples/DAC/DAC_SignalsGeneration`의 `main.h`(`DACx_DMA_STREAM1`, `DACx_DMA_CHANNEL1`)에서, TIM6 TRGO 트리거가 `TSEL1` = 000이라는 것은 HAL v1.8.6 `stm32f4xx_hal_dac.h` 173행(`DAC_TRIGGER_T6_TRGO`가 `DAC_CR_TEN1`만 켬)에서, update 이벤트를 TRGO로 내는 `MMS` = 010은 `stm32f4xx_hal_tim.h` 868행(`TIM_TRGO_UPDATE` = `TIM_CR2_MMS_1`)에서 가져왔습니다. TIM6 입력 클럭 84 MHz는 DS8626 Table 51의 "AHB/APB1 prescaler distinct from 1, f_TIMxCLK = 84 MHz" 조건(1-02의 APB1 = 42 MHz 설정)입니다. 참고로 `TSEL1` = 101은 TIM4, 100은 TIM2입니다(HAL 170·171행). HAL 173행의 주석에는 "software trigger"라고 적혀 있지만 값은 TIM6이고, software trigger는 177행(`TSEL1` = 111)입니다.
+설정값의 근거는 다음과 같습니다. DAC1의 DMA 요청이 DMA1 Stream5 Channel 7이라는 것은 STM32CubeF4 `STM324xG_EVAL/Examples/DAC/DAC_SignalsGeneration`의 `main.h`(`DACx_DMA_STREAM1`, `DACx_DMA_CHANNEL1`)에서, TIM6 TRGO 트리거가 `TSEL1` = 000이라는 것은 HAL v1.8.6 `stm32f4xx_hal_dac.h` 173행(`DAC_TRIGGER_T6_TRGO`가 `DAC_CR_TEN1`만 켬)에서, update 이벤트를 TRGO로 내는 `MMS` = 010은 `stm32f4xx_hal_tim.h` 868행(`TIM_TRGO_UPDATE` = `TIM_CR2_MMS_1`)에서 가져왔습니다. TIM6 입력 클럭 84 MHz는 DS8626 Rev12 Table 52의 "AHB/APB1 prescaler distinct from 1, f_TIMxCLK = 84 MHz" 조건(1-02의 APB1 = 42 MHz 설정)입니다. 참고로 `TSEL1` = 101은 TIM4, 100은 TIM2입니다(HAL 170·171행). HAL 173행의 주석에는 "software trigger"라고 적혀 있지만 값은 TIM6이고, software trigger는 177행(`TSEL1` = 111)입니다.
 
 ```c
 #include "stm32f407xx.h"
 
-#define TIM6CLK_HZ  84000000u     /* APB1 /4 = 42 MHz (1-02), timer clock 84 MHz (DS8626 Table 51) */
+#define TIM6CLK_HZ  84000000u     /* APB1 /4 = 42 MHz (1-02), timer clock 84 MHz (DS8626 Rev12 Table 52) */
+#define HCLK_HZ     168000000u
 #define FS_HZ       48000u        /* DAC update rate */
 
-/* round(2048 + 2047*sin(2*pi*i/64)), i = 0..63 */
+/* round(2048 + 1700*sin(2*pi*i/64)), i = 0..63 */
 static const uint16_t sine_table[64] = {
-    2048, 2249, 2447, 2642, 2831, 3013, 3185, 3347,
-    3495, 3630, 3750, 3853, 3939, 4007, 4056, 4085,
-    4095, 4085, 4056, 4007, 3939, 3853, 3750, 3630,
-    3495, 3347, 3185, 3013, 2831, 2642, 2447, 2249,
-    2048, 1847, 1649, 1454, 1265, 1083,  911,  749,
-     601,  466,  346,  243,  157,   89,   40,   11,
-       1,   11,   40,   89,  157,  243,  346,  466,
-     601,  749,  911, 1083, 1265, 1454, 1649, 1847
+    2048, 2215, 2380, 2541, 2699, 2849, 2992, 3126,
+    3250, 3362, 3461, 3547, 3619, 3675, 3715, 3740,
+    3748, 3740, 3715, 3675, 3619, 3547, 3461, 3362,
+    3250, 3126, 2992, 2849, 2699, 2541, 2380, 2215,
+    2048, 1881, 1716, 1555, 1397, 1247, 1104,  970,
+     846,  734,  635,  549,  477,  421,  381,  356,
+     348,  356,  381,  421,  477,  549,  635,  734,
+     846,  970, 1104, 1247, 1397, 1555, 1716, 1881
 };
 
 void dac_sine_start(void) {
     RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN | RCC_AHB1ENR_DMA1EN;
     RCC->APB1ENR |= RCC_APB1ENR_DACEN | RCC_APB1ENR_TIM6EN;
+    (void)RCC->AHB1ENR;
+    (void)RCC->APB1ENR;
+    TIM6->CR1 = 0;                                  /* stop trigger source first */
+    DAC->CR = 0;                                    /* disable trigger/DMA/channels */
     GPIOA->MODER |= GPIO_MODER_MODER4;              /* PA4 = analog (DAC_OUT1) */
 
     /* DMA1 Stream5 Channel7 = DAC1 (STM32CubeF4 DAC_SignalsGeneration) */
     DMA1_Stream5->CR   = 0;
     while (DMA1_Stream5->CR & DMA_SxCR_EN) { }
+    DMA1->HIFCR = DMA_HIFCR_CFEIF5 | DMA_HIFCR_CDMEIF5
+                | DMA_HIFCR_CTEIF5 | DMA_HIFCR_CHTIF5 | DMA_HIFCR_CTCIF5;
+    DAC->SR = DAC_SR_DMAUDR1;                        /* W1C old underrun */
+    DMA1_Stream5->FCR = 0;                           /* direct mode */
     DMA1_Stream5->PAR  = (uint32_t)&DAC->DHR12R1;
     DMA1_Stream5->M0AR = (uint32_t)sine_table;
     DMA1_Stream5->NDTR = 64;
@@ -162,23 +171,32 @@ void dac_sine_start(void) {
                        | DMA_SxCR_EN;
 
     /* TIM6 TRGO = update event -> DAC trigger (TSEL1 = 000) */
+    TIM6->CR2 = 0;                                  /* UG must not trigger DAC */
     TIM6->PSC = 0;
     TIM6->ARR = TIM6CLK_HZ / FS_HZ - 1;                 /* 1749 */
+    TIM6->EGR = TIM_EGR_UG;                         /* load PSC/ARR, reset prescaler */
+    TIM6->CNT = 0;
+    TIM6->SR = 0;
     TIM6->CR2 = TIM_CR2_MMS_1;                          /* MMS = 010: update -> TRGO */
 
+    DAC->DHR12R1 = sine_table[63];                   /* first trigger outputs last sample */
     DAC->CR = DAC_CR_EN1 | DAC_CR_TEN1 | DAC_CR_DMAEN1; /* TSEL1 = 000: TIM6 TRGO */
+    /* DS8626 Table74: tWAKEUP max 10 us; clock assumption as above */
+    for (volatile uint32_t i = 0; i < 10u * (HCLK_HZ / 1000000u); ++i) { }
     TIM6->CR1 = TIM_CR1_CEN;
 }
 ```
 
-`cmsis_device_f4` 헤더로 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). QEMU의 STM32F4 머신에는 DAC 모델이 없어 실행은 하지 않았습니다.
+`cmsis_device_f4` 헤더로 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). QEMU11.1.4 netduinoplus2에서 DAC·TIM6·DMA1은 동작 구현 없는 placeholder이므로 파형 출력은 실행하지 않았습니다. 호스트 계약 모델에서 깨끗한/남아 있는 상태의 timer UG·CNT·DMA flag·DHR preload와 buffer code 범위를 확인했지만 실제 DMA 전송·wake-up 시간·아날로그 파형 검증은 아닙니다.
 
 ```bash
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -ffreestanding -DSTM32F407xx \
   -I cmsis_device_f4/Include -I CMSIS_5/CMSIS/Core/Include -Wall -Wextra -c dac.c
 ```
 
-표는 0~4095 전체를 씁니다. DS8626 Table 74에 따르면 출력 buffer를 켠 상태(`BOFF1` = 0, 위 코드처럼 `DAC->CR`에 `BOFF1`을 쓰지 않은 경우)의 출력 범위는 0.2 V ~ V_DDA − 0.2 V이고, V_REF+ = 3.6 V에서 코드 0x0E0~0xF1C에 해당합니다. 이 범위 밖 코드는 출력이 따라가지 않으므로, 끝이 잘리지 않은 sine이 필요하면 진폭을 이 범위 안으로 줄입니다.
+표는 진폭1700·중심2048로 코드348~3748을 씁니다. V_REF+=3.3V에서 약0.280~3.020V로 buffer 범위 안에 둡니다. RM0090 14.3.7의 trigger는 기존 DHR을 DOR로 옮기고 다음 값을 DMA로 받으므로, 시작 전에 마지막 표 값으로 DHR을 채워 첫 출력 뒤 0번 샘플부터 순환하도록 했습니다. timer UG는 DAC trigger를 켜기 전에 내고, EN1 뒤 최대 wakeup10µs를 기다린 다음 timer를 시작합니다.
+
+DS8626 Rev12 Table 74에 따르면 출력 buffer를 켠 상태(`BOFF1` = 0, 위 코드처럼 `DAC->CR`에 `BOFF1`을 쓰지 않은 경우)의 출력 범위는 0.2 V ~ V_DDA − 0.2 V이고, V_REF+ = 3.6 V에서 코드 0x0E0~0xF1C에 해당합니다. 이 범위 밖 코드는 출력이 따라가지 않으므로, 끝이 잘리지 않은 sine이 필요하면 진폭을 이 범위 안으로 줄입니다.
 
 ## 측정 / 비교
 
@@ -211,7 +229,7 @@ DAC 출력은 V_REF × code / 2^N이라 V_REF의 오차와 잡음이 출력에 �
 
 > ⚠️ Glitch 무시
 
-제어용 DAC라면 major carry 근처를 지나는 갱신에서 glitch가 나옵니다. 위 R-2R 계산처럼 같은 코드에서 DNL도 가장 나쁘므로, 제어 루프의 동작점이 0x7FF/0x800 근처에 걸리지 않게 오프셋을 두거나 glitch 사양이 작은 DAC를 고릅니다.
+제어용 DAC라면 major carry 근처를 지나는 갱신에서 glitch가 나옵니다. 위 R-2R 예제에서 큰 오차가 나타났어도 다른 구조·부품의 최악 DNL 코드가 같다고 단정할 수 없습니다. glitch가 문제라면 제어 루프의 동작점이 0x7FF/0x800 근처에 걸리지 않게 오프셋을 두거나 glitch 사양이 작은 DAC를 고릅니다.
 
 > ⚠️ 출력 부하 임피던스
 
@@ -221,7 +239,7 @@ STM32F405/407 DAC는 출력 buffer를 켜도 R_L ≥ 5 kΩ, C_L ≤ 50 pF가 조
 
 - DAC 출력은 zero-order hold 계단입니다. f_s/2 위 image는 LPF로 거르고, 대역 안 감쇠 sin(πf/f_s)/(πf/f_s)는 48 kHz에서 20 kHz가 −2.6 dB입니다.
 - 12비트 R-2R 계산에서 저항 σ 0.01%는 세 번 모두 단조였고, 0.1%에서는 세 번 중 한 번(seed 2) 0x7FF → 0x800에서 단조가 깨졌습니다.
-- Σ-Δ는 1-bit 펄스의 밀도로 값을 표현하고, 정확도를 필터가 정합니다.
+- Σ-Δ는 1-bit 펄스의 밀도로 값을 표현하고, 펄스열의 noise shaping과 필터가 유효 대역 내 성능을 정하며, 출력 레벨·기준 전압·비선형 오차도 확인합니다.
 - DNL > −1 LSB면 단조입니다. 데이터시트의 DNL 한계와 단조성 표기를 따로 확인합니다.
 - STM32F4 DAC는 TIM6 TRGO + DMA1 Stream5 Ch7로 CPU 없이 파형을 낼 수 있고, buffer ON 출력 범위(0.2 V ~ V_DDA − 0.2 V)와 부하 조건을 지켜야 합니다.
 

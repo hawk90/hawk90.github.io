@@ -43,7 +43,7 @@ topics: ["embedded"]
 
 ### 2) In-order vs Out-of-Order
 
-In-order 코어는 명령을 프로그램 순서대로 issue합니다. 앞 명령이 load 결과를 기다리면 뒤 명령도 함께 기다립니다. Out-of-order 코어는 의존성이 없는 뒤 명령을 먼저 실행해 그 대기 시간을 가립니다. 대신 register renaming과 재정렬 버퍼 같은 하드웨어가 더 필요합니다. Cortex-A9 TRM도 "register renaming scheme facilitates out-of-order execution"이라고 설명합니다.
+In-order 코어는 명령을 프로그램 순서대로 issue합니다. 앞 명령이 issue를 막으면 뒤 명령도 그 지점에서 기다립니다. 다만 nonblocking load 등으로 일부 지연을 가릴 수 있으므로 모든 load miss가 뒤 명령 전체를 정지시킨다는 뜻은 아닙니다. Out-of-order 코어는 의존성이 없는 뒤 명령을 먼저 실행해 그 대기 시간을 가립니다. 대신 register renaming과 재정렬 버퍼 같은 하드웨어가 더 필요합니다. Cortex-A9 TRM도 "register renaming scheme facilitates out-of-order execution"이라고 설명합니다.
 
 식당에 비유하면 in-order는 주문 순서대로만 요리하는 주방이고, out-of-order는 재료가 먼저 준비된 주문부터 내보내는 주방입니다. 표에서 A7·A53·A55가 in-order, A9·A72·A78·V1이 out-of-order입니다.
 
@@ -61,7 +61,7 @@ capacity 값은 sysfs로 바로 보입니다. 아래는 Debian guest에서 읽�
 1024
 ```
 
-big.LITTLE 보드라면 LITTLE 코어의 값이 1024보다 작게 나옵니다. 이 값이 다를 때 Energy Aware Scheduling(EAS)이 동작할 수 있는데, `sched-energy.rst`는 EAS가 "heterogeneous CPU topologies (such as Arm big.LITTLE)"에서만 동작하고 "EAS does not support platforms with symmetric CPU topologies"라고 적습니다. 같은 문서 6.4절은 EAS와 함께 쓸 governor로 schedutil만 지원한다고 명시합니다.
+big.LITTLE 보드라면 LITTLE 코어의 값이 1024보다 작게 나옵니다. `cpu_capacity`는 해당 kernel/arch topology 지원이 있을 때 노출되는 값이며1024가 같다는 사실만으로 cache·미세구조까지 같다고 단정하지 않습니다. capacity가 다르다는 사실만으로 Energy Aware Scheduling(EAS)이 활성화되는 것도 아닙니다. Energy Model·비대칭 sched domain·주파수/CPU 불변 utilization 등의 조건이 필요하고, `sched-energy.rst`는 EAS가 "heterogeneous CPU topologies (such as Arm big.LITTLE)"에서만 동작하고 "EAS does not support platforms with symmetric CPU topologies"라고 적습니다. 같은 문서 6.4절은 EAS와 함께 쓸 governor로 schedutil만 지원한다고 명시합니다.
 
 Cortex-A55 TRM은 A55가 DynamIQ Shared Unit(DSU) 안에 "Little core"로 구현되고, L2 cache는 "private to each core"라고 설명합니다. DynamIQ 세대에서는 LITTLE 코어도 자기 L2를 갖고, 코어들은 DSU를 거쳐 외부 메모리에 연결됩니다.
 
@@ -86,7 +86,7 @@ $ gcc -O2 -c add3.c && objdump -d add3.o     # long add3(long a, long b, long c)
    8:	d65f03c0 	ret
 ```
 
-가상 주소 폭은 커널 설정으로 정해집니다. `Documentation/arch/arm64/memory.rst`는 4KB page에서 3단계면 39-bit, 4단계면 48-bit VA를 쓰고, 52-bit VA는 ARMv8.2-LVA가 있고 64KB page일 때 가능하며 하드웨어에 기능이 없으면 48-bit로 fallback한다고 적습니다. Debian 13 arm64 커널의 설정은 다음과 같습니다.
+가상 주소 폭은 커널 설정과 CPU 기능·page granule을 함께 봐야 합니다. `Documentation/arch/arm64/memory.rst`는 4KB page에서 3단계면 39-bit, 4단계면 48-bit VA를 쓰고, 64KB page에서의52-bit LVA와48-bit fallback 경로를 설명합니다. 다만 Linux v6.12 [arm64 Kconfig](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/Kconfig)는64KB 이외의 page에서도 ARM64_LPA2와52-bit VA 구성을 지원하므로52비트를64KB 전용으로 일반화하면 안 됩니다. 이번 TCG max guest는4KB page·CONFIG_ARM64_LPA2=y였고 `mmap` hint로0x8000000000000에 매핑한 byte를 읽고 쓴 뒤 해제했습니다. 이는 해당 user VA 범위의 실행 확인이며 kernel의 모든 mapping 폭을 측정한 것은 아닙니다. 아래는 당시 Debian13 guest의 빌드 설정입니다. CONFIG_ARM64_VA_BITS=52는 지원하는 최대값이며 이 boot에서 실제52비트 VA를 사용한다는 증거가 아닙니다. `vabits_actual` 및 boot 로그의 translation 정보와 구분합니다.
 
 ```text
 # grep -E "CONFIG_ARM64_VA_BITS|CONFIG_ARM64_PA_BITS=|CONFIG_COMPAT=" /boot/config-6.12.116+deb13-arm64
@@ -143,12 +143,14 @@ big 코어에만 작업을 묶고 싶으면 affinity를 씁니다. 아래 프로
 
 ```c
 #define _GNU_SOURCE
+#include <errno.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
 
 /* pin the calling thread to CPUs [first, last] and report where it runs */
 static int pin_range(int first, int last) {
+    if (first < 0 || last < first || last >= CPU_SETSIZE) return EINVAL;
     cpu_set_t set;
     CPU_ZERO(&set);
     for (int i = first; i <= last; i++) CPU_SET(i, &set);
@@ -159,12 +161,14 @@ int main(void) {
     int err = pin_range(2, 3);
     if (err) { fprintf(stderr, "pthread_setaffinity_np: %d\n", err); return 1; }
     cpu_set_t got;
-    pthread_getaffinity_np(pthread_self(), sizeof(got), &got);
+    err = pthread_getaffinity_np(pthread_self(), sizeof(got), &got);
+    if (err) { fprintf(stderr, "pthread_getaffinity_np: %d\n", err); return 1; }
     printf("allowed:");
     for (int i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &got)) printf(" %d", i);
-    volatile unsigned long spin = 0;
-    for (unsigned long i = 0; i < 200000000UL; i++) spin += i;   /* give the scheduler time to move us */
-    printf("\nrunning on CPU %d\n", sched_getcpu());
+    int cpu = sched_getcpu();
+    if (cpu < 0) { perror("sched_getcpu"); return 1; }
+    if (!CPU_ISSET(cpu, &got)) { fprintf(stderr, "CPU outside affinity mask\n"); return 1; }
+    printf("\nrunning on CPU %d\n", cpu);
     return 0;
 }
 ```
@@ -184,7 +188,7 @@ running on CPU 2
 
 ## 측정 / 비교
 
-이번 글에서 측정한 것은 위의 affinity 동작과 커널 설정뿐입니다. 코어 간 DMIPS·SPEC 수치와 big.LITTLE 전력 수치는 Arm이 코어별로 같은 형식으로 공개한 자료를 찾지 못해 싣지 않았습니다. 코어를 비교할 때는 1절 표의 구조 차이(in-order/OoO, cache 범위)를 출발점으로 삼고, 성능은 후보 SoC 보드에서 같은 바이너리로 잽니다.
+기존 HVF 출력은 당시 환경의 기록입니다. 이번에는 QEMU11.1.4 TCG max·Debian kernel6.12.118 guest에서 수정한 affinity 코드·인자 경계4개·taskset mask 덮어쓰기·cgroup cpuset0~1의 범위 밖2~3 지정 거부(EINVAL)를 확인하고 cgroup 설정을 복원했습니다. 같은 guest는 별도32비트 static ELF를 native compat 경로로 실행해 exit42를 반환했습니다. 이는 AArch32가 없던 당시 HVF host와 다른 CPU 모델의 결과이며 실물 big.LITTLE 성능·전력이나 EAS 활성화를 시험한 것은 아닙니다. 코어 간 DMIPS·SPEC 수치와 big.LITTLE 전력 수치는 Arm이 코어별로 같은 형식으로 공개한 자료를 찾지 못해 싣지 않았습니다. 코어를 비교할 때는 1절 표의 구조 차이(in-order/OoO, cache 범위)를 출발점으로 삼고, 성능은 후보 SoC 보드에서 같은 바이너리로 잽니다.
 
 ## 자주 보는 함정
 
@@ -194,7 +198,7 @@ running on CPU 2
 
 > ⚠️ 32-bit 사용자 공간을 새 코어로 그대로 옮김
 
-A78·Neoverse V1은 AArch32를 EL0에서만 지원하고, 위 guest처럼 AArch32를 아예 지원하지 않는 CPU도 있습니다. `lscpu`의 `CPU op-mode(s)`에 `32-bit`가 없으면 32-bit 바이너리는 실행되지 않습니다. 새 시스템은 사용자 공간까지 AArch64로 빌드합니다.
+A78·Neoverse V1은 AArch32를 EL0에서만 지원하고, 위 guest처럼 AArch32를 아예 지원하지 않는 CPU도 있습니다. `lscpu`의 `CPU op-mode(s)`와 CONFIG_COMPAT는 단서이며 최종 확인은 실제 AArch32 ELF 실행으로 합니다. CPU의 EL0 지원·커널·loader와 heterogeneous CPU의 지원 mask를 함께 확인하며, binfmt 기반 사용자 공간 에뮬레이션은 native compat 실행과 구분합니다. 새 시스템은 사용자 공간까지 AArch64로 빌드합니다.
 
 > ⚠️ cluster마다 L2가 다르다는 점을 잊음
 
@@ -213,6 +217,11 @@ CPU 번호와 big/LITTLE의 대응은 SoC와 device tree가 정합니다. `tasks
 - A78·V1은 AArch32를 EL0에서만 지원하므로 32-bit 커널은 올릴 수 없습니다.
 
 다음 편에서는 **ARM 레지스터 구조**를 다룹니다. Cortex-M의 R0 ~ R15와 special register들입니다.
+
+## 참고 자료
+
+- [Arm Cortex-A78 TRM r1p2](https://documentation-service.arm.com/static/64bea12b38511951cb7a0ee8), [Neoverse V1 TRM r1p2](https://documentation-service.arm.com/static/6333fe3fda191e7fe057d03b): 구현 기능·cache·AArch32 EL0 범위.
+- Linux v6.12 [capacity](https://github.com/torvalds/linux/blob/v6.12/Documentation/scheduler/sched-capacity.rst)·[EAS](https://github.com/torvalds/linux/blob/v6.12/Documentation/scheduler/sched-energy.rst)·[arm64 memory](https://github.com/torvalds/linux/blob/v6.12/Documentation/arch/arm64/memory.rst): scheduler 조건과 최대/실제 VA 폭.
 
 ## 관련 항목
 

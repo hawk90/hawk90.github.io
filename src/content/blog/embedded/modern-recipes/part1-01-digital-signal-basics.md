@@ -21,7 +21,7 @@ topics: ["embedded"]
 - EMI 인증 시험에서 노이즈 스펙을 초과할 때
 - 모터 드라이브 등 강전 회로 옆에서 디지털 라인이 오동작할 때
 
-위 상황은 모두 "디지털 신호의 아날로그적 특성"을 무시했을 때 발생합니다. 코드가 아니라 전기 신호를 봐야 풀립니다.
+위 증상은 핀 설정·소프트웨어·전기적 특성 등 여러 원인에서 생길 수 있습니다. 레지스터 설정과 함께 실제 전압·엣지·노이즈를 확인해야 원인을 좁힐 수 있습니다.
 
 ## 핵심 개념
 
@@ -36,15 +36,15 @@ topics: ["embedded"]
 | SN74LVC04A, V_CC = 3 V, \|I_O\| = 24 mA, 25 °C | 2.3 V | 0.55 V | 2 V | 0.8 V |
 | SN74LVC04A, V_CC = 1.65~1.95 V | V_CC − 0.2 (100 µA, 25 °C) | 0.1 V (100 µA, 25 °C) | 0.65 × V_CC | 0.35 × V_CC |
 
-V_OH / V_OL은 출력 측이 보장하는 값이고, V_IH / V_IL은 입력 측이 0/1로 해석하는 경계입니다. 둘의 차이가 **noise margin**입니다. SN7404는 high 쪽 2.4 − 2 = 0.4 V, low 쪽 0.8 − 0.4 = 0.4 V입니다. SN74LVC04A를 3.3 V, 100 µA 부하로 쓰면 high 쪽 3.1 − 2.0 = 1.1 V, low 쪽 0.8 − 0.1 = 0.7 V입니다. 같은 부품도 출력 전류를 24 mA까지 끌어 쓰면 V_OL이 0.55 V로 올라가 low 쪽 margin이 0.25 V로 줄어듭니다. 표의 조건 칸을 같이 읽어야 하는 이유입니다.
+V_OH / V_OL은 출력 측이 보장하는 값이고, V_IH / V_IL은 입력 측이 0/1로 해석하는 경계입니다. 둘의 차이가 **noise margin**입니다. SN7404는 high 쪽 2.4 − 2 = 0.4 V, low 쪽 0.8 − 0.4 = 0.4 V입니다. SN74LVC04A를 3.3 V, 100 µA 부하로 쓰면 high 쪽 3.1 − 2.0 = 1.1 V, low 쪽 0.8 − 0.1 = 0.7 V입니다. 표의 V_CC = 3 V·24 mA 조건에서는 V_OL이 0.55 V로 올라가 low 쪽 margin이 0.25 V로 줄어듭니다. 표의 조건 칸을 같이 읽어야 하는 이유입니다.
 
 ![SN74LVC04A 3.3 V 전압 레벨과 noise margin (high 1.1 V, low 0.7 V)](/images/blog/modern-recipes/diagrams/part1-01-cmos-levels.svg)
 
 ### 2) Rise time / Fall time
 
-이상적 디지털 신호는 즉시 0 → 1로 전환합니다. 실제로는 그렇지 않습니다. Tektronix *ABCs of Probes*(60W-6053-11)는 rise time을 펄스가 진폭의 **10%에서 90%**까지 오르는 데 걸리는 시간으로 정의합니다.
+이상적 디지털 신호는 즉시 0 → 1로 전환합니다. 실제로는 그렇지 않습니다. 이 글의 rise time은 펄스가 진폭의 **10%에서 90%**까지 오르는 데 걸리는 시간입니다. 부품·계측기 표의 값은 해당 문서의 측정 정의와 부하 조건을 함께 확인합니다.
 
-STM32F4에서는 핀마다 `OSPEEDR`의 2비트로 출력단의 속도(slew)를 고릅니다. 아래 코드는 PC5를 가장 빠른 설정으로 둡니다.
+STM32F4에서는 핀마다 `OSPEEDR`의 2비트로 출력단의 속도(slew)를 고릅니다. 아래 코드는 GPIOC 클럭을 이미 켠 상태에서 PC5를 가장 빠른 설정으로 둡니다. OSPEEDR는 출력단 slew 설정이며 핀에 출력 주파수를 직접 설정하는 레지스터는 아닙니다.
 
 ```c
 // STM32F4 GPIO 출력 속도 설정 예
@@ -59,7 +59,7 @@ GPIOC->OSPEEDR |=  (0b11 << (5 * 2));   // 0b11 = very high speed
 | 0b10 | `GPIO_SPEED_FREQ_HIGH` | 25~100 MHz |
 | 0b11 | `GPIO_SPEED_FREQ_VERY_HIGH` | 50~200 MHz |
 
-상수 값과 주석은 ST의 `stm32f4xx-hal-driver`(v1.8.6) `Inc/stm32f4xx_hal_gpio.h` 141~144행에서 옮겼습니다. 같은 주석이 정확한 값은 제품 데이터시트를 보라고 적습니다. STM32F405/407 데이터시트(DS8626, DocID022152 Rev 4) Table 49 *I/O AC characteristics*는 설정별 최대 출력 주파수를 부하 조건과 함께 적지만(예: `11`은 C_L = 30 pF에서 100 MHz, 10 pF에서 200 MHz), 이 판은 rise/fall time 칸을 값 없이 비워 두었습니다. 그래서 여기서는 시간 대신 주파수만 쓰고, 설정별 f_max 전체 표는 [1-03](/blog/embedded/modern-recipes/part1-03-gpio-internals)에 있습니다.
+상수 값과 범위 주석은 ST의 `stm32f4xx-hal-driver` v1.8.6 `stm32f4xx_hal_gpio.h`에서 옮겼습니다. 실제 한계는 제품·전압·부하별 데이터시트를 따릅니다. [STM32F405/407 DS8626 Rev 12](https://www.st.com/resource/en/datasheet/stm32f407vg.pdf)의 Table 50은 `OSPEEDR=11`, V_DD > 2.70 V에서 C_L = 30 pF일 때 최대 100 MHz·rise/fall 최대 4 ns, C_L = 10 pF일 때 최대 180 MHz·rise/fall 최대 2.5 ns를 적습니다. 이 행들은 특성 평가 결과이며 모든 핀에서 같은 부하로 동작한다는 보장은 아닙니다. 50 MHz 초과에서는 compensation cell 사용 조건도 Table 50의 주석과 함께 확인합니다. 초기 글이 참고한 Rev 4의 200 MHz·빈 rise/fall 칸을 현재 판의 값으로 사용하지 않습니다.
 
 ### 3) Noise margin과 신호 무결성
 
@@ -84,7 +84,7 @@ Rs=25 ohm Z0=50 ohm  Gamma_s=-0.333  V_load at t=(2k+1)Td: 1Td:4.40V, 3Td:2.93V,
 Rs=50 ohm Z0=50 ohm  Gamma_s=+0.000  V_load at t=(2k+1)Td: 1Td:3.30V, 3Td:3.30V, 5Td:3.30V, 7Td:3.30V, 9Td:3.30V, 11Td:3.30V
 ```
 
-출력 저항이 10 Ω인 강한 드라이버는 첫 도착에서 5.5 V까지 튀고, 3Td에는 1.83 V로 떨어집니다. 1.83 V는 SN74LVC04A의 V_IH(2 V)보다 낮아서, 이 순간 입력은 1로 보장되지 않습니다. 소스 쪽 저항을 Z0와 같게 맞추면(series termination) 처음부터 3.3 V에 머뭅니다. 실제 엣지는 계단이 아니고 입력 용량도 있어 이 값보다 무뎌지지만, 오버슈트·언더슈트가 임피던스 불일치에서 나온다는 구조는 같습니다. 진폭이 noise margin 안에 머물면 동작은 정상이고, 넘으면 입력이 잘못 판정됩니다.
+출력 저항이 10 Ω인 강한 드라이버는 첫 도착에서 5.5 V까지 튀고, 3Td에는 1.83 V로 떨어집니다. 1.83 V는 SN74LVC04A의 V_IH(2 V)보다 낮아서, 이 순간 입력은 1로 보장되지 않습니다. 드라이버 출력 저항과 직렬 저항을 합한 Rs를 Z0와 같게 맞추면(series termination) 처음부터 3.3 V에 머뭅니다. 실제 엣지는 계단이 아니고 입력 용량도 있어 이 값보다 무뎌지지만, 오버슈트·언더슈트가 임피던스 불일치에서 나온다는 구조는 같습니다. noise margin은 정적 레벨의 보장 여유입니다. 이를 벗어나면 입력 판정이 보장되지 않으며, 실제 오동작 여부는 파형·입력 특성·샘플 시점에 달려 있습니다. 전압이 유효해도 setup/hold 위반은 따로 확인해야 합니다.
 
 ![Ringing waveform with overshoot and undershoot](/images/blog/modern-recipes/diagrams/part1-01-ringing-waveform.svg)
 
@@ -98,9 +98,10 @@ GPIO 토글을 오실로스코프로 보며 `OSPEEDR` 설정의 영향을 확인
 // STM32F4 — PA5에 LED, probe 신호로 사용
 void gpio_speed_test(uint32_t speed_bits) {
     RCC->AHB1ENR   |= RCC_AHB1ENR_GPIOAEN;  // GPIOA 클럭
-    GPIOA->MODER   |= (0b01 << (5 * 2));   // output
+    (void)RCC->AHB1ENR;                   // enable 뒤 read-back
+    GPIOA->MODER = (GPIOA->MODER & ~(3u << (5 * 2))) | (1u << (5 * 2));
     GPIOA->OSPEEDR &= ~(0b11 << (5 * 2));
-    GPIOA->OSPEEDR |=  (speed_bits << (5 * 2));
+    GPIOA->OSPEEDR |=  ((speed_bits & 3u) << (5 * 2));
     GPIOA->OTYPER  &= ~(1 << 5);            // push-pull
     while (1) {
         GPIOA->BSRR = (1 << 5);
@@ -130,20 +131,22 @@ GCC 16.2.0이 만든 루프 부분은 BSRR에 두 번 쓰고 되돌아가는 세
 
 리터럴 `0x40023800`은 RCC 베이스(`AHB1ENR`은 오프셋 0x30), `0x40020000`은 GPIOA 베이스이고, 오프셋 24(0x18)는 BSRR입니다. high 구간은 `str` 하나, low 구간은 `str`과 `b.n`이라 duty가 정확히 50%는 아닙니다. 엣지 모양만 볼 때는 상관없습니다.
 
-보드에서 실행하지는 않았습니다. QEMU의 STM32F405 머신(`netduinoplus2`)에서 같은 레지스터를 써 보면 `RCC_AHB1ENR`은 1로 읽히지만 GPIOA의 `MODER`·`OSPEEDR`·`ODR`은 모두 0으로 읽혀, QEMU 11.1.3이 이 GPIO를 모델링하지 않는다는 것만 확인했습니다. 그래서 설정별 rise time 측정값은 싣지 않습니다.
+MODER의 PA5 필드를 지운 뒤 output으로 설정하므로 기존 alternate·analog 모드에서도 전환됩니다. 속도 인자도 2비트로 제한해 이웃 핀 필드를 보존합니다. 이 read-modify-write 동안 다른 실행 흐름이 같은 레지스터를 변경하지 않는 초기화 구간을 전제로 합니다.
+
+보드에서 실행하지는 않았습니다. QEMU의 STM32F405 머신(`netduinoplus2`)에서 같은 레지스터를 써 보면 `RCC_AHB1ENR`은 1로 읽히지만 GPIOA의 `MODER`·`OSPEEDR`·`ODR`은 모두 0으로 읽혀, QEMU 11.1.3의 이 GPIO 모델 한계를 확인했습니다. 11.1.4 재검증에서도 AHB1ENR=1, MODER/OSPEEDR/ODR=0을 관찰했습니다. 그래서 설정별 rise time 측정값은 싣지 않습니다.
 
 ## 측정 / 비교
 
 | 항목 | 측정 방법 | 비교 기준 |
 | --- | --- | --- |
 | Rise time | 10% → 90% 시간 | — |
-| Overshoot | 정상 값 위로 튄 폭 | 입력 핀의 absolute maximum (SN74LVC04A: V_I −0.5~6.5 V) |
+| Overshoot | 정상 값 위로 튄 폭 | 권장 입력 범위와 absolute maximum을 함께 확인(SN74LVC04A: 권장 V_I 0~5.5 V, absolute −0.5~6.5 V) |
 | Undershoot | GND 아래로 떨어진 폭 | 같은 정격, 그리고 input clamp current (SN74LVC04A: I_IK −50 mA, V_I < 0) |
 | Ringing | 평탄부에 닿을 때까지 흔들리는 시간 | — |
 
 Rise time과 ringing에는 부품과 무관한 보편 합격선이 없어 비교 기준 칸을 비워 두었습니다. 판단은 다음 단의 V_IH / V_IL과 setup/hold 조건(1-02)으로 합니다.
 
-스코프 자체도 rise time을 갖습니다. *ABCs of Probes*는 사양에 rise time이 없으면 **T_r ≈ 0.35 / BW**로 환산하라고 적고, 측정 시스템이 신호보다 3배 빠르면 rise time 오차가 5% 이내, 5배 빠르면 2%라고 적습니다. 같은 문서는 active probe와 스코프의 rise time을 **T_r,system² ≈ T_r,probe² + T_r,scope²** 처럼 제곱합으로 합치되, passive probe에는 이 식을 쓰지 말라고 덧붙입니다. 아래는 같은 제곱합 근사를 신호와 측정 시스템에 적용해 직접 계산한 값이고, 3:1·5:1 결과가 문서의 5%·2%와 맞습니다.
+스코프 자체도 rise time을 갖습니다. 아래는 **T_r ≈ 0.35 / BW**와 **T_r,measured² ≈ T_r,signal² + T_r,system²**를 가정한 계산 예입니다. 측정 시스템에는 스코프뿐 아니라 probe도 포함됩니다. 실제 장비의 응답이 이 근사에 맞는지 확인해야 하며, 임의의 passive probe와 스코프 조합에 그대로 적용하지 않습니다. 신호와 시스템의 rise time 비가 3:1이면 계산 오차 약 5.4%, 5:1이면 약 2.0%가 나옵니다. 따라서 3:1을 정확한 5% 이내 보장으로 쓰지 않습니다.
 
 ```text
 signal tr=5 ns, scope BW=100 MHz -> scope tr=3.50 ns, measured 6.10 ns, error 22.1%
@@ -170,14 +173,14 @@ I2C나 alert 라인 같은 open-drain 출력에 풀업이 없으면, 0은 잘 �
 
 > ⚠️ 스코프 probe ground spring 미사용
 
-*ABCs of Probes* Figure 1.9는 probe ground lead가 회로에 인덕턴스를 더하고, 리드가 길수록 인덕턴스가 커져 빠른 펄스에서 ringing이 보일 가능성이 커진다고 설명합니다. Figure 1.13은 표준 6.5 inch 리드와 28 inch를 이어 붙인 리드로 같은 펄스를 비교해, 긴 리드에서 ringing이 나타나는 모습을 보여 줍니다. 같은 문서는 ground lead를 가능한 한 짧고 직접 연결하라고 권합니다.
+Tektronix의 [Tools to Boost Oscilloscope Measurement Resolution to More than 11 Bits](https://download.tek.com/document/Tools%20to%20Boost%20Oscilloscope%20%20Measurement%20Resolution%20to%20%20More%20than%2011%20Bit_48W_27802_4.pdf) Probing 절은 ground lead의 인덕턴스가 probe 입력 용량과 공진해 빠른 엣지에서 ringing을 만들 수 있다고 설명합니다. 접지 경로를 짧게 하고 probe 연결점 가까이에 두어 측정계가 더하는 노이즈와 왜곡을 줄입니다.
 
 ## 정리
 
 - 디지털 신호도 결국 아날로그입니다. noise margin은 데이터시트의 V_OH / V_OL, V_IH / V_IL로 계산하고, 출력 전류 조건에 따라 달라집니다(SN74LVC04A low margin 0.7 V → 0.25 V).
 - STM32F4의 rise time은 `OSPEEDR`로 고릅니다. 핀이 내야 하는 주파수에 맞는 가장 낮은 설정을 씁니다.
 - 오버슈트·언더슈트는 임피던스 불일치에서 나옵니다. 10 Ω 드라이버 + 50 Ω 선로 + 열린 끝은 5.5 V까지 튀고, 소스 저항을 50 Ω에 맞추면 사라집니다.
-- 스코프는 신호보다 5배 빠르면 rise time 오차가 2%입니다(Tektronix *ABCs of Probes*). Ground lead는 짧게 씁니다.
+- 해당 제곱합 근사에서 측정 시스템의 rise time이 신호보다 5배 짧으면 오차가 약 2%입니다. Ground lead는 짧게 씁니다.
 
 다음 편에서는 **클럭과 타이밍**을 다룹니다. 디지털 시스템 모든 동작의 근간입니다.
 

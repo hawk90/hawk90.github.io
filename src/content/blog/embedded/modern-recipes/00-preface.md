@@ -37,7 +37,7 @@ topics: ["embedded"]
 
 ## 시리즈 구성
 
-**총 12 Parts, 152 레시피**로 구성됩니다. 아래 편수와 seriesOrder는 실제 글 152편을 센 값입니다.
+**총 12 Parts, 152 레시피**로 구성됩니다. 아래 편수와 seriesOrder는 실제 레시피 152편을 센 값입니다. 도입부인 이 글을 포함하면 시리즈 문서는 153편입니다.
 
 ### 한눈에 보는 12 Parts
 
@@ -357,7 +357,7 @@ Edge inference·NPU·quantization·TensorRT·TFLite Micro·ONNX·thermal·Jetson
 ## 집필 원칙
 
 1. **원리 + 한 가지 구체 예** — 추상 개념과 실제 코드를 같이.
-2. **측정 수치 포함** — "빠르다"가 아니라 "Cortex-M4 @72MHz에서 N µs".
+2. **수치의 조건과 출처 표시** — 보드 실측·호스트 실행·에뮬레이션·문서 수치·계산값을 구분하고, 실제로 실행한 환경과 한계를 함께 적습니다.
 3. **trade-off 명시** — 어떤 상황에서 안 좋은지도 같이.
 4. **cross-link** — 깊이 들어가야 하면 자매 시리즈로.
 5. **draft 우선** — 본문이 완성되지 않은 stub은 `draft: true`로 두고 단계적으로 채웁니다.
@@ -377,7 +377,7 @@ Edge inference·NPU·quantization·TensorRT·TFLite Micro·ONNX·thermal·Jetson
 
 특정 보드에 종속되지 않게 *원리 + 한 가지 구체 예*를 함께 보입니다.
 
-실제로 돌린 예제는 보드 대신 다음 환경에서 실행했고, 글마다 명령과 출력을 함께 적습니다. 보드나 벤더 툴이 있어야 하는 내용(Vivado·Quartus 합성 결과, 오실로스코프 파형 등)은 실행하지 않았다고 밝히고 벤더 문서의 절 번호로 근거를 답니다.
+아래는 초기 예제 작성에 사용한 도구 버전입니다. 이후 재검토에서는 다른 패치 버전이나 Linux 게스트도 사용하므로 각 글의 실행 기록을 기준으로 합니다. 빌드·명령 실행·시뮬레이터 통과가 실제 회로의 전기적 특성이나 deadline을 보장하지는 않습니다. 글마다 명령과 출력을 함께 적습니다. 보드나 벤더 툴이 있어야 하는 내용(Vivado·Quartus 합성 결과, 오실로스코프 파형 등)은 실행하지 않았다고 밝히고 벤더 문서의 절 번호로 근거를 답니다.
 
 | 도구 | 버전 | 용도 |
 |------|------|------|
@@ -426,7 +426,7 @@ Edge inference·NPU·quantization·TensorRT·TFLite Micro·ONNX·thermal·Jetson
 - 메모리·캐시·DMA·SIMD를 활용한 *성능 최적화*를 할 수 있습니다.
 - Lock-free·wait-free·RCU·CAS 패턴을 *정확하게* 적용할 수 있습니다.
 - HW를 디버깅할 때 *가설을 세우고 검증하는 체계적인 진단*을 할 수 있습니다.
-- FPGA·NPU·NVMe 같은 가속기를 *PCIe와 AXI 레벨*에서 다룰 수 있습니다.
+- FPGA의 PCIe·AXI 연결과 NPU 추론 파이프라인을 다루고, NVMe와의 큐·완료 처리 공통점도 비교할 수 있습니다.
 - Edge AI inference를 *zero-copy + INT8 quantization*까지 최적화할 수 있습니다.
 - TrustZone·Matter 같은 *modern 보안·IoT 표준*을 도입할 수 있습니다.
 

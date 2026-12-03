@@ -12,11 +12,11 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Cortex-M 코어 선택은 ISA 세대, DSP·FPU·Helium 유무, MPU·TrustZone 옵션의 조합입니다."** 같은 C 코드도 `-mcpu` 하나로 `mla`·`smlabb`·`vmlava.s16`처럼 다른 명령으로 컴파일됩니다.
+> **"Cortex-M 코어 선택은 ISA 세대, DSP·FPU·Helium 유무, MPU·TrustZone 옵션의 조합입니다."** 같은 C 코드도 `-mcpu` 하나로 `smlal`·`smlalbb`·`vmlalva.s16`처럼 다른 명령으로 컴파일됩니다.
 
 ## 어떤 상황에서 쓰나
 
-새 프로젝트의 칩 선택 단계에서 Cortex-M 패밀리 중 어느 코어가 적절한지 결정해야 할 때가 있습니다. 같은 Cortex-M이라도 코어마다 아키텍처 버전, 명령어 확장, FPU, MPU, TrustZone 지원이 다릅니다. 이 글의 표는 Arm이 공개한 *Arm Cortex-M Processor Comparison Table*(문서 102787, version 3.0)과 각 코어의 TRM에서 옮겼고, 컴파일 결과는 이 글을 쓰면서 직접 돌린 출력입니다.
+새 프로젝트의 칩 선택 단계에서 Cortex-M 패밀리 중 어느 코어가 적절한지 결정해야 할 때가 있습니다. 같은 Cortex-M이라도 코어마다 아키텍처 버전, 명령어 확장, FPU, MPU, TrustZone 지원이 다릅니다. 이 글의 표는 Arm이 공개한 [Arm Cortex-M Processor Comparison Table](https://documentation-service.arm.com/static/655e085f2c8b3557fee7048f)(문서102787, 표 하단 Version2023)과 각 코어의 TRM에서 옮겼고, 컴파일 결과는 이 글을 쓰면서 직접 돌린 출력입니다.
 
 ## 핵심 개념
 
@@ -82,7 +82,7 @@ cortex-m55     __ARM_ARCH_PROFILE=77 __ARM_ARCH_ISA_THUMB=2 __ARM_FEATURE_DSP=1 
 cortex-m85     __ARM_ARCH_PROFILE=77 __ARM_ARCH_ISA_THUMB=2 __ARM_FEATURE_DSP=1 __ARM_ARCH_EXT_IDIV__=1 __ARM_ARCH_8M_MAIN__=1
 ```
 
-`-mcpu`만 주면 DSP(`__ARM_FEATURE_DSP=1`)는 켜지지만 `__ARM_FP`와 `__ARM_FEATURE_MVE`는 정의되지 않습니다. arm-none-eabi-gcc의 기본 float ABI가 `soft`이기 때문입니다. `-mfloat-abi=hard`를 붙이면 `-mfpu` 없이도 코어에 맞는 FPU가 선택됩니다.
+DSP가 있는 코어를 선택해 `-mcpu`만 주면 DSP(`__ARM_FEATURE_DSP=1`)는 켜지지만 `__ARM_FP`와 `__ARM_FEATURE_MVE`는 정의되지 않습니다. arm-none-eabi-gcc의 기본 float ABI가 `soft`이기 때문입니다. `-mfloat-abi=hard`를 붙이면 `-mfpu` 없이도 코어에 맞는 FPU가 선택됩니다.
 
 ```text
 ### -mfloat-abi=hard (no -mfpu)
@@ -95,7 +95,7 @@ cortex-m85   __ARM_FP=14 __ARM_FEATURE_MVE=3
 ### cortex-m55 -mfloat-abi=softfp __ARM_FP=14 __ARM_FEATURE_MVE=3
 ```
 
-ACLE 명세의 "Hardware floating point" 절에서 `__ARM_FP`는 비트 집합이고 0x02=half, 0x04=single, 0x08=double입니다. 그래서 4는 single만, 14(0x0E)는 half·single·double을 뜻합니다. M55에서 `-mfloat-abi=soft`를 쓰면 MVE 매크로까지 사라지므로, Helium을 쓰려면 `softfp`나 `hard`가 필요합니다.
+ACLE 명세의 "Hardware floating point" 절에서 `__ARM_FP`는 비트 집합이고 0x02=half, 0x04=single, 0x08=double입니다. 그래서 4는 single만, 14(0x0E)는 half·single·double을 뜻합니다. M55에서 `-mfloat-abi=soft`를 쓰면 MVE 매크로까지 사라지므로, 이 GCC 구성에서 Helium을 쓰려면 `softfp`나 `hard`가 필요합니다. 이 매크로는 컴파일러가 선택한 target 기능이며 실제 SoC의 FPU/DSP/MPU 구현과 enable 상태를 증명하지 않습니다. 예를 들어 옵션인 M33 DSP는 `cortex-m33+nodsp`로 제외할 수 있으므로 chip 구성과 플래그를 함께 맞춥니다.
 
 ### 4) FPU 옵션
 
@@ -107,7 +107,7 @@ ACLE 명세의 "Hardware floating point" 절에서 `__ARM_FP`는 비트 집합�
 | M7 | SP, DP (옵션) | FPv5, double-precision 명령은 옵션 (M7 TRM) |
 | M52 / M55 / M85 | HP, SP, DP (옵션) | — |
 
-double precision을 하드웨어로 처리하는 코어는 M7·M52·M55·M85입니다. FPU 없이(`soft` ABI) 빌드한 `float` 코드는 컴파일러 런타임 함수를 부릅니다. 아래 '자주 보는 함정'의 링크 출력에서 `float`→`int` 변환이 `__aeabi_f2iz` 호출로 바뀐 것이 그 예입니다.
+double precision을 하드웨어로 처리하는 코어는 M7·M52·M55·M85입니다. FP 명령을 사용하지 않도록 `-mfloat-abi=soft`로 빌드한 `float` 코드는 컴파일러 런타임 함수를 부릅니다. 아래 '자주 보는 함정'의 링크 출력에서 `float`→`int` 변환이 `__aeabi_f2iz` 호출로 바뀐 것이 그 예입니다.
 
 ### 5) Security — TrustZone-M
 
@@ -115,14 +115,14 @@ Comparison Table에서 TrustZone for Armv8-M은 M23·M33·M35P·M52·M55가 옵�
 
 ## 코드 / 실제 사용 예
 
-FIR의 안쪽 루프는 16-bit 곱셈 누적입니다. 같은 C 함수를 코어만 바꿔 컴파일하면 어떤 명령이 나오는지 비교해 봅니다.
+FIR의 안쪽 루프는16-bit 곱셈 누적입니다. 두 입력이 모두−32768이면 곱 하나가2^30이므로 두 개만 더해도 signed32-bit 범위를 넘습니다. 이 예제는64비트에 누산하고 raw Q30 합을 반환합니다. 실제 Q15 FIR 출력에는 shift와 saturation이 추가로 필요합니다. n>0이면 두 배열에 n개 이상의 유효 원소가 있어야 합니다. 같은 안전한 C 함수를 코어만 바꿔 컴파일해 명령 선택을 비교합니다.
 
 ```c
 #include <stdint.h>
-/* 16-bit dot product: the inner loop of a q15 FIR */
-int32_t dot_q15(const int16_t *a, const int16_t *b, int n) {
-    int32_t acc = 0;
-    for (int i = 0; i < n; i++) acc += a[i] * b[i];
+/* Raw Q30 sum in 64 bits; a Q15 FIR also needs shift/saturation. */
+int64_t dot_q15(const int16_t *a, const int16_t *b, int n) {
+    int64_t acc = 0;
+    for (int i = 0; i < n; i++) acc += (int64_t)a[i] * b[i];
     return acc;
 }
 ```
@@ -140,19 +140,15 @@ clang --target=arm-none-eabi -mcpu=cortex-m55 -mfloat-abi=hard -ffreestanding -O
 루프 본체의 곱셈 명령만 뽑으면 다음과 같습니다.
 
 ```text
-cortex-m0plus (gcc -O2)        muls     r2, r1
-cortex-m3     (gcc -O2)        mla      r0, lr, ip, r0
-cortex-m4     (gcc -O2)        smlabb   r0, lr, ip, r0
-cortex-m55    (gcc -O2)        smlabb   r0, ip, r2, r0 / dls lr, lr / le lr, .L3
-cortex-m55    (gcc -O3, hard)  smlabb   r0, ip, r2, r0 / dls lr, lr / le lr, .L3
-cortex-m55    (clang 23.1.5)   dlstp.16 lr, r2
-                               vldrh.u16 q0, [r0], #16
-                               vldrh.u16 q1, [r1], #16
-                               vmlava.s16 r12, q1, q0
-                               letp     lr, .LBB0_2
+cortex-m0plus (gcc -O2)        __aeabi_lmul, adcs
+cortex-m3     (gcc -O2)        smlal
+cortex-m4     (gcc -O2)        smlalbb
+cortex-m55    (gcc -O2)        smlalbb, dls/le
+cortex-m55    (gcc -O3, hard)  smlalbb, dls/le
+cortex-m55    (clang 23.1.6)   vmlalva.s16, smlal (tail)
 ```
 
-M0+는 곱셈 후 별도 덧셈, M3는 곱셈-누적 `mla`, M4는 DSP 확장의 16-bit 곱셈-누적 `smlabb`를 씁니다. M55에서 GCC 16.2.0은 `-O3 -mfloat-abi=hard`에서도 이 reduction을 벡터화하지 않고 Armv8.1-M의 low-overhead loop(`dls`/`le`)만 썼습니다. 같은 코드를 clang 23.1.5로 컴파일하면 tail-predicated loop(`dlstp.16`/`letp`)와 `vmlava.s16`으로 한 번에 16-bit 8개를 곱해 누적합니다. GCC 11 release notes가 MVE "initial auto-vectorization"이라고 적은 대로, 자동 벡터화 범위는 컴파일러마다 다릅니다.
+64비트 누산으로 바꾼 코드를 GCC16.2.0과 Clang23.1.6으로 재확인했습니다. M0+는64비트 곱셈 helper와 carry 덧셈을 쓰고, M3는 `smlal`, M4는 `smlalbb`를 씁니다. M55에서 GCC는 이 reduction을 MVE로 자동 벡터화하지 않았고, Clang은 `vmlalva.s16`과 scalar tail을 생성했습니다. 명령 선택은 자료형·누산 폭·컴파일러·최적화 옵션에 따라 달라지므로32비트 예제의 opcode를 그대로 기대하지 않습니다. 코어별8개 입력 경계는 실제 QEMU6개 모델에서도 확인했지만 instruction latency·cycle 성능을 측정한 것은 아닙니다.
 
 손으로 DSP 명령을 고정하고 싶으면 ACLE intrinsic을 씁니다. `-mcpu=cortex-m4`만으로 `smlad`가 나오고, M3에서는 `int16x2_t` 타입 자체가 정의되지 않아 컴파일 에러가 납니다.
 
@@ -170,21 +166,30 @@ $ arm-none-eabi-gcc -ffreestanding -O2 -mthumb -mcpu=cortex-m3 -c acle.c
 acle.c:4:14: error: unknown type name 'int16x2_t'; did you mean 'int16_t'?
 ```
 
-실무에서는 CMSIS-DSP의 `arm_fir_q15`를 쓰는 편이 낫습니다. 이 라이브러리가 코어를 런타임에 감지하는 것은 아닙니다. *컴파일 시점*에 `arm_math_types.h`가 `__ARM_FEATURE_DSP`면 `ARM_MATH_DSP`를, `__ARM_FEATURE_MVE`면 `ARM_MATH_MVEI`를 정의하고, `arm_fir_q15.c`는 `#if defined(ARM_MATH_MVEI) && !defined(ARM_MATH_AUTOVECTORIZE)`로 Helium 구현을 고릅니다. `arm_fir_init_q15`의 문서는 `numTaps`가 "even and greater than or equal to 4"여야 하고, `pState` 길이는 `numTaps+blockSize-1`(`ARM_MATH_LOOPUNROLL` 정의 시 `numTaps+blockSize`)이라고 적습니다.
+실무에서는 CMSIS-DSP의 `arm_fir_q15`를 쓰는 편이 낫습니다. 이 라이브러리가 코어를 런타임에 감지하는 것은 아닙니다. *컴파일 시점*에 `arm_math_types.h`가 `__ARM_FEATURE_DSP`면 `ARM_MATH_DSP`를, `__ARM_FEATURE_MVE`면 `ARM_MATH_MVEI`를 정의하고, `arm_fir_q15.c`는 `#if defined(ARM_MATH_MVEI) && !defined(ARM_MATH_AUTOVECTORIZE)`로 Helium 구현을 고릅니다. `arm_fir_init_q15`의 문서는 `numTaps`가 "even and greater than or equal to 4"여야 하고, 이번에 사용하는 v1.16.2의 init 소스는 ARM_MATH_DSP 경로에서 `numTaps+blockSize`, 그 외에는 `numTaps+blockSize-1`개 state를 초기화합니다. Helium coefficient는8개 단위로 패딩하고 추가 원소를0으로 둬야 합니다. 아래는64tap·256sample로두 길이 조건을 만족합니다.
 
 ```c
 #include "arm_math.h"
 
 #define NUM_TAPS   64
 #define BLOCK_SIZE 256
+#if defined(ARM_MATH_MVEI) && NUM_TAPS > 32 && !defined(ARM_MATH_AUTOVECTORIZE)
+#error "64-tap example requires ARM_MATH_AUTOVECTORIZE in wrapper and library"
+#endif
 
-static const q15_t coef[NUM_TAPS] = { 0x0400 /* ... 64 coefficients ... */ };
+/* 64-tap moving average: each coefficient = 1/64 in Q15, DC gain = 1. */
+static const q15_t coef[NUM_TAPS] = {
+    512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512,
+    512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512,
+    512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512,
+    512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512
+};
 static q15_t state[NUM_TAPS + BLOCK_SIZE];   /* numTaps + blockSize */
 static arm_fir_instance_q15 S;
 
-void fir_init(void) {
+arm_status fir_init(void) {
     /* numTaps must be even and >= 4 */
-    (void)arm_fir_init_q15(&S, NUM_TAPS, coef, state, BLOCK_SIZE);
+    return arm_fir_init_q15(&S, NUM_TAPS, coef, state, BLOCK_SIZE);
 }
 
 void fir_run(const q15_t *x, q15_t *y) {
@@ -192,13 +197,15 @@ void fir_run(const q15_t *x, q15_t *y) {
 }
 ```
 
-CMSIS-DSP(commit `5a28089`)와 CMSIS_6(commit `69b5aa3`)를 받아 위 코드와 `arm_fir_q15.c`를 M4·M55로 컴파일했습니다. newlib가 없어서 `string.h`·`math.h`는 함수 선언만 담은 shim 디렉터리(`-Ishim`)로 대신했습니다.
+기존 commit `5a28089`의64tap M55 explicit-MVE 경로는 실제 실행에서 state buffer 경계를 넘었고, v1.16.2 원문에도 같은4출력/8입력 이동 구조가 있습니다. 이 예제는 해당 경로를 막는 compile guard를 두고, M55에서는 wrapper·FIR·init 등 모든 translation unit에 `ARM_MATH_AUTOVECTORIZE`를 같이 정의해 C/DSP 경로를 선택합니다. 이는 upstream MVE 구현을 수정한 것이 아니며, 그 경로를 다시 쓰려면 별도 회귀 검증이 필요합니다.
+
+CMSIS-DSP [v1.16.2](https://github.com/ARM-software/CMSIS-DSP/tree/v1.16.2)와 CMSIS_6(commit `69b5aa3`)를 받아 위 코드와 `arm_fir_q15.c`를 M4·M55로 컴파일했습니다. newlib가 없어서 `string.h`·`math.h`는 함수 선언만 담은 shim 디렉터리(`-Ishim`)로 대신했습니다.
 
 ```bash
 INC="-Ishim -ICMSIS-DSP/Include -ICMSIS-DSP/PrivateInclude -ICMSIS_6/CMSIS/Core/Include"
 arm-none-eabi-gcc -ffreestanding -O2 -mthumb -mcpu=cortex-m4  -mfloat-abi=hard $INC \
   -c CMSIS-DSP/Source/FilteringFunctions/arm_fir_q15.c -o fir-m4.o
-arm-none-eabi-gcc -ffreestanding -O2 -mthumb -mcpu=cortex-m55 -mfloat-abi=hard $INC \
+arm-none-eabi-gcc -ffreestanding -O2 -mthumb -mcpu=cortex-m55 -mfloat-abi=hard -DARM_MATH_AUTOVECTORIZE $INC \
   -c CMSIS-DSP/Source/FilteringFunctions/arm_fir_q15.c -o fir-m55.o
 arm-none-eabi-objdump -d fir-m55.o | awk -F'\t' '{print $3}' | awk 'NF{print $1}' | grep -E '^(sml|vmla)' | sort | uniq -c
 ```
@@ -213,7 +220,7 @@ cortex-m55                          24 vmlalva.s16
 
 ## 측정 / 비교
 
-성능의 공식 비교값은 1절 표의 CoreMark/MHz(Arm Comparison Table, "See individual Cortex-M product pages")입니다. M0+ 2.46 대비 M4 3.54, M7 5.29, M85 6.28로, 같은 클럭에서 M85가 M0+의 약 2.6배입니다. 이 값은 MHz당 정수 성능이라 DSP·Helium의 이득은 반영하지 않습니다.
+성능의 공식 비교값은 1절 표의 CoreMark/MHz(Arm Comparison Table, "See individual Cortex-M product pages")입니다. M0+ 2.46 대비 M4 3.54, M7 5.29, M85 6.28로, 이 CoreMark/MHz 숫자의 비가 약2.6입니다. 벤치마크·컴파일러·메모리 조건의 참고값이며, 모든 프로그램의 같은 클럭 성능이나 DSP 속도가2.6배라는 뜻은 아닙니다. 이 값은 MHz당 정수 성능이라 DSP·Helium의 이득은 반영하지 않습니다.
 
 실제 칩 없이 코어별 동작을 확인하려면 QEMU의 MPS2/MPS3 FPGA image 모델이 출발점입니다. QEMU 11.1.3의 `qemu-system-arm -M help`에서 Cortex-M 계열만 추리면 다음과 같습니다.
 
@@ -260,8 +267,8 @@ Comparison Table 기준 MPU 최대 region은 M0·M1이 0, M0+·M3·M4가 8, M23�
 ## 정리
 
 - 코어 간 차이는 Arm Comparison Table(102787)에 정리돼 있고, 실제 칩에는 그중 벤더가 고른 옵션만 들어갑니다.
-- `-mcpu`만으로 DSP는 켜지지만 FPU와 Helium은 `-mfloat-abi=hard`/`softfp`가 있어야 켜집니다.
-- 같은 dot product가 M3 `mla`, M4 `smlabb`, M55(clang) `vmlava.s16`으로 컴파일됩니다. GCC 16.2.0은 이 루프를 MVE로 벡터화하지 않았습니다.
+- DSP 지원 코어에서 `-mcpu`만으로 DSP는 켜지지만 이 GCC 구성의 FPU와 Helium은 `-mfloat-abi=hard`/`softfp`가 있어야 켜집니다.
+- 64비트 dot product가 M3 `smlal`, M4 `smlalbb`, M55(Clang) `vmlalva.s16`으로 컴파일됩니다. GCC 16.2.0은 이 루프를 MVE로 벡터화하지 않았습니다.
 - CMSIS-DSP는 컴파일 시점 매크로로 DSP/Helium 구현을 고르므로 빌드 플래그가 곧 성능입니다.
 - M7은 cache를 invalidate 후 enable해야 하고, TrustZone 코어는 Secure state로 시작합니다.
 

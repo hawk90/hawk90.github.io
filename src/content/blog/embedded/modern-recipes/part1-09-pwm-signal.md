@@ -36,7 +36,7 @@ PWM mode 1에서 기준 신호 OCxREF는 upcounting 중에는 CNT < CCR인 동�
 | Edge-aligned | ARR + 1 tick | CCR / (ARR + 1) | 0 ~ ARR + 1 (ARR + 2단계, 1 tick) |
 | Center-aligned | 2 × ARR tick | CCR / ARR | 0 ~ ARR (ARR + 1단계, 2 tick) |
 
-CCR이 ARR보다 크면 OCxREF는 1에 고정되고 CCR = 0이면 0에 고정되므로(§17.3.10, 540–542쪽) 0%와 100%가 모두 단계에 들어갑니다.
+CCR이 ARR보다 크면 OCxREF는 1에 고정되고 CCR = 0이면 0에 고정됩니다(§17.3.10, 540–542쪽). 표의 edge-aligned 100%는 ARR+1을 CCR에 저장할 수 있을 때만 포함합니다. TIM1 CCR은16비트이므로 ARR=65535에서는 CCR=65536을 쓸 수 없어 최대 duty가65535/65536(약99.9985%)입니다. 100%가 필요하면 forced-active 모드나 ARR≤65534인 구성을 따로 고릅니다. Center-aligned는 ARR≥1을 전제로 하며 ARR=0이면 counter가 멈춥니다.
 
 ![Edge-aligned와 center-aligned의 PWM mode 1 — counter 모양, CCR 비교, OCxREF](/images/blog/modern-recipes/diagrams/part1-09-pwm-alignment.svg)
 
@@ -81,9 +81,13 @@ dead-time의 기준 clock `t_DTS`는 `TIMx_CR1.CKD`로 정하고, `CKD = 00`이�
 | 110 | (32 + DTG[4:0]) × 8 `t_DTS` | 256 ~ 504 | 1.524 ~ 3.000 µs |
 | 111 | (32 + DTG[4:0]) × 16 `t_DTS` | 512 ~ 1008 | 3.048 ~ 6.000 µs |
 
+DTG의 기준은 prescaler를 거치기 전 내부 timer clock과 CKD입니다. PSC를 바꿔 counter를 느리게 해도 dead-time의 ns 값은 같은 CKD/DTG에서 변하지 않습니다. 이 글은 PSC=0이라 counter tick과 t_DTS가 같습니다.
+
 5-01의 complementary 예제가 쓰는 `DTG = 42`는 첫 행에 해당하고, 42 tick × 5.95 ns = 250 ns입니다.
 
 ### dead-time이 깎는 duty
+
+아래 펄스 폭 식은 0<CCR<ARR이고 OCxREF가 주기마다 전환할 때 적용합니다. CCR=0 또는CCR=ARR의 고정 OCxREF에는 주기마다 새 rising edge가 없으므로, 기동 과도 이후 반대 출력은 계속 active일 수 있습니다. 0%·100%를 짧아진 펄스로 해석하지 않습니다.
 
 center-aligned PWM mode 1에서 OCxREF의 high 폭은 2 × CCR tick입니다. dead-time이 42 tick이면 OCx의 high 폭은 2 × CCR − 42 tick이 되고, 2 × CCR ≤ 42, 즉 CCR ≤ 21이면 OCx 펄스가 나오지 않습니다. OCxN의 high 폭은 2 × (ARR − CCR) − 42 tick이므로 CCR ≥ ARR − 21이면 OCxN 펄스가 나오지 않습니다.
 
@@ -96,7 +100,7 @@ dead-time은 tick 수로 고정되어 있으므로, PWM 주파수를 다섯 배 
 
 ## 스코프로 확인할 값
 
-위 설정(168 MHz, center-aligned PWM mode 1, ARR = 4200, `DTG = 42`)으로 5-01의 TIM1 코드를 돌렸다면, CH1과 CH1N을 두 채널로 함께 보면서 아래 값과 비교합니다. 모두 RM0090의 정의에서 계산한 예상값입니다.
+위 설정(168 MHz, center-aligned PWM mode 1, ARR = 4200, `DTG = 42`)으로 5-01의 TIM1 코드를 돌렸다면, CH1과 CH1N을 두 채널로 함께 보면서 아래 값과 비교합니다. 모두 RM0090의 정의에서 계산한 예상값입니다. MOE/CCxE/CCxNE·극성·break/off-state 설정이 정상 활성 상태이고 출력 소자가 이 신호를 따르는 조건입니다.
 
 - 주기: 8400 tick = 50 µs (20 kHz).
 - CH1이 내려간 뒤 CH1N이 올라가기까지, CH1N이 내려간 뒤 CH1이 올라가기까지의 간격: 각각 250 ns.
@@ -128,7 +132,7 @@ CCR=4178: OCx pulses in 4 periods=4, OCx high=8314 ticks (49.49 us), OCxN high=2
 CCR=4179: OCx pulses in 4 periods=4, OCx high=8316 ticks (49.50 us), OCxN high=0 ticks, gaps OCxN->OCx=29466 OCx->OCxN=42 ticks
 ```
 
-CCR = 2100에서 CH1 high 폭 4158 tick(24.75 µs)과 두 출력 사이 42 tick(250 ns) 간격이 위 예상값과 같습니다. CCR = 22에서는 2 tick짜리 OCx 펄스가 남고 21에서 사라지며, 반대쪽은 4178에서 2 tick이 남고 4179에서 OCxN이 사라집니다. gap 칸의 큰 값은 한쪽 출력이 없어서 이전 에지와의 간격이 잡힌 것입니다.
+CCR = 2100에서 CH1 high 폭 4158 tick(24.75 µs)과 두 출력 사이 42 tick(250 ns) 간격이 위 예상값과 같습니다. CCR = 22에서는 2 tick짜리 OCx 펄스가 남고 21에서 사라지며, 반대쪽은 4178에서 2 tick이 남고 4179에서 OCxN이 사라집니다. gap 칸의 큰 값은 한쪽 출력이 없어서 이전 에지와의 간격이 잡힌 것입니다. 이를 실제 dead-time으로 해석하지 않습니다. 재검증에서는 유효한 양쪽 출력 에지가 없는 경우 valid_gaps=0으로 구분하고, CCR=0/ARR의 고정 출력도 확인했습니다.
 
 ## 정리
 
