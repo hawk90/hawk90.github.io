@@ -123,6 +123,8 @@ $ llvm-dwarfdump --eh-frame frame.o
 
 여러 FDE가 공유하는 공통 정보입니다. augmentation이나 초기 규칙이 다른 함수가 섞이면 CIE가 여럿 생깁니다. 아래 C++ 예제에서 personality가 필요한 함수는 C 함수와 다른 CIE(`"zPLR"`)를 썼습니다.
 
+다음은 DWARF32 필드 순서의 개요이며 메모리에서 그대로 읽을 C 구조체가 아닙니다. `encoded`처럼 버전에 따라 인코딩이 달라지는 필드는 헤더를 보고 해석합니다.
+
 ```c
 struct CIE {
     uint32_t length;            // 이후 데이터 길이
@@ -133,7 +135,7 @@ struct CIE {
     uint8_t  segment_size;      // .debug_frame version 4+만
     uleb128  code_alignment_factor;     // CFA 명령의 offset multiplier
     sleb128  data_alignment_factor;     // register rule offset multiplier
-    uleb128  return_address_register;   // PC가 어느 column에?
+    encoded  return_address_register;   // version 1: uint8_t, 후속 버전: ULEB128
     augmentation_data[];               // augmentation별 추가 데이터
     byte     initial_instructions[];   // 모든 FDE에 적용되는 초기 CFI 명령
 };
@@ -370,7 +372,7 @@ $ readelf --debug-dump=frames-interp bt-fp.o
 
 ![.eh_frame_hdr 이진 탐색으로 FDE 찾기](/images/blog/tools/diagrams/eh-frame-hdr-search.svg)
 
-LSB 10.6.2 "The .eh_frame_hdr section"이 정한 형식은 1바이트 필드 넷, 인코딩된 포인터 둘, 그리고 (초기 PC, FDE 주소) 쌍의 binary search table입니다. 게스트에서 `bt`를 링크하고 앞부분을 덤프했습니다.
+LSB 10.6.2 "The .eh_frame_hdr section"이 정한 형식은 1바이트 필드 넷, 인코딩된 .eh_frame 포인터와 FDE 개수, 그리고 (초기 PC, FDE 주소) 쌍의 binary search table입니다. 게스트에서 `bt`를 링크하고 앞부분을 덤프했습니다.
 
 ```text
 $ readelf -x .eh_frame_hdr bt
@@ -445,7 +447,7 @@ CFI는 컴파일러가 만든 코드에 대해서만 자동으로 생깁니다. 
 
 ## CFI 변경의 시점
 
-프롤로그·에필로그 명령마다 CFI가 바뀌는 것은 아닙니다. CFA 계산식이 바뀌는 명령 뒤에서만 새 행이 생깁니다. `frame.c`의 x86-64 출력에서 정리하면 이렇습니다.
+프롤로그·에필로그 명령마다 CFI가 바뀌는 것은 아닙니다. CFA나 레지스터 복원 규칙이 바뀌면 PC별 상태가 달라집니다. CFA가 그대로여도 undefined → same_value 같은 레지스터 규칙 변경은 새 행을 만들 수 있습니다. `frame.c`의 x86-64 출력에서 정리하면 이렇습니다.
 
 | 명령 | CFI 변화 |
 |------|---------|
@@ -649,7 +651,7 @@ macOS의 LLVM 23.1.5와 pyelftools 0.32에서 두 규칙이 다른 값으로 나
 - CFI는 PC마다 *CFA 계산식*과 *호출자 레지스터의 위치 규칙*을 적은 표입니다.
 - CIE가 공통 규칙(정렬 인자·반환 주소 열·초기 명령)을, FDE가 PC 범위별 변경을 담습니다.
 - `advance_loc`·`offset`·`restore`는 opcode 상위 2비트 + 하위 6비트로 1바이트에 들어갑니다. `frame.o`의 FDE 명령은 15바이트였습니다.
-- CFA 계산식이 바뀌는 명령 뒤에서만 행이 생기며, `rbp` 기준이면 `sub`/`add rsp`에는 변화가 없습니다.
+- CFA 또는 레지스터 복원 규칙이 바뀌면 새 행이 생길 수 있으며, `rbp` 기준이면 `sub`/`add rsp`에는 변화가 없습니다.
 - `.eh_frame`은 로드되는 런타임 unwind 정보로 strip 뒤에도 남고, `-fno-asynchronous-unwind-tables -g`이면 clang이 `.debug_frame`으로 옮깁니다.
 - `.eh_frame_hdr`은 PC로 정렬된 이진 탐색 표이고 `PT_GNU_EH_FRAME`이 가리킵니다.
 - glibc `backtrace()`와 C++ 예외는 libgcc의 unwinder를 쓰고, 정적 링크에서는 `libgcc_eh.a`가 들어갑니다.

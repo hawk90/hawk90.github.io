@@ -15,7 +15,7 @@ GDB가 `print x`라고 했을 때 `x`의 *타입*, *위치*, *어떤 소스 파�
 이 장은 DWARF의 정체에서 시작합니다 — DIE 트리, abbreviation 인코딩, 컴파일 유닛 구조, 그리고 TAG/AT/FORM 카탈로그. 이후 장들은 `.debug_line` VM, `.debug_loc` expression VM, CFI 등 각 섹션을 깊이 봅니다.
 
 :::tldr
-DWARF = ELF 안의 *디버그 정보 표준*. 압축된 DIE 트리로 컴파일 유닛·함수·변수·타입을 표현.
+DWARF = 오브젝트 형식과 독립된 *디버그 정보 표준*. 이 시리즈는 ELF에 담긴 형태를 다룹니다. 압축된 DIE 트리로 컴파일 유닛·함수·변수·타입을 표현.
 :::
 
 ## DWARF의 역사와 의의
@@ -157,7 +157,7 @@ struct CU_Header {
     uint32_t  unit_length;         // 이후 데이터 길이
     uint16_t  version;             // 5
     uint8_t   unit_type;           // DW_UT_compile, DW_UT_partial, ...
-    uint8_t   address_size;        // 4 또는 8
+    uint8_t   address_size;        // 대상 주소 크기, 이 예제는 8바이트
     uint32_t  debug_abbrev_offset; // .debug_abbrev로의 오프셋
     // skeleton·split·type unit은 여기에 필드가 더 붙는다
 };

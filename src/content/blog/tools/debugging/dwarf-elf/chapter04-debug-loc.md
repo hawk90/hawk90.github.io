@@ -90,7 +90,7 @@ DWARF expression은 *스택 머신*의 명령어 시퀀스.
 | Opcode | 인자 | 동작 |
 |--------|------|------|
 | `DW_OP_reg0..31` | - | 변수가 reg0~31에 |
-| `DW_OP_regx` | uleb128 | 임의 레지스터 (>= 32) |
+| `DW_OP_regx` | uleb128 | ULEB128 번호의 레지스터 (0~31도 가능) |
 | `DW_OP_breg0..31` | sleb128 | reg + offset 주소를 push |
 | `DW_OP_bregx` | uleb128, sleb128 | 임의 reg + offset |
 | `DW_OP_fbreg` | sleb128 | frame_base + offset 주소 |
@@ -283,7 +283,7 @@ $ objdump --dwarf=loc ev | grep -B3 entry_value
              000000000000064f 000000000000065c (DW_OP_entry_value: (DW_OP_reg1 (x1)); DW_OP_stack_value)
 ```
 
-`argc`의 위치 목록은 0x648~0x64f에서 `x0 - 41`, 0x64f~0x65c에서 "진입 때의 `x0`"입니다. 식은 있지만 `main`을 부르는 libc 쪽에 call site 정보가 없어서 GDB가 진입값을 계산하지 못했습니다. 진입값 복원은 호출자가 call site 정보를 남겼을 때만 됩니다.
+`argc`의 위치 목록은 0x648~0x64f에서 `x0 - 41`, 0x64f~0x65c에서 "진입 때의 `x0`"입니다. 식은 있지만 `main`을 부르는 libc 쪽에 call site 정보가 없어서 GDB가 진입값을 계산하지 못했습니다. 이 실행에서는 호출자의 call site 정보가 없어 복원하지 못했습니다. 일반적으로 진입 시점의 레지스터 값을 보존 상태나 호출 지점 정보 등에서 재구성할 수 있어야 하며, 속성의 존재만으로 복원이 보장되지는 않습니다.
 
 ## DW_OP_implicit_pointer — 포인터가 사라짐
 
@@ -333,7 +333,7 @@ $2 = 10
 DW_AT_frame_base = DW_OP_call_frame_cfa
 ```
 
-CFI(5장)가 계산한 CFA를 스택에 올리는 연산입니다. CFA(Canonical Frame Address)는 현재 함수를 부른 call 명령 직전 호출자의 SP 값입니다. 게스트의 GCC 14.2는 `-O0`·`-O2` 모두 `DW_AT_frame_base`를 이 1바이트(`0x9c`)로 냈습니다. §2.5.1.3은 이유로 공간을 듭니다. CFA를 레지스터 연산으로 직접 쓰면 함수 안에서 레지스터가 바뀔 때마다 location list가 필요한데, CFI가 이미 그 변화를 담고 있다는 것입니다.
+CFI(5장)가 계산한 CFA를 스택에 올리는 연산입니다. CFA(Canonical Frame Address)는 현재 프레임을 식별하는 주소이며 보통 호출 지점의 호출자 SP로 정합니다. 정확한 규칙은 ABI와 CFI를 따릅니다. 게스트의 GCC 14.2는 `-O0`·`-O2` 모두 `DW_AT_frame_base`를 이 1바이트(`0x9c`)로 냈습니다. §2.5.1.3은 이유로 공간을 듭니다. CFA를 레지스터 연산으로 직접 쓰면 함수 안에서 레지스터가 바뀔 때마다 location list가 필요한데, CFI가 이미 그 변화를 담고 있다는 것입니다.
 
 ## Location List
 
@@ -353,7 +353,7 @@ $ llvm-dwarfdump --debug-loc locals4.o
 
 첫 목록이 `input`, 둘째가 `tracked`입니다. DWARF 4 모드에서도 clang은 진입값 연산을 GNU 확장 이름(`DW_OP_GNU_entry_value`)으로 냈습니다. `DW_AT_location`이 `DW_FORM_sec_offset`이면 이 섹션의 offset이고, 디버거는 현재 PC가 든 구간의 식을 씁니다.
 
-어느 구간에도 PC가 없으면 그 시점의 변수는 optimized out입니다. `tracked`는 0x6~0xb 밖에서는 위치가 없으므로, 0xb 이후에 `print tracked`를 하면 `<optimized out>`이 나옵니다.
+일치하는 구간도 `default_location`도 없으면 목록에서 그 시점의 위치를 얻을 수 없습니다. 이 예제에는 기본 위치가 없어 optimized out으로 보입니다. `tracked`는 0x6~0xb 밖에서는 위치가 없으므로, 0xb 이후에 `print tracked`를 하면 `<optimized out>`이 나옵니다.
 
 ### DWARF 5 — .debug_loclists
 
@@ -376,7 +376,7 @@ offsets: [
             DW_LLE_offset_pair     (0x0000000000000006, 0x000000000000000b): DW_OP_reg5 RDI
 ```
 
-DIE는 `DW_FORM_loclistx` 인덱스(0, 1)로 offset 표를 거쳐 목록을 찾습니다. `DW_LLE_offset_pair`는 CU base 주소 기준 상대 offset 두 개(ULEB128)라서 작은 함수에서는 한두 바이트로 끝납니다. §1.4는 이 구조가 오브젝트 파일의 재배치 대부분을 없애려는 것이라고 설명합니다. 같은 두 목록이 `.debug_loc`에서는 0x6f바이트, `.debug_loclists`에서는 0x2d바이트였습니다.
+DIE는 `DW_FORM_loclistx` 인덱스(0, 1)로 offset 표를 거쳐 목록을 찾습니다. `DW_LLE_offset_pair`는 현재 적용되는 base 주소 기준 상대 offset 두 개(ULEB128)입니다. 앞선 `base_address(x)` 항목이 없을 때 CU base를 사용하므로 작은 함수에서는 한두 바이트로 끝납니다. §1.4는 이 구조가 오브젝트 파일의 재배치 대부분을 없애려는 것이라고 설명합니다. 같은 두 목록이 `.debug_loc`에서는 0x6f바이트, `.debug_loclists`에서는 0x2d바이트였습니다.
 
 | `DW_LLE_*` (Table 7.10) | 값 | 의미 |
 |------|----|------|
@@ -597,8 +597,8 @@ typed size=4 type_offset=64
 - `DW_OP_reg*`/`DW_OP_breg*`/`DW_OP_fbreg`/`DW_OP_addr(x)`가 이 장의 출력에서 가장 많이 나왔습니다.
 - `DW_OP_stack_value`는 *값 자체*, `DW_OP_piece`는 *조각*(ARM의 `long long`이 `r4`+`r5`)을 표현합니다.
 - 상수는 `DW_AT_const_value`, 사라진 포인터는 `DW_OP_implicit_pointer`(GCC)로 남습니다.
-- `DW_OP_entry_value`는 진입값을 가리키고, 호출자의 `DW_TAG_call_site_parameter`가 있을 때만 복원됩니다.
-- Location list는 PC 구간별 위치이고, 어느 구간에도 없으면 optimized out입니다.
+- `DW_OP_entry_value`는 진입값을 기술합니다. 호출자 정보 등으로 진입 상태를 재구성할 수 있어야 실제 값을 얻습니다.
+- Location list는 PC 구간별 위치입니다. 일치하는 구간이 없으면 `default_location`을 확인하고, 그것도 없으면 이 목록에 해당 PC의 위치가 없습니다.
 - DWARF 5의 `.debug_loclists`는 같은 목록을 `.debug_loc`의 0x6f바이트에서 0x2d바이트로 줄였습니다.
 - `llvm-dwarfdump --statistics`로 위치 커버리지를 수치로 봅니다.
 

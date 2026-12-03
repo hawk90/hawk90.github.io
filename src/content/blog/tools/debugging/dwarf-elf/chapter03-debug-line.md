@@ -51,7 +51,7 @@ DWARF 5에서 파일 인덱스 0이 유효해졌어도 `file`의 초기값은 �
 
 ## 헤더
 
-CU마다 `.debug_line` 프로그램이 하나 있고, 헤더가 VM 동작 파라미터를 정합니다(§6.2.4 "The Line Number Program Header").
+CU의 `DW_AT_stmt_list`가 줄 프로그램을 가리키며 여러 CU가 같은 프로그램을 공유할 수도 있습니다. 각 프로그램의 헤더가 VM 동작 파라미터를 정합니다(§6.2.4 "The Line Number Program Header").
 
 ```c
 struct LineHeader {
@@ -136,7 +136,7 @@ file_names[  0]:
 | Opcode | 인자 | 동작 |
 |--------|------|------|
 | `DW_LNS_copy` | - | 현재 레지스터로 한 행 emit, basic_block 등 reset |
-| `DW_LNS_advance_pc` | uleb128 | `address += operand * min_inst_len` |
+| `DW_LNS_advance_pc` | uleb128 | `op_index`를 포함해 주소·연산 번호 갱신 (아래 식, max_ops=1이면 address += operand * min_inst_len) |
 | `DW_LNS_advance_line` | sleb128 | `line += operand` |
 | `DW_LNS_set_file` | uleb128 | `file = operand` |
 | `DW_LNS_set_column` | uleb128 | `column = operand` |
@@ -421,7 +421,7 @@ $ llvm-dwarfdump --debug-line-str square.o
 
 ## 직접 디코딩 — pyelftools
 
-아래 직접 확인의 `decode-line.py`는 pyelftools 0.32에서 DWARF 4/5 파일 인덱스 차이와 `end_sequence` 경계를 처리하는 최소 예제입니다. 주소를 줄로 바꾸는 핵심이 이 20여 줄이라서, crash log의 PC 목록을 일괄 변환하는 스크립트를 이 위에 세울 수 있습니다.
+아래 직접 확인의 `decode-line.py`는 한 코드 섹션에서 주소가 겹치지 않는 예제입니다. 함수별 섹션을 가진 ET_REL은 섹션마다 주소 0이 겹칠 수 있어 섹션 식별이나 링크 후 주소가 추가로 필요합니다. 이 스크립트는 pyelftools 0.32에서 DWARF 4/5 파일 인덱스 차이와 `end_sequence` 경계를 처리하는 최소 예제입니다. 주소를 줄로 바꾸는 핵심이 이 20여 줄이라서, crash log의 PC 목록을 일괄 변환하는 스크립트를 이 위에 세울 수 있습니다.
 
 ## 다른 도구
 
@@ -486,7 +486,7 @@ linux-vdso.so.1(__kernel_rt_sigreturn+0x0) [0xffff8dd32808]
 ./crash(+0x830) [0xaaaada060830]
 ```
 
-PIE라서 절대 주소는 실행마다 바뀌지만 `(+0x…)`는 파일 안 offset입니다. 이 offset을 그대로 `addr2line`에 넣었습니다.
+PIE라서 절대 주소는 실행마다 바뀌지만 이 출력의 `(+0x…)`는 모듈의 로드 기준을 뺀 주소입니다. 이 예제에서는 그 값이 ELF의 링크 시점 VMA와 같아서 addr2line에 그대로 넣었습니다. 일반적으로 파일 바이트 오프셋이 아니라 런타임 PC에서 해당 모듈의 load bias를 뺀 ELF 주소를 조회해야 합니다.
 
 ```text
 $ for a in 0x960 0x7c4 0x2225c 0x830; do printf '%s -> ' $a; addr2line -e crash -f -i -p $a; done
