@@ -143,7 +143,7 @@ EtherCAT을 먼저 깊이 보는 이유는 두 가지입니다. 첫째, *오픈�
 
 ### "PREEMPT_RT만 켜면 hard real-time이다"
 
-Linux PREEMPT_RT는 *호스트 OS의 scheduling 지연*을 줄입니다. switch 큐 지연과 다른 노드의 트래픽 간섭은 그대로입니다. 호스트 RT는 *필요조건*이지 충분조건이 아닙니다. 호스트의 preemption 개념은 [RTOS preemption 글](/blog/embedded/rtos/practical-internals/part1-04-preemption), Linux의 실제 구성과 VM cyclictest 결과는 [이 시리즈 Ch 11](/blog/embedded/protocols/industrial-ethernet/chapter11-linux-realtime)에서 이어집니다.
+[Linux 커널의 PREEMPT_RT 설명](https://docs.kernel.org/core-api/real-time/theory.html)은 선점 가능한 잠금과 인터럽트 스레드화로 높은 우선순위 task의 실행 지연을 줄인다고 설명합니다. switch 큐 지연과 다른 노드의 트래픽 간섭은 별도로 다뤄야 합니다. 따라서 PREEMPT_RT를 켰다는 사실만으로 전체 제어 deadline을 보장할 수 없습니다. PREEMPT_RT 자체가 모든 산업용 시스템의 필수조건인 것도 아닙니다. RTOS나 전용 제어 하드웨어가 주기를 담당하는 구성도 있으므로, 먼저 deadline을 책임지는 실행 주체와 경로를 정해야 합니다. 호스트의 preemption 개념은 [RTOS preemption 글](/blog/embedded/rtos/practical-internals/part1-04-preemption), Linux의 실제 구성과 VM cyclictest 결과는 [이 시리즈 Ch 11](/blog/embedded/protocols/industrial-ethernet/chapter11-linux-realtime)에서 이어집니다.
 
 ### "TSN이 나오면 EtherCAT은 사라진다"
 
@@ -160,7 +160,7 @@ TSN은 IEEE 802의 표준 묶음이고, 장치의 데이터 모델·상태 머�
 - 결정성은 *master polling, TDMA, priority queue·예약 구간, 시계 동기* 네 전략의 조합으로 만듭니다.
 - EtherCAT·PROFINET·EtherNet/IP·POWERLINK·Sercos가 각자의 조합을 고릅니다.
 - TSN은 IEEE 802 표준 묶음이고, 산업용 공통 프로파일 IEC/IEEE 60802가 2026년에 발행되었습니다.
-- PREEMPT_RT는 *호스트 RT*에 필요하지만 망의 결정성을 보장하지는 않습니다.
+- PREEMPT_RT는 Linux 호스트의 scheduling 지연을 줄이는 수단이며, 망과 장치를 포함한 전체 deadline 보장은 별도로 검증해야 합니다.
 
 다음 편은 **Ch 2: 실시간 요구사항 — Determinism·Cycle Time**입니다. cycle time과 jitter를 정의하고, IEEE 1588 PTP의 네 timestamp 계산과 EtherCAT DC가 그와 어떻게 다른지 봅니다.
 
