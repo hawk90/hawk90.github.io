@@ -21,7 +21,7 @@ topics: ["embedded", "embedded/hardware"]
 | 영역 | 주요 변경 | 출처 |
 |------|----------|------|
 | 물리 계층 | *128 GT/s* (PCIe 7.0 기반), *native x2 width*, *retimer 최대 4개* | 발표문, 백서 |
-| 토폴로지 | *Bundled Port* (full-capability port + Streamlined Port) | 발표문, 백서 |
+| 토폴로지 | *Bundled Port* (full-capability port 하나 이상, Streamlined Port 추가 가능) | 발표문, 백서 |
 | Memory RAS | 장치 boot 시 *host-initiated PPR*, boot 중 또는 다음 주기로 미루는 *memory sparing*, *patrol scrub* 주기의 세분화된 오류 검출·event 생성 | 백서 |
 | 호환성 | 256B flit의 3.x 프로토콜 개선 유지, CXL 3.x·2.0·1.1·1.0과 하위 호환 | 발표문 |
 
@@ -37,11 +37,13 @@ topics: ["embedded", "embedded/hardware"]
 
 한 방향의 raw rate를 단순 환산하면 x16에서 `128 × 16 ÷ 8 = 256 GB/s`입니다. GB는 십진 단위이며 양방향 합산값이나 CXL.mem payload 대역폭이 아닙니다. 공식 Q&A의 Q4 답변도 "정확한 성능은 설계·구성·트래픽에 달려 있다"고 하고, 규격은 일부 트랜잭션의 목표 지연만 제공한다고 씁니다.
 
-발표문은 이 두 배를 "zero added latency"로, 백서는 "CXL 3.0과 같은 낮은 지연과 전력 효율 안에서"로 표현합니다. 128 GT/s 장치가 없어 이 주장은 측정하지 않았습니다. QEMU 11.1.3으로도 재현할 수 없습니다. QEMU의 PCIe 링크 속도 열거형은 `qapi/common.json:118-119`에서 `'2_5', '5', '8', '16', '32', '64'`로 끝나고, Type 3 모델의 `x-speed` 기본값은 32 GT/s입니다(`hw/mem/cxl_type3.c:1367-1368`).
+발표문은 이 두 배를 "zero added latency"로, 백서는 "CXL 3.0과 같은 낮은 지연과 전력 효율 안에서"로 표현합니다. 이 수치는 컨소시엄 발표의 설계상 설명이며 실제 workload의 end-to-end 지연 보장으로 해석하지 않습니다. 128 GT/s 장치가 없어 이 주장은 측정하지 않았습니다. QEMU 11.1.3으로도 재현할 수 없습니다. QEMU의 PCIe 링크 속도 열거형은 `qapi/common.json:118-119`에서 `'2_5', '5', '8', '16', '32', '64'`로 끝나고, Type 3 모델의 `x-speed` 기본값은 32 GT/s입니다(`hw/mem/cxl_type3.c:1367-1368`).
 
 ### 신뢰성 수치
 
 백서는 128 GT/s 링크의 FIT(Failure in Time, 10억 시간당 고장 수)가 10⁻³보다 낮다고 씁니다. 공식 Q&A Q1은 128 GT/s와 64 GT/s 모두 PAM-4 신호, -36 dB channel loss에서 FBER(First Bit Error Rate) 10⁻⁶ 미만으로 같다고 답합니다.
+
+이 FIT는 백서의 link 신뢰성 수치이며, 이 시리즈에서 관측한 고장 빈도나 전체 장치의 수명 측정값이 아닙니다. FBER와 FIT는 서로 다른 지표이므로 같은 확률처럼 환산하지 않습니다.
 
 ### Flit 형식은 그대로
 
@@ -71,8 +73,8 @@ CXL 3.1 §1.5는 CXL 모드 link width를 x16·x8·x4로 두고 x2·x1을 degrad
 | 대상 | Host와 CXL 가속기(Type 1/2 device) 사이 | 발표문 |
 | 정의 | 여러 물리 CXL device port를 하나의 논리 entity로 묶음. enumeration 모델은 바꾸지 않음 | 백서 |
 | 연결 대상 | host Root Port 하나 이상, 또는 switch upstream port | 백서 |
-| 구성 | 묶음마다 full-capability port 하나 이상 + Streamlined Port. 장치 하나에 묶음 여러 개 가능 (Figure 2) | 백서 |
-| SLD-B | Bundled Port를 구현한 SLD. 시스템에는 장치 하나로 보이고 대역폭은 묶은 링크에 걸쳐 늘어남 | 백서 |
+| 구성 | 묶음마다 full-capability port 하나 이상, Streamlined Port는 추가 가능. 장치 하나에 묶음 여러 개 가능 (Figure 2) | 백서 |
+| SLD-B | BPD의 각 port가 노출하는 SLD. Bus에서는 여러 endpoint이고, driver/application 관점에서 하나의 가속기로 관리 | 백서 |
 | enumeration | bus enumeration 소프트웨어에는 SLD-B 여러 개가 보이고, device driver가 이들을 한 가속기로 관리 | Q&A Q6 |
 | 트래픽 분산 | Bundled Port Device가 모든 port에 트래픽을 분산. driver는 interleave 힌트를 줄 수 있음 | Q&A Q6 |
 | flit | 각 port가 독립 링크. flit 하나를 여러 port로 쪼개지 않음 | Q&A Q10 |
@@ -115,13 +117,15 @@ grep . /sys/bus/pci/devices/0000:0f:00.0/{max_link_speed,max_link_width,current_
 
 같은 게스트의 root port `0c:00.0`은 `max_link_speed`가 `64.0 GT/s PCIe`, `max_link_width`가 32였지만 현재 링크는 32.0 GT/s x16이었습니다. QEMU에는 실제 링크 트레이닝이 없으므로 이 값들은 모델이 레지스터에 써 넣은 값입니다. 실제 128 GT/s 링크라면 같은 파일에서 협상된 속도를 읽습니다.
 
-Bundled Port 지원은 소스에서 확인했습니다. Linux v6.12 `drivers/cxl/` 전체에서 `bundl`·`streamlin`을 대소문자 구분 없이 grep하면 0건입니다. 이 커널 판에는 Bundled Port 관련 코드가 없습니다.
+6.12.118 게스트에서도 기본 Type 3의 sysfs 값은 32 GT/s x16이었습니다. 별도 실행에서 `x-256b-flit=on`으로 바꾸자 QEMU의 Flex Bus Status가 `0x26`에서 `0x06`으로 바뀌었지만 Cap은 `0x26`, Control은 `0x02`였습니다. 이 판의 `cxl_type3.c`는 그 속성이 켜지면 Status의 68B bit만 지우며, 이 값만으로 실제 256B Flit 교환을 검증할 수는 없습니다. Host CLI 시험에서도 `x-speed=128`은 지원하지 않는 값으로 거절됐습니다.
+
+Bundled Port의 구현 범위도 나눠 확인했습니다. Linux v6.12 `drivers/cxl/`에서 `bundl`·`streamlin` 이름이 없다는 검색 결과만으로 모든 가속기 driver의 지원 여부를 판정할 수는 없습니다. 이번에 검토·실행한 Type 3 메모리 경로에는 BPD를 한 가속기로 관리하는 동작이 없었고, QEMU `cxl-type3` property에도 Bundled/Streamlined Port 항목이 없었습니다. 이 모델의 switch fan-out이나 메모리 interleave를 Bundled Port 실행으로 세지 않습니다.
 
 | 관찰 단계 | 확인할 내용 | 이 시리즈의 결과 |
 |---|---|---|
 | PCI enumeration | port별 BDF·device ID와 driver binding | QEMU 모델은 단일 port Type 3 |
 | Link 상태 | `current_link_speed`·`current_link_width` | 32.0 GT/s x16 (QEMU 고정값) |
-| Bundled-aware 소프트웨어 | driver가 SLD-B를 한 장치로 관리하는지 | v6.12 `drivers/cxl/`에 해당 코드 없음 |
+| Bundled-aware 소프트웨어 | driver가 여러 SLD-B를 한 가속기로 관리하는지 | 이번 Linux Type 3 경로·QEMU 모델에서 실행하지 않음 |
 | RAS | PPR·sparing 명령과 event | 4.0 형식은 규격 본문 미열람 |
 
 ## 자주 하는 실수
@@ -132,7 +136,7 @@ Bundled Port 지원은 소스에서 확인했습니다. Linux v6.12 `drivers/cxl
 
 ### "Bundled Port를 꽂으면 host가 알아서 한 device로 쓴다"
 
-Q&A Q6에 따르면 bus enumeration에는 SLD-B 여러 개가 보이고, 이를 한 가속기로 묶어 관리하는 것은 device driver의 몫입니다. Linux v6.12 `drivers/cxl/`에는 그런 코드가 없습니다.
+Q&A Q6에 따르면 bus enumeration에는 SLD-B 여러 개가 보이고, 이를 한 가속기로 묶어 관리하는 것은 device driver의 몫입니다. 이번 Type 3 실험은 그런 가속기 driver의 동작을 검증하지 않습니다.
 
 ### "Bundled Port는 flit을 여러 port에 나눠 보낸다"
 
@@ -140,7 +144,7 @@ Q&A Q10은 각 port가 독립 링크이고 flit을 쪼개지 않는다고 답합
 
 ### "Streamlined Port는 Bundled Port의 간소화 모드다"
 
-Streamlined Port는 Bundled Port *안에 들어가는 port 종류*입니다. 묶음에는 full-capability port가 하나 이상 있어야 하고, 적어도 한 port는 68B flit을 지원해야 합니다(백서).
+Streamlined Port는 Bundled Port *안에 들어가는 port 종류*입니다. 묶음에는 full-capability port가 하나 이상 있어야 하고, Streamlined Port는 선택적으로 추가합니다. 적어도 한 port는 68B flit을 지원해야 합니다(백서).
 
 ### "Host-initiated PPR은 4.0에서 처음 생겼다"
 
@@ -152,7 +156,7 @@ host가 PPR을 요청하는 *Perform Maintenance*는 3.1에도 있습니다(§8.
 - *native x2 width*로 fan-out을, *retimer 최대 4개*로 channel reach를 늘렸습니다. 3.1에서는 x2가 degraded, retimer는 한두 개였습니다.
 - *Bundled Port*는 가속기의 port를 묶어 대역폭을 늘리고, 각 port는 독립 flit 흐름을 가집니다.
 - *boot 시 PPR*, *boot·deferred sparing*, *patrol scrub event*로 memory RAS를 강화했습니다.
-- QEMU 11.1.3은 64 GT/s까지만 표현하고, Linux v6.12에는 Bundled Port 코드가 없습니다.
+- 이번 QEMU 11.1.3 Type 3의 속도 enum은 64 GT/s까지이며 128 입력은 거절됐습니다. 이 모델의 발견·설정 시험으로 실제 CXL 4.0/Bundled Port를 검증하지 않습니다.
 
 ## 다음 편
 

@@ -16,7 +16,7 @@ topics: ["embedded", "embedded/hardware"]
 
 [Ch 14](/blog/embedded/hardware/cxl/chapter14-security)에서 *보안*을 봤습니다. 마지막 장은 *RAS·Performance·Compliance*입니다.
 
-규범과 목표 수치는 [CXL 3.1 §12~14](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf), 구현은 Linux v6.12와 ndctl v81을 기준으로 설명합니다. RAS 쪽은 QEMU 11.1.3의 QMP 오류 주입으로 Debian 13 arm64 게스트(커널 6.12.116)에서 실제로 돌렸고, 지연·대역폭과 compliance 시험은 하드웨어가 없어 돌리지 않았습니다. 자동차 정비로 치면 이 장은 경고등(event), 부품 결함 기록(poison), 주행 성능 기준(§13), 차량 검사(§14)를 차례로 봅니다.
+규범과 목표 수치는 [CXL 3.1 §12~14](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf), 구현은 Linux v6.12와 ndctl v81을 기준으로 설명합니다. RAS 쪽은 QEMU 11.1.3의 QMP 오류 주입으로 Debian 13 arm64 게스트(최초 커널 6.12.116·재검증 6.12.118)에서 실제로 돌렸고, 지연·대역폭과 compliance 시험은 하드웨어가 없어 돌리지 않았습니다. 자동차 정비로 치면 이 장은 경고등(event), 부품 결함 기록(poison), 주행 성능 기준(§13), 차량 검사(§14)를 차례로 봅니다.
 
 ## RAS 기능 목록
 
@@ -31,7 +31,7 @@ CXL 3.1 §12는 PCIe RAS에 coherency·메모리 기능을 더해 설명합니�
 | CXL Isolation | 해당 없음 | 선택 (§12.3) |
 | eDPC | 선택 | CXL.io 기능 활용. ERR_FATAL·ERR_NONFATAL로 알려 eDPC를 걸 수 있음 |
 
-QEMU 게스트에서 `cxl-inject-uncorrectable-errors`로 CXL.mem 데이터 ECC 오류를 넣었을 때, 기본 AER mask 상태에서는 아무 것도 보고되지 않았고, internal error mask를 `setpci`로 푼 뒤에는 `frozen state error detected, disable CXL.mem` → link reset → `restart CXL.mem after slot reset` → `device recovery successful` 순서로 복구됐습니다. 소스 경로와 로그는 [Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver)의 `cxl_error_detected()` 절에 있습니다.
+QEMU 게스트에서 `cxl-inject-uncorrectable-errors`로 CXL.mem 데이터 ECC 오류를 넣었을 때, 기본 AER mask 상태에서는 장치 status는 설정되지만 host AER 경로로 전달되지 않았고, internal error mask를 `setpci`로 푼 뒤에는 `frozen state error detected, disable CXL.mem` → link reset → `restart CXL.mem after slot reset` → `device recovery successful` 순서로 복구됐습니다. 이 경우에는 사용 중인 DAX/System RAM region이 없었으므로 callback·reset·driver 재등록 성공을 실제 메모리 data 보존과 구분합니다. 소스 경로와 로그는 [Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver)의 `cxl_error_detected()` 절에 있습니다.
 
 ## Event Log
 
@@ -44,16 +44,18 @@ QEMU 게스트에서 `cxl-inject-uncorrectable-errors`로 CXL.mem 데이터 ECC 
 | Failure | `CXL_EVENT_TYPE_FAIL` |
 | Fatal | `CXL_EVENT_TYPE_FATAL` |
 
-Linux v6.12는 레코드를 trace event로 내보냅니다. 이 판의 [`drivers/cxl/core/trace.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/core/trace.h)에 `cxl_aer_uncorrectable_error`(51행), `cxl_aer_correctable_error`(99행), `cxl_overflow`, `cxl_generic_event`, `cxl_general_media`(316행), `cxl_dram`(424행), `cxl_memory_module`, `cxl_poison`(682행)이 있습니다. 심각도 상수는 `cxlmem.h:651`부터입니다.
+Linux v6.12는 레코드를 trace event로 내보냅니다. 이 판의 [`drivers/cxl/core/trace.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/core/trace.h)에 `cxl_aer_uncorrectable_error`(51행), `cxl_aer_correctable_error`(99행), `cxl_overflow`, `cxl_generic_event`, `cxl_general_media`(316행), `cxl_dram`(424행), `cxl_memory_module`, `cxl_poison`(682행)이 있습니다. 심각도 상수는 `cxlmem.h:651`부터입니다. Get Event Records로 가져온 media/DRAM 이벤트, AER status를 처리하는 이벤트, 명시적으로 poison 목록을 조회하거나 주입·삭제해서 생긴 이벤트는 수집 경로가 다릅니다. `cxl_poison` 기록 모두를 새로운 자발적 media 오류로 세지 않습니다.
 
-QEMU의 `cxl-inject-general-media-event`(Informational log)와 `cxl-inject-dram-event`(Warning log)로 `mem0`에 이벤트를 넣었더니, Debian `cxl` 패키지가 켜 둔 `cxl-monitor.service`의 journal에 다음 JSON이 남았습니다(필드 일부를 줄였습니다).
+6.12.118 재검증에서는 `cxl-inject-general-media-event`(Informational log)와 `cxl-inject-dram-event`(Warning log)를 `mem0`에 넣고 명시적 파일 로그의 `cxl monitor`로 수집했습니다. 아래는 이 실행의 JSON 발췌입니다. General Media의 transaction-type은 1(Host Read), DRAM은 2(Host Write)로 주입했습니다.
 
 ```json
-{"system":"cxl","event":"cxl_general_media","memdev":"mem0","host":"0000:0f:00.0","log":0,"hdr_flags":1,"dpa":4096,"descriptor":3,"type":0,"transaction_type":192,"channel":1,"device":5,"hpa":18446744073709551615,"rank":0,"region_name":""}
-{"system":"cxl","event":"cxl_dram","memdev":"mem0","host":"0000:0f:00.0","log":1,"hdr_flags":1,"dpa":8192,"descriptor":1,"type":2,"transaction_type":192,"channel":2,"column":4,"row":3,"rank":1,"bank_group":1,"bank":2,"region_name":""}
+{"system":"cxl","event":"cxl_general_media","memdev":"mem0","host":"0000:0f:00.0","log":0,"hdr_flags":0,"dpa":4096,"descriptor":0,"type":0,"transaction_type":1,"channel":1,"device":5,"hpa":18446744073709551615,"validity_flags":7,"rank":0,"region_name":""}
+{"system":"cxl","event":"cxl_dram","memdev":"mem0","host":"0000:0f:00.0","log":1,"hdr_flags":0,"dpa":8192,"descriptor":1,"type":0,"transaction_type":2,"channel":2,"column":4,"row":3,"validity_flags":123,"rank":1,"bank_group":1,"bank":2,"region_name":""}
 ```
 
 `log`는 0이 Informational, 1이 Warning이고, QMP로 넣은 DPA·channel·rank·bank 값이 그대로 돌아왔습니다. `hpa`가 `18446744073709551615`(모든 비트 1)이고 `region_name`이 비어 있는 것은 이 DPA를 HPA로 바꿔 줄 commit된 region이 없기 때문입니다([Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)). [Postmortem Ch 5](/blog/tools/debugging/postmortem/chapter05-cxl-device-postmortem)의 관찰과 같습니다.
+
+위치 필드는 `validity_flags`와 함께 읽습니다. Channel만 지정한 세 번째 General Media event는 `validity_flags=1`이면서 JSON에 `rank=0, device=0`도 있었지만, 이 두 0은 유효한 위치 정보가 아니었습니다. 반면 첫 record의 rank0은 해당 validity bit가 설정돼 있습니다. Linux는 장치 event record를 읽어 trace로 내보낸 뒤 처리한 handle을 clear하므로 monitor를 주입 전에 준비해야 합니다. 수집이 비었다는 이유만으로 이벤트가 없었다고 판단하지 않습니다.
 
 ## Poison
 
@@ -67,9 +69,11 @@ QEMU의 `cxl-inject-general-media-event`(Informational log)와 `cxl-inject-dram-
 | Source | Unknown, External, Internal, Injected, Vendor Specific |
 | 커널 요청 단위 상한 | v6.12의 한 번 조회에서 최대 1024개 (`CXL_POISON_LIST_MAX`). 디바이스 전체 poison 주소 수의 상한은 아님 |
 
+`cxl list -m mem0 -L`의 `offset`은 해당 memdev의 DPA입니다. Region 기준 조회의 offset은 region resource에 상대적인 값이므로 두 숫자를 같은 주소 공간으로 합치지 않습니다([ndctl v81 문서](https://github.com/pmem/ndctl/blob/v81/Documentation/cxl/cxl-list.txt)).
+
 poison 목록은 두 경로로 채워 봤습니다. 하나는 QEMU가 장치 내부 오류를 흉내 내는 QMP `cxl-inject-poison`(DPA `0x1000`, 128 B)이고, 다른 하나는 커널 debugfs의 `inject_poison`입니다. 후자는 v6.12 `drivers/cxl/mem.c:86-94`가 `cxl_inject_poison()`(`core/memdev.c:279`)을 불러 장치에 Inject Poison 명령을 보내는 경로입니다.
 
-```bash
+```bash title="cxl-poison-example.sh"
 echo 0x2000 > /sys/kernel/debug/cxl/mem0/inject_poison
 cxl list -m mem0 -L -u
 ```
@@ -90,7 +94,13 @@ cxl list -m mem0 -L -u
 }
 ```
 
-같은 동작이 `cxl_poison` trace event로도 남았습니다. `trace_type`은 `core/core.h:99-103`의 enum에서 0이 List, 1이 Inject이고, `source`는 `cxlmem.h:740-744`에서 2가 Internal, 3이 Injected입니다. debugfs 주입 직후에는 `trace_type 1`·DPA 8192 event가, 이어진 목록 조회에서는 `trace_type 0` event 두 개가 기록됐습니다. 주입 기록은 debugfs 쓰기 자체를 남기므로 진단 기록 조회와 구분됩니다.
+같은 동작이 `cxl_poison` trace event로도 남았습니다. `trace_type`은 `core/core.h:99-103`의 enum에서 0이 List, 1이 Inject이고, `source`는 `cxlmem.h:740-744`에서 2가 Internal, 3이 Injected입니다. debugfs 주입 직후에는 `trace_type 1`·DPA 8192 event가, 이어진 목록 조회에서는 `trace_type 0` event 두 개가 기록됐습니다. 재검증의 주입 trace에서는 `trace_type=1, source=0`이었고, 뒤의 목록 조회 trace에서는 같은 DPA가 `trace_type=0, source=3`이었습니다. 주입 함수가 만드는 임시 trace record와 장치가 반환하는 poison list record는 다르므로, Inject 동작의 source를 목록의 Injected 값으로 덮어 해석하지 않습니다.
+
+### Poison 삭제와 data 복구를 구분하기
+
+전용 guest에서는 `clear_poison`을 64 B 단위로 실행해 목록에서 지워지는 범위를 확인합니다. Linux v6.12의 이 debugfs 경로는 Clear Poison payload에 64 B의 0을 담아 보냅니다. 따라서 실제 데이터를 보존한 채 진단 기록만 지우는 관리 명령으로 취급하지 않으며, 목록이 비었다는 결과만으로 손상 전 application data가 복구됐다고 판단하지 않습니다.
+
+이번 guest에서는 Injected DPA `0x2000`을 지운 뒤 Internal `0x1000`/128 B가 남았고, `0x1000`을 지우자 `0x1040`/64 B만 남았습니다. 마지막 `0x1040` 삭제 뒤 목록이 비었습니다. 잘못 정렬된 `0x2001`과 장치 용량 밖 `0x10000000`의 debugfs 주입은 각각 `EINVAL`로 거절됐습니다. 이 검증은 사용 중인 region이 없는 전용 guest에서 수행했습니다.
 
 ### Late Poison
 
@@ -142,7 +152,7 @@ spec은 이와 함께 디바이스가 CDAT로 지연·대역폭을 보고하고,
 
 CXL 3.2 발표문은 *메모리 tiering을 위한 CXL Hot-Page Monitoring Unit(CHMU)*을 새 기능으로 꼽습니다.
 
-3.2 규격 본문은 열람하지 않았으므로 CHMU의 레지스터 구조는 다루지 않습니다. 이 시리즈의 환경에는 CHMU가 없습니다. Linux v6.12 `drivers/cxl/`과 QEMU 11.1.3의 `hw/`·`include/`에서 `chmu`를 대소문자 구분 없이 grep하면 둘 다 0건입니다. 티어별 배치의 배경은 [HBM Ch 8](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage)을 참고하세요.
+3.2 규격 본문은 열람하지 않았으므로 CHMU의 레지스터 구조는 다루지 않습니다. 이 시리즈의 환경에서는 CHMU를 구성하거나 사용하지 않았습니다. 고정한 Linux v6.12 `drivers/cxl/`에서 `chmu`를 대소문자 구분 없이 검색하면 0건이고, 이번 QEMU Type3의 QOM property에도 CHMU 이름의 항목은 없습니다. 이 이름 검색을 모든 kernel·vendor 구현의 기능 지원 여부로 일반화하지 않습니다. 티어별 배치의 배경은 [HBM Ch 8](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage)을 참고하세요.
 
 ## Compliance Testing (spec §14)
 
@@ -173,6 +183,8 @@ cxl list -m mem0 -L
 # 커널 CXL trace event를 JSON으로
 cxl monitor
 ```
+
+`cxl monitor`는 foreground에서 계속 기다리는 명령입니다. 재검증에서는 출력 파일을 지정하고 전용 trace instance의 watermark를 조절한 뒤 원래 service·설정을 복원했습니다. 기본 service가 active인 것만으로 journal에 JSON이 즉시 나타난다고 보장하지 않습니다([Ch 11의 수집 조건](/blog/embedded/hardware/cxl/chapter11-linux-driver)).
 
 `-L`(`--media-errors`)과 `cxl monitor`는 위에서 본 결과를 냈습니다. `-H`는 health 필드 없이 memdev 기본 정보만 출력했습니다. libcxl debug 로그를 보면 Get Health Info 요청이 커널에서 `-ENOTTY`(-25)로 거부됐는데, QEMU 11.1.3이 이 명령을 구현하지 않아 Command Effects Log에 없기 때문입니다([Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver)). 문서의 health 예에 있는 필드는 `life_used_percent`, `temperature`, `dirty_shutdowns`, `volatile_errors`, `pmem_errors`, `ext_life_used`, `ext_temperature`, `ext_corrected_volatile` 등입니다.
 
@@ -260,7 +272,7 @@ Table 13-2는 *권고 목표*이고, 측정 조건(idle, 핀 기준, IDE 끔)이
 
 ## 시리즈 자료 출처 안내
 
-이 글은 위 CXL 3.1 spec(§4.3.6.3, §8.2.9.9.11.3, §12~14), CXL 4.0 백서, CXL 3.2 발표문, ndctl v81 문서, Linux v6.12 [`cxlmem.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/cxlmem.h)·위 `trace.h`를 대조했습니다. CHMU의 발표 출처는 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내), 실제 디바이스 논문의 조건은 Ch 8을 참고하세요. RAS 출력은 QEMU 11.1.3 게스트(`cxl-monitor.service` journal, `cxl list -L`, dmesg)에서 얻었습니다.
+이 글은 위 CXL 3.1 spec(§4.3.6.3, §8.2.9.9.11.3, §12~14), CXL 4.0 백서, CXL 3.2 발표문, ndctl v81 문서, Linux v6.12 [`cxlmem.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/cxlmem.h)·위 `trace.h`를 대조했습니다. CHMU의 발표 출처는 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내), 실제 디바이스 논문의 조건은 Ch 8을 참고하세요. 최초 RAS 출력은 QEMU 11.1.3 게스트의 service journal·`cxl list -L`·dmesg에서 얻었으며, 이번 재검증의 event JSON은 명시적 monitor 파일 로그로 수집했습니다.
 
 > CXL® and Compute Express Link® are trademarks of the Compute Express Link Consortium, Inc.
 > spec 인용은 Compute Express Link Consortium, Inc.의 저작권을 따릅니다.

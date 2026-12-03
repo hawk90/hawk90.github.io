@@ -1,42 +1,43 @@
 #!/usr/bin/env node
+// Run the current article's shell block with the installed, pinned QEMU.
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {spawn,spawnSync} from 'node:child_process';
-import {createInterface} from 'node:readline';
-import {join} from 'node:path';
-const src=process.env.QEMU_ARTICLE_SOURCE||'/private/tmp/qemu-article-validation-2026-10-24';
-const build=process.env.QEMU_ARTICLE_BUILD||'/private/tmp/qemu-article-build-py314-2026-10-24';
-const qemu=join(build,'qemu-system-x86_64');assert.ok(existsSync(qemu),'Build pinned QEMU first');
-const head=spawnSync('git',['-C',src,'rev-parse','HEAD'],{encoding:'utf8'});assert.equal(head.status,0);assert.equal(head.stdout.trim(),'b2995afed254e4804611df52210067a4d5dbdf0b');
-const base=['-L',join(src,'pc-bios'),'-accel','tcg,thread=single','-machine','q35,cxl=on','-m','128M,maxmem=1G,slots=8','-smp','1','-nodefaults','-display','none','-monitor','none','-serial','none','-S'];
-const devices=['-object','memory-backend-ram,id=vmem0,size=256M','-device','pxb-cxl,bus_nr=12,bus=pcie.0,id=cxl.1','-device','cxl-rp,port=0,bus=cxl.1,id=root_port13,chassis=0,slot=2','-device','cxl-type3,bus=root_port13,volatile-memdev=vmem0,id=cxl-vmem0','-M','cxl-fmw.0.targets.0=cxl.1,cxl-fmw.0.size=256M'];
+import {connect} from 'node:net';
+import {join,resolve} from 'node:path';
+const lab=resolve(process.env.CXL_TOPOLOGY_WORK??'/private/tmp/cxl-review-20261201/ch12-15/host');mkdirSync(lab,{recursive:true});
 const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter12-qemu-emulation.md','utf8');
-const block=article.match(/^```bash title="qemu-cxl-paused.sh"\n([\s\S]*?)^```/m);assert.ok(block);
-const syntax=spawnSync('bash',['-n'],{input:block[1],encoding:'utf8'});assert.equal(syntax.status,0,syntax.stderr);
-const split=spawnSync('python3',['-c','import shlex,sys,json; print(json.dumps(shlex.split(sys.stdin.read().replace(chr(92)+chr(10)," "))))'],{input:block[1],encoding:'utf8'});assert.equal(split.status,0,split.stderr);
-const articleArgs=JSON.parse(split.stdout);assert.equal(articleArgs.shift(),'qemu-system-x86_64');
-assert.deepEqual(articleArgs.map(x=>x.replace('$QEMU_SOURCE',src)),[...base,...devices,'-qmp','stdio'],'tested argv exactly matches article after source path resolution');
-async function topology(){
- const child=spawn(qemu,[...base,...devices,'-qmp','stdio'],{stdio:['pipe','pipe','pipe']});let stderr='',greetingResolve,greetingReject;
- const greeting=new Promise((resolve,reject)=>{greetingResolve=resolve;greetingReject=reject;});const pending=new Map();
- const lines=createInterface({input:child.stdout});const timer=setTimeout(()=>{child.kill();greetingReject(new Error('QMP timeout '+stderr));for(const p of pending.values())p.reject(new Error('QMP timeout '+stderr));},20000);
- child.stderr.on('data',x=>stderr+=x);child.on('error',greetingReject);
- lines.on('line',line=>{let m;try{m=JSON.parse(line);}catch{return;}if(m.QMP)greetingResolve(m);if(pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);if(m.error)p.reject(new Error(JSON.stringify(m.error)));else p.resolve(m.return);}});
- const exited=new Promise(resolve=>child.on('exit',(code,signal)=>{greetingReject(new Error('QEMU exited '+code+' '+signal+' '+stderr));for(const p of pending.values())p.reject(new Error('QEMU exited '+stderr));resolve(code);}));
- let serial=0;const request=(execute,args)=>new Promise((resolve,reject)=>{const id=++serial;pending.set(id,{resolve,reject});child.stdin.write(JSON.stringify({execute,...(args?{arguments:args}:{}),id})+'\n');});
- try{
-  const hello=await greeting;assert.equal(hello.QMP.version.qemu.major,9);await request('qmp_capabilities');
-  const status=await request('query-status');assert.equal(status.running,false,'guest CPU remains stopped');
-  const pci=await request('query-pci');
-  function collect(x,out=[]){if(x&&typeof x==='object'){if('qdev_id' in x)out.push(x);for(const v of Object.values(x))collect(v,out);}return out;}
-  const visible=collect(pci).some(x=>x.qdev_id==='cxl-vmem0');assert.equal(await request('qom-get',{path:'/machine/peripheral/cxl-vmem0',property:'realized'}),true);
-  assert.equal(await request('qom-get',{path:'/machine/peripheral/cxl-vmem0',property:'volatile-memdev'}),'/objects/vmem0');
-  const properties=await request('qom-list',{path:'/machine/peripheral/cxl-vmem0'});const names=properties.map(x=>x.name);assert.ok(names.includes('num-dc-regions'));assert.ok(!names.includes('hdm-db'));assert.ok(!names.includes('x-256b-flit'));
-  await request('quit');assert.equal(await exited,0);return {status:status.status,type3:{id:'cxl-vmem0',realized:true,visibleInQueryPciBeforeFirmware:visible},properties:{dynamicCapacityRegions:true,hdmDb:false,x256bFlit:false},stderr};
- }finally{clearTimeout(timer);lines.close();if(child.exitCode===null)child.kill();}
-}
-const result=await topology();
-function rejectCase(name,args,pattern){const p=spawnSync(qemu,args,{encoding:'utf8',timeout:10000});if(p.error)throw p.error;assert.notEqual(p.status,0,name);assert.match(p.stderr,pattern,name);return {name,status:p.status,error:p.stderr.trim()};}
-const wrongWindow=devices.map(x=>x.includes('cxl-fmw.0.size=256M')?x.replace('size=256M','size=257M'):x);
-const cases=[rejectCase('CXL host bridge with cxl off',[...base.map(x=>x==='q35,cxl=on'?'q35,cxl=off':x),...devices],/CXL host bridges present, but cxl=off/),rejectCase('FMW not multiple of 256MiB',[...base,...wrongWindow],/multiple of 256MiB/),rejectCase('duplicate expander bus number',[...base,...devices,'-device','pxb-cxl,bus_nr=12,bus=pcie.0,id=duplicate'],/Bus 12 is already in use/)];
-console.log(JSON.stringify({status:'PASS',source:'QEMU v9.2.4 b2995afed254e4804611df52210067a4d5dbdf0b',runtime:result,negativeCases:cases,limits:'Headless emulated machine/device realization with CPU stopped and no guest image/kernel, no host network or physical device passthrough. QMP topology/config object verification only. No guest PCI enumeration, CEDT dump, Linux CXL probe/region/NUMA, DC capacity exchange, poison/error injection, PHY/coherency or performance validation.'},null,2));
+const block=article.match(/^```bash title="qemu-cxl-switch.sh"\n([\s\S]*?)^```/m);assert(block);
+const script=join(lab,'qemu-cxl-switch.sh');writeFileSync(script,block[1]);
+function run(c,a){const r=spawnSync(c,a,{encoding:'utf8',timeout:20000});assert.equal(r.status,0,r.stderr);return r.stdout;}
+run('bash',['-n',script]);const version=run('qemu-system-aarch64',['--version']);assert.match(version,/version 11\.1\.3/);
+const disk=join(lab,'paused.qcow2');run('qemu-img',['create','-f','qcow2',disk,'16M']);
+const env={...process.env,CXL_LAB:lab,CXL_GUEST_DISK:disk};
+const child=spawn('bash',[script,'-S'],{env,stdio:['pipe','pipe','pipe']});let stderr='',socket,buffer='',id=0;const pending=new Map();
+child.stderr.on('data',x=>stderr+=x);const exited=new Promise((ok,fail)=>{child.on('error',fail);child.on('close',ok);});
+const timer=setTimeout(()=>child.kill('SIGTERM'),20000);
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const qmp=(execute,a)=>new Promise((ok,fail)=>{const n=++id;pending.set(n,{ok,fail});socket.write(JSON.stringify({execute,...(a?{arguments:a}:{}),id:n})+'\n');});
+const records=[];let result;
+try{
+ for(let n=0;n<200;n++){
+  try{socket=connect(join(lab,'qmp.sock'));await new Promise((ok,fail)=>{socket.once('connect',ok);socket.once('error',fail);});break;}catch{socket.destroy();await delay(50);}
+ }
+ assert(socket&&!socket.destroyed,stderr);
+ await new Promise((ok,fail)=>{socket.on('error',fail);socket.on('data',x=>{buffer+=x;let k;while((k=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,k);buffer=buffer.slice(k+1);const m=JSON.parse(line);records.push(m);if(m.QMP)ok();const p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.fail(new Error(JSON.stringify(m.error))):p.ok(m.return);}}});});
+ await qmp('qmp_capabilities');const status=await qmp('query-status');assert.equal(status.running,false);
+ const endpoints=[];
+ for(const name of ['cxl-vmem0','cxl-pmem1']){const path='/machine/peripheral/'+name;assert.equal(await qmp('qom-get',{path,property:'realized'}),true);const props=await qmp('qom-list',{path});const names=props.map(x=>x.name);for(const n of ['hdm-db','x-256b-flit','num-dc-regions','volatile-dc-memdev','x-speed','x-width'])assert(names.includes(n),n);assert.equal(await qmp('qom-get',{path,property:'x-256b-flit'}),false);endpoints.push({name,properties:props});}
+ const pci=await qmp('query-pci');const memory=await qmp('query-memdev');assert.equal(memory.find(x=>x.id==='pmem1').size,268435456);assert.equal(memory.find(x=>x.id==='lsa1').size,1048576);
+ await qmp('quit');assert.equal(await exited,0,stderr);result={version,status,endpoints,pci,memory,stderr};
+}finally{clearTimeout(timer);socket?.destroy();if(child.exitCode===null)child.kill('SIGTERM');}
+writeFileSync(join(lab,'paused-qmp.json'),JSON.stringify(records,null,2)+'\n');
+const cases=[];
+for(const [name,from,to,pattern] of [
+ ['CXL off','virt,gic-version=3,cxl=on','virt,gic-version=3,cxl=off',/CXL host bridges present, but cxl=off/],
+ ['misaligned window','cxl-fmw.0.size=4G','cxl-fmw.0.size=257M',/multiple of 256MiB/],
+ ['duplicate bus','-device cxl-rp,port=0','-device pxb-cxl,bus_nr=12,bus=pcie.0,id=duplicate -device cxl-rp,port=0',/Bus 12 is already in use/],
+ ['unsupported speed','id=cxl-vmem0,sn=0x10','id=cxl-vmem0,sn=0x10,x-speed=128',/does not accept value '128'/]
+]){assert(block[1].includes(from));const f=join(lab,'negative.sh');writeFileSync(f,block[1].replace(from,to));const r=spawnSync('bash',[f,'-S'],{env,encoding:'utf8',timeout:15000});assert(!r.error,r.error?.message);assert.equal(r.status,1,name);assert.match(r.stderr,pattern,name);cases.push({name,status:r.status,stderr:r.stderr});}
+writeFileSync(join(lab,'topology.json'),JSON.stringify({status:'PASS',runtime:result,negativeCases:cases,limits:'Exact published shell block with a disposable blank qcow2, CPUs paused. QOM realization and defaults are not firmware/Linux enumeration or a wire/coherency/performance test.'},null,2)+'\n');
+console.log('PASS exact published QEMU11.1.3 shell block, two realized Type3 endpoints/default properties/file backends and four rejected configurations');

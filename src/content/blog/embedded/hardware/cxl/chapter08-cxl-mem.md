@@ -26,7 +26,7 @@ topics: ["embedded", "embedded/hardware"]
 | 2 | MMU가 VA → PA 변환 |
 | 3 | host의 물리 주소 라우팅과 플랫폼 window·decoder 구성이 대상 경로를 정합니다. |
 | 4 | CXL Root Port → CXL link → CXL device |
-| 5 | Device가 DRAM read (64 B cache line) |
+| 5 | Device가 요청에 필요한 data를 읽음 (이 예의 CXL data 단위는 64 B) |
 | 6 | Device → host로 응답 |
 | 7 | CPU가 데이터 받음, load 완료 |
 
@@ -110,7 +110,7 @@ CPU의 가상 주소 변환 뒤 host 물리 주소가 `0x80000000`일 때, 그 �
 
 ## 주소 분산을 검산하는 작은 예제
 
-위 2-way 표는 host base를 뺀 offset을 256 B stripe로 나누고 두 target에 번갈아 배치한 모델입니다. 아래 함수는 **직접 연결된 동일 크기 target 두 개, DPA base 0, 단일 stripe 단계**만 가정합니다. 실제 다단 decoder·DPA skip·root window와 3/6/12-way 등의 별도 인코딩을 구현한 것은 아닙니다.
+위 2-way 표는 host base를 뺀 offset을 256 B stripe로 나누고 두 target에 번갈아 배치한 모델입니다. 아래 함수는 **직접 연결된 동일 크기 target 두 개, DPA base 0, 단일 stripe 단계**만 가정합니다. 실제 다단 decoder·DPA skip·root window와 3/6/12-way 등의 별도 인코딩을 구현한 것은 아닙니다. 아래 base 검사는 수학적 범위 계산용이며, 실제 HDM register의 base/size alignment·target 제약까지 검증하지 않습니다.
 
 ```js title="cxl-two-way-address.mjs"
 export function translateTwoWay(hpa, base, size, granularity) {
@@ -135,7 +135,7 @@ export function translateTwoWay(hpa, base, size, granularity) {
 
 `base=0x80000000n`, `size=0x80000000n`, `granularity=256n`으로 두면 전체 2 GiB를 target당 1 GiB로 나눕니다. `0x80000100n`은 target 1의 DPA 0, `0x80000200n`은 target 0의 DPA `0x100n`으로 갑니다. 범위 끝은 포함하지 않으며 중간 target의 순서는 예제 입력의 정책입니다.
 
-Node.js 24.21.0으로 이 함수를 실행한 결과입니다. 앞의 표와 같은 값이 나오고, 범위 끝(`0x100000000`)은 예외를 던집니다.
+최초 Node.js 24.21.0 실행 결과입니다. 24.22.3 재검증에서도 65536개 역변환·큰 BigInt 주소·범위/타입/크기의 음성 사례를 확인했습니다. 앞의 표와 같은 값이 나오고, 범위 끝(`0x100000000`)은 예외를 던집니다.
 
 ```text
 80000000 -> target 0 dpa 0x0
@@ -169,17 +169,34 @@ CXL.mem 메시지는 *flit (flow control unit)*에 packing되어 *PCIe PHY*로 �
 
 ## Linux 측: HDM decoder가 실제로 채워지는 순서
 
-HDM decoder는 region을 만들 때 커널이 root부터 endpoint까지 차례로 채웁니다. QEMU 게스트(Type 3 `mem0`, 256 MiB volatile)에서 [Linux v6.12 sysfs ABI](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/ABI/testing/sysfs-bus-cxl)의 순서대로 region을 손으로 만들어 봤습니다. `cxl create-region`이 내부에서 하는 일과 같은 단계입니다.
+Root window에서 region의 HPA를 할당하는 단계, target을 연결해 소프트웨어 decoder 구성을 채우는 단계, hardware commit은 구분해야 합니다. Linux v6.12 `cxl_region_decode_commit()`은 endpoint부터 상위 port로 진행하는 bottom-up 순서를 사용합니다. 한 port 안의 decoder ID commit 순서도 별도 제약입니다. QEMU 게스트(Type 3 `mem0`, 256 MiB volatile)에서 [Linux v6.12 sysfs ABI](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/ABI/testing/sysfs-bus-cxl)의 순서대로 region을 손으로 만들어 봤습니다. `cxl create-region`이 내부에서 하는 일과 같은 단계입니다.
 
-```bash
-cd /sys/bus/cxl/devices
-R=$(cat decoder0.0/create_ram_region); echo $R > decoder0.0/create_ram_region
-cd decoder0.0/$R
-echo 1 > interleave_ways; echo 256 > interleave_granularity; echo 0x10000000 > size
-echo ram > ../../decoder3.0/mode; echo 0x10000000 > ../../decoder3.0/dpa_size
-echo decoder3.0 > target0
-echo 1 > commit
+```bash title="cxl-region-example.sh"
+set -e
+D=/sys/bus/cxl/devices
+root="$D/decoder0.0"; endpoint="$D/decoder3.0"
+R=$(cat "$root/create_ram_region")
+printf '%s' "$R" > "$root/create_ram_region"
+cleanup() {
+  printf '%s' "$R" > "$root/delete_region"
+  printf '0' > "$endpoint/dpa_size"
+}
+trap cleanup EXIT
+printf '1' > "$D/$R/interleave_ways"
+printf '256' > "$D/$R/interleave_granularity"
+printf '0x10000000' > "$D/$R/size"
+printf 'ram' > "$endpoint/mode"
+printf '0x10000000' > "$endpoint/dpa_size"
+printf '%s' "${endpoint##*/}" > "$D/$R/target0"
+if printf '1' > "$D/$R/commit"; then
+  echo 'unexpected commit success in this arm64 fixture' >&2
+  exit 1
+fi
+test "$(cat "$D/$R/commit")" = 0
+printf 'commit=0; region/DPA cleanup follows\n'
 ```
+
+이 블록은 commit ENXIO가 예상되는 전용 arm64 게스트의 음성 시험입니다. Root/endpoint 이름은 이 실행에서 확인한 값이며 다른 환경에서는 `cxl list -vvv`와 sysfs로 먼저 대조합니다. 모든 파일을 전역 sysfs의 절대 경로로 접근하고, 실패 뒤 region·DPA도 해제합니다. Endpoint ID는 재탐색 후 달라질 수 있습니다.
 
 `size`를 쓴 직후 `resource`는 `0x10000000000`이 됐습니다. root decoder가 CFMWS window(시작 `0x10000000000`, 4 GiB)에서 256 MiB를 떼어 준 것입니다. `target0`까지 쓰자 경로의 decoder가 모두 같은 HPA 범위로 채워졌습니다.
 
@@ -189,7 +206,7 @@ echo 1 > commit
 | `decoder2.0` | switch upstream port | `0x10000000000` | `0x10000000` | |
 | `decoder3.0` | endpoint (`mem0`) | `0x10000000000` | `0x10000000` | `dpa_resource` `0x0`, mode `ram` |
 
-마지막 `commit`은 실패했습니다.
+마지막 `commit`은 실패했습니다. 아래는 최초 실행의 발췌이며, 위 정리용 셸 블록으로 재검증할 때도 같은 errno와 cache 동기화 경고를 확인했습니다.
 
 ```text
 bash: line 17: echo: write error: No such device or address
@@ -201,6 +218,10 @@ bash: line 17: echo: write error: No such device or address
 [ndctl v81 `cxl-create-region` 문서](https://github.com/pmem/ndctl/blob/v81/Documentation/cxl/cxl-create-region.txt)에 따르면 `-m`은 뒤의 target 이름을 memdev로 해석하라는 옵션이고, `-t`는 `pmem`/`ram` region type입니다. 같은 명령 `cxl create-region -m -d decoder0.0 -w 1 -t ram mem0`도 게스트에서 `failed to commit decode: No such device or address`로 끝났습니다.
 
 자세한 driver 경로는 [Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver), 실습 구성은 [Ch 12](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에서 다룹니다.
+
+### 같은 ENXIO라도 실패 지점을 구분하기
+
+6.12.118 재검증에서 target·size를 채우지 않은 region의 commit도 `ENXIO`였지만 cache 동기화 경고는 없었습니다. 준비를 끝낸 region에서는 같은 errno와 함께 `Failed to synchronize CPU cache state`가 나왔습니다. 잘못된 ways 5와 granularity 128은 각각 `EINVAL`로 거절됐습니다. Errno 하나를 원인 이름처럼 쓰지 않고 구성 상태와 로그를 함께 대조합니다.
 
 ### Window·장치 용량·region 크기가 다른 실제 예
 
@@ -218,7 +239,7 @@ CXL.mem 요청을 내는 쪽은 CPU 명령이 아니라 host의 coherency engine
 
 ### "region 객체가 보이면 메모리를 쓸 수 있다"
 
-QEMU 게스트에서 `region0`은 sysfs에 생겼고 경로의 decoder 값도 채워졌지만, commit이 `-ENXIO`로 실패해 `decode_state`가 `reset`으로 남았습니다. 실제로 쓸 수 있는지는 `commit`과 `decode_state`로 확인합니다.
+QEMU 게스트에서 `region0`은 sysfs에 생겼고 경로의 decoder 값도 채워졌지만, commit이 `-ENXIO`로 실패해 `decode_state`가 `reset`으로 남았습니다. `commit`·`decode_state`는 decoder 활성화의 증거입니다. 그것만으로 System RAM이 online됐다는 뜻은 아니므로 region driver binding·DAX mode·memory block의 online 상태를 단계별로 확인합니다.
 
 ### "CXL.mem load는 DDR load와 동일"
 
