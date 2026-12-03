@@ -58,7 +58,7 @@ lspci -F nvme-devctl2810.dump -vv | grep -A2 "DevCtl:"
 
 0x2810을 [Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)의 `pci_regs.h` 정의로 풀면 Relaxed Ordering(0x0010)과 No Snoop(0x0800)이 켜지고, Max_Payload_Size(bit 7:5)는 0이라 128바이트, Max_Read_Request_Size(bit 14:12)는 2라 512바이트입니다. lspci 해석과 같습니다. 마지막 줄은 같은 시각 실제 장치의 DevCtl이 그대로 0000이라는 확인입니다. `-F`로 본 값은 그 파일의 내용일 뿐이고 장치의 현재 상태가 아닙니다.
 
-이 절의 합성 dump 검사는 decoder의 필드 해석을 확인한 것입니다. 별도로 [Ch 10의 QEMU NVMe 실험](/blog/embedded/hardware/pcie/chapter10-linux-basics#qemu-nvme-한-대로-연결해서-확인하기)에서는 guest의 `lspci`·sysfs 결과를 같은 장치의 I/O·IRQ·완료 trace와 대조했습니다. 두 실험 모두 실장치 PHY나 link 오류율 측정은 아닙니다.
+이 절의 합성 dump 검사는 decoder의 필드 해석만 확인합니다. 별도로 [Ch 10의 QEMU NVMe 실험](/blog/embedded/hardware/pcie/chapter10-linux-basics#qemu-nvme-한-대로-연결해서-확인하기)에서는 guest의 `lspci`·sysfs 결과를 같은 장치의 I/O·IRQ·완료 trace와 대조했습니다. 두 실험 모두 실장치 PHY나 link 오류율 측정은 아닙니다.
 
 ## setpci와 BAR 직접 접근
 
@@ -122,7 +122,7 @@ pcieport 0000:00:05.0: AER: device recovery successful
 igb 0000:03:00.0 ens3: igb: ens3 NIC Link is Up 1000 Mbps Full Duplex, Flow Control: RX/TX
 ```
 
-[Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 재현하지 못한 "callback을 가진 드라이버"의 사슬이 여기서 끝까지 돕니다. igb의 `igb_io_error_detected()`(`igb_main.c:9577-9597`)가 frozen 상태에서 장치를 내리고 `PCI_ERS_RESULT_NEED_RESET`을 돌려주자 root port link가 reset됐고, `igb_io_slot_reset()`이 `pci_enable_device_mem()`으로 장치를 다시 켜(`enabling device`) 복원한 뒤 `RECOVERED`를 돌려줬습니다. 마지막 줄은 `igb_io_resume()` 뒤 모델의 링크가 다시 올라온 것입니다. 6.12.118 재검증에서도 Fatal 때 Root Port reset·recovery successful·igb driver 유지, Non-Fatal 때 reset 없이 recovery successful을 확인했습니다. 외부 peer와 데이터 송수신을 시험하지 않았으므로 이 로그를 정상 트래픽 복구 완료로 해석하지 않습니다.
+[Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 재현하지 못한 "callback을 가진 드라이버"의 사슬이 여기서 끝까지 돕니다. igb의 `igb_io_error_detected()`(`igb_main.c:9577-9597`)가 frozen 상태에서 장치를 내리고 `PCI_ERS_RESULT_NEED_RESET`을 돌려주자 root port link가 reset됐고, `igb_io_slot_reset()`이 `pci_enable_device_mem()`으로 장치를 다시 켜(`enabling device`) 복원한 뒤 `RECOVERED`를 돌려줬습니다. 마지막 줄은 `igb_io_resume()` 뒤 모델의 링크가 다시 올라왔다는 기록입니다. 6.12.118 재검증에서도 Fatal 때 Root Port reset·recovery successful·igb driver 유지, Non-Fatal 때 reset 없이 recovery successful을 확인했습니다. 외부 peer와 데이터 송수신을 시험하지 않았으므로 이 로그를 정상 트래픽 복구 완료로 해석하지 않습니다.
 
 Non-Fatal Unsupported Request(`uncor_status=0x100000`)를 넣으면 같은 `error_detected`가 `Non-correctable non-fatal error reported.`를 남기고 `PCI_ERS_RESULT_CAN_RECOVER`를 돌려줘 reset 없이 끝났습니다. Correctable Bad TLP(`cor_status=0x40`)를 e1000e에 넣으면 `type=Data Link Layer`로 기록만 됐습니다.
 
