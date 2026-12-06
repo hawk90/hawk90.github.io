@@ -1,29 +1,30 @@
 #!/usr/bin/env node
-// Score blog posts against the local writing rubric and list what to fix.
+// Writing rubric: show reader scores and what to fix, plus places worth reading.
 //
-// The rubric (axes, criteria, thresholds, glossary, phrase lists, series
-// profiles, review receipts) is local-only: <main checkout>/.claude/rubric/,
-// outside git. This script is the generic engine. Without the rubric it prints
-// "skipped" and exits 0, so CI and fresh clones are unaffected.
+// Scores come from reading, not from counting (user decision, 2026-12-07).
+// The post-reviewer agent reads a post and grades every form axis 0–10 and the
+// AdSense value axes A–G against the rubric's band descriptions, citing lines.
+// That judgement is stored as a receipt keyed by the post's sha256 and by a
+// fingerprint of each axis definition; a changed post or a changed axis makes
+// that part stale.
 //
-// Two kinds of criteria:
-//   script — judged here (counts, lists, series baselines), every run
-//   agent  — judged by /review-post, stored as a receipt keyed by the post's
-//            sha256 and the rubric version; this script only merges a fresh
-//            receipt and reports missing or stale ones
+// This script never scores. Its checks are finders: they point at lines a
+// reader should look at (a term written two ways, a long sentence, code with
+// no lead sentence). Their search conditions live in lists.yaml `finders`;
+// they are not criteria.
 //
-// Score per axis = 100 − Σ min(cap, findings × per). The total is the
-// axis-weighted mean over axes that have a score. A score never replaces the
-// finding list: every deduction prints its criterion ID, line and fix.
+// The rubric is local-only: <main checkout>/.claude/rubric/ and
+// .claude/rules/07-consistency-axes.md, outside git. Without it the script
+// prints "skipped" and exits 0, so CI and fresh clones are unaffected.
 //
 // Usage:
-//   node scripts/audit-writing-rubric.mjs <file.md>...          # score posts
-//   node scripts/audit-writing-rubric.mjs --series <dir|title>  # whole series, ranked
-//   node scripts/audit-writing-rubric.mjs                       # per-series averages
-//   node scripts/audit-writing-rubric.mjs --receipt <post.md> <findings.json>
-//        # store an agent review: validates criterion IDs, appends false
+//   node scripts/audit-writing-rubric.mjs <file.md>...          # scores + fixes + candidates
+//   node scripts/audit-writing-rubric.mjs --series <dir|title>  # whole series
+//   node scripts/audit-writing-rubric.mjs                       # per-series overview
+//   node scripts/audit-writing-rubric.mjs --receipt <post.md> <review.json>
+//        # store a reader review: validates axes, bands and IDs, appends false
 //        # positives and rule gaps to proposals.md, writes the receipt
-//   options: --include-drafts  --json <path>  --quiet (summary lines only)
+//   options: --include-drafts  --json <path>  --quiet (score lines only)
 // Exit: 0 always (report-only), 2 = bad input.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -71,17 +72,25 @@ const glossary = (load('glossary.yaml') || []).map((t) => ({
   ...t,
   forms: t.forms.map((f) => ({ ...f, latin: /^[A-Za-z]/.test(f.label), re: new RegExp(f.pattern, 'g' + (f.flags ?? '')) })),
 }));
-const crit = (id) => ({ ...rubric.defaults, ...(rubric.criteria?.[id] ?? {}) });
+// Search conditions for finders (not criteria; see lists.yaml `finders`).
+const crit = (id) => lists.finders?.[id] ?? {};
 const rx = (list, flags = 'g') => (list ?? []).map((p) => new RegExp(p, flags));
 const FIXED = new Set(lists.fixed_headings ?? []);
 
-// A criterion's fingerprint = its rubric.yaml entry + its row in the axes doc.
-// Receipts keep the fingerprints they judged; a changed one goes stale alone.
+// Fingerprints: a form axis = its whole section in the axes doc (criteria rows
+// and band descriptions); the value layer = the AdSense rubric file. A receipt
+// keeps the fingerprints it was graded under; a changed one goes stale alone.
 const AXES_DOC = join(RUBRIC, '..', 'rules', '07-consistency-axes.md');
-const docRows = existsSync(AXES_DOC) ? readFileSync(AXES_DOC, 'utf8').split('\n').filter((l) => /^\| [A-Z]{3,4}-\d+ \|/.test(l)) : [];
-function fingerprint(id) {
-  const row = docRows.find((l) => l.startsWith(`| ${id} |`)) ?? '';
-  return createHash('sha256').update(JSON.stringify(rubric.criteria?.[id] ?? {}) + row).digest('hex').slice(0, 12);
+const VALUE_DOC = join(RUBRIC, '..', '..', 'docs', 'adsense-audit', 'rubric.md');
+const axisSections = new Map();
+if (existsSync(AXES_DOC)) {
+  const doc = readFileSync(AXES_DOC, 'utf8') + '\n## end\n';
+  for (const m of doc.matchAll(/^### ([A-Z]{3,4}) —[^\n]*\n[\s\S]*?(?=^#{2,3} )/gm)) axisSections.set(m[1], m[0]);
+}
+const hash12 = (t) => createHash('sha256').update(t).digest('hex').slice(0, 12);
+function fingerprint(key) {
+  if (key === 'VALUE') return existsSync(VALUE_DOC) ? hash12(readFileSync(VALUE_DOC, 'utf8')) : 'none';
+  return hash12(axisSections.get(key) ?? '');
 }
 
 function fail(msg) {
@@ -609,63 +618,46 @@ function check(post) {
   return F;
 }
 
-// ── scoring ────────────────────────────────────────────────────────────────
-const AXES = Object.keys(rubric.axes ?? {});
-const scriptAxes = new Set(Object.entries(rubric.criteria ?? {}).filter(([, c]) => c.method === 'script').map(([id]) => id.split('-')[0]));
+// ── reader scores (receipts) ───────────────────────────────────────────────
+const FORM = Object.entries(rubric.form ?? {});
+const VALUE = Object.entries(rubric.value ?? {});
 const receiptPath = (rel) => join(RUBRIC, 'reviews', rel.replace(/\//g, '__').replace(/\.md$/, '.json'));
 
-function score(post, findings) {
-  // Script findings that a fresh review marked false-positive (same ID and line)
-  // stay listed but stop costing points until the rubric is fixed.
-  const rp0 = receiptPath(post.rel);
-  if (existsSync(rp0)) {
-    const r0 = JSON.parse(readFileSync(rp0, 'utf8'));
-    if (r0.sha256 === sha(post.raw)) {
-      const fp = new Set((r0.findings ?? []).filter((f) => f.kind === 'false-positive').map((f) => `${f.id}@${f.line ?? ''}`));
-      for (const f of findings) if (fp.has(`${f.id}@${f.line ?? ''}`)) f.disputed = true;
-    }
+function formTotal(form) {
+  let sum = 0;
+  let w = 0;
+  for (const [ax, def] of FORM) {
+    const v = form?.[ax]?.score;
+    if (typeof v !== 'number') continue;
+    sum += v * (def.weight ?? 1);
+    w += def.weight ?? 1;
   }
-  const byCrit = new Map();
-  for (const f of findings) if (!f.disputed) byCrit.set(f.id, (byCrit.get(f.id) ?? 0) + 1);
-  const axes = {};
-  for (const ax of AXES) if (scriptAxes.has(ax)) axes[ax] = { score: 100, source: 'script' };
-  for (const [id, n] of byCrit) {
-    const c = crit(id);
-    const ax = id.split('-')[0];
-    axes[ax].score = Math.max(0, axes[ax].score - Math.min(c.cap, n * c.per));
-  }
-  // agent receipt: deductions from fresh criteria only
-  let receipt = { status: 'missing' };
+  return w ? Math.round((sum / w) * 10) : null;
+}
+function valueTotal(value) {
+  const parts = VALUE.map(([k]) => value?.[k]?.score);
+  return parts.every((v) => typeof v === 'number') ? parts.reduce((a, b) => a + b, 0) : null;
+}
+
+function readReceipt(post) {
   const rp = receiptPath(post.rel);
-  if (existsSync(rp)) {
-    const r = JSON.parse(readFileSync(rp, 'utf8'));
-    const fresh = r.sha256 === sha(post.raw);
-    const staleCriteria = Object.entries(r.fingerprints ?? {}).filter(([id, fp]) => fingerprint(id) !== fp).map(([id]) => id);
-    receipt = { status: !fresh ? 'stale-content' : staleCriteria.length ? 'partial' : 'fresh', reviewedAt: r.reviewedAt, rubricVersion: r.rubricVersion, staleCriteria };
-    if (fresh) {
-      const byC = new Map();
-      for (const f of r.findings ?? []) if (f.kind === 'violation' && !staleCriteria.includes(f.id)) byC.set(f.id, (byC.get(f.id) ?? 0) + 1);
-      for (const [id, n] of byC) {
-        const c = crit(id);
-        const ax = id.split('-')[0];
-        axes[ax] ??= { score: 100, source: 'agent' };
-        if (axes[ax].source === 'script') axes[ax].source = 'script+agent';
-        axes[ax].score = Math.max(0, axes[ax].score - Math.min(c.cap, n * c.per));
-      }
-      for (const id of Object.keys(r.fingerprints ?? {})) {
-        const ax = id.split('-')[0];
-        if (!staleCriteria.includes(id) && !axes[ax]) axes[ax] = { score: 100, source: 'agent' };
-      }
-      receipt.findings = (r.findings ?? []).filter((f) => f.kind === 'violation' && !staleCriteria.includes(f.id));
-      receipt.falsePositives = (r.findings ?? []).filter((f) => f.kind === 'false-positive');
-    }
-  }
-  // Total = 100 − scale × Σ axis deduction × axis weight. An average over axes
-  // would hide one bad axis behind many clean ones.
-  let lost = 0;
-  for (const [ax, v] of Object.entries(axes)) lost += (100 - v.score) * (rubric.axes[ax]?.weight ?? 1);
-  const total = Math.max(0, Math.round(100 - (rubric.scale ?? 0.5) * lost));
-  return { total, axes, receipt, coverage: `${Object.keys(axes).length}/${AXES.length} axes` };
+  if (!existsSync(rp)) return { status: 'missing' };
+  const r = JSON.parse(readFileSync(rp, 'utf8'));
+  if (r.sha256 !== sha(post.raw)) return { status: 'stale-content', reviewedAt: r.reviewedAt };
+  const stale = Object.entries(r.fingerprints ?? {}).filter(([k, fp]) => fingerprint(k) !== fp).map(([k]) => k);
+  const form = Object.fromEntries(Object.entries(r.form ?? {}).filter(([ax]) => !stale.includes(ax)));
+  const value = stale.includes('VALUE') ? {} : r.value ?? {};
+  const findings = (r.findings ?? []).filter((f) => (f.kind === 'fix' || f.kind === 'violation') && !stale.includes(f.id?.split('-')[0]));
+  return {
+    status: stale.length ? 'partial' : 'fresh',
+    stale,
+    reviewedAt: r.reviewedAt,
+    form,
+    value,
+    formTotal: stale.length ? null : formTotal(form),
+    valueTotal: stale.includes('VALUE') ? null : valueTotal(value),
+    findings,
+  };
 }
 
 // ── receipt mode ───────────────────────────────────────────────────────────
@@ -673,36 +665,50 @@ if (receiptArg) {
   const post = all.find((x) => x.path === resolve(receiptArg));
   const input = fileArgs[0];
   if (!post) fail(`not a post: ${receiptArg}`);
-  if (!input || !existsSync(input)) fail('usage: --receipt <post.md> <findings.json>');
+  if (!input || !existsSync(input)) fail('usage: --receipt <post.md> <review.json>');
   const review = JSON.parse(readFileSync(input, 'utf8'));
-  const findings = review.findings ?? [];
-  const kinds = new Set(['violation', 'false-positive', 'rule-gap']);
-  for (const f of findings) {
-    if (!kinds.has(f.kind)) fail(`finding kind must be violation|false-positive|rule-gap: ${JSON.stringify(f)}`);
-    if (f.kind !== 'rule-gap' && !rubric.criteria?.[f.id]) fail(`unknown criterion ${f.id}`);
-    if (f.kind === 'violation' && rubric.criteria[f.id].method !== 'agent') fail(`${f.id} is script-judged; report a disagreement as false-positive`);
+  const formAxes = new Set(FORM.map(([k]) => k));
+  for (const [ax, v] of Object.entries(review.form ?? {})) {
+    if (!formAxes.has(ax)) fail(`unknown form axis ${ax}`);
+    if (v.score !== null && !(Number.isInteger(v.score) && v.score >= 0 && v.score <= 10)) fail(`${ax}: score must be an integer 0–10 or null (not applicable)`);
+    if (v.score !== null && v.score < 9 && !(v.evidence?.length)) fail(`${ax}: a score below 9 needs evidence lines`);
   }
-  const judged = Object.entries(rubric.criteria).filter(([, c]) => c.method === 'agent').map(([id]) => id);
+  const missingAxes = [...formAxes].filter((ax) => !(ax in (review.form ?? {})) && rubric.form[ax].per_post !== false);
+  if (missingAxes.length) fail(`form axes not graded: ${missingAxes.join(' ')} (use score null for not applicable)`);
+  for (const [k, def] of VALUE) {
+    const v = review.value?.[k];
+    if (!v) fail(`value axis ${k} not graded`);
+    if (v.score !== null && !(typeof v.score === 'number' && v.score >= 0 && v.score <= def.max)) fail(`value ${k}: 0–${def.max} or null (미산정)`);
+  }
+  const kinds = new Set(['fix', 'false-positive', 'rule-gap']);
+  for (const f of review.findings ?? []) {
+    if (!kinds.has(f.kind)) fail(`finding kind must be fix|false-positive|rule-gap: ${JSON.stringify(f).slice(0, 120)}`);
+    if (f.kind !== 'rule-gap' && !rubric.criteria?.[f.id]) fail(`unknown criterion ${f.id}`);
+  }
   const receipt = {
     file: post.rel,
     sha256: sha(post.raw),
     rubricVersion: rubric.version,
     reviewedAt: new Date().toISOString(),
     reviewer: review.reviewer ?? 'post-reviewer',
-    fingerprints: Object.fromEntries(judged.map((id) => [id, fingerprint(id)])),
-    findings,
+    compared: review.compared ?? [],
+    fingerprints: Object.fromEntries([...Object.keys(review.form ?? {}).map((ax) => [ax, fingerprint(ax)]), ['VALUE', fingerprint('VALUE')]]),
+    form: review.form,
+    value: review.value,
+    findings: review.findings ?? [],
     notes: review.notes ?? '',
   };
   writeFileSync(receiptPath(post.rel), JSON.stringify(receipt, null, 2) + '\n');
-  const queue = findings.filter((f) => f.kind !== 'violation');
+  const queue = receipt.findings.filter((f) => f.kind !== 'fix');
   if (queue.length) {
     const pq = join(RUBRIC, 'proposals.md');
     const rows = readFileSync(pq, 'utf8').split('\n').filter((l) => /^\| \d+ \|/.test(l)).length;
     const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
-    const add = queue.map((f, i) => `| ${rows + i + 1} | ${new Date().toLocaleDateString('sv-SE')} | ${f.kind} | ${f.id ?? '—'} | ${post.rel}:${f.line ?? ''} | ${cell(f.msg)} | ${cell(f.fix)} | open |`).join('\n');
+    const today = new Date().toLocaleDateString('sv-SE');
+    const add = queue.map((f, i) => `| ${rows + i + 1} | ${today} | ${f.kind} | ${f.id ?? '—'} | ${post.rel}:${f.line ?? ''} | ${cell(f.msg)} | ${cell(f.fix)} | open |`).join('\n');
     writeFileSync(pq, readFileSync(pq, 'utf8').replace(/\n*$/, '\n') + add + '\n');
   }
-  console.log(`✓ receipt ${relative(ROOT, receiptPath(post.rel))}: ${findings.filter((f) => f.kind === 'violation').length} violations, ${queue.length} → proposals.md`);
+  console.log(`✓ receipt ${relative(ROOT, receiptPath(post.rel))}: 형식 ${formTotal(receipt.form) ?? '-'} · AdSense ${valueTotal(receipt.value) ?? '-'} · 고칠 것 ${receipt.findings.filter((f) => f.kind === 'fix').length} · 제안 ${queue.length} → proposals.md`);
   process.exit(0);
 }
 
@@ -722,13 +728,27 @@ if (fileArgs.length) {
   targets = visible.filter((p) => p.fm.series);
 }
 
-const results = targets.map((p) => {
-  const findings = check(p).sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  return { file: p.rel, series: p.fm.series ?? null, seriesOrder: p.fm.seriesOrder ?? null, draft: p.fm.draft === true, ...score(p, findings), findings };
-});
+const results = targets.map((p) => ({
+  file: p.rel,
+  series: p.fm.series ?? null,
+  seriesOrder: p.fm.seriesOrder ?? null,
+  draft: p.fm.draft === true,
+  receipt: readReceipt(p),
+  candidates: check(p).sort((a, b) => (a.line ?? 0) - (b.line ?? 0)),
+}));
 
-const receiptNote = { missing: '에이전트 검토 없음', 'stale-content': '에이전트 검토 이후 글 변경', partial: '바뀐 기준은 재검토 필요', fresh: '에이전트 검토 반영' };
-const axisLine = (r) => Object.entries(r.axes).filter(([, v]) => v.score < 100).map(([a, v]) => `${a} ${v.score}`).join(' · ') || '감점 없음';
+const statusNote = {
+  missing: '채점 없음',
+  'stale-content': '채점 뒤 글이 바뀜',
+  partial: '루브릭이 바뀐 축은 다시 채점 필요',
+  fresh: '채점 반영',
+};
+const scoreLine = (r) => {
+  const rc = r.receipt;
+  if (rc.status === 'missing' || rc.status === 'stale-content') return statusNote[rc.status];
+  const v = VALUE.map(([k]) => `${k}${rc.value?.[k]?.score ?? '-'}`).join(' ');
+  return `형식 ${rc.formTotal ?? '-'} · AdSense ${rc.valueTotal ?? '-'} (${v})${rc.status === 'partial' ? ` — ${statusNote.partial}: ${rc.stale.join(' ')}` : ''}`;
+};
 
 if (!fileArgs.length && !seriesArg) {
   const groups = new Map();
@@ -736,33 +756,37 @@ if (!fileArgs.length && !seriesArg) {
     if (!groups.has(r.series)) groups.set(r.series, []);
     groups.get(r.series).push(r);
   }
-  console.log(`# Writing rubric v${rubric.version} — script criteria, per series\n`);
-  console.log('| Series | Posts | Avg | Min | Top criteria |');
-  console.log('|---|---:|---:|---:|---|');
-  const rows = [...groups].map(([s, rs]) => {
+  console.log(`# Writing rubric v${rubric.version} — overview\n`);
+  console.log('| Series | Posts | Scored | Avg form | Avg AdSense | Most frequent candidates |');
+  console.log('|---|---:|---:|---:|---:|---|');
+  for (const [s, rs] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    const scored = rs.filter((r) => r.receipt.formTotal != null);
+    const avg = (k) => (scored.length ? Math.round(scored.reduce((a, r) => a + (r.receipt[k] ?? 0), 0) / scored.length) : '-');
     const counts = new Map();
-    for (const r of rs) for (const f of r.findings) counts.set(f.id, (counts.get(f.id) ?? 0) + 1);
+    for (const r of rs) for (const f of r.candidates) counts.set(f.id, (counts.get(f.id) ?? 0) + 1);
     const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([id, n]) => `${id}×${n}`).join(' ');
-    return { s, n: rs.length, avg: Math.round(rs.reduce((a, r) => a + r.total, 0) / rs.length), min: Math.min(...rs.map((r) => r.total)), top };
-  });
-  for (const r of rows.sort((a, b) => a.avg - b.avg)) console.log(`| ${r.s} | ${r.n} | ${r.avg} | ${r.min} | ${r.top} |`);
+    console.log(`| ${s} | ${rs.length} | ${scored.length} | ${avg('formTotal')} | ${avg('valueTotal')} | ${top} |`);
+  }
 } else {
-  const ranked = seriesArg ? [...results].sort((a, b) => a.total - b.total) : results;
-  for (const r of ranked) {
-    console.log(`\n## ${r.file}${r.draft ? ' (draft)' : ''} — ${r.total}점 (${r.coverage}, ${receiptNote[r.receipt.status]})`);
-    console.log(`   ${axisLine(r)}`);
+  for (const r of results) {
+    console.log(`\n## ${r.file}${r.draft ? ' (draft)' : ''} — ${scoreLine(r)}`);
+    const rc = r.receipt;
+    if (rc.form && Object.keys(rc.form).length) {
+      const low = Object.entries(rc.form).filter(([, v]) => typeof v.score === 'number' && v.score < 9).map(([ax, v]) => `${ax} ${v.score}`);
+      if (low.length) console.log(`   축: ${low.join(' · ')}`);
+    }
     if (quiet) continue;
-    for (const f of r.findings) console.log(`   - [${f.id}]${f.line ? ` L${f.line}` : ''} ${f.msg} → ${f.fix}${f.disputed ? '  (오탐 제기됨 — 감점 제외, proposals.md)' : ''}`);
-    for (const f of r.receipt.findings ?? []) console.log(`   - [${f.id}·agent]${f.line ? ` L${f.line}` : ''} ${f.msg} → ${f.fix}`);
-    if (r.receipt.staleCriteria?.length) console.log(`   ! 기준 변경으로 재검토 필요: ${r.receipt.staleCriteria.join(' ')}`);
+    if (rc.findings?.length) {
+      console.log('   고칠 것 (채점):');
+      for (const f of rc.findings) console.log(`   - [${f.id}]${f.line ? ` L${f.line}` : ''} ${f.msg} → ${f.fix}`);
+    }
+    if (r.candidates.length) {
+      console.log('   읽을 때 볼 곳 (스크립트 후보, 판정 아님):');
+      for (const f of r.candidates) console.log(`   · [${f.id}]${f.line ? ` L${f.line}` : ''} ${f.msg}`);
+    }
   }
-  if (seriesArg) {
-    const counts = new Map();
-    for (const r of results) for (const f of r.findings) counts.set(f.id, (counts.get(f.id) ?? 0) + 1);
-    console.log(`\n# ${results.length} posts, avg ${Math.round(results.reduce((a, r) => a + r.total, 0) / results.length)} — findings by criterion: ${[...counts].sort((a, b) => b[1] - a[1]).map(([id, n]) => `${id}×${n}`).join(' ')}`);
-  }
-  const needReview = results.filter((r) => r.receipt.status !== 'fresh');
-  if (needReview.length) console.log(`\n${needReview.length}편은 에이전트 기준(AUD·EXP·CON·ORG·CMP·PRC·FAC·EVI 등)이 아직 반영되지 않았습니다 → /review-post ${needReview.length <= 3 ? needReview.map((r) => r.file).join(' ') : '<파일>'}`);
+  const need = results.filter((r) => r.receipt.status !== 'fresh');
+  if (need.length) console.log(`\n${need.length}편은 채점이 없거나 낡았습니다 → /review-post ${need.length <= 3 ? need.map((r) => r.file).join(' ') : '<파일>'}`);
 }
 if (jsonOut) {
   writeFileSync(resolve(jsonOut), JSON.stringify({ rubricVersion: rubric.version, generatedAt: new Date().toISOString(), results }, null, 2));

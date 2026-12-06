@@ -132,7 +132,7 @@ pre-push:
           exit 0
         fi
         echo "  Auditing $# changed post(s)"
-        # Writing rubric: score + fix list for the pushed posts. Report-only —
+        # Writing rubric: reader scores, fixes and candidate lines for the pushed posts. Report-only —
         # never blocks; skipped when the local rubric (.claude/rubric) is absent.
         node scripts/audit-writing-rubric.mjs "$@" || true
         ./scripts/audit-publish-gate.sh "$@"

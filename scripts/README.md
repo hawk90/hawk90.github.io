@@ -118,22 +118,24 @@ npm run gate:dependencies # fails on high-severity production dependency advisor
 
 The scan covers Markdown, public text assets, and the final `dist` artifact.
 
-### Writing rubric score
+### Writing rubric
 
 ```bash
-npm run audit:rubric                                   # per-series averages
+npm run audit:rubric                                   # per-series overview
 npm run audit:rubric -- --series src/content/blog/embedded/modern-recipes
-npm run audit:rubric -- <post.md>...                   # score + fix list
+npm run audit:rubric -- <post.md>...                   # scores, fixes, candidate lines
 ```
 
-Scores posts against a writing rubric (voice, notation, structure, junior-level
-explanation, code, links, metadata) and lists every deduction with its
-criterion ID, line and fix. The rubric itself is local-only
-(`<main checkout>/.claude/rubric/`); without it the script prints "skipped" and
-exits 0. Criteria judged by a reviewer agent are merged from hash-keyed receipts
-(`--receipt <post.md> <findings.json>`); a receipt stops counting when the post
-changes or when a criterion it judged changes. pre-push runs it on the pushed
-posts; it never blocks.
+Shows reader-given scores and what to fix for each post, plus candidate lines
+worth reading. Scores come from reading, not counting: a reviewer grades every
+form axis 0–10 by band description and the AdSense axes A–G, citing lines, and
+`--receipt <post.md> <review.json>` stores that grade keyed by the post's
+sha256 and by a fingerprint of each axis definition. A changed post, or a
+changed axis, makes only that part stale. The script's own checks are finders:
+they list lines (a term written two ways, code with no lead sentence) and never
+score. The rubric is local-only (`<main checkout>/.claude/rubric/`); without it
+the script prints "skipped" and exits 0. pre-push runs it on the pushed posts
+and never blocks.
 
 ### Tooling contract audit
 
