@@ -1,8 +1,9 @@
 ---
-title: "Ch 2: CAN 2.0 물리 계층 — Dominant/Recessive, 종단, Bit Timing"
+title: "Ch 2: CAN 물리 계층 — 차동 신호·종단·Bit Timing"
 slug: "embedded/protocols/can-bus/chapter02-physical"
 date: 2026-05-16T02:00:00
-description: "CAN_H·CAN_L의 차이로 비트. Dominant(0)가 Recessive(1)를 덮는 wired-AND가 중재의 핵심."
+updated: 2026-12-07T09:00:00+09:00
+description: "고속 CAN의 트랜시버와 종단·분기선 조건을 구분하고, 42 MHz·80 MHz 예제로 bit rate와 sample point를 계산합니다."
 series: "CAN Bus 심화"
 seriesOrder: 2
 tags: [can, physical-layer, differential, termination, bit-timing, transceiver]
@@ -12,184 +13,108 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"Dominant 0이 Recessive 1을 덮는다"** — CAN의 차동 신호가 *wired-AND*로 동작해 충돌 없이 자동 중재.
+> **bit rate가 같아도 전파·트랜시버 지연과 sample point 여유가 맞아야 통신합니다. 종단과 전압은 해당 물리 계층의 조건으로 확인합니다.**
 
-## CAN 비트 — Dominant vs Recessive
+컨트롤러가 올바른 프레임을 생성해도 반사된 신호를 잘못 샘플링하면 오류가 납니다. 이 장은 가장 흔한 고속 2선 CAN을 대상으로 전기 신호와 시간 설정을 연결합니다. 저속 fault-tolerant CAN이나 다른 물리 계층에 같은 전압·종단을 그대로 적용하지 않습니다.
 
-I²C가 *open-drain* + 풀업이라면, CAN은 **트랜시버가 능동 구동 (Dominant)** 또는 **driver off (Recessive)**.
+## TXD/RXD와 CAN_H/CAN_L
 
-| 상태 | CAN_H | CAN_L | 차이 V_diff | 비트 |
-| --- | --- | --- | --- | --- |
-| **Dominant** | ~3.5V | ~1.5V | ~2V | **0** |
-| **Recessive** | ~2.5V | ~2.5V | ~0V | **1** |
+컨트롤러는 논리 비트를 만들고 트랜시버가 버스 전압으로 변환합니다. 통역사가 문장을 다른 언어로 바꾸듯 두 인터페이스의 역할이 다릅니다. MCU TXD는 트랜시버 TXD에, 트랜시버 RXD는 MCU RXD에 연결합니다.
 
-> 💡 *Dominant = 더 강한 0*. 여러 노드가 동시에 송신할 때 *Dominant 비트가 무조건 이김*. 이게 우선순위 중재의 토대.
+![컨트롤러의 논리 핀과 차동 버스 사이에 놓이는 트랜시버](/images/blog/can-bus/diagrams/ch02-can-transceiver.svg)
 
-## 한눈에 보는 구조
+5 V 계열 고속 트랜시버의 대표적인 정상 동작 예는 다음과 같습니다. 수신 임계값·허용 common-mode 범위·전원 조건은 부품 데이터시트로 확인합니다.
 
-![CAN differential signaling](/images/blog/can-bus/diagrams/ch02-can-differential.svg)
+| 상태 | 논리값 | CAN_H·CAN_L의 대표적 관계 |
+|---|---:|---|
+| Dominant | 0 | CAN_H 약 3.5 V, CAN_L 약 1.5 V, 차이 약 2 V |
+| Recessive | 1 | 두 선 약 2.5 V, 차이 약 0 V |
 
-CAN_H와 CAN_L이 *역상*으로 움직임. 차이가 ≥0.9V면 Dominant(0), ≤0.5V면 Recessive(1)로 수신기 해석.
+![두 선의 전압차로 dominant와 recessive를 구분하는 개념도](/images/blog/can-bus/diagrams/ch02-can-differential.svg)
 
-## Differential의 장점 — 노이즈 면역
+버스에서 dominant가 recessive를 덮는 성질이 중재를 가능하게 합니다. 다만 CAN을 I²C처럼 단순한 open-drain 회로로 해석하지 않습니다. 차동 신호는 공통 잡음에 유리하지만, 두 선의 차이가 같다고 입력 전압 범위를 무한히 벗어나도 된다는 뜻은 아닙니다.
 
-자동차에서는 *모터·점화 코일·인버터*가 거대한 EMI 소스. CAN_H와 CAN_L이 *같이* 노이즈를 받으면 *차이는 유지* — common-mode 제거.
+[NXP TJA1051 데이터시트](https://www.nxp.com/docs/en/data-sheet/TJA1051.pdf)의 VCC와 특정 suffix의 VIO를 구분해 보세요. VIO가 MCU 논리 전압에 맞는 것과 버스측 VCC 요구를 만족하는 것은 별개입니다. 절연 소자를 추가할 때는 절연 전원과 추가 전파 지연도 계산에 포함합니다.
 
-```text
-이상적 신호:    CAN_H = 3.5V, CAN_L = 1.5V → V_diff = 2V
-+ 노이즈 +5V:   CAN_H = 8.5V, CAN_L = 6.5V → V_diff = 2V ✓
-```
+## 종단과 분기선
 
-전선이 *twisted pair*면 EMI가 더 잘 상쇄.
+전송선 끝에서 되돌아오는 반사는 복도 끝의 메아리와 비슷합니다. 고속 CAN 기본 선형 배선에서는 양 끝을 케이블 특성 임피던스에 맞춰 종단합니다. 중간 노드마다 120 Ω을 추가하는 구조가 아닙니다.
 
-## Transceiver IC
+[TI SLLA270](https://www.ti.com/lit/an/slla270/slla270.pdf)의 종단·stub·loop delay 설명을 기준으로, 기본 120 Ω 종단 둘의 무전원 병렬 저항은 약 60 Ω입니다. 약 120 Ω이면 한 종단 누락을, 약 40 Ω이면 세 종단을 의심할 수 있습니다. 다른 회로 경로와 스위치형 종단이 있으면 이 단순 모델과 달라집니다.
 
-![CAN transceiver (TJA1051) + split termination (CircuiTikZ)](/images/blog/can-bus/diagrams/ch02-can-transceiver.svg)
+![60 Ω 두 개와 중간점 커패시터를 사용하는 split termination 예](/images/blog/can-bus/diagrams/ch02-can-split-termination.svg)
 
-MCU의 CAN 페리퍼럴은 *논리 레벨*만 다룸 (TXD·RXD). 실제 ±전압은 *transceiver*가 생성.
+Split termination은 60 Ω 두 개로 합계 120 Ω을 만들고 중간점에 커패시터를 연결하는 방식입니다. 그림의 커패시터값은 회로 예이며 모든 보드의 정답이 아닙니다. 분기선은 짧게 하고, 허용 길이는 edge·케이블·트랜시버·배선 조건으로 검토합니다. bit rate 하나에 보편적인 최대 거리와 stub 길이를 대응시키지 않습니다.
 
-| 트랜시버 | 특징 | 가격대 |
-| --- | --- | --- |
-| **TJA1051** (NXP) | 일반 high-speed CAN | $0.50 |
-| **TJA1043** | High-voltage, 진단 wake-up | $1 |
-| **MCP2551** (Microchip) | 옛 표준, deprecated | — |
-| **TCAN332** (TI) | 3.3V 직접 (MCU) | $0.80 |
-| **ISO1050** (TI) | Galvanic isolation 내장 | $5 |
+## Bit Timing을 계산하기
 
-### Galvanic Isolation
+비트 안에서 언제 읽을지 정하는 것이 sample point입니다. 사진의 셔터를 너무 일찍 누르면 신호가 아직 안정되지 않았고, 너무 늦으면 다음 경계에 가까워집니다. CAN 컨트롤러는 시간을 TQ(Time Quantum)로 나누어 이 위치를 설정합니다.
 
-산업·의료 환경에서 *접지 루프 방지*. ISO1050·ADM3053 같은 칩이 *광·자기* 격리로 ECU를 메인 버스에서 분리.
+![Sync·Propagation·Phase segment와 sample point의 관계](/images/blog/can-bus/diagrams/ch02-can-sample-point.svg)
 
-## 종단 저항 — 120 Ω
+TSEG1을 PROP_SEG와 PHASE_SEG1의 합으로 쓰는 모델에서는 다음과 같습니다. 아래 prescaler는 **실제 분주 비율**이며 레지스터에 저장되는 값이 아닙니다.
 
-CAN 케이블 *특성 임피던스* = **120 Ω** (twisted pair). 양 끝에 같은 값의 저항으로 *반사* 차단.
+- TQ 시간 = prescaler / CAN kernel clock
+- 비트당 TQ = 1 + TSEG1 + TSEG2
+- bit rate = CAN kernel clock / (prescaler × 비트당 TQ)
+- sample point = (1 + TSEG1) / 비트당 TQ
 
-```text
-[Node 1] ── 120Ω ── ┬───────────────┬ ── 120Ω ── [Node N]
-                     │               │
-                  [Node 2]       [Node N-1]
-                  (no termination)
-```
+다음 함수는 산술만 확인합니다. 컨트롤러별 segment 범위·SJW·발진기 허용 오차를 검사하는 설정 도구는 아닙니다.
 
-> ⚠️ 중간 노드는 종단 없음. 둘 다 양 끝에 두는 게 핵심. 한쪽만 두면 *반사*로 비트 깨짐.
-
-### Split Termination
-
-EMI 더 줄이려면 *split termination* (60 Ω + 60 Ω) + 중간점에 4.7 nF 캐패시터 → 고주파 노이즈 흡수.
-
-![CAN split termination (CircuiTikZ)](/images/blog/can-bus/diagrams/ch02-can-split-termination.svg)
-
-자동차 양산 보드에서 흔한 패턴.
-
-## Bit Timing — Sample Point
-
-![CAN bit timing segments — Sync · Prop · Phase1 · Phase2](/images/blog/can-bus/diagrams/ch02-can-sample-point.svg)
-
-CAN 비트는 *4 segment*로 분할:
-
-| Segment | 의미 |
-| --- | --- |
-| **Sync** (SS) | 동기화 — 항상 1 TQ (Time Quantum) |
-| **Propagation** (PROP_SEG) | 전파 지연 보정 |
-| **Phase 1** (PHASE_SEG1) | sample point 직전 |
-| **Phase 2** (PHASE_SEG2) | sample point 직후 |
-
-**Sample Point** = (Sync + Prop + Phase1) / (총 TQ). 보통 **75-87.5%** 사이.
-
-긴 버스일수록 *prop_seg*을 키워야 (광속 전파 지연 흡수). 1 km @ 50 kbps는 prop_seg가 큰 비중.
-
-### 표준 권장 Sample Point
-
-| 속도 | Sample Point |
-| --- | --- |
-| 50 kbps | 87.5% |
-| 250 kbps | 87.5% |
-| 500 kbps | 87.5% |
-| **1 Mbps** | **75%** |
-
-같은 버스의 *모든 노드*가 같은 sample point여야 함.
-
-## 거리와 속도 — Trade-off
-
-```text
-bit time = (round trip 전파 + transceiver 지연 + 마진)
-         ≈ 2 × L × (5 ns/m) + 200 ns 정도
-```
-
-| 거리 | 최대 속도 |
-| --- | --- |
-| 25 m | 1 Mbps |
-| 50 m | 800 kbps |
-| 100 m | 500 kbps |
-| 250 m | 250 kbps |
-| 500 m | 125 kbps |
-| 1000 m | 50 kbps |
-
-길어지면 *왕복 시간*이 비트 시간보다 길어져 *중재 실패*.
-
-## Stub Length 제약
-
-main bus에서 노드로 *분기선* (stub) 길이도 제한:
-
-```text
-1 Mbps:  stub ≤ 0.3 m
-500 kbps: stub ≤ 1 m
-250 kbps: stub ≤ 5 m
-```
-
-너무 길면 *반사* 발생. 자동차 와이어 하니스에선 *T-connector* 패턴 흔함.
-
-## STM32 HAL 설정 예
-
-```c
-CAN_HandleTypeDef hcan1;
-
-void can_init(void) {
-    hcan1.Instance = CAN1;
-    // 500 kbps @ 42 MHz APB clock 가정
-    hcan1.Init.Prescaler = 6;     // → 7 MHz time quanta clock
-    hcan1.Init.SyncJumpWidth = CAN_SJW_1TQ;
-    hcan1.Init.TimeSeg1 = CAN_BS1_12TQ;  // PROP + PHASE1
-    hcan1.Init.TimeSeg2 = CAN_BS2_1TQ;
-    // 총 14 TQ × 1/7M = 2 µs = 500 kbps
-    // Sample point = (1+12)/14 ≈ 92.8% (조정 가능)
-    hcan1.Init.Mode = CAN_MODE_NORMAL;
-    HAL_CAN_Init(&hcan1);
-    HAL_CAN_Start(&hcan1);
+```js title="can-bit-timing.mjs"
+export function bitTiming(clockHz, prescaler, tseg1, tseg2) {
+  if (![clockHz, prescaler, tseg1, tseg2].every(
+      value => Number.isSafeInteger(value) && value > 0)) {
+    throw new RangeError('positive integer timing values required');
+  }
+  const total = 1n + BigInt(tseg1) + BigInt(tseg2);
+  const divisor = BigInt(prescaler) * total;
+  if (BigInt(clockHz) % divisor !== 0n) {
+    throw new RangeError('this example requires an exact integer bit rate');
+  }
+  return {
+    bitrate: Number(BigInt(clockHz) / divisor),
+    samplePoint: Number(1n + BigInt(tseg1)) / Number(total),
+  };
 }
 ```
 
-대부분 MCU 벤더 도구 (CubeMX, MCUXpresso)가 *bit timing 계산기*를 내장.
+| CAN clock | prescaler | TSEG1 / TSEG2 | bit rate | sample point |
+|---|---:|---|---:|---:|
+| 42 MHz | 6 | 11 / 2 | 500 kbit/s | 12/14 ≈ 85.714% |
+| 80 MHz | 10 | 13 / 2 | 500 kbit/s | 14/16 = 87.5% |
 
-## 자주 하는 실수
+두 노드의 설정을 비교할 때는 같은 bit rate뿐 아니라 전파와 재동기화 여유를 확인합니다. 위 두 행은 산술 예이며 서로 다른 노드의 timing 조합에 대한 통신 합격 결과가 아닙니다.
 
-> ⚠️ 종단 없거나 잘못된 위치
+## MCU에 설정을 옮길 때
 
-종단 없이 1 m 이상 → *반사*로 *간헐 비트 에러*. 가장 흔한 첫 보드 문제.
+같은 산술도 API와 레지스터 표현은 다를 수 있습니다. 예를 들어 STM32 bxCAN HAL은 `CAN_BS1_*` 같은 상수를 쓰며, M_CAN 계열 설정과 같은 구조체가 아닙니다. MCU의 clock tree와 CAN kernel clock을 먼저 확인한 뒤 변환합니다.
 
-> ⚠️ 트랜시버 V_CC 잘못
+같은 버스의 노드가 sample point 수치까지 반드시 일치해야 하는 규칙은 아닙니다. 서로의 bit rate와 timing 허용 범위를 만족해야 합니다. SJW는 재동기화로 조정할 수 있는 폭이지 통신 속도를 바꾸는 설정이 아닙니다.
 
-5V 트랜시버에 3.3V → 동작 안 함. 일부 칩 (TCAN332)은 3.3V, 대부분은 5V V_CC 필요.
+## 확인하는 순서
 
-> ⚠️ Sample point 노드별 다름
+먼저 전원·standby/silent 핀·TXD/RXD를 확인합니다. 다음으로 무전원에서 종단과 도통을 확인하고 파형과 bit timing을 봅니다. 로직 분석기의 decode 결과만으로는 common-mode·반사·상승 시간을 판단할 수 없습니다.
 
-다른 sample point는 *간헐 에러*. 모든 노드 같이.
-
-> ⚠️ TX·RX 핀 교차 안 함
-
-MCU TXD → Transceiver TXD (1:1). Transceiver는 *내부에서* 차동 변환. 옛 UART처럼 cross 안 함.
+| 증상 | 다음에 남길 증거 |
+|---|---|
+| 전혀 수신하지 못함 | RXD 변화, nominal rate, 컨트롤러 상태 |
+| 속도를 높이면 실패 | 분기선·파형·loop delay와 timing 여유 |
+| 특정 연결에서만 실패 | 종단 위치·접지·부품 suffix·전원 조건 |
+| loopback만 성공 | 외부 트랜시버·배선과 다른 노드의 ACK |
 
 ## 정리
 
-- CAN 비트 — **Dominant(0)**가 **Recessive(1)**를 덮는 wired-AND.
-- Differential CAN_H·CAN_L = common-mode 노이즈 제거.
-- 종단 = **120 Ω 양 끝**. Split termination + 캐패시터가 EMI 우수.
-- **Sample point 75-87.5%**, 모든 노드 일치.
-- 거리·속도 trade-off — 1 m·1 Mbps 또는 1 km·50 kbps.
+- 차동 전압과 common-mode 범위를 함께 확인합니다.
+- 기본 고속 CAN에서는 양 끝 종단과 짧은 분기선이 출발점입니다.
+- bit rate와 sample point는 같은 설정값이 아닙니다.
+- prescaler·segment의 API 표현과 실제 분주 비율을 구분합니다.
+- loopback은 배선과 외부 ACK를 검증하지 않습니다.
 
-다음 편은 **CAN 프레임 구조** — SOF·ID·RTR·DLC·Data·CRC·ACK·EOF.
+다음 편은 프레임의 필드·bit stuffing·ACK를 다룹니다.
 
 ## 관련 항목
 
-- [Ch 1: CAN 개요](/blog/embedded/protocols/can-bus/chapter01-overview)
-- [Ch 3: 프레임 구조](/blog/embedded/protocols/can-bus/chapter03-frame)
+- [Ch 1: CAN의 계층](/blog/embedded/protocols/can-bus/chapter01-overview)
+- [Ch 3: CAN CC 프레임](/blog/embedded/protocols/can-bus/chapter03-frame)
+- [TI: Controller Area Network Physical Layer Requirements](https://www.ti.com/lit/an/slla270/slla270.pdf)

@@ -1,8 +1,8 @@
 ---
-title: "Ch 8: CAN XL — 10 Mbps, 2048 byte, TCP/IP 운반"
+title: "Ch 8: CAN XL — Priority·SDT·VCID·두 CRC"
 slug: "embedded/protocols/can-bus/chapter08-can-xl"
 date: 2026-05-16T08:00:00
-description: "Bosch 2018·CiA 표준. 페이로드 64 → 2048 byte, 데이터 phase 10-20 Mbps. CAN 위에 IP 패킷."
+description: "ISO 11898-1:2024의 CAN XL을 길이·우선순위·상위 계층 식별과 CRC로 나누어 설명하고, 장치 공존·트랜시버 조건을 확인합니다."
 series: "CAN Bus 심화"
 seriesOrder: 8
 tags: [can-xl, payload, vcid, ethernet-tunneling, cia-611-1]
@@ -12,154 +12,84 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"CAN FD 위에 TCP/IP를 얹는 다리"** — 페이로드 2048B + 10 Mbps. 자동차에 *대용량 + 결정성*을 동시에.
+> **CAN XL은 최대 2048 B payload와 분리된 priority·acceptance 정보를 제공합니다. Ethernet CRC를 그대로 쓰는 CAN FD 확장 패킷은 아닙니다.**
 
-## 어떤 문제를 푸는가
+데이터가 커지면 작은 프레임을 여러 번 보내는 비용도 커집니다. CAN XL은 큰 데이터 필드와 상위 계층 식별 정보를 제공하지만, 긴 프레임이 차지하는 시간도 함께 고려해야 합니다. 넓은 화물칸이 긴급 화물의 도착 시간을 자동 보장하지 않는 것과 같습니다.
 
-자동차에서 *고대역*은 Automotive Ethernet (100-1000 Mbps)이 정답, *결정성·우선순위*는 CAN이 정답. 그런데 *그 둘이 필요한* 워크로드가 있음:
+## 표준과 지원 범위를 구분하기
 
-- 카메라 ROI 데이터 (수 KB 단위) — Ethernet은 *결정성 부족*
-- ECU 펌웨어 OTA 패키지 (수 MB) — CAN FD는 *너무 작음*
-- IP 패킷 안에 *진단 메시지* — 두 표준 동시 운반
+[CiA CAN XL 설명](https://www.can-cia.org/can-knowledge/can-xl)은 CAN XL이 ISO 11898-1:2024에 표준화되었고 데이터 필드가 1~2048 B라고 설명합니다. CiA 610은 protocol·test 계열, CiA 611은 higher-layer services 계열입니다. CiA 611-1을 CAN XL 전체 데이터 링크 규격으로 소개하지 않습니다.
 
-CAN XL이 답 — *2048 byte 페이로드 + 10 Mbps* + *기존 CAN의 우선순위 중재*.
+| 구분 | 의미 | 비교에서 주의할 점 |
+|---|---|---|
+| 11 bit priority ID | 중재 우선순위 | CC의 node address가 아님 |
+| AF, 32 bit | acceptance/addressing 정보 | 해석은 상위 계층과 SDT에 연결 |
+| SDT, 8 bit | service data unit type | 상위 계층 사용 방식을 식별 |
+| VCID, 8 bit | virtual CAN network ID | 물리 버스가 분리되는 것은 아님 |
+| 데이터 길이 | 1~2048 B, 1 B 단위 | FD의 불연속 DLC와 다름 |
 
-## 표준 — CiA 611-1
+VCID가 256개라는 것은 공유 선로 위 논리 네트워크를 구분하는 기능입니다. 방 번호가 여러 개라도 건물 출입구가 하나면 출입 용량을 공유하듯, VCID가 별도의 선로 대역폭이나 보안 격리를 만들지는 않습니다. priority ID와 VCID를 이어 붙여 더 긴 중재 ID라고 설명하지 않습니다.
 
-Bosch가 2018년 발표, **CiA (CAN in Automation) 611-1**로 표준화. ISO 11898-1 4판 (2024)에 통합 진행 중.
+## 길이 표현을 계산하기
 
-## 한눈에 보는 — 3 세대 비교
+[Linux v6.12 CAN UAPI](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/can.h)는 XL DLC 0~2047과 byte 길이 1~2048의 관계를 명시합니다. 다음 함수는 이 관계만 검산합니다. `struct canxl_frame.len` 같은 API field에는 byte 길이를 쓰므로 wire code와 혼동하지 않습니다.
 
-| | CAN 2.0 | CAN FD | **CAN XL** |
-| --- | --- | --- | --- |
-| Nominal bit rate | 1 Mbps | 1 Mbps | 1 Mbps |
-| Data bit rate | 1 Mbps | 5 Mbps | **10-20 Mbps** |
-| Payload max | 8 byte | 64 byte | **2048 byte** |
-| ID 폭 | 11 / 29 bit | 11 / 29 bit | **11 bit + VCID 8 bit** |
-| SDT (Service Data Type) | — | — | **1 byte (프로토콜 식별자)** |
-| CRC | 15 | 17/21 | **32 (CRC-32 IEEE)** |
-| 트랜시버 | 일반 | Fast | **CAN SIC XL 신규** |
-
-## 새 비트 — XLF·SDT·VCID·AF
-
-| 비트 | 의미 |
-| --- | --- |
-| **XLF** (XL Format) | 1 = CAN XL (FDF의 자리 옆 r) |
-| **SDT** (Service Data Type) | 8-bit — 페이로드의 프로토콜 (TCP/IP, 진단 등) |
-| **VCID** (Virtual CAN ID) | 8-bit — 가상 채널 구분 |
-| **AF** (Acceptance Field) | 32-bit — 더 정밀한 필터링 |
-
-### SDT 카탈로그
-
-CiA가 *SDT 값을 표준 등록*:
-
-| SDT | 의미 |
-| --- | --- |
-| 0x00 | 사용자 정의 |
-| 0x01 | CAN CC (classic) tunneling |
-| 0x02 | CAN FD tunneling |
-| 0x03 | IEEE 802.3 (Ethernet frame) |
-| 0x04 | IETF IPv4 |
-| 0x05 | IETF IPv6 |
-| 0x06 | TCP segment |
-| 0x07 | UDP datagram |
-| 0x08-0xFF | CiA 예약 / 미래 |
-
-→ **CAN XL 한 메시지가 *완전한 Ethernet 프레임*을 통째로 운반 가능**.
-
-## CRC-32 — IEEE 표준
-
-CAN FD의 CRC-17/21 대신 **CRC-32 (Ethernet과 동일)**. 더 강력한 무결성 + Ethernet 패킷과 *CRC 재계산 없이 통과*.
-
-다항식: `0xEDB88320` reverse polynomial (IEEE 802.3).
-
-## 트랜시버 — CAN SIC XL
-
-10-20 Mbps에서 *기존 CAN FD 트랜시버*는 부족 (≤ 5 Mbps). 신규 표준:
-
-- **CAN SIC XL** (Signal Improvement Capability XL) — NXP·TI·Infineon 신제품
-- 양방향 *active driving*으로 *간섭 보정*
-- 후방 호환 — 같은 칩이 CAN 2.0·CAN FD도 처리
-
-NXP TJA1463 (CAN SIC XL transceiver) 2023년 양산. STM32 신제품 (STM32U5 등)이 CAN XL 페리퍼럴 내장 시작.
-
-## VCID — 가상 채널
-
-같은 ID라도 *VCID 다르면 다른 메시지*. 예 — VCID 0은 *컨트롤 채널*, VCID 1-255는 *데이터 채널*.
-
-```text
-ID = 0x100, VCID = 0  →  컨트롤 (시스템 상태)
-ID = 0x100, VCID = 1  →  카메라 1 데이터
-ID = 0x100, VCID = 2  →  카메라 2 데이터
+```js title="can-xl-length.mjs"
+export function xlLength(dlc) {
+  if (!Number.isInteger(dlc) || dlc < 0 || dlc > 2047) {
+    throw new RangeError('XL DLC 0..2047 required');
+  }
+  return dlc + 1;
+}
 ```
 
-→ ID 공간이 *2048 × 256 = 524k* 확장. AUTOSAR Adaptive 같은 *서비스 지향* 시스템에 유리.
+| DLC code | byte 길이 |
+|---:|---:|
+| 0 | 1 |
+| 17 | 18 |
+| 2047 | 2048 |
 
-## CAN 2.0/FD와 공존
+payload만 2048 B인 경우 10 Mbit/s에서 1.6384 ms를 차지합니다. header·CRC·stuffing·속도 전환·ACK가 빠진 **가상 속도의 payload 하한**입니다. 큰 데이터가 많아질수록 priority가 높은 짧은 메시지의 blocking을 별도로 평가해야 합니다.
 
-CAN XL은 *기존 CAN 노드와 같은 버스에 못 섞임* (다른 비트 인코딩). 두 옵션:
+## PCRC와 FCRC
 
-1. **단일 XL 버스** — 모든 노드 XL 호환 (신차)
-2. **Gateway ECU** — 한쪽 CAN FD, 다른쪽 CAN XL, *gateway가 변환*
+CAN XL은 제어 정보용 13 bit PCRC와 32 bit FCRC를 사용합니다. [CiA의 CRC 설명](https://www.can-cia.org/can-knowledge/cyclic-redundancy-check-crc-in-can-frames)에 따르면 FCRC는 PCRC를 포함한 프레임을 보호합니다. **CRC 폭이 32 bit라는 이유로 Ethernet CRC-32와 같은 알고리즘은 아닙니다.**
 
-자동차 OEM의 *2025-2030 도입 로드맵* — 메인 백본은 XL, 레거시 ECU는 FD 유지 + gateway.
+따라서 Ethernet frame을 터널링하더라도 CAN XL의 FCRC를 Ethernet FCS 대신 재사용하지 않습니다. 봉투 속 편지의 서명과 운송 봉투의 봉인이 서로 다른 것과 같습니다. 각 캡슐화 계층이 보호하는 정보와 생성·검사 위치를 구분합니다.
 
-## 응용 — 어디 쓰나
+## SDT와 터널링
 
-### 1) 자동차 IT/OT 융합
+SDT는 EtherType처럼 다음 계층의 해석을 고르는 표지 역할을 합니다. CiA 설명은 content-based addressing, CC/FD mapped tunneling, Ethernet tunneling을 예로 듭니다. 등록표를 확인하지 않은 IPv4·IPv6·TCP·UDP의 임의 숫자 목록을 SDT 표준값으로 제시하지 않습니다.
 
-- 백본 CAN XL — 진단·OTA·고대역 센서 데이터
-- 분기 CAN FD — 일반 ECU
-- 분기 LIN — 도어/창문
+같은 SDT에서도 어떤 데이터를 어디에 배치하는지는 해당 mapping을 따라야 합니다. 2048 B 공간 안에 들어간다는 이유만으로 모든 Ethernet·IP 도구가 바로 이해하거나 routing이 자동 생기는 것은 아닙니다. MTU·mapping·gateway 처리와 양끝의 지원을 확인합니다.
 
-### 2) 산업 IoT
+## 컨트롤러와 트랜시버의 지원 조건
 
-- 공장 PLC ↔ 센서 노드 (1km 거리)
-- TCP/IP 위 SCADA + 산업 결정성
+XL controller가 CC·FD·XL 형식을 지원하는 것과 레거시 노드가 XL frame 동안 오류를 내지 않는 것은 다릅니다. 실제 frame 종류와 노드의 tolerance, 사용 중인 물리 계층 모드를 모두 확인해야 합니다. 무조건 공존 가능하거나 무조건 불가능하다고 세대 이름만으로 정하지 않습니다.
 
-### 3) 의료·로봇
+[CiA CAN XL 자료](https://www.can-cia.org/can-knowledge/can-xl)는 PMA 선택과 CAN SIC XL의 별도 data TX/RX mode를 설명합니다. 기존 high-speed/SIC transceiver를 사용하는 구성과 SIC XL의 고속 mode switching을 사용하는 구성을 나눕니다. FD의 BRS 전환과 XL의 transceiver mode switching은 같은 기능이 아닙니다.
 
-- 다수 액추에이터 + 비전 데이터 동시
-- 결정성 + 대역폭 동시
+| 구매·구성 전에 확인할 것 | 필요한 증거 |
+|---|---|
+| MCU/IP가 XL frame을 처리하는가 | 정확한 모델의 peripheral 목록·reference manual |
+| 트랜시버가 목표 mode를 지원하는가 | 데이터시트의 PMA·mode·timing 조건 |
+| 운영체제·드라이버 경로가 있는가 | 사용 버전의 UAPI·driver·tool 지원 |
+| 노드 조합이 실제로 동작하는가 | frame 형식·오류 처리·timing 시험 |
 
-## 코드 — 페리퍼럴 부재
-
-STM32 표준 라이브러리는 *2026년 5월 기준* CAN XL 미지원. 다음 칩에서 등장 예정:
-
-- STM32U5 (Cortex-M33, 2024) — 페리퍼럴 미지원
-- 차세대 — 미공개
-
-당장은 *Bosch IP* 또는 *Microchip MCP25xFXL*을 외부 SPI 칩으로 부착하는 방식이 현실.
-
-## 자주 하는 실수
-
-> ⚠️ CAN FD 트랜시버로 CAN XL 시도
-
-5 Mbps 한계 트랜시버로 10 Mbps 시도 → *신호 깨짐*. CAN SIC XL 트랜시버 필요.
-
-> ⚠️ 같은 버스에 XL과 FD/CC 섞기
-
-비트 인코딩 호환 안 됨. Gateway ECU 분리.
-
-> ⚠️ SDT를 사용자 정의로 마구
-
-SDT 0x00은 *완전 사용자 정의*. 표준 코덱 (TCP·UDP·Ethernet)이 있으면 등록된 SDT 사용 → *다른 회사 도구와 호환*.
-
-> ⚠️ CRC-32 직접 구현 시도
-
-페리퍼럴이 자동 처리. 펌웨어에서 *직접 CRC-32 계산 후 데이터에 포함*하면 *이중 CRC + 헷갈림*.
+TJA1463이나 STM32U5 같은 제품군 이름만으로 XL controller/SIC XL 지원을 단정하지 않습니다. 확인하지 못한 외부 controller SKU와 미래 양산 로드맵도 선정 근거에 넣지 않습니다.
 
 ## 정리
 
-- CAN XL = **2048 byte + 10-20 Mbps + CRC-32 + SDT/VCID**.
-- *기존 CAN FD/CC와 같은 버스에 못 섞임* — gateway 필요.
-- **TCP/IP·Ethernet frame** 그대로 운반 가능 (SDT 0x03-0x07).
-- 트랜시버 — **CAN SIC XL** 신규 (NXP TJA1463 등).
-- 자동차 백본의 *차세대* — 2025-2030 도입 본격화.
+- CAN XL은 ISO 11898-1:2024의 데이터 링크 확장입니다.
+- priority와 acceptance/addressing을 분리합니다.
+- DLC는 0~2047 code, 데이터는 1~2048 B입니다.
+- PCRC·FCRC는 Ethernet FCS와 별개입니다.
+- SDT mapping과 장치 공존·PMA 지원은 각각 확인합니다.
 
-다음 편은 **CANopen** — 산업 자동화의 CAN 위 표준 프로토콜.
+다음 편은 CANopen의 OD·SDO·PDO·NMT가 바이트에 어떤 의미를 부여하는지 다룹니다.
 
 ## 관련 항목
 
-- [Ch 7: CAN FD 프레임](/blog/embedded/protocols/can-bus/chapter07-can-fd-frame)
+- [Ch 7: CAN FD 형식](/blog/embedded/protocols/can-bus/chapter07-can-fd-frame)
 - [Ch 9: CANopen](/blog/embedded/protocols/can-bus/chapter09-canopen)
+- [CiA: CAN XL](https://www.can-cia.org/can-knowledge/can-xl)

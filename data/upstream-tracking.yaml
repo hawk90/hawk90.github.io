@@ -70,6 +70,26 @@ trackings:
       - 'CMAKE_[A-Z_]+'
       - 'LINK_DEPENDS'
 
+  - id: can_bus_socketcan
+    title: "CAN Bus 심화 (SocketCAN/J1939)"
+    series_dir: src/content/blog/embedded/protocols/can-bus
+    upstream:
+      repo_url: https://github.com/torvalds/linux
+      local_path: ~/Workspaces/code-review-sources/linux
+      branch: master
+      # v6.12 release commit, checked against the upstream tag page.
+      baseline_commit: adc218676eef25575469234709c2d87185ca223a
+      baseline_date: 2026-12-07
+      subsystem_paths:
+        - include/uapi/linux/can.h
+        - include/uapi/linux/can/
+        - net/can/
+        - Documentation/networking/can.rst
+        - Documentation/networking/j1939.rst
+    file_patterns:
+      - 'include/uapi/linux/can(?:/[A-Za-z0-9_.-]+)?\.h'
+      - 'Documentation/networking/(?:can|j1939)\.rst'
+
   - id: folly
     title: "Folly Code Review"
     series_dir: src/content/blog/programming/code-review/folly

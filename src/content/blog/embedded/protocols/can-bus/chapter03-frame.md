@@ -1,8 +1,9 @@
 ---
-title: "Ch 3: CAN 2.0 프레임 — Standard·Extended·Remote·Error·Overload"
+title: "Ch 3: CAN CC 프레임 — 필드·Bit Stuffing·ACK의 의미"
 slug: "embedded/protocols/can-bus/chapter03-frame"
 date: 2026-05-16T03:00:00
-description: "5가지 프레임 종류와 각 필드의 의미. Bit stuffing과 CRC까지."
+updated: 2026-12-07T09:00:00+09:00
+description: "Standard·Extended와 data·remote 형식을 구분하고, stuffing 예제와 프레임 길이 계산으로 ACK·CRC가 보장하는 범위를 설명합니다."
 series: "CAN Bus 심화"
 seriesOrder: 3
 tags: [can, frame, standard-id, extended-id, bit-stuffing, crc]
@@ -12,214 +13,89 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"5가지 프레임 + 13 필드"** — Standard 데이터 프레임이 95%. 나머지 4종은 *특수 상황*용.
+> **프레임 형식, 실제 선로 비트열, 컨트롤러가 전달하는 payload는 서로 다릅니다. ACK는 애플리케이션의 처리 완료 응답이 아닙니다.**
 
-## CAN 프레임 5종
+캡처 도구에 ID와 데이터만 보인다고 그 두 항목만 선로에 흐르는 것은 아닙니다. 컨트롤러는 SOF·CRC·ACK 등을 처리하고 소프트웨어에는 해석된 프레임을 전달합니다. 편지의 봉투와 우편 운송 표시가 본문과 구별되는 것처럼, 각 계층의 관측 범위를 나눠야 합니다.
 
-| 종류 | 용도 | 빈도 |
-| --- | --- | --- |
-| **Data Frame** (Standard, 11-bit ID) | 일반 데이터 송신 | 95% |
-| **Data Frame** (Extended, 29-bit ID) | 더 많은 ID 공간 (J1939) | 흔함 |
-| **Remote Frame** | 데이터 *요청* | 옛 시스템 |
-| **Error Frame** | 에러 감지·전파 | 비정상 시 |
-| **Overload Frame** | 수신자 *잠시 멈춰* | 거의 안 봄 |
+## 네 종류와 두 ID 형식
 
-## 한눈에 보는 구조
+CAN CC의 프레임 종류는 data·remote·error·overload입니다. Standard(11 bit ID)와 Extended(29 bit ID)는 data/remote 프레임의 형식 구분입니다. Standard data와 Extended data를 따로 세어 프레임 종류가 다섯이라고 외우면 두 축이 섞입니다.
 
-![CAN 2.0 Standard Data Frame](/images/blog/can-bus/diagrams/ch03-can-frame.svg)
+| 종류 | 용도 | 구분할 점 |
+|---|---|---|
+| Data | payload 전달 | Standard 또는 Extended |
+| Remote | 같은 ID 데이터 요청 | RTR=1, data field 없음 |
+| Error | 오류 알림 | active/passive flag 구분 |
+| Overload | interframe 구간의 특수 상황 | 일반적인 소프트웨어 flow control이 아님 |
 
-Standard frame의 13 필드. SOF부터 EOF까지 *비트 단위*로 정렬.
+![Standard data frame과 뒤따르는 intermission의 개념 배치](/images/blog/can-bus/diagrams/ch03-can-frame.svg)
 
-## Standard Data Frame — 13 필드 상세
+Standard data에서는 SOF 1, ID 11, RTR 1, IDE 1, r0 1, DLC 4, data 0~64, CRC sequence 15, CRC delimiter 1, ACK slot 1, ACK delimiter 1, EOF 7 bit가 이어집니다. stuffing 전 SOF~EOF는 `44 + 8N` bit이고, intermission 3 bit까지 세면 `47 + 8N`입니다. Intermission은 EOF 뒤의 구간이지 프레임의 마지막 필드는 아닙니다.
 
-| 필드 | 비트 | 의미 |
-| --- | --- | --- |
-| **SOF** | 1 (dominant) | Start of Frame |
-| **Identifier** | 11 | 우선순위 + 메시지 ID |
-| **RTR** | 1 | Remote Transmission Request (0 = data, 1 = remote) |
-| **IDE** | 1 | Identifier Extension (0 = Standard) |
-| **r0** | 1 | reserved (dominant) |
-| **DLC** | 4 | Data Length Code (0-8) |
-| **Data** | 0-64 | Payload (0-8 byte) |
-| **CRC** | 15 | Cyclic Redundancy Check |
-| **CRC Delim** | 1 (recessive) | CRC 구분자 |
-| **ACK Slot** | 1 | 수신자가 dominant로 응답 |
-| **ACK Delim** | 1 (recessive) | ACK 구분자 |
-| **EOF** | 7 (recessive) | End of Frame |
-| **IFS** | 3 | Inter-Frame Space |
+Extended 형식은 11 bit base ID 뒤에 SRR·IDE와 18 bit extension이 이어집니다. 같은 base ID로 중재할 때 Standard가 유리한 이유는 [Ch 4](/blog/embedded/protocols/can-bus/chapter04-arbitration)에서 비트 순서로 확인합니다. 단순히 11 bit 숫자와 29 bit 숫자를 크기 비교하지 않습니다.
 
-총 최소 47 비트 + payload. 8 byte payload 시 = 47 + 64 = **111 bit** (bit stuffing 전).
+## DLC·CRC·ACK를 따로 읽기
 
-## Identifier — 우선순위
+CAN CC의 data field는 최대 8 B입니다. 네 비트 DLC와 데이터 바이트 수는 별개 표현이며, DLC 9~15도 CC에서는 최대 8 B를 나타냅니다. Linux API의 `len`과 원래 DLC를 보존하는 `len8_dlc` 구분은 [UAPI 헤더](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/can.h)에서 확인할 수 있습니다.
 
-11-bit ID 중 *작은 값이 높은 우선순위*. 0x000이 최고, 0x7FF가 최저.
+[CiA CRC 설명](https://www.can-cia.org/can-knowledge/cyclic-redundancy-check-crc-in-can-frames)의 CAN CC 다항식은 CRC-15입니다. CRC는 전송 비트의 오류를 검출하는 수단이며 데이터의 단위·의미·신선도를 검사하지 않습니다. 맞는 철자로 쓴 문장도 내용이 틀릴 수 있는 것과 같습니다.
 
-```text
-0x000 - 0x07F : 최고 (긴급 — 브레이크, 충돌 감지)
-0x080 - 0x1FF : 안전 관련 (ABS, ESP)
-0x200 - 0x3FF : 일반 운전 (엔진, 변속)
-0x400 - 0x5FF : 바디 (도어, 라이트)
-0x600 - 0x7FF : 최저 (진단, 정보)
+수신 컨트롤러는 정상 수신한 프레임에 ACK를 보낼 수 있습니다. 하드웨어 acceptance filter가 애플리케이션에 전달할 ID를 걸러도 그것이 곧 ACK 대상 필터는 아닙니다. 따라서 ACK 한 번으로 특정 수신자나 특정 애플리케이션의 처리를 증명하지 않습니다.
+
+## Bit Stuffing을 직접 따라가기
+
+별도의 clock 선이 없으므로 일정한 edge가 있어야 수신기가 동기를 유지하기 쉽습니다. CAN CC는 SOF부터 CRC sequence까지 같은 값이 다섯 번 연속되면 반대 비트를 삽입합니다. 삽입한 비트도 다음 연속 길이에 영향을 줍니다. CRC delimiter 이후의 고정 형식 영역에는 이 동적 stuffing 규칙을 적용하지 않습니다.
+
+![같은 비트 다섯 개 뒤에 반대 비트를 삽입하는 CAN CC stuffing 예](/images/blog/can-bus/diagrams/ch03-can-bit-stuffing.svg)
+
+다음 함수는 **이미 만들어진 stuffing 대상 비트열**을 변환합니다. CRC 계산기나 전체 CAN 프레임 생성기는 아닙니다.
+
+```js title="can-cc-stuff.mjs"
+export function stuffBits(bits) {
+  if (typeof bits !== 'string' || !/^[01]*$/.test(bits)) {
+    throw new TypeError('binary string required');
+  }
+  let result = '', previous = '', run = 0;
+  for (const bit of bits) {
+    result += bit;
+    run = bit === previous ? run + 1 : 1;
+    previous = bit;
+    if (run === 5) {
+      previous = bit === '0' ? '1' : '0';
+      result += previous;
+      run = 1;
+    }
+  }
+  return result;
+}
 ```
 
-이 *관습*은 시스템 설계자가 결정. 표준이 강제하진 않음.
+| 입력 | 출력 | 추가 비트 |
+|---|---|---:|
+| `00000` | `000001` | 1 |
+| `11111` | `111110` | 1 |
+| `010101` | `010101` | 0 |
 
-### Extended ID (29-bit)
+8 B Standard data의 stuffing 대상 길이는 SOF~CRC sequence의 `34 + 64 = 98` bit입니다. 첫 stuff 뒤에는 삽입 비트와 데이터 네 비트로 다음 다섯 개 연속을 만들 수 있으므로, 단순한 보수 상한은 `floor((98 - 1)/4) = 24`개입니다. 따라서 intermission 포함 `111 + 24 = 135` bit, 500 kbit/s에서 270 μs를 **이 길이 모델의 상한**으로 잡을 수 있습니다. CRC와 고정 필드가 제한하는 실제 가능한 최대 패턴을 모두 탐색한 값은 아닙니다.
 
-`IDE = 1`이면 11-bit + 18-bit = **29-bit** ID. 5억 가지 ID 공간. J1939·OBD-II UDS가 사용.
+## 필터와 오류 프레임
 
-```text
-SRR (1) | IDE (1) | ID-18 (18) | RTR (1) | r1, r0 (2) | DLC (4) | ...
-```
+필터는 애플리케이션으로 넘길 프레임을 줄이는 우편 분류함과 같습니다. MCU별 필터 레지스터가 다르고, SocketCAN의 socket filter는 Linux 수신 경로의 소프트웨어 필터입니다. 둘을 같은 기능 위치로 설명하지 않습니다.
 
-Standard와 *같은 버스에 공존* 가능. 우선순위 — Standard ID 우선 (SRR = recessive, Standard SOF dominant 후 ID).
-
-## DLC와 Data
-
-DLC (Data Length Code) 4-bit, 그러나 *실제 데이터 길이는 0-8 byte*만:
-
-| DLC | Data 길이 |
-| --- | --- |
-| 0 | 0 byte |
-| 1-7 | 그 수의 byte |
-| 8 | 8 byte |
-| 9-15 | 8 byte (예약, 일부 8 해석) |
-
-> 💡 **DLC ≠ data 길이가 *항상* 일치하진 않음**. 9-15는 8 byte로 처리. CAN FD에서 확장.
-
-## CRC — 15-bit
-
-`x^15 + x^14 + x^10 + x^8 + x^7 + x^4 + x^3 + 1` 다항식. SOF부터 Data 끝까지 계산.
-
-수신자가 자체 CRC 계산 후 *불일치*면 *Error Frame* 발생. 신뢰성의 핵심.
-
-## Bit Stuffing — 동기화 유지
-
-![CAN bit stuffing (tikz-timing)](/images/blog/can-bus/diagrams/ch03-can-bit-stuffing.svg)
-
-연속 5비트 동일이면 *반대 비트* 1개 삽입 (송신자). 수신자가 *제거*. 이유:
-
-- CAN은 *별도 클럭 라인 없음*. 클럭 회복은 *비트 엣지*로.
-- 같은 비트가 6개 이상 연속이면 *엣지 안 옴* → 클럭 drift.
-
-```text
-원본:    00000 1 11111 0 ...
-                ↑         ↑
-            stuff bit  stuff bit (반대 비트)
-실제 송신: 000000 111110 ...
-```
-
-Bit stuffing은 SOF부터 CRC 끝까지 적용, **ACK 이후 (CRC delim, ACK, EOF)는 미적용**.
-
-### Bit Stuffing의 부작용 — Worst Case
-
-8 byte payload + 헤더 = 47 + 64 = 111 bit. Bit stuffing으로 *최대 19 bit 추가* → 130 bit. 500 kbps에서 **260 µs**.
-
-## ACK — 수신자의 도장
-
-송신자가 *ACK slot*을 recessive로 보냄. 수신 OK한 *모든 노드*가 그 자리에서 dominant로 덮어씀.
-
-```text
-송신자: ... CRC | r |       | r | EOF | ...   ("내가 보냄, ACK 받을 준비")
-수신자:               D                       ("받았다")
-실제:    ... CRC | r |   D   | r | EOF | ...
-                    ↑       ↑
-                CRC Delim  ACK Delim
-                       ACK Slot
-```
-
-> ⚠️ **자기 자신에게 ACK는 안 됨**. 송신자만 단독으로 버스에 있으면 *ACK Error* — 트랜시버가 *Self-test*로 우회 가능.
-
-## Remote Frame
-
-`RTR = 1` (recessive). 데이터 없이 "ID X의 데이터 보내줘"라는 *요청*. 자동차에서는 거의 *deprecated* — 요즘은 *cyclic broadcast*로 대체.
-
-## Error Frame — 에러 신호 폭격
-
-오류 감지 즉시 *6 dominant bit*를 보냄. 다른 노드도 즉시 *error frame echo*. 결과 — 현재 프레임 *전체 무효*, 송신자 재시도.
-
-| Error 종류 | 감지 방식 |
-| --- | --- |
-| **Bit Error** | 송신 비트와 *모니터링한* 버스 불일치 |
-| **Stuff Error** | 6 연속 동일 비트 (stuff 누락) |
-| **CRC Error** | CRC 불일치 |
-| **Form Error** | 고정 비트 (Delim, EOF) 위반 |
-| **ACK Error** | ACK slot이 recessive 유지 |
-
-5편(에러 처리)에서 *fault confinement*와 함께 자세히.
-
-## Overload Frame
-
-수신자가 *처리 못 따라감* → "Inter-Frame Space 동안 6 dominant bit". 결과 — 다음 프레임 *지연*. 모던 시스템에서 거의 안 봄.
-
-## STM32 HAL 송신 예
-
-```c
-CAN_TxHeaderTypeDef tx_header;
-uint8_t data[8] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
-uint32_t mailbox;
-
-tx_header.StdId = 0x123;        // 11-bit ID
-tx_header.ExtId = 0;
-tx_header.IDE = CAN_ID_STD;     // Standard
-tx_header.RTR = CAN_RTR_DATA;   // Data frame
-tx_header.DLC = 8;
-tx_header.TransmitGlobalTime = DISABLE;
-
-HAL_CAN_AddTxMessage(&hcan1, &tx_header, data, &mailbox);
-```
-
-페리퍼럴이 SOF·CRC·bit stuffing·ACK 처리 모두 자동.
-
-## 수신 — Filter
-
-CAN ID 공간이 크므로 *관심 메시지만* 받는 게 효율. 페리퍼럴 filter 사용.
-
-```c
-CAN_FilterTypeDef filter;
-filter.FilterBank = 0;
-filter.FilterMode = CAN_FILTERMODE_IDMASK;
-filter.FilterScale = CAN_FILTERSCALE_32BIT;
-filter.FilterIdHigh = 0x123 << 5;     // 11-bit ID를 상위 비트로
-filter.FilterIdLow = 0;
-filter.FilterMaskIdHigh = 0x7FF << 5;
-filter.FilterMaskIdLow = 0;
-filter.FilterFIFOAssignment = CAN_RX_FIFO0;
-filter.FilterActivation = ENABLE;
-HAL_CAN_ConfigFilter(&hcan1, &filter);
-```
-
-`Mask = 0x7FF` 이면 *완전 일치*. `Mask = 0x700` + `Id = 0x100` 이면 *0x100-0x1FF 범위 매치*.
-
-## 자주 하는 실수
-
-> ⚠️ Loopback mode 없이 single-node 테스트
-
-CAN 버스에 *자기 혼자* 있으면 ACK 없음 → *지속 ACK Error + 송신 무한 재시도* → 결국 *bus-off*. 다른 노드 또는 *self-test/loopback mode* 사용.
-
-> ⚠️ Standard·Extended ID 혼동
-
-`IDE` 비트 잘못 설정 → ID 해석 다름. 페리퍼럴 API의 `StdId` vs `ExtId` 정확히.
-
-> ⚠️ DLC = 8 가정 코드
-
-데이터시트에 `DLC = 8`로 적혀 있지만 *런타임에 다른 값*도 가능. 수신 시 `header.DLC` 항상 확인.
-
-> ⚠️ Filter 비활성으로 모든 메시지 수신
-
-high-traffic 버스 (500 kbps × 8 ECU)에서 *모든 메시지*를 인터럽트로 받으면 CPU 100%. Filter로 *관심 ID만*.
+오류 감지 시 error-active 노드의 flag는 dominant 6 bit, error-passive 노드의 flag는 recessive 6 bit입니다. CRC 오류의 signaling 시점 같은 세부 예외도 있으므로 모든 오류가 감지 즉시 똑같은 비트를 보낸다고 요약하지 않습니다. [Bosch CAN Specification 2.0, Part B의 error signaling과 fault confinement](https://www.tekeye.uk/downloads/can2spec.pdf)을 기준으로 다음 편들에서 중재와 오류를 구분합니다.
 
 ## 정리
 
-- CAN 프레임 5종 — **Data**가 95%, 나머지는 특수.
-- Standard 11-bit ID + DLC + 0-8 byte + CRC + ACK + EOF.
-- **Bit stuffing**으로 5+연속 동일 비트 회피 → 클럭 동기.
-- **Filter**로 페리퍼럴 단에서 관심 ID만.
-- Single-node 테스트는 *Loopback mode* 필수.
+- 프레임 종류와 Standard/Extended 형식은 별개입니다.
+- Standard data의 `47 + 8N`에는 intermission 3 bit가 들어 있습니다.
+- stuffing은 동적 비트 삽입이며 CRC delimiter 이후에는 적용하지 않습니다.
+- ACK는 대상 애플리케이션의 처리 완료 응답이 아닙니다.
+- payload 캡처만으로 선로 비트 수를 그대로 세지 않습니다.
 
-다음 편은 **CAN 중재** — 우선순위 ID로 충돌 없이 한 송신자 결정.
+다음 편에서는 같은 시각 송신한 프레임이 어떤 비트에서 중재를 마치는지 확인합니다.
 
 ## 관련 항목
 
-- [Ch 2: 물리 계층](/blog/embedded/protocols/can-bus/chapter02-physical)
-- [Ch 4: 중재](/blog/embedded/protocols/can-bus/chapter04-arbitration)
+- [Ch 2: 물리 계층과 timing](/blog/embedded/protocols/can-bus/chapter02-physical)
+- [Ch 4: 중재와 응답 시간](/blog/embedded/protocols/can-bus/chapter04-arbitration)
+- [Ch 5: 오류 상태](/blog/embedded/protocols/can-bus/chapter05-error-handling)

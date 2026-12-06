@@ -1,58 +1,24 @@
 \documentclass[border=10pt,tikz]{standalone}
-\usepackage{tikz}
 \usepackage{fontspec}
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\usetikzlibrary{positioning,arrows.meta,calc}
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  state/.style={cls, align=center, font=\footnotesize\bfseries, text width=32mm, minimum height=20mm},
-  transition/.style={-{Stealth[length=2.5mm]}, draw=edgec, line width=0.6pt},
-  trlabel/.style={font=\scriptsize, fill=white, inner sep=2pt},
-  notebox/.style={font=\scriptsize, align=left, anchor=north west, inner sep=4pt, text width=48mm}
-]
-
-\node[state, draw=okbord, fill=okfill] (active) at (0, 0)
-  {Error Active\\[2pt]\scriptsize TEC < 128\\[1pt]\scriptsize REC < 128};
-\node[state, draw=warnbord, fill=warnfill] (passive) at (9, 0)
-  {Error Passive\\[2pt]\scriptsize TEC ≥ 128 또는\\[1pt]\scriptsize REC ≥ 128};
-\node[state, draw=warnbord, fill=warnfill!60, line width=1.5pt] (busoff) at (18, 0)
-  {Bus Off\\[2pt]\scriptsize TEC ≥ 256\\[1pt]\scriptsize 송신 불가};
-
-% Transitions — forward arrows label BELOW so they don't collide with the
-% return arrow's "counter ↓" label which sits above the curve.
-\draw[transition] (active.east) -- node[trlabel, below] {counter ↑} (passive.west);
-\draw[transition] (passive.east) -- node[trlabel, below] {TEC ≥ 256} (busoff.west);
-
-\draw[transition, bend left=30] (passive.north west) to
-  node[trlabel, above, pos=0.5, yshift=2pt] {counter ↓} (active.north east);
-\draw[transition, bend right=40] (busoff.south west) to
-  node[trlabel, below, align=center] {128 × 11 consecutive\\[1pt]recessive bits} (active.south east);
-
-% Initial state arrow
-\node[font=\scriptsize] at (-3, 0) {start →};
-
-% Behavior notes — wider spacing to prevent overlap (8cm gap each)
-\node[notebox, draw=edgec, fill=hifill!20] at (-3, -3) {
-  \textbf{Error Active}\\[2pt]
-  \textbullet\ Active Error Flag (6 dominant bit) 송신\\[1pt]
-  \textbullet\ 다른 노드도 인지 → 프레임 무효
-};
-
-\node[notebox, draw=edgec, fill=hifill!20] at (6, -3) {
-  \textbf{Error Passive}\\[2pt]
-  \textbullet\ Passive Error Flag (6 recessive bit)\\[1pt]
-  \textbullet\ 다른 노드에 전파 안 됨\\[1pt]
-  \textbullet\ 자기 에러는 알지만 영향 ↓
-};
-
-\node[notebox, draw=warnbord, fill=warnfill!50] at (15, -3) {
-  \textbf{Bus Off}\\[2pt]
-  \textbullet\ 송신 시도 못 함\\[1pt]
-  \textbullet\ 수신만\\[1pt]
-  \textbullet\ Auto-recovery 또는 manual
-};
-
+ state/.style={cls,minimum height=18mm,text width=30mm,align=center,font=\small},
+ arrow/.style={-{Stealth},draw=edgec},
+ note/.style={font=\scriptsize,align=center,fill=white,inner sep=2pt}]
+\node[state,draw=okbord,fill=okfill] (a) at (0,0) {Error Active\\[3pt]\scriptsize TEC < 128\\[2pt]REC < 128};
+\node[state,draw=warnbord,fill=warnfill] (p) at (5,0) {Error Passive\\[3pt]\scriptsize TEC 또는 REC ≥ 128\\[2pt]bus-off 제외};
+\node[state,draw=warnbord,fill=warnfill] (b) at (10,0) {Bus-Off\\[3pt]\scriptsize TEC ≥ 256\\[2pt]정상 송수신 참여 중단};
+\draw[arrow] (a.east) -- node[note,above] {counter 증가} (p.west);
+\draw[arrow] (p.east) -- node[note,above] {TEC ≥ 256} (b.west);
+\draw[arrow] (p.north) to[bend right=35] node[note,above] {둘 다 128 미만} (a.north);
+\draw[arrow] (b.south) -- (10,-2) -- node[note,below] {복구 정책 + recessive 11 bit 구간 128회 관측} (0,-2) -- (a.south);
+\node[note,anchor=north,text width=14cm] at (5,-3) {
+Active flag: dominant 6 bit / Passive flag: recessive 6 bit\\[3pt]
+ACK 부재만 반복되는 passive 송신에는 TEC 증가 예외가 있습니다.\\[3pt]
+카운터 복구와 애플리케이션 입력의 유효성 복구는 별도로 확인합니다.};
 \end{tikzpicture}
 \end{document}

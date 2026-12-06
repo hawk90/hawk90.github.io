@@ -1,8 +1,8 @@
 ---
-title: "Ch 9: CANopen — Object Dictionary, SDO, PDO, NMT (CiA 301)"
+title: "Ch 9: CANopen — OD·SDO·PDO·NMT와 Heartbeat"
 slug: "embedded/protocols/can-bus/chapter09-canopen"
 date: 2026-05-16T09:00:00
-description: "CAN 위에 얹은 산업 자동화 표준. Object Dictionary가 모든 노드 데이터의 골격."
+description: "CANopen CC의 데이터 모델과 기본 COB-ID를 구분하고, expedited SDO 응답 해석과 PDO mapping·NMT·heartbeat의 조건을 확인합니다."
 series: "CAN Bus 심화"
 seriesOrder: 9
 tags: [canopen, sdo, pdo, nmt, object-dictionary, cia-301]
@@ -12,264 +12,118 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"CAN ID = 노드 + 메시지 종류, 데이터 = Object Dictionary 인덱스"** — 모든 트랜잭션의 의미가 표준화.
+> **CANopen은 Object Dictionary와 통신 객체로 데이터의 의미와 장치 상태를 정합니다. PDO에는 매번 OD index가 실리는 것이 아니라 미리 정한 mapping을 적용합니다.**
 
-## CANopen — 왜 만들었나
+CAN 링크가 바이트를 정확히 전달해도 어떤 값이 온도이고 어떤 값이 상태인지 알아야 합니다. CANopen의 OD는 장치의 주소록, SDO는 특정 항목을 조회하는 창구, PDO는 미리 정한 항목 묶음을 반복 배송하는 방식에 비유할 수 있습니다. 이 장은 CAN CC 위의 CANopen CC를 기준으로 하며 CANopen FD와 구분합니다.
 
-CAN 자체는 *프로토콜 없음* — 비트만 전달. *어느 ID가 무엇인지*, *데이터 바이트의 의미*는 시스템 설계자가 결정. 결과 — *벤더마다 다른 방언*, 상호 운용 0.
+## Object Dictionary와 장치 프로파일
 
-**CANopen** (CiA 301)이 표준화:
-- **노드 ID** (1-127)
-- **메시지 종류**별 CAN ID 할당 규칙
-- **Object Dictionary** — 노드 데이터의 일관된 모델
-- **SDO·PDO·NMT** — 전송 방식
-- **EDS/DCF** — 디바이스 description 파일
+OD 항목은 16 bit index와 8 bit sub-index로 지정합니다. 자료형·접근 권한·PDO mapping 가능 여부도 항목 정의에 포함됩니다. 같은 숫자의 값을 읽더라도 프로파일과 제조사 정의를 확인해야 합니다.
 
-산업 모션 (서보·스테퍼), 의료, 해양, 일부 자동차 보조.
+![통신 프로파일·제조사 정의·장치 프로파일로 나누는 Object Dictionary의 주요 영역](/images/blog/can-bus/diagrams/ch09-canopen-od-map.svg)
 
-## Object Dictionary (OD)
+| 영역·예 | 의미 | 확인할 계약 |
+|---|---|---|
+| 0x1000~0x1FFF | 통신 프로파일 영역 | CiA 301과 선택 기능 |
+| 0x2000~0x5FFF | 제조사 정의 영역 | 장치 매뉴얼·EDS |
+| 0x6000~0x9FFF | 장치 프로파일 영역 | 해당 CiA device profile |
+| 0x1016 / 0x1017 | heartbeat consumer / producer 시간 | 감시 상대와 시간 설정 |
+| 0x6040 / 0x6041 | CiA 402 Controlword / Statusword | 드라이브 상태 머신 |
 
-![CANopen OD index map](/images/blog/can-bus/diagrams/ch09-canopen-od-map.svg)
+[CiA CANopen 소개](https://www.can-cia.org/can-knowledge/canopen)는 통신 객체와 장치 프로파일의 역할을 구분합니다. CANopen의 NMT Operational과 CiA 402 드라이브의 동작 가능 상태는 같은 상태가 아닙니다. 노드가 통신 준비를 마쳐도 구동 상태는 별도 판정합니다.
 
-각 노드의 *데이터 카탈로그*. **16-bit Index + 8-bit Sub-index**.
+## SDO: 요청과 응답을 연결하기
 
-```text
-Index   Sub-index  Type     Access   Description
-0x1000  0x00       UINT32   RO       Device Type
-0x1001  0x00       UINT8    RO       Error Register
-0x1008  0x00       STRING   RO       Manufacturer Device Name
-0x1018  0x01       UINT32   RO       Vendor ID
-0x1018  0x02       UINT32   RO       Product Code
-0x1400  0x01       UINT32   RW       RPDO1 COB-ID
-0x1600  0x01       UINT32   RW       RPDO1 Mapping[0]
-0x6040  0x00       UINT16   RW       Controlword (CiA 402 motion)
-0x6041  0x00       UINT16   RO       Statusword
-0x607A  0x00       INT32    RW       Target Position
-```
+기본 SDO 연결에서 node X로 가는 요청 COB-ID는 `0x600 + X`, 응답은 `0x580 + X`입니다. 연결을 재설정할 수 있으므로 이 기본값이 모든 캡처의 고정 주소는 아닙니다. 편지의 회신 주소처럼 요청과 응답의 대상도 함께 확인합니다.
 
-### 영역 분할
+node 1의 OD `0x2000:00`을 읽는 **합성 예**입니다. index는 little-endian으로 들어가며 다음 두 payload는 실제 장치 캡처가 아닙니다.
 
-| Index 범위 | 용도 |
-| --- | --- |
-| 0x0001-0x0FFF | 데이터 타입 정의 |
-| **0x1000-0x1FFF** | **Communication 영역** (필수) |
-| 0x2000-0x5FFF | Manufacturer-specific |
-| 0x6000-0x9FFF | Standardized device profile (CiA 4xx) |
-| 0xA000-0xFFFF | Standardized network variable |
+| 방향 | CAN ID | 8 B payload | 의미 |
+|---|---:|---|---|
+| client→server | 0x601 | `40 00 20 00 00 00 00 00` | initiate upload request |
+| server→client | 0x581 | `43 00 20 00 78 56 34 12` | expedited 4 B 값 0x12345678 |
+| server→client | 0x581 | `80 00 20 00 00 00 02 06` | abort code 0x06020000 |
 
-CiA 402 (서보·드라이브), CiA 401 (IO 모듈), CiA 410 (인클리노미터) 등 *프로파일* 표준 다수.
+[CANopenNode SDO server 문서](https://canopennode.github.io/CANopenNode/group__CO__SDOserver.html)의 전송 종류를 기준으로, 다음 decoder는 **size가 표시된 expedited upload 응답과 abort만** 다룹니다. CAN ID·요청 timeout·segmented/block 전송은 호출자가 별도로 처리합니다.
 
-## SDO — Service Data Object (Confirmed Transfer)
-
-*확정 전송* — Request → Response 페어. *큰 데이터·설정 변경*에 사용. 작은 빈도.
-
-### 한 트랜잭션 — Expedited (≤ 4 byte)
-
-```text
-Client → Server  (Read request, OD 0x607A):
-  CAN ID: 0x600 + node_id
-  Data: 40 7A 60 00 00 00 00 00
-        └ command 0x40 = "Initiate Upload Request"
-           └─ index 0x607A (little-endian)
-              └─ subindex 0x00
-
-Server → Client (Response, value = 0x12345678):
-  CAN ID: 0x580 + node_id
-  Data: 43 7A 60 00 78 56 34 12
-        └ command 0x43 = "Initiate Upload Response, 4 bytes"
-           └─ index/sub (echo)
-              └─ value (little-endian)
-```
-
-> 💡 **CAN ID 규칙**: SDO Client → Server = `0x600 + ID`, Server → Client = `0x580 + ID`.
-
-### Segmented Transfer (> 4 byte)
-
-`Initiate` + `Download/Upload Segment` × N. 진행 토글 비트. 표준 SDO 처리량 ~1 KB/s 정도.
-
-### Block Transfer (대용량)
-
-SDO Block Transfer — 펌웨어 OTA 등 *수 MB* 데이터. 7-byte segment를 *애크 없이* 128개 묶음 전송 → 확인. 처리량 ~10-50 KB/s.
-
-## PDO — Process Data Object (Real-Time)
-
-*비확정 broadcast*. 송신자 1, 수신자 N. 데이터 흐름의 *주력*.
-
-### TPDO (Transmit) / RPDO (Receive)
-
-각 노드가 *최대 4 TPDO + 4 RPDO* (기본). PDO 매핑 — *Object Dictionary 엔트리들*을 하나의 8-byte CAN 메시지로 묶음.
-
-```text
-TPDO1 매핑 예 (OD 0x1A00 sub-index):
-  0x6041:00 (UINT16, 2 byte) - Statusword
-  0x6064:00 (INT32, 4 byte) - Position Actual
-  0x6044:00 (INT16, 2 byte) - Velocity Actual
-  총 = 8 byte (CAN 2.0 한계)
-```
-
-### Transmission Type
-
-- **0x00** — Synchronous acyclic — SYNC 후 *변화 있을 때만* 송신
-- **0x01-0xF0** — Synchronous cyclic — N번째 SYNC마다 송신
-- **0xFE** — Event-driven manufacturer
-- **0xFF** — Event-driven device profile
-
-SYNC 메시지 (CAN ID 0x80) — 마스터가 정기적으로 broadcast → 모든 TPDO 노드가 동시 송신. 결정성 보장.
-
-### Default COB-ID (Pre-Defined Connection Set)
-
-| 메시지 | CAN ID |
-| --- | --- |
-| NMT | 0x000 |
-| SYNC | 0x080 |
-| TIME | 0x100 |
-| EMCY (Emergency, node X) | 0x080 + X |
-| TPDO1 | 0x180 + X |
-| RPDO1 | 0x200 + X |
-| TPDO2 | 0x280 + X |
-| RPDO2 | 0x300 + X |
-| TPDO3 | 0x380 + X |
-| RPDO3 | 0x400 + X |
-| TPDO4 | 0x480 + X |
-| RPDO4 | 0x500 + X |
-| SDO TX | 0x580 + X |
-| SDO RX | 0x600 + X |
-| NMT Heartbeat | 0x700 + X |
-
-이 표 외워두면 *프로토콜 분석기*에서 메시지 종류 즉시 식별.
-
-## NMT — Network Management
-
-마스터 1대가 *전 네트워크 상태* 제어.
-
-### NMT State Machine
-
-![CANopen NMT state machine](/images/blog/can-bus/diagrams/ch09-canopen-nmt-state.svg)
-
-```text
-[Initialization] → Boot-up → [Pre-Operational]
-                              ↓ Start Remote Node
-                          [Operational]
-                              ↓ Enter Pre-op
-                          [Pre-Operational]
-                              ↓ Stop Remote Node
-                          [Stopped]
-                              ↓ Reset
-                          [Initialization]
-```
-
-| 상태 | 동작 |
-| --- | --- |
-| **Initialization** | 부팅, OD 로드 |
-| **Pre-Operational** | SDO·NMT·EMCY OK, PDO 비활성 |
-| **Operational** | 모두 활성 (정상 운영) |
-| **Stopped** | NMT·Heartbeat만 |
-
-### NMT 명령 (CAN ID = 0x000)
-
-```text
-Data[0] = command
-  0x01 = Start Remote Node
-  0x02 = Stop Remote Node
-  0x80 = Enter Pre-Operational
-  0x81 = Reset Node
-  0x82 = Reset Communication
-Data[1] = node ID (0 = all nodes)
-```
-
-### Heartbeat — 노드 살아있나
-
-각 노드가 *주기적* (보통 1초) Heartbeat 송신. CAN ID = `0x700 + node_id`, Data[0] = 현재 NMT state. 마스터가 *3 cycle 안 받으면 노드 실패* 판정.
-
-## EMCY — Emergency Message
-
-심각한 오류 (모터 과부하, 센서 fault) 발생 시 *즉시 broadcast*. CAN ID = `0x080 + node_id`.
-
-```text
-Data[0-1] = Error code (0x0000 = no error, 0x4310 = temperature, ...)
-Data[2]   = Error register (OD 0x1001)
-Data[3-7] = Manufacturer-specific
-```
-
-## EDS / DCF 파일
-
-**EDS (Electronic Data Sheet)** — 디바이스의 OD를 *INI 파일*로 기술. CANopen 도구 (Vector CANeds, CiA 표준 파서)에서 import.
-
-```ini
-[1000]
-ParameterName=Device Type
-DataType=0x0007
-AccessType=ro
-DefaultValue=0x00040192
-
-[6040]
-ParameterName=Controlword
-DataType=0x0006
-AccessType=rw
-```
-
-**DCF (Device Configuration File)** — EDS + *특정 노드의 값*. 시스템 통합 후 *백업 ↔ 복원*.
-
-## CANopen FD
-
-CAN FD에 맞춘 *확장 표준* (CiA 1301). 핵심 변화:
-
-- PDO 페이로드 8 → 64 byte
-- USDO (Universal SDO) — 더 빠른 전송
-- SRDO (Safety-related Data Object) — 안전 critical 메시지
-- 기존 CANopen과 *상호운용*
-
-## 코드 — 오픈소스 stack
-
-- **CANopenNode** (GPL) — github.com/CANopenNode — 임베디드 표준
-- **CanFestival** (LGPL) — Linux + 임베디드
-- **CANopenSocket** (GPL) — Linux SocketCAN 위
-- 상용 — Vector, IXXAT, Microchip
-
-```c
-// CANopenNode 사용 예 — 최소 노드 시작
-#include <CO_app_OD.h>
-CO_t *CO = CO_new(&CO_Config, NULL);
-CO_CANsetConfigurationMode(NULL);
-CO_CANmodule_init(...);
-CO_CANopenInit(CO, ..., NMT_NODE_ID, ...);
-CO_CANsetNormalMode(CO->CANmodule);
-
-while (1) {
-    CO_process(CO, false, 1, NULL);   // 1ms tick
+```js title="canopen-sdo-response.mjs"
+export function sdoUploadResponse(index, subindex, bytes) {
+  if (!Number.isInteger(index) || index < 0 || index > 0xffff ||
+      !Number.isInteger(subindex) || subindex < 0 || subindex > 0xff ||
+      !(bytes instanceof Uint8Array) || bytes.length !== 8) {
+    throw new RangeError('index, subindex and eight bytes required');
+  }
+  if (bytes[1] + bytes[2] * 256 !== index || bytes[3] !== subindex) {
+    throw new RangeError('response does not match requested OD entry');
+  }
+  const unsigned = count => Array.from(bytes.slice(4, 4 + count))
+    .reduce((value, byte, i) => value + byte * 2 ** (8 * i), 0);
+  if (bytes[0] === 0x80) return { abort: unsigned(4) };
+  if (![0x43, 0x47, 0x4b, 0x4f].includes(bytes[0])) {
+    throw new RangeError('sized expedited upload response required');
+  }
+  const size = 4 - ((bytes[0] >> 2) & 3);
+  return { size, value: unsigned(size) };
 }
 ```
 
-## 자주 하는 실수
+반환한 `value`는 부호 없는 정수입니다. OD가 signed 정수·문자열·부동소수점이면 해당 자료형으로 다시 해석합니다. Segmented SDO는 toggle·순서·timeout을, block SDO는 블록 확인 같은 추가 상태를 다루므로 이 함수에 단편을 넣는다고 재조립되지는 않습니다.
 
-> ⚠️ OD 인덱스 little-endian 무시
+## PDO: mapping과 송신 조건
 
-`0x607A` SDO 송신 시 데이터 바이트는 `7A 60` (LE). 큰 endian으로 보내면 *Object not found*.
+PDO는 송신할 때마다 index를 싣지 않고 미리 정한 배송표를 따릅니다. 송신 노드에서 본 TPDO와 수신 노드에서 본 RPDO가 같은 payload를 해석하도록 mapping을 맞춥니다. 데이터 폭·순서·부호 중 하나만 달라도 같은 바이트에서 다른 값을 얻게 됩니다.
 
-> ⚠️ NMT Operational 빼고 PDO 보냄
+예를 들어 Statusword 16 bit, Position actual 32 bit, Velocity actual 16 bit를 묶으면 64 bit, 즉 8 B입니다. 일반적인 CANopen CC PDO 한 개의 데이터 한도에 들어갑니다. 각 항목이 실제로 해당 노드에서 mapping 가능한지도 확인해야 합니다.
 
-NMT 명령으로 *Operational* 진입 후에만 PDO 활성. *Pre-Operational에서 PDO는 무시됨*.
+| 기본 connection set, node X | COB-ID |
+|---|---:|
+| TPDO1 / RPDO1 | 0x180+X / 0x200+X |
+| TPDO2 / RPDO2 | 0x280+X / 0x300+X |
+| TPDO3 / RPDO3 | 0x380+X / 0x400+X |
+| TPDO4 / RPDO4 | 0x480+X / 0x500+X |
 
-> ⚠️ Heartbeat timeout 너무 짧음
+이 네 쌍은 기본 connection set이며 프로토콜 전체의 PDO 개수가 반드시 넷이라는 뜻은 아닙니다. [CANopenNode PDO 문서](https://canopennode.github.io/CANopenNode/group__CO__PDO.html)의 mapping과 transmission type을 장치 설정에 대응시킵니다. SYNC 뒤 여러 TPDO가 송신 가능해져도 선로에서는 CAN 중재에 따라 순서대로 전송됩니다.
 
-100 ms Heartbeat + 200 ms timeout → 운영 중 *간헐 timeout*. 평소 cycle의 *3-5배* 여유.
+## NMT와 Heartbeat
 
-> ⚠️ EDS 안 만듦
+NMT는 장치의 통신 상태를 전환합니다. Heartbeat는 그 상태를 주기적으로 알리지만, 항상 1초 주기·3회 누락 시 고장이라는 고정 규칙은 아닙니다. Producer 시간과 consumer 감시 시간을 설정값으로 확인합니다.
 
-EDS 없이 *수동 OD* — 다른 팀 도구에서 *못 읽음*. 양산 디바이스는 EDS 필수.
+![NMT 초기화와 Pre-Operational·Operational·Stopped 상태 전이](/images/blog/can-bus/diagrams/ch09-canopen-nmt-state.svg)
+
+[CANopenNode NMT/Heartbeat 문서](https://canopennode.github.io/CANopenNode/group__CO__NMT__Heartbeat.html)에 대응하는 값은 다음과 같습니다. 시작할 때의 boot-up 알림 0과 주기 heartbeat의 운전 상태를 구분합니다.
+
+| 항목 | 값·의미 |
+|---|---|
+| NMT command | CAN ID 0, payload는 command와 node ID |
+| node ID 0 지정 | command에서 전체 노드를 대상 지정 |
+| Start / Stop / Pre-op | command 0x01 / 0x02 / 0x80 |
+| Heartbeat ID | 기본값 0x700 + node ID |
+| Heartbeat state | Operational 0x05, Stopped 0x04, Pre-op 0x7F |
+| Pre-Operational | SDO 등은 사용 가능, PDO는 비활성 |
+| Stopped | NMT consumer와 heartbeat producer 동작 |
+
+EMCY는 이상 사건을 전하는 별도 통신 객체입니다. 기본 COB-ID는 `0x80 + node ID`이고 error code·error register와 장치별 정보를 담습니다. Heartbeat 도착, error register 정상, process data 갱신을 같은 판정으로 처리하지 않습니다.
+
+## EDS·DCF와 구현
+
+EDS는 장치의 OD와 통신 기능을 기술하고 DCF는 구성한 값의 저장에 사용합니다. 파일을 읽을 수 있다는 사실만으로 firmware나 운전 조건이 일치한다고 판정하지 않습니다. 장치 identity와 실제 mapping을 대조합니다.
+
+[CANopenNode v4.0 LICENSE](https://github.com/CANopenNode/CANopenNode/blob/v4.0/LICENSE)는 Apache-2.0입니다. 구현을 고를 때는 채택한 tag와 파일별 조건을 확인합니다. `CO_process()`의 시간 차이 인자도 1 ms라는 이유로 1을 넣지 않고 해당 버전의 microsecond 단위를 확인합니다.
+
+CANopen FD는 CiA 1301 기반의 mapping과 USDO 등을 사용합니다. CC 장치가 FD 통신 객체를 그대로 해석한다고 가정하지 않습니다. [CiA higher-layer protocols](https://www.can-cia.org/can-knowledge/standardized-higher-layer-protocols)에서 대상 프로토콜을 확인합니다.
 
 ## 정리
 
-- CANopen = **OD + SDO + PDO + NMT + EMCY**.
-- OD index 0x1000-0x1FFF는 표준 *Communication*, 0x6000+는 *프로파일*.
-- **PDO**가 실시간 broadcast (TPDO 송신 / RPDO 수신).
-- **NMT** 마스터가 전 네트워크 상태 머신 제어.
-- **CiA 402** (모션), **CiA 401** (IO) 프로파일이 표준화 핵심.
-- CANopen FD가 CAN FD 위로 확장.
+- OD 항목과 PDO payload의 mapping을 구분합니다.
+- SDO 응답은 요청 index·sub-index·command·abort를 확인합니다.
+- 기본 COB-ID 표를 전체 구성의 고정 주소로 취급하지 않습니다.
+- NMT·heartbeat·장치 프로파일 상태는 서로 다른 관측입니다.
+- CANopen CC와 FD의 상호운용을 자동 가정하지 않습니다.
 
-다음 편은 **J1939** — 상용차의 표준.
+다음 편은 J1939 ID에서 PGN과 목적지 주소를 구분하는 방법을 다룹니다.
 
 ## 관련 항목
 
 - [Ch 8: CAN XL](/blog/embedded/protocols/can-bus/chapter08-can-xl)
 - [Ch 10: J1939](/blog/embedded/protocols/can-bus/chapter10-j1939)
+- [CANopenNode 문서](https://canopennode.github.io/CANopenNode/)

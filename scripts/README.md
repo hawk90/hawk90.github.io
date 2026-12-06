@@ -45,6 +45,21 @@ The `src` is the path under `/images/blog/`, with or without `.svg`.
 
 ## Other scripts
 
+### CAN Bus article examples
+
+```bash
+python3 -m venv /tmp/can-review-venv
+/tmp/can-review-venv/bin/python -m pip install python-can==4.6.1 cantools==40.7.1
+node scripts/verify-can-bus-series.mjs --python /tmp/can-review-venv/bin/python
+```
+
+Requires the repository's Node dependencies and `clang`. Extracts the twelve
+drafts' examples, checks timing, stuffing, arbitration keys, ESR fields, DLC,
+SDO and PGN parsing, and runs actual cantools/python-can virtual round trips
+and failure cases. Renders Markdown and checks links and image paths. Shell
+examples receive syntax checks only; no physical CAN interface or Linux vcan
+is configured. `--report /path/result.json` writes the results and article hashes.
+
 ### Modern Embedded Recipes Part3 toolchain examples
 
 ```bash

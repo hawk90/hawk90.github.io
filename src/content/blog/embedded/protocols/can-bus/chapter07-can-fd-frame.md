@@ -1,8 +1,8 @@
 ---
-title: "Ch 7: CAN FD 프레임 상세 — 비트별 분석, ISO vs Non-ISO"
+title: "Ch 7: CAN FD 프레임 — BRS 경계·DLC·ISO CRC"
 slug: "embedded/protocols/can-bus/chapter07-can-fd-frame"
 date: 2026-05-16T07:00:00
-description: "FDF·res·BRS·ESI 4 새 비트와 그 위치. ISO 11898-1:2015 vs Non-ISO (Bosch 원본) 호환성."
+description: "RRS와 ESI의 값, sample point에서의 속도 전환, 불연속 DLC와 ISO/non-ISO CRC 차이를 확인하고 길이 mapping을 구현합니다."
 series: "CAN Bus 심화"
 seriesOrder: 7
 tags: [can-fd, brs, esi, fdf, frame, iso, non-iso]
@@ -12,171 +12,89 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"CAN 2.0 프레임 + 4 새 비트 + CRC 강화 = CAN FD"** — 비트 단위로 보면 어디서 갈라지고 어디서 합쳐지는지 명확.
+> **FD의 wire DLC와 API의 byte 길이는 다릅니다. RRS는 dominant이고, BRS가 켜진 프레임은 ESI부터 이미 data timing을 사용합니다.**
 
-## 전체 프레임 — 비트별
+CAN FD 로그에서 20 B payload를 보았다고 API의 길이 필드에 언제나 DLC 11을 넣는 것은 아닙니다. 컨트롤러와 드라이버가 쓰는 표현을 구분해야 합니다. 좌석 번호와 승객 수가 다른 것처럼, code와 length는 같은 숫자가 아닐 수 있습니다.
 
-![CAN FD Standard Data Frame — bit by bit](/images/blog/can-bus/diagrams/ch07-can-fd-frame-detail.svg)
+## Base format의 주요 필드
 
-Standard ID + FD + BRS 활성 case.
+다음은 11 bit ID를 쓰는 FD base format의 주요 필드입니다. 고정·동적 stuff bits를 모두 펼친 선로 비트열이 아니라 필드의 개념 순서입니다. 세부 정의는 [CiA CAN FD 설명](https://www.can-cia.org/can-knowledge/can-fd-the-basic-idea)을 기준으로 합니다.
 
-### Arbitration Phase (Nominal Bit Rate, 500 kbps 가정)
+![FD base format에서 BRS sample point 뒤의 data 구간과 CRC delimiter 복귀를 표시한 개념도](/images/blog/can-bus/diagrams/ch07-can-fd-frame-detail.svg)
 
-| 필드 | 비트 수 | 값/의미 |
-| --- | --- | --- |
-| SOF | 1 | dominant |
-| Identifier (Standard) | 11 | 11-bit ID |
-| RRS | 1 | reserved (CAN 2.0의 RTR 자리) — recessive |
-| IDE | 1 | dominant = Standard (Extended면 추가 ID 18-bit + r1) |
-| **FDF** | 1 | recessive = CAN FD (구 CAN 2.0의 r0 자리) |
-| **res** | 1 | reserved, dominant |
-| **BRS** | 1 | 1 = data phase 가속, 0 = data phase도 nominal |
-| **ESI** | 1 | 0 = Error Active 송신, 1 = Error Passive |
+| 필드 | 의미·값 | 속도 구분 |
+|---|---|---|
+| SOF·ID | 프레임 시작과 11 bit ID | nominal |
+| RRS | remote request substitution, dominant 0 | nominal |
+| IDE | base format이면 dominant 0 | nominal |
+| FDF | FD 형식이면 recessive 1 | nominal |
+| res | reserved, dominant 0 | nominal |
+| BRS | recessive이면 속도 전환 | sample point에서 전환 |
+| ESI·DLC·Data·CRC | 오류 상태·길이·데이터·검사 | BRS=1이면 data timing |
+| CRC delimiter | recessive 구분자 | sample point에서 nominal 복귀 |
+| ACK·EOF | 수신 확인·프레임 종료 | nominal |
 
-### Data Phase (Fast Bit Rate, 2-5 Mbps)
+ESI=0은 error-active, ESI=1은 error-passive 송신자를 나타냅니다. 수신 애플리케이션이 ESI를 해석하는 것과 실제 controller가 자기 오류 상태에 따라 wire ESI를 생성하는 것은 다릅니다. Linux 예제에서 임의로 `CANFD_ESI`를 세우는 것을 일반 송신 초기화로 쓰지 않습니다.
 
-`BRS = 1`이면 ESI 직후부터 *fast bit rate*.
+![BRS와 CRC delimiter의 sample point에서 일어나는 두 bit timing 전환의 개념 파형](/images/blog/can-bus/diagrams/ch07-can-fd-brs-transition.svg)
 
-| 필드 | 비트 수 | 값/의미 |
-| --- | --- | --- |
-| DLC | 4 | 0-15 매핑 (다음 표 참조) |
-| Data | 0-512 | DLC에 따른 payload |
-| Stuff Count | 4 | bit stuffing 카운트 (Gray code) + parity |
-| CRC | 17 또는 21 | CRC-17 (≤16B) / CRC-21 (>16B) |
+그림의 전압 변화는 timing 구분을 위한 예시이며 실제 CAN_H/CAN_L 측정 파형이 아닙니다. BRS 전환을 ESI 뒤로 옮기거나 ACK까지 fast로 표시하면 실제 필드 경계와 달라집니다.
 
-### CRC delimiter 후 → Nominal Rate 복귀
+## DLC와 byte 길이
 
-| 필드 | 비트 수 | 의미 |
-| --- | --- | --- |
-| CRC delim | 1 (recessive) | CRC 종료 — *여기서 nominal rate 복귀* |
-| ACK slot | 1 | 수신자가 dominant로 ACK |
-| ACK delim | 1 (recessive) | — |
-| EOF | 7 (recessive) | End of Frame |
-| IFS | 3 | Inter-Frame Space |
+FD의 DLC 0~8은 같은 byte 수이고, 9~15는 12·16·20·24·32·48·64 B에 대응합니다. 18 B 애플리케이션 데이터를 보내려면 다음 표현 길이 20 B를 선택하고, 나머지 byte의 값과 실제 길이를 나타낼 방법을 프로토콜에서 정합니다.
 
-## DLC 매핑 — 자세히
+다음은 DLC에서 길이로, 필요한 길이에서 수용 가능한 DLC로 변환하는 예제입니다. padding의 의미나 실제 CAN 송신은 처리하지 않습니다.
 
-```text
-DLC = 0  →  0 byte
-DLC = 1-8 →  1-8 byte    (CAN 2.0 호환)
-DLC = 9  →  12 byte
-DLC = 10 →  16 byte
-DLC = 11 →  20 byte
-DLC = 12 →  24 byte
-DLC = 13 →  32 byte
-DLC = 14 →  48 byte
-DLC = 15 →  64 byte
+```js title="can-fd-dlc.mjs"
+const lengths = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
+export function fdLength(dlc) {
+  if (!Number.isInteger(dlc) || dlc < 0 || dlc > 15) {
+    throw new RangeError('DLC 0..15 required');
+  }
+  return lengths[dlc];
+}
+export function fdDlc(requiredBytes) {
+  if (!Number.isInteger(requiredBytes) || requiredBytes < 0 || requiredBytes > 64) {
+    throw new RangeError('length 0..64 required');
+  }
+  return lengths.findIndex(length => length >= requiredBytes);
+}
 ```
 
-> ⚠️ **DLC = 11이면 정확히 20 byte**. 17-19 byte 데이터를 보낼 수 없음 → 20으로 padding (3 byte unused) 또는 *분할 송신*.
+`fdDlc(18)`은 11이고 `fdLength(11)`은 20입니다. Linux `struct canfd_frame.len`은 byte 길이이며 DLC code가 아닙니다. 반면 MCU HAL의 `FDCAN_DLC_BYTES_20` 같은 상수는 API의 인코딩일 수 있으므로 숫자 20을 그대로 대입하는 것과 같다고 가정하지 않습니다.
 
-## Stuff Count — Bit Stuffing 무결성 검증
+## CRC·Stuff Count·ISO 구분
 
-CAN 2.0의 *간헐 CRC 미감지* 약점 보완. **Stuff Count 필드**가 *해당 프레임에서 발생한 stuff bit 개수*를 인코딩 + 패리티.
+CRC는 체크섬 상자 하나로 보이지만 그 앞의 비트 삽입 규칙도 무결성에 영향을 줍니다. [CiA CRC 설명](https://www.can-cia.org/can-knowledge/cyclic-redundancy-check-crc-in-can-frames)은 ISO FD의 3 bit Gray-coded stuff count와 parity, CRC 구간의 fixed stuff bits를 구분합니다. CAN CC의 dynamic destuff 규칙을 CRC 구간 전체에 그대로 적용하는 decoder는 올바르지 않습니다.
 
-```text
-Stuff Count = (stuff bits 수) mod 8
-인코딩: 3-bit Gray code + 1-bit parity = 4 bit
-```
+| 데이터 필드 길이 | CRC sequence | 다항식의 지수 |
+|---|---|---|
+| 0~16 B | 17 bit | 17, 16, 14, 13, 11, 6, 4, 1, 0 |
+| 20~64 B | 21 bit | 21, 20, 13, 11, 7, 4, 3, 0 |
 
-수신자가 자체 stuff bit 카운트와 비교 → *일치 안 하면 CRC Error*. Stuff 자체에서 발생한 노이즈를 잡음.
+다항식만 맞춘다고 완전한 FD CRC 구현이 되지는 않습니다. 초기값·입력 bit 순서·stuff bit 포함 범위와 CRC 형식까지 맞아야 합니다. 이 장은 이를 재현한 CRC 생성기나 프레임 적합성 시험 결과를 제시하지 않습니다.
 
-## CRC 다항식
+Non-ISO FD에는 ISO FD의 stuff-bit counter 보호가 없습니다. [Bosch M_CAN v3.3.1의 NISO 설정](https://www.bosch-semiconductors.com/media/ip_modules/pdf_2/m_can/mcan_users_manual_v331.pdf)은 IP의 실제 설정 사례입니다. MCU HAL에서 존재 여부가 확인되지 않은 `Init.NonISOOperation` 필드를 만들지 않고, 해당 HAL의 API와 controller 설정을 확인합니다.
 
-### CRC-17 (Payload ≤ 16 byte)
+## 필터와 길이를 함께 확인하기
 
-`x^17 + x^16 + x^14 + x^13 + x^11 + x^6 + x^4 + x^3 + x + 1`
+FD는 ID 필터를 지나도 실제 frame 형식과 길이를 확인해야 합니다. 같은 ID를 CC와 FD 양쪽에서 어떻게 사용할지 애플리케이션 계약으로 정합니다. 특히 수신 버퍼가 8 B인 경로로 FD frame을 전달하지 않도록 형식·길이와 복사 범위를 대조합니다.
 
-### CRC-21 (Payload > 16 byte)
-
-`x^21 + x^20 + x^13 + x^11 + x^7 + x^4 + x^3 + 1`
-
-> 💡 CRC 계산 범위 — *SOF부터 Stuff Count 끝까지*. *de-stuffed* (stuff bit 제외) 비트열에 대해.
-
-## ISO vs Non-ISO CAN FD
-
-**Bosch 원본 (2012)** 과 **ISO 11898-1:2015** 사이에 *CRC 계산 방식*이 살짝 다름.
-
-| | Non-ISO (Bosch 원본) | ISO 11898-1:2015 |
-| --- | --- | --- |
-| Stuff Count | 없음 | 4-bit |
-| CRC 시작 비트 | CRC 자체 비트 = 0 으로 시작 | CRC 자체 비트 = 1 (모두 1) 으로 시작 |
-| CRC 범위 | de-stuffed bits | de-stuffed bits + Stuff Count |
-| 호환성 | 옛 시제품 칩 | 양산 표준 |
-
-→ ISO 모드와 Non-ISO 모드는 *상호 호환 안 됨*. 같은 버스의 모든 노드가 *같은 모드*여야.
-
-STM32 FDCAN — `Init.NonISOOperation = ENABLE` 또는 `DISABLE`. **양산 칩은 거의 모두 ISO**, 옛 *시제품 단계* 칩만 Non-ISO. 새 프로젝트는 ISO만.
-
-## Loopback 신호 — Bit-Level
-
-![CAN FD bit-level timing — BRS transition](/images/blog/can-bus/diagrams/ch07-can-fd-brs-transition.svg)
-
-BRS 비트 직전·직후 *클럭 분주*가 변경되는 트랜지션을 그림으로. 트랜시버가 *이 시점에 fast mode 전환*해야 데이터 phase 가속이 정상 동작.
-
-## STM32 FDCAN 송수신
-
-```c
-FDCAN_TxHeaderTypeDef tx_header;
-uint8_t data[64];
-
-tx_header.Identifier = 0x123;
-tx_header.IdType = FDCAN_STANDARD_ID;
-tx_header.TxFrameType = FDCAN_DATA_FRAME;
-tx_header.DataLength = FDCAN_DLC_BYTES_64;    // 64 byte
-tx_header.FDFormat = FDCAN_FD_CAN;            // CAN FD format
-tx_header.BitRateSwitch = FDCAN_BRS_ON;       // BRS = 1
-tx_header.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-
-HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &tx_header, data);
-```
-
-수신 콜백에서 `header.FDFormat`, `header.BitRateSwitch` 확인 → 적절히 처리.
-
-## Filter 변화
-
-CAN FD 페리퍼럴은 *32-bit filter element*. CAN 2.0의 *16-bit filter 두 개*보다 정밀. STM32 FDCAN의 `FDCAN_FilterTypeDef`:
-
-```c
-FDCAN_FilterTypeDef filter;
-filter.IdType = FDCAN_STANDARD_ID;
-filter.FilterIndex = 0;
-filter.FilterType = FDCAN_FILTER_MASK;
-filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO0;
-filter.FilterID1 = 0x100;             // ID
-filter.FilterID2 = 0x7F0;             // Mask (0x100-0x10F 매치)
-HAL_FDCAN_ConfigFilter(&hfdcan1, &filter);
-```
-
-## 자주 하는 실수
-
-> ⚠️ ISO vs Non-ISO 불일치
-
-새 보드가 ISO, 옛 보드가 Non-ISO → *Bus Off 폭격*. 모두 ISO로 일원화.
-
-> ⚠️ Non-FDCAN 페리퍼럴에서 FD 송신 시도
-
-옛 STM32F4의 bxCAN은 *CAN 2.0 전용*. FD 송신 시도 시 *Format Error*. FDCAN 페리퍼럴이 있는 칩 (G4·H7·U5 등)으로 교체.
-
-> ⚠️ DLC 9-15의 *연속성 가정*
-
-DLC = 11이면 *정확히 20 byte*. 18 byte 보내려면 *20 byte로 padding*. 사용자 프로토콜에 *실제 길이 필드* 별도 필요.
-
-> ⚠️ Data phase 클럭 prescaler 계산 잘못
-
-Nominal·Data 클럭의 *공통 분주기* 잘 맞지 않으면 *간헐 비트 에러*. CubeMX의 *bit timing tool* 활용.
+Linux에서는 RAW socket의 FD 옵션과 interface MTU를 확인합니다. 프레임 구조체의 메모리 크기, `len`, 선로의 DLC를 서로 대체하지 않습니다. 서로 다른 크기의 서류 봉투를 같은 상자에 넣기 전에 봉투 종류부터 읽는 절차와 같습니다.
 
 ## 정리
 
-- CAN FD = CAN 2.0 + **FDF·BRS·ESI·Stuff Count** 4 새 비트.
-- DLC 9-15 = 12·16·20·24·32·48·64 byte (불연속).
-- **CRC-17** (≤16B) / **CRC-21** (>16B) + Stuff Count 패리티.
-- **ISO** vs **Non-ISO** 호환 안 됨 — 양산은 ISO만.
-- **BRS = 1**이면 ESI 후 ~ CRC delim 전까지 *fast bit rate*.
+- RRS=0이며 FD에는 remote frame이 없습니다.
+- BRS sample point 뒤 ESI부터 data timing입니다.
+- CRC delimiter sample point에서 nominal로 돌아갑니다.
+- DLC code와 API byte 길이를 구분합니다.
+- ISO/non-ISO FD는 FD frame을 교환할 때 호환되지 않습니다.
 
-다음 편은 **CAN XL** — 10 Mbps, 페이로드 2048 byte.
+다음 편에서는 CAN XL의 길이 확장과 priority·addressing 분리를 살펴봅니다.
 
 ## 관련 항목
 
-- [Ch 6: CAN FD 개요](/blog/embedded/protocols/can-bus/chapter06-can-fd)
+- [Ch 6: FD timing과 하드웨어](/blog/embedded/protocols/can-bus/chapter06-can-fd)
 - [Ch 8: CAN XL](/blog/embedded/protocols/can-bus/chapter08-can-xl)
+- [Linux v6.12 CAN UAPI](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/can.h)

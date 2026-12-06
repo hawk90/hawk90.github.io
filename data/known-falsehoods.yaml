@@ -28,6 +28,18 @@
   source: 'https://sourceware.org/binutils/docs/ld/Output-Section-Type.html'
   fixed_in: 'working tree, Modern Embedded Recipes Part3 review 2026-12-07'
 
+- id: can-xl-ethernet-crc32
+  pattern: 'CRC-32\s*\(Ethernet과 동일\)'
+  correction: 'CAN XL은 PCRC-13과 FCRC-32를 사용하며 FCRC 다항식은 Ethernet CRC-32와 다르다'
+  source: 'https://www.can-cia.org/can-knowledge/cyclic-redundancy-check-crc-in-can-frames'
+  fixed_in: 'working tree, CAN Bus review 2026-12-07'
+
+- id: can-fd-rrs-recessive
+  pattern: 'RRS\s*\|[^\n]{0,100}recessive'
+  correction: 'CAN FD의 RRS는 dominant이다'
+  source: 'https://www.can-cia.org/can-knowledge/can-fd-the-basic-idea'
+  fixed_in: 'working tree, CAN Bus review 2026-12-07'
+
 - id: cxl-coherency-domain-id
   pattern: 'Coherency Domain ID'
   flags: i
