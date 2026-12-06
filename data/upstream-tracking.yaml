@@ -20,6 +20,33 @@
 # 그 외에는 *audit이 stale을 detect*하는 게 정상.
 
 trackings:
+  # Part3 compiler/ELF/linker references also use the GCC and GNU ld manuals,
+  # System V gABI, and Arm semihosting specification; these are document sources,
+  # not clones verified by audit-cited-symbols.py.
+  # https://gcc.gnu.org/onlinedocs/gcc/Overall-Options.html
+  # https://sourceware.org/binutils/docs/ld/Output-Section-Type.html
+  # https://sourceware.org/binutils/docs/ld/Input-Section-Wildcards.html
+  # https://gabi.xinuos.com/elf/07-pheader.html
+  # https://github.com/ARM-software/abi-aa/blob/main/semihosting/semihosting.rst
+  - id: modern_recipes_cmake
+    title: "Modern Embedded Recipes (Part3 CMake)"
+    series_dir: src/content/blog/embedded/modern-recipes
+    upstream:
+      repo_url: https://github.com/Kitware/CMake
+      local_path: ~/Workspaces/code-review-sources/CMake
+      branch: master
+      # v3.31.0 release commit; source baseline for existing cited implementation.
+      baseline_commit: e22c8383b9ae4f27a78f7a8849693c03ca29c7bb
+      baseline_date: 2026-12-07
+      subsystem_paths:
+        - Source/cmFindCommon.cxx
+        - Modules/Platform/Generic.cmake
+        - Modules/Compiler/GNU.cmake
+        - Help/prop_tgt/LINK_DEPENDS.rst
+    file_patterns:
+      - 'CMAKE_[A-Z_]+'
+      - 'LINK_DEPENDS'
+
   - id: folly
     title: "Folly Code Review"
     series_dir: src/content/blog/programming/code-review/folly

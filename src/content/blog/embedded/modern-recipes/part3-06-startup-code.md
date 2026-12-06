@@ -82,8 +82,10 @@ Reset_Handler:
     ldr     r1, [r0]
     orr     r1, r1, #(0xF << 20)
     str     r1, [r0]
+    dsb
+    isb
 
-    @ SystemInit — 클럭, PLL
+    @ SystemInit — vendor 초기화
     bl      SystemInit
 
     @ .data 복사
@@ -92,10 +94,10 @@ Reset_Handler:
     ldr     r2, =_edata
 copy_data:
     cmp     r1, r2
-    ittt    lt
-    ldrlt   r3, [r0], #4
-    strlt   r3, [r1], #4
-    blt     copy_data
+    ittt    lo
+    ldrlo   r3, [r0], #4
+    strlo   r3, [r1], #4
+    blo     copy_data
 
     @ .bss 클리어
     ldr     r0, =_sbss
@@ -103,9 +105,9 @@ copy_data:
     mov     r2, #0
 zero_bss:
     cmp     r0, r1
-    itt     lt
-    strlt   r2, [r0], #4
-    blt     zero_bss
+    itt     lo
+    strlo   r2, [r0], #4
+    blo     zero_bss
 
     @ C/C++ runtime 초기화(newlib 계열 예시)
     bl      __libc_init_array
@@ -155,13 +157,13 @@ __libc_init_array (void)
 .init_array :
 {
     PROVIDE_HIDDEN(__init_array_start = .);
-    KEEP(*(SORT(.init_array.*)))
+    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
     KEEP(*(.init_array*))
     PROVIDE_HIDDEN(__init_array_end = .);
 } > FLASH
 ```
 
-```c
+```cpp
 // 예 — C++ static 객체
 class Sensor {
 public:
@@ -198,7 +200,7 @@ void SystemInit(void)
 
 ## 코드 / 실제 사용 예
 
-C로 작성된 단순한 startup:
+C로 작성된 단순한 startup입니다. 이는 `.init_array`만 호출하는 축약형이며, 앞의 newlib `__libc_init_array`와 달리 `.preinit_array`·`_init` 처리를 포함하지 않습니다. 실제 runtime을 대체할 때는 필요한 초기화 단계를 모두 확인합니다.
 
 ```c
 #include <stddef.h>
@@ -250,11 +252,23 @@ void (* const vector_table[])(void) = {
 };
 ```
 
+## 예제 재현
+
+본문 assembly와 C++ 생성자 예제를 실제 newlib에 링크해 QEMU에서 SystemInit → 생성자 → main 순서, 전역 초기값, FPU 연산 결과를 확인했습니다. 생성자 호출을 생략한 변형에서는 ready 값이 0이었습니다. 공통 semihosting·vector 보조 코드는 검증 스크립트에서 생성합니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
+
 ## 측정 / 비교
 
 3)절의 `startup.s`와 아래 `main.cpp`를 묶어 실행 순서를 확인했습니다. `SystemInit()`·생성자·`main`이 각각 semihosting으로 한 줄씩 찍습니다.
 
 ```cpp
+#include <stdint.h>
+extern "C" {
+void puts_(const char *);
+void puthex(const char *, uint32_t);
+void exit_(int);
+}
 extern "C" void SystemInit(void) { puts_("1. SystemInit\n"); }
 
 uint32_t boot_magic = 0x5EED1234;   // .data
@@ -278,10 +292,10 @@ extern "C" int main(void) {
 ```
 
 ```bash
-F="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -O1"
-arm-none-eabi-gcc $F -c vectors.c -o vectors.o && arm-none-eabi-gcc $F -c semi.c -o semi.o
-arm-none-eabi-g++ $F -fno-exceptions -fno-rtti -c main.cpp -o main.o
-arm-none-eabi-g++ $F -nostartfiles -T stm32f4-init.ld startup.s vectors.o semi.o main.o -o startup.elf
+F=(-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -O1)
+arm-none-eabi-gcc "${F[@]}" -c vectors.c -o vectors.o && arm-none-eabi-gcc "${F[@]}" -c semi.c -o semi.o
+arm-none-eabi-g++ "${F[@]}" -fno-exceptions -fno-rtti -c main.cpp -o main.o
+arm-none-eabi-g++ "${F[@]}" -nostartfiles -T stm32f4-init.ld startup.s vectors.o semi.o main.o -o startup.elf
 qemu-system-arm -M netduinoplus2 -nographic -monitor none -serial none \
     -semihosting-config enable=on,target=native -kernel startup.elf
 ```

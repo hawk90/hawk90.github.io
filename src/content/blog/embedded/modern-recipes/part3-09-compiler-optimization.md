@@ -49,7 +49,7 @@ int sum(const int *arr, int n) {
 }
 ```
 
-`arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O<level> -S sum.c`에서 지시어를 뺀 명령만 남겼습니다.
+`arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O<level> -S sum.c`에서 assembler 지시어를 생략하되 분기 대상 label은 유지했습니다. 다음 세 블록은 `sum:`부터 끝까지 함수별로 저장해 조립할 수 있습니다. `sum`의 signed 덧셈은 `int` 범위를 넘지 않는 입력을 전제로 합니다.
 
 `-O0`:
 
@@ -65,6 +65,7 @@ sum:
 	movs	r3, #0
 	str	r3, [r7, #8]
 	b	.L2
+.L3:
 	ldr	r3, [r7, #8]
 	lsls	r3, r3, #2
 	ldr	r2, [r7, #4]
@@ -76,6 +77,8 @@ sum:
 	ldr	r3, [r7, #8]
 	adds	r3, r3, #1
 	str	r3, [r7, #8]
+
+.L2:
 	ldr	r2, [r7, #8]
 	ldr	r3, [r7]
 	cmp	r2, r3
@@ -97,11 +100,13 @@ sum:
 	subs	r3, r0, #4
 	add	r1, r3, r1, lsl #2
 	movs	r0, #0
+.L3:
 	ldr	r2, [r3, #4]!
 	cmp	r3, r1
 	add	r0, r0, r2
 	bne	.L3
 	bx	lr
+.L4:
 	movs	r0, #0
 	bx	lr
 ```
@@ -114,9 +119,11 @@ sum:
 	movs	r3, #0
 	mov	r2, r0
 	mov	r0, r3
+.L2:
 	cmp	r3, r1
 	blt	.L3
 	pop	{r4, pc}
+.L3:
 	ldr	r4, [r2, r3, lsl #2]
 	adds	r3, r3, #1
 	add	r0, r0, r4
@@ -244,6 +251,12 @@ CFLAGS_PROFILE = -O2 -g3
 
 `work.c`를 `-Os`와 `-Os -g3`로 각각 컴파일해 `.text`만 뽑아 비교하면 두 결과의 md5가 같았습니다(`cbdbc13a…`). `-g3`는 이 코드의 기계어를 바꾸지 않았고, object에는 `.debug_*` section만 늘어 `size -A`의 합계가 281에서 21,894 byte가 됐습니다. debug section은 flash 이미지에 들어가지 않으므로([3-03](/blog/embedded/modern-recipes/part3-03-elf-format)) release 빌드에도 붙여 두고 flash 이미지는 `objcopy`로 뽑을 수 있습니다.
 
+## 예제 재현
+
+본문 `sum`을 여섯 최적화 수준으로 컴파일하고 표시된 assembly 세 블록도 실제로 조립했습니다. host에서는 유효 입력과 빈 범위를 ASan·UBSan으로 확인했고, ARM LTO 빌드에서는 helper 제거와 상수 29 반환을 확인했습니다. 아래 work.c의 과거 크기 표·GDB 출력·PGO는 이번 재실행 범위 밖입니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
+
 ## 측정 / 비교
 
 | 옵션 | 이 글에서 확인한 것 |
@@ -290,7 +303,7 @@ isnan(x) = 0, x != x = 0
 
 > ⚠️ `volatile`이 부족해 HW 접근이 사라짐
 
-peripheral register 접근에 `volatile`이 없으면 최적화 레벨에 따라 쓰기 자체가 없어집니다([2-05](/blog/embedded/modern-recipes/part2-05-arm-memory-map)의 `send_plain` codegen). `volatile`은 컴파일러만 막고 CPU·DMA 간 순서는 barrier가 맡습니다([2-10](/blog/embedded/modern-recipes/part2-10-memory-barrier)).
+peripheral register 접근에 `volatile`이 없으면 최적화 레벨에 따라 쓰기 자체가 없어집니다([2-05](/blog/embedded/modern-recipes/part2-05-arm-memory-map)의 `send_plain` codegen). `volatile`은 해당 접근을 유지하지만 동기화·원자성·cache coherence를 보장하지 않습니다. CPU·DMA 간에는 소유권 이전, 필요한 cache maintenance와 barrier를 함께 설계합니다([2-10](/blog/embedded/modern-recipes/part2-10-memory-barrier)).
 
 ## 정리
 

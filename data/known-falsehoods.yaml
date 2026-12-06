@@ -16,6 +16,12 @@
 #
 # 사용: node scripts/audit-known-falsehoods.mjs (npm run audit:falsehoods)
 
+- id: noload-implies-no-zeroing
+  pattern: '`\(NOLOAD\)` section은 파일에 내용이 없고 0으로 지워지지도 않습니다'
+  correction: 'NOLOAD는 startup 초기화를 제어하지 않는다. 초기화 범위에서도 별도로 제외해야 한다'
+  source: 'https://sourceware.org/binutils/docs/ld/Output-Section-Type.html'
+  fixed_in: 'working tree, Modern Embedded Recipes Part3 review 2026-12-07'
+
 - id: cxl-coherency-domain-id
   pattern: 'Coherency Domain ID'
   flags: i

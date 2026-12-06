@@ -45,6 +45,23 @@ The `src` is the path under `/images/blog/`, with or without `.svg`.
 
 ## Other scripts
 
+### Modern Embedded Recipes Part3 toolchain examples
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+MODERN_TOOLCHAIN_WORK=/tmp/modern-toolchain-check \
+node scripts/verify-modern-recipes-toolchain.mjs
+```
+
+Requires Arm GNU tools with newlib, QEMU ARM, Clang, Make, CMake and Ninja.
+Extracts Part3-01 through 11 examples and generates platform glue in the work
+folder. Checks ARM objects, ELF/strip, data/BSS startup, RAM execution, NOLOAD,
+constructors, newlib/nano, heap boundaries, optimization, archive order and
+Make/CMake linker dependencies. Includes expected failures and ASan/UBSan.
+Writes `commands.json` and `report.json` with article hashes. No downloads or
+repository content writes. Historical tables, silicon timing, picolibc,
+Linux sysroots, full HAL builds and remote CI remain outside this check.
+
 ### Write safety
 
 Scripts that rewrite content now preview by default. Pass `--apply` only after

@@ -204,6 +204,34 @@ set(CMAKE_C_FLAGS_INIT "-mcpu=cortex-m4 -mthumb")
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 ```
 
+### 설치 직후 확인할 것
+
+컴파일러 실행 파일이 있다고 C library까지 설치된 것은 아닙니다. 아래 명령으로 target·sysroot·multilib을 먼저 확인합니다. `-print-file-name=libc.a`가 경로 대신 `libc.a`만 돌려주면 현재 검색 경로에서 해당 파일을 찾지 못한 것입니다([GCC Developer Options](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html)).
+
+```bash
+arm-none-eabi-gcc -dumpmachine
+arm-none-eabi-gcc -print-sysroot
+arm-none-eabi-gcc -print-file-name=libc.a
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -print-multi-directory
+printf 'int answer(void) { return 42; }\n' > probe.c
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -ffreestanding -c probe.c -o probe.o
+arm-none-eabi-readelf -h probe.o
+```
+
+이 마지막 검사는 ARM object를 만드는지 확인합니다. startup·linker script·libc를 연결하지 않으므로 `printf`나 보드 실행 성공을 증명하지는 않습니다. 앞의 크기 표는 명시한 Debian 패키지 환경의 결과이며, 다른 compiler·libc 조합에 그대로 적용하지 않습니다.
+
+## 예제 재현
+
+ARM GNU Toolchain 14.2.Rel1의 macOS arm64 배포본으로 target·libc 검색과 ARM object 생성을 확인했습니다. 이 도구의 GCC는 14.2.1이며 앞의 Debian 패키지와 배포 구성은 다릅니다. picolibc와 ARM Linux sysroot 실행은 이번 검사에 포함하지 않았습니다.
+
+저장소 루트에서 [검증 스크립트](https://github.com/hawk90/hawk90.github.io/blob/main/scripts/verify-modern-recipes-toolchain.mjs)를 실행하면 본문에서 코드를 추출해 빌드하고 QEMU 기능 검사를 수행합니다. C library가 포함된 Arm GNU toolchain과 `qemu-system-arm`, Clang, Make, CMake, Ninja가 필요합니다. 생성 파일과 명령 로그는 지정한 임시 폴더에 저장합니다.
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+MODERN_TOOLCHAIN_WORK=/tmp/modern-toolchain-check \
+node scripts/verify-modern-recipes-toolchain.mjs
+```
+
 ## 측정 / 비교
 
 설치 크기는 Debian 패키지의 `Installed-Size`입니다. 다운로드 크기는 재지 않았습니다.

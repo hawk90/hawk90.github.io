@@ -271,8 +271,8 @@ int main(void) {
 ```
 
 ```bash
-F="-mcpu=cortex-m4 -mthumb -O1 -ffunction-sections -fdata-sections -nostdlib"
-arm-none-eabi-gcc $F -T stm32f4.ld -Wl,--gc-sections,-Map=app.map startup.c main.c semi.c -o app.elf
+F=(-mcpu=cortex-m4 -mthumb -O1 -ffunction-sections -fdata-sections -nostdlib)
+arm-none-eabi-gcc "${F[@]}" -T stm32f4.ld -Wl,--gc-sections,-Map=app.map startup.c main.c semi.c -o app.elf
 arm-none-eabi-size -A app.elf
 qemu-system-arm -M netduinoplus2 -nographic -monitor none -serial none \
     -semihosting-config enable=on,target=native -kernel app.elf
@@ -304,6 +304,12 @@ map 파일의 "Discarded input sections"에는 `--gc-sections`가 지운 함수�
 ```
 
 `__attribute__((used))`를 붙인 `unused_function`도 지워졌습니다. `used`는 컴파일러가 함수를 버리지 말라는 표시일 뿐, linker의 section GC를 막지는 못합니다. linker에서 지키려면 `KEEP`을 씁니다.
+
+## 예제 재현
+
+본문의 STM32F4 script와 3-06의 assembly startup으로 `.data` 값과 `.bss` 초기화를 QEMU에서 확인했습니다. reset 전에 `.bss`를 일부러 채운 뒤에도 0으로 초기화됐고, 초기화 store를 뺀 변형은 종료 코드 2로 실패했습니다. 실물 Flash 대기 시간이나 SRAM 성능은 측정하지 않았습니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## 측정 / 비교
 
@@ -341,7 +347,7 @@ ld: removing unused section '.isr_vector' in file '/tmp/ccrT11WV.o'
 
 > ⚠️ `.bss`에 `AT > FLASH`를 붙임
 
-`.bss`는 파일에 내용이 없는 `NOBITS` section이라 LMA를 줄 이유가 없습니다. `.bss`에 `AT > FLASH`를 붙여 링크해 봐도 `objcopy -O binary` 결과는 둘 다 596 byte로 같았고, `readelf -lSW`로 본 section header·program header도 `AT`를 붙이지 않은 링크와 똑같았습니다. 효과가 없는 지정이므로 `> SRAM`만 씁니다.
+이 script의 `.bss`는 파일에 내용이 없는 `NOBITS` section이라 초기값을 저장할 LMA가 필요하지 않습니다. 아래 비교는 해당 script·toolchain에서 얻은 결과이며, `AT >`가 모든 script에서 program header나 region 배치를 바꾸지 않는다는 뜻은 아닙니다. `.bss`에 `AT > FLASH`를 붙여 링크해 봐도 `objcopy -O binary` 결과는 둘 다 596 byte로 같았고, `readelf -lSW`로 본 section header·program header도 `AT`를 붙이지 않은 링크와 똑같았습니다. 효과가 없는 지정이므로 `> SRAM`만 씁니다.
 
 > ⚠️ Stack 영역 정의 누락
 
