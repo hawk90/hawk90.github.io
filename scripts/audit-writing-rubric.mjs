@@ -752,7 +752,7 @@ if (receiptArg) {
   if (queue.length) {
     const pq = join(RUBRIC, 'proposals.md');
     const rows = readFileSync(pq, 'utf8').split('\n').filter((l) => /^\| \d+ \|/.test(l)).length;
-    const cell = (v) => String(v ?? '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+    const cell = (v) => String(v ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\n/g, ' ');
     const today = new Date().toLocaleDateString('sv-SE');
     const add = queue.map((f, i) => `| ${rows + i + 1} | ${today} | ${f.kind} | ${f.id ?? '—'} | ${post.rel}:${f.line ?? ''} | ${cell(f.msg)} | ${cell(f.fix)} | open |`).join('\n');
     writeFileSync(pq, readFileSync(pq, 'utf8').replace(/\n*$/, '\n') + add + '\n');
