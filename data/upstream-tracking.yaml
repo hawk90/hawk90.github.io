@@ -20,6 +20,29 @@
 # 그 외에는 *audit이 stale을 detect*하는 게 정상.
 
 trackings:
+  - id: modern_recipes_freertos
+    title: "Modern Embedded Recipes (Part6 FreeRTOS)"
+    series_dir: src/content/blog/embedded/modern-recipes
+    upstream:
+      repo_url: https://github.com/FreeRTOS/FreeRTOS-Kernel
+      local_path: ~/Workspaces/code-review-sources/FreeRTOS-Kernel
+      branch: main
+      # Official V11.2.0 release. Runtime checks use this tag's source archive,
+      # independently of the local tracking checkout's current HEAD.
+      baseline_commit: 0adc196d4bd52a2d91102b525b0aafc1e14a2386
+      baseline_date: 2026-12-07
+      subsystem_paths:
+        - tasks.c
+        - queue.c
+        - timers.c
+        - include/task.h
+        - include/FreeRTOS.h
+        - include/queue.h
+        - portable/GCC/ARM_CM3/
+        - portable/MemMang/heap_4.c
+    file_patterns:
+      - '\b(?:xTask|vTask|uxTask|xQueue|vPort|xPort)[A-Za-z0-9_]+'
+
   # Part3 compiler/ELF/linker references also use the GCC and GNU ld manuals,
   # System V gABI, and Arm semihosting specification; these are document sources,
   # not clones verified by audit-cited-symbols.py.

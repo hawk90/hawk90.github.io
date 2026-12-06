@@ -62,6 +62,26 @@ Writes `commands.json` and `report.json` with article hashes. No downloads or
 repository content writes. Historical tables, silicon timing, picolibc,
 Linux sysroots, full HAL builds and remote CI remain outside this check.
 
+### Modern Embedded Recipes RTOS foundations
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+FREERTOS_KERNEL_DIR=/path/to/FreeRTOS-Kernel-11.2.0 \
+MODERN_RTOS_WORK=/tmp/modern-rtos-check \
+node scripts/verify-modern-recipes-rtos-foundations.mjs
+```
+
+Uses official FreeRTOS-Kernel V11.2.0 sources, Arm GNU 14.2.Rel1 with C headers,
+and QEMU ARM. Extracts Modern Part6-01 through 03 application examples and
+creates FreeRTOSConfig, startup, linker script and CMSDK UART glue in work.
+Runs the actual ARM_CM3 kernel: ISR assertions/priority limits, periodic drift,
+preemption/cooperation, tickless count and reload limit, zero-tick period
+rejection, and disconnect during authentication. Checks heap/size output
+against the article. No source downloads or repository content writes; writes
+commands, output, article/kernel hashes and results as JSON. QEMU counts do
+not establish physical WCET, jitter or power consumption.
+Also checks that the cited-symbol index includes both file and directory scopes.
+
 ### Write safety
 
 Scripts that rewrite content now preview by default. Pass `--apply` only after

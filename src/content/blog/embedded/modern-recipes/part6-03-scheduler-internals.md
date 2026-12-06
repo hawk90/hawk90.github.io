@@ -11,7 +11,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"FreeRTOS scheduler는 tick, block, unblock, yield 때 ready list에서 가장 높은 우선순위를 고릅니다."** preemption을 끄면 그 선택이 다음 yield까지 미뤄지고, tickless idle을 켜면 기다리는 동안 tick 인터럽트 자체가 사라집니다.
+> **"FreeRTOS scheduler는 tick, block, unblock, yield 때 ready list에서 가장 높은 우선순위를 고릅니다."** preemption을 끄면 자동 선점이 제한되고, tickless idle은 잠들 수 있는 구간에서 주기 tick을 억제합니다.
 
 ## 어떤 상황에서 쓰나
 
@@ -23,15 +23,15 @@ topics: ["embedded"]
 
 scheduler가 다음 task를 다시 고르는 때는 넷입니다.
 
-1. **Tick 인터럽트**: delay가 끝난 task를 ready로 옮기고, time slicing이면 같은 우선순위끼리 바꿉니다.
+1. **Tick 인터럽트**: delay가 끝난 task를 ready로 옮깁니다. preemption이 켜져 있고 전환 조건을 만족하면 PendSV를 요청합니다.
 2. **Task가 block**: delay, queue 대기, semaphore 대기.
-3. **Task가 unblock**: ISR이나 다른 task가 queue·semaphore로 깨움.
+3. **Task가 unblock**: ready가 될 수 있지만 항상 즉시 전환하는 것은 아닙니다. 우선순위·preemption 설정·ISR의 yield 요청에 따릅니다.
 4. **명시적 yield**: `taskYIELD()`, `portYIELD_FROM_ISR()`.
 
 | 설정 | 동작 |
 |------|------|
-| `configUSE_PREEMPTION` 1 | 더 높은 우선순위가 ready가 되면 그 자리에서 전환 |
-| `configUSE_PREEMPTION` 0 (cooperative) | 지금 task가 block하거나 yield할 때까지 전환하지 않음 |
+| `configUSE_PREEMPTION` 1 | 더 높은 우선순위가 ready가 되면 전환 요청. ISR·critical section 등으로 실제 실행은 늦어질 수 있음 |
+| `configUSE_PREEMPTION` 0 (cooperative) | tick의 자동 선점은 하지 않음. block·명시적 yield로 전환하며 ISR의 명시적 yield도 가능 |
 | `configUSE_TIME_SLICING` 1 | `configUSE_PREEMPTION` 1일 때, 같은 우선순위 ready task끼리 tick마다 전환(`tasks.c` 4861행) |
 
 ## 코드 / 실제 사용 예
@@ -103,18 +103,15 @@ static void urgent(void *arg) {                     /* prio 2 */
 }
 
 int main(void) {
-    xTaskCreate(worker, "w", 256, NULL, 1, NULL);
-    xTaskCreate(urgent, "u", 256, NULL, 2, NULL);
+    if (xTaskCreate(worker, "w", 256, NULL, 1, NULL) != pdPASS) hosted_exit(2);
+    if (xTaskCreate(urgent, "u", 256, NULL, 2, NULL) != pdPASS) hosted_exit(2);
     vTaskStartScheduler();
-    return 0;
+    hosted_exit(3);                 /* scheduler start failed */
+    return 3;
 }
 ```
 
-```bash
-./build.sh coop.c                                    # configUSE_PREEMPTION 1
-./build.sh coop.c -DconfigUSE_PREEMPTION_OVERRIDE=0  # cooperative
-qemu-system-arm -M mps2-an385 -nographic -semihosting -icount shift=5 -kernel coop.elf
-```
+[6-01의 검증 스크립트](/blog/embedded/modern-recipes/part6-01-rtos-decision#측정)는 이 소스를 기본 설정과 `-DconfigUSE_PREEMPTION_OVERRIDE=0`으로 각각 빌드합니다. `configUSE_PREEMPTION_OVERRIDE`는 이 시험의 FreeRTOSConfig가 사용하는 선택 매크로이며 kernel의 표준 설정 이름은 `configUSE_PREEMPTION`입니다.
 
 ```text
 urgent runs at tick 5 (preemption 1)
@@ -132,11 +129,11 @@ void vApplicationIdleHook(void) {
 }
 ```
 
-idle task는 우선순위 0이라 다른 task가 모두 block일 때만 돕니다. `configUSE_IDLE_HOOK`이 1이면 idle loop가 이 hook을 부릅니다. WFI로 자도 tick 인터럽트가 1 ms마다 깨웁니다.
+idle task는 우선순위 0이라 더 높은 우선순위 ready task가 없을 때 돕니다. 우선순위 0의 application task와 함께 ready일 수도 있습니다. `configUSE_IDLE_HOOK`이 1이면 idle loop가 이 hook을 부릅니다. WFI로 자도 tick 인터럽트가 1 ms마다 깨웁니다.
 
 ### Tickless idle
 
-`configUSE_TICKLESS_IDLE`을 1로 두면 idle 상태에서 port의 `vPortSuppressTicksAndSleep()`이 SysTick을 길게 다시 맞추고 잠든 뒤, 깨어나서 지난 tick 수를 보정합니다. task 하나가 `vTaskDelay(100)` 하는 동안 SysTick handler가 몇 번 들어오는지 셌습니다. 세는 방법은 port.c가 SysTick handler 첫머리에서 부르는 `traceISR_ENTER()`를 counter 증가로 정의한 것입니다.
+`configUSE_TICKLESS_IDLE`을 1로 두면 예상 idle 시간과 sleep 진입 재확인 조건을 만족할 때 port의 `vPortSuppressTicksAndSleep()`이 SysTick을 길게 다시 맞추고 잠든 뒤, 깨어나서 지난 tick 수를 보정합니다. task 하나가 `vTaskDelay(100)` 하는 동안 SysTick handler가 몇 번 들어오는지 셌습니다. 세는 방법은 port.c가 SysTick handler 첫머리에서 부르는 `traceISR_ENTER()`를 counter 증가로 정의한 것입니다.
 
 ```c
 /* count.h: EXTRA_CONFIG that counts SysTick handler entries */
@@ -163,23 +160,21 @@ static void sleeper(void *arg) {
 }
 
 int main(void) {
-    xTaskCreate(sleeper, "s", 256, NULL, 1, NULL);
+    if (xTaskCreate(sleeper, "s", 256, NULL, 1, NULL) != pdPASS) hosted_exit(2);
     vTaskStartScheduler();
-    return 0;
+    hosted_exit(3);                 /* scheduler start failed */
+    return 3;
 }
 ```
 
-```bash
-./build.sh tickless.c -I. -DEXTRA_CONFIG='"count.h"'
-./build.sh tickless.c -I. -DEXTRA_CONFIG='"count.h"' -DconfigUSE_TICKLESS_IDLE=1
-```
+검증 스크립트의 `COUNT_SYSTICK` 선택은 위 `count.h`와 같은 hook을 FreeRTOSConfig에 넣습니다. `configUSE_TICKLESS_IDLE`을 0·1로 각각 빌드해 결과를 대조합니다. 이 선택 매크로도 시험용이며 별도 설정 파일을 사용하는 application에서는 위 hook 정의를 그 파일에 옮깁니다.
 
 ```text
 tickless=0: 100 ticks passed, 100 SysTick interrupts
 tickless=1: 100 ticks passed, 1 SysTick interrupts
 ```
 
-두 경우 모두 100 tick이 지났고, SysTick 인터럽트는 100번과 1번이었습니다. 전력 차이는 그 MCU의 sleep 전류와 깨어나는 횟수로 정해지므로 보드에서 재야 합니다.
+두 경우 모두 100 tick이 지났고, SysTick 인터럽트는 이 시험에서 100번과 1번이었습니다. SysTick의 24-bit reload 범위나 다른 IRQ, 다음 timeout에 따라 여러 번 깰 수 있으므로 모든 대기를 한 번의 IRQ로 처리한다는 뜻은 아닙니다. tickless idle 중에도 깨어난 뒤 논리 tick은 보정됩니다([ARM_CM3 port](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c)). 전력 차이는 그 MCU의 sleep 전류와 깨어나는 횟수로 정해지므로 보드에서 재야 합니다.
 
 ### Yield로 일 나누기
 
@@ -190,7 +185,11 @@ for (int i = 0; i < N; i += CHUNK) {
 }
 ```
 
-cooperative 설정이나, 같은 우선순위 task 사이에서 tick을 기다리지 않고 순서를 넘길 때 씁니다. preemptive에서는 더 높은 우선순위 task가 알아서 끼어들므로 이 목적의 yield는 필요 없습니다.
+cooperative 설정이나, 같은 우선순위 task 사이에서 tick을 기다리지 않고 순서를 넘길 때 씁니다. preemptive에서는 더 높은 우선순위 task가 ready가 되면 전환이 요청되므로 이 목적의 task yield는 필요 없습니다. 다만 `taskYIELD()`는 현재 task를 ready 상태로 남기므로 낮은 우선순위 task를 실행시켜 주는 방법은 아닙니다. 낮은 우선순위에도 CPU를 주려면 현재 task가 block하는 구조가 필요합니다.
+
+## 재현 결과와 한계
+
+같은 본문을 preemptive·cooperative로 빌드해 urgent task의 실행 tick 5·30을 다시 확인했습니다. cooperative 상태에서도 ISR의 `portYIELD_FROM_ISR()`는 task 전환을 요청할 수 있음을 queue 전달 변형으로 확인했습니다. tickless는 100 tick 대기에서 SysTick 1회, 같은 소스의 대기만 1,000 tick으로 늘린 변형에서는 2회였습니다. 후자는 24-bit SysTick이 긴 대기를 나눠 처리하는 경계를 확인한 결과이며, 실제 MCU의 sleep 전류나 wake latency는 측정하지 않았습니다.
 
 ## 자주 보는 함정
 
@@ -210,7 +209,7 @@ void vApplicationIdleHook(void) {
 }
 ```
 
-idle hook은 우선순위 0에서 돕니다. 여기서 막히면 idle task가 하는 일(삭제된 task의 메모리 정리 등)도 미뤄지고, tickless idle에도 들어가지 못합니다.
+idle hook은 우선순위 0에서 돕니다. 여기서 막히면 idle task가 하는 일(삭제된 task의 메모리 정리 등)도 미뤄지고, tickless idle 진입도 지연됩니다. idle hook에서는 block하는 API를 호출하지 않아야 합니다.
 
 > ⚠️ Cooperative에서 양보 없는 loop
 
@@ -220,7 +219,7 @@ for (;;) {
 }
 ```
 
-위 실행처럼 cooperative에서는 이 task가 양보할 때까지 다른 task가 돌지 못합니다. 이 loop가 끝나지 않으면 시스템 전체가 멈춥니다.
+위 실행처럼 cooperative에서는 이 task가 양보할 때까지 다른 task가 돌지 못합니다. 이 loop가 끝나지 않으면 다른 task가 기아 상태에 빠집니다. hardware interrupt는 계속 실행될 수 있으며 ISR에서 명시적으로 yield하면 task 전환도 일어날 수 있습니다.
 
 > ⚠️ ISR에서 많은 task를 깨움
 
