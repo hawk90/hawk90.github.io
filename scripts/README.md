@@ -118,6 +118,23 @@ npm run gate:dependencies # fails on high-severity production dependency advisor
 
 The scan covers Markdown, public text assets, and the final `dist` artifact.
 
+### Writing rubric score
+
+```bash
+npm run audit:rubric                                   # per-series averages
+npm run audit:rubric -- --series src/content/blog/embedded/modern-recipes
+npm run audit:rubric -- <post.md>...                   # score + fix list
+```
+
+Scores posts against a writing rubric (voice, notation, structure, junior-level
+explanation, code, links, metadata) and lists every deduction with its
+criterion ID, line and fix. The rubric itself is local-only
+(`<main checkout>/.claude/rubric/`); without it the script prints "skipped" and
+exits 0. Criteria judged by a reviewer agent are merged from hash-keyed receipts
+(`--receipt <post.md> <findings.json>`); a receipt stops counting when the post
+changes or when a criterion it judged changes. pre-push runs it on the pushed
+posts; it never blocks.
+
 ### Tooling contract audit
 
 ```bash
