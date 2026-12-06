@@ -2,6 +2,7 @@
 title: "PROFINET IO 모델 — Controller·Device·Supervisor 역할 추적"
 slug: "embedded/protocols/industrial-ethernet/chapter07-profinet-io"
 date: 2026-05-13T09:07:00
+updated: 2026-12-07T09:00:00+09:00
 description: "PROFINET IO의 DCP·AR·CR·APDU status·data hold·alarm·MRP를 p-net public/v1.0.4 소스와 PI System Description으로 따라가고, 합성 DCP·RT 프레임을 tshark로 풀어 봅니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 7
@@ -189,6 +190,23 @@ System Description 3.1절은 consumer가 주기 데이터의 도착을 감시하
 | 허용 범위 | `data_hold_factor` 1..0x1E00 (`pf_cmdev.c` 3238~3239행) |
 
 타이머는 카운터를 올리기 전에 먼저 `dht >= data_hold_factor`를 검사하므로, 마지막 유효 프레임 뒤 data_hold_factor+1번째 감시 주기에서 끊깁니다. 예를 들어 update time 1 ms, data hold factor 3이면 유효한 프레임이 약 3~4 ms 동안 오지 않을 때 연결이 끊깁니다. DataValid가 0인 프레임은 도착해도 무시되어 카운터를 리셋하지 않습니다(350~357행). 몇 번 놓치면 끊기는지는 정해진 값이 없고, IOCR마다 Connect에서 정한 data hold factor가 결정합니다. 연결이 끊긴 뒤 출력을 어떤 값으로 둘지는 장치 애플리케이션이 정합니다.
+
+### 프레임이 도착했는데 입력을 쓰지 못하는 예
+
+다음은 위 decoder에 넣을 **합성 APDU status**입니다. IO payload와 전체 PROFINET 프레임의 검증을 대신하지 않습니다.
+
+| status 4 B | decoder로 확인되는 차이 | 다음 확인 |
+|---|---|---|
+| `12 34 35 00` | primary·valid·run·station normal | 해당 IOCR의 cycle과 데이터 갱신 |
+| `12 34 31 00` | DataValid만 0 | 도착 카운터와 유효 데이터 카운터를 구분 |
+| `12 34 25 00` | ProviderState의 Run이 0 | provider의 운전 상태와 장치 진단 |
+| `12 34 15 00` | station normal이 0 | alarm·diagnosis로 문제 범위 확인 |
+
+어느 행이든 payload의 센서값이 같은 숫자일 수 있습니다. 숫자만 보고 갱신 여부를 판정하지 않고 IOCR의 cycle·status와 장치 데이터를 함께 봅니다. decoder는 네 바이트를 풀 뿐, 수신 프레임을 소비해도 되는지를 최종 결정하는 consumer가 아닙니다.
+
+예를 들어 `send_clock_factor=2, reduction_ratio=4`이면 기대 CycleCounter 간격은 8입니다. `65528 → 0`은 16 bit 차이로 8이므로 wrap을 포함한 정상 간격입니다. `0 → 0`은 중복일 수 있고, `0 → 16`은 두 전송 간격이 지났다는 관찰입니다. 후자는 캡처 누락이나 송신·수신 경로의 지연도 가능한 원인이므로, 곧바로 장치가 한 번 송신하지 않았다고 단정하지 않습니다.
+
+Data hold 표의 시간은 p-net 해당 버전의 검사 순서를 설명한 값입니다. 다른 스택이나 실제 task scheduling에서도 정확히 3~4 ms에 오류 통지가 나온다는 보장은 없습니다. 제품의 watchdog 의미와 마지막 유효 데이터 시각, 감시 callback 시각, 애플리케이션 통지 시각을 나눠 확인합니다.
 
 ## Record와 alarm: 서로 다른 오류 경로
 

@@ -45,6 +45,19 @@ The `src` is the path under `/images/blog/`, with or without `.svg`.
 
 ## Other scripts
 
+### Industrial Ethernet article examples
+
+```bash
+node scripts/verify-industrial-ethernet-series.mjs
+```
+
+Requires the repository's Node dependencies and `clang`. Extracts examples from
+all twelve Industrial Ethernet chapters, checks synthetic packet/timing inputs,
+compiles the release-time arithmetic with ASan/UBSan, parses shell syntax, and
+checks Markdown rendering, internal links, fragments and image paths. It needs
+no private source checkout, root privileges, VM or physical NIC. It does not
+reproduce the articles' historical captures or validate hardware timing.
+
 ### CAN Bus article examples
 
 ```bash

@@ -2,6 +2,7 @@
 title: "산업용 이더넷 분석 — 일반 이더넷과 결정성 요구의 차이"
 slug: "embedded/protocols/industrial-ethernet/chapter01-overview"
 date: 2026-05-13T09:01:00
+updated: 2026-12-07T09:00:00+09:00
 description: "표준 Ethernet이 산업 제어에 부족한 이유를 TCP 재전송 상수와 VM 지연 꼬리로 보이고, EtherCAT·PROFINET·POWERLINK·Sercos·TSN이 결정성을 만드는 네 가지 전략을 정리합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 1
@@ -14,7 +15,7 @@ topics: ["embedded", "embedded/protocols"]
 
 > **"산업 통신의 deadline은 제어 대상이 정하며, 링크 속도만으로 지연 상한을 보장할 수 없습니다."** 산업용 이더넷은 표준 Ethernet을 *결정적(deterministic)*으로 길들이는 기술의 묶음입니다.
 
-대학에서 배우는 Ethernet은 "best-effort 패킷 망"입니다. 패킷이 늦게 도착해도, 순서가 바뀌어도, 가끔 손실되어도 TCP가 알아서 복구합니다. 데스크톱과 데이터센터에서는 이 방식이 충분히 잘 동작합니다.
+일반적인 Ethernet/IP 망은 별도의 시간 보장 없이 best-effort로 운용되는 경우가 많습니다. TCP를 쓰는 애플리케이션은 손실이나 순서 변경을 전송 계층에서 복구할 수 있습니다. Ethernet 자체가 TCP를 요구하거나 재전송을 제공하는 것은 아닙니다. 산업 통신에서도 어떤 계층이 손실과 지연을 책임지는지부터 구분해야 합니다.
 
 공장에서는 "알아서 복구"에 걸리는 시간이 문제입니다. Linux v6.12의 `include/net/tcp.h`는 재전송 timeout 하한의 기본값 `TCP_RTO_MIN`을 `HZ/5`, 즉 200 ms로, 첫 RTO `TCP_TIMEOUT_INIT`을 `1*HZ`(RFC 6298 2.1절의 1초)로 정의합니다. 같은 판의 `ip-sysctl.rst`도 `tcp_rto_min_us`의 기본값을 200000 μs로 적습니다. 250 μs 주기로 도는 모션 제어에서 손실을 RTO로 복구한다면 기본 하한만으로 800 주기가 지나갑니다. 기본값 3으로 켜져 있는 tail loss probe(`tcp_early_retrans`)가 더 일찍 재전송할 수는 있지만, 그것도 RTT 단위로 기다린 뒤의 일이고 재전송 시각의 상한은 아닙니다. 복구가 되긴 하지만 제어 루프 입장에서는 이미 늦었습니다.
 
@@ -106,13 +107,13 @@ VLAN 우선순위 큐를 써서 hard 트래픽을 *먼저 내보냅니다*. 더 
 |---|---|---|
 | EtherCAT | EtherCAT Technology Group (ETG) | on-the-fly 처리·FMMU·DC (Ch 3~5) |
 | PROFINET | PROFIBUS & PROFINET International (PI) | RT·IRT·IO 모델 (Ch 6~7) |
-| EtherNet/IP | ODVA | CIP over TCP/UDP (Ch 12) |
+| EtherNet/IP | ODVA | CIP 객체·explicit/implicit 메시징·RPI ([Ch 12](/blog/embedded/protocols/industrial-ethernet/chapter12-comparison#ethernetip의-cip-메시징과-rpi)) |
 | POWERLINK | EPSG | MN/CN polling (Ch 10) |
 | Sercos | Sercos International e.V. | on-the-fly 실시간 채널 (Ch 12) |
 
 [ODVA](https://www.odva.org/technology-standards/key-technologies/ethernet-ip/)는 EtherNet/IP가 상위 계층에 CIP를 쓰고 실시간 주기 데이터에 UDP를 쓴다고 설명합니다. [Sercos International](https://www.sercos.org/technology/)은 Sercos의 통신 주기를 31.25 μs~65 ms로 설정할 수 있다고 밝힙니다. 이런 단체 자료의 숫자는 규격이 허용하는 범위이고, 특정 제품 조합이 그 값을 낸다는 뜻은 아닙니다. 이 시리즈에서 EtherCAT 주기 통신의 실제 코드는 [SOEM v1.4.0](https://github.com/OpenEtherCATsociety/SOEM/blob/v1.4.0/soem/ethercatmain.c)을 기준으로 읽습니다.
 
-이들 아래에는 **TSN**이 *공통 인프라*로 깔립니다. [IEEE TSN Task Group](https://1.ieee802.org/tsn/)은 TSN을 "a set of standards specified by IEEE 802"라고 정의하고, 이전 AVB Task Group에서 이어졌다고 밝힙니다. 산업 자동화용 공통 프로파일인 [IEC/IEEE 60802](https://1.ieee802.org/tsn/iec-ieee-60802/)는 2026-06-29에 발행되었습니다. PI FAQ는 PROFINET이 V2.4부터 IEEE 802.1/802.3 기본 메커니즘 위에서 쓰이도록 규정되었고, 그 구성을 CC-D로 정의했다고 설명합니다.
+**TSN**은 응용 프로토콜을 위한 공통 인프라로 사용할 수 있습니다. 위 기술이 모두 TSN 위에서 동작하거나, 기존 장치를 TSN 스위치에 연결하면 자동으로 전환된다는 뜻은 아닙니다. [IEEE TSN Task Group](https://1.ieee802.org/tsn/)은 TSN을 "a set of standards specified by IEEE 802"라고 정의하고, 이전 AVB Task Group에서 이어졌다고 밝힙니다. 산업 자동화용 공통 프로파일인 [IEC/IEEE 60802](https://1.ieee802.org/tsn/iec-ieee-60802/)는 2026-06-29에 발행되었습니다. PI FAQ는 PROFINET이 V2.4부터 IEEE 802.1/802.3 기본 메커니즘 위에서 쓰이도록 규정되었고, 그 구성을 CC-D로 정의했다고 설명합니다.
 
 ## 시리즈 로드맵
 
@@ -131,9 +132,22 @@ VLAN 우선순위 큐를 써서 hard 트래픽을 *먼저 내보냅니다*. 더 
 | Ch 9 | TSN 스케줄링 |
 | Ch 10 | POWERLINK |
 | Ch 11 | Linux 실시간 구현 |
-| Ch 12 | 조건별 비교와 선택 |
+| Ch 12 | EtherNet/IP CIP·RPI·패킷률 계산, 조건별 비교와 선택 |
 
 EtherCAT을 먼저 깊이 보는 이유는 두 가지입니다. 첫째, *오픈소스 master(SOEM, IgH)*가 있어 직접 빌드하고 실행해 볼 수 있습니다. Ch 4와 Ch 5에서는 Debian VM에서 SOEM을 빌드해 veth로 보낸 실제 프레임을 tshark로 풉니다. 둘째, ESC 데이터시트가 공개되어 있어 프레임 형식부터 레지스터까지 1차 자료로 확인할 수 있습니다. EtherCAT을 기준으로 잡아 두면 다른 기술이 어떤 *타협*을 골랐는지 보입니다.
+
+## 실습을 따라가는 두 경로
+
+먼저 Ethernet header와 EtherType, byte order, Linux 인터페이스와 송신 큐 개념을 익힙니다. TCP/IP 지식만으로는 L2에서 직접 교환하는 EtherCAT·PROFINET RT 프레임을 읽기 어렵습니다. 실습은 다음 두 경로로 나눌 수 있습니다.
+
+| 경로 | 이 시리즈에서 할 일 | 그 결과의 의미 |
+|---|---|---|
+| 장비 없이 계산·해석 | Ch 2의 PTP 산술, Ch 4의 프레임 parser, Ch 7의 status 해석, Ch 9·10·12의 부하 계산 | 형식·단위·경계 조건 확인 |
+| Linux 시험 환경과 대상 장비 | Ch 5의 마스터 초기화, Ch 6·7의 장치 구성, Ch 8·9의 큐·시계 설정, Ch 10·11의 주기 측정 | 해당 구성에서의 동작·시간 측정 |
+
+장비 없는 예제는 저장소 루트에서 `node scripts/verify-industrial-ethernet-series.mjs`로 검산할 수 있습니다. 스크립트는 글의 코드 블록을 직접 추출하고 합성 입력으로 실행합니다. 기존 VM 캡처를 다시 생성하거나 물리 장치와 통신하지 않습니다. C 예제 검산에는 `clang`이 필요합니다.
+
+읽는 동안 각 장에서 남길 질문도 정해 둡니다. Ch 1~2에서는 요구 주기와 측정 경계를, Ch 3~5에서는 process image와 장치 상태를, Ch 6~7에서는 구성 파일과 방향별 유효성을 적습니다. Ch 8~9에서는 시계·큐·경로별 시간 예산을, Ch 10~11에서는 프레임 수와 호스트 지연을 정리합니다. Ch 12에서는 그 기록을 같은 조건의 후보 비교로 묶습니다.
 
 ## 자주 하는 오해
 

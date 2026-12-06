@@ -2,6 +2,7 @@
 title: "TSN 표준 분석 — IEEE 802.1 Time-Sensitive Networking 개요"
 slug: "embedded/protocols/industrial-ethernet/chapter08-tsn"
 date: 2026-05-13T09:08:00
+updated: 2026-12-07T09:00:00+09:00
 description: "TSN의 시간 동기화·예약 전송·선점·스트림 감시·중복 제거·설정 기능을 IEEE 802.1 TSN Task Group 자료로 정리하고, Linux의 대응 인터페이스(taprio·ethtool MAC Merge·tc gate)를 VM에서 확인합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 8
@@ -60,7 +61,7 @@ delay_mechanism		P2P
 
 grandmaster가 죽었을 때 다른 시계로 넘어가는 hot standby는 기본 802.1AS의 BMCA(Best Master Clock Algorithm) 재선출과 다른 기능입니다. IEEE는 [802.1ASdm-2024](https://1.ieee802.org/tsn/802-1asdm/)(2024-10-04 발행)에서 "hot standby without use of the Best Master Clock Algorithm (BMCA)"를 별도 amendment로 다룹니다.
 
-Ch 2의 VM 실험에서 software timestamp ptp4l은 실제 오프셋이 0인 시계에 최대 4313 ns를 보고했습니다. 같은 VM의 veth는 `ethtool -T`에서 `PTP Hardware Clock: none`이었습니다. TSN의 시간 기반 기능이 하드웨어 timestamp와 PHC를 요구하는 이유가 여기에 있습니다.
+Ch 2의 VM 실험에서 software timestamp ptp4l은 실제 오프셋이 0인 시계에 최대 4313 ns를 보고했습니다. 같은 VM의 veth는 `ethtool -T`에서 `PTP Hardware Clock: none`이었습니다. 정밀한 시간 기반 구성을 위해 하드웨어 timestamp와 PHC 지원을 확인하는 이유가 여기에 있습니다. 기능별 실제 요구와 허용 오차는 별도로 확인합니다.
 
 ## Qbv: 시간대별 전송 기회
 
@@ -87,7 +88,7 @@ Error: Device does not have a PTP clock.
 
 full offload는 NIC의 PHC로 GCL을 돌리므로, PHC가 없으면 Linux v6.12 `net/sched/sch_taprio.c` 1627~1629행에서 이 메시지를 내고 거부합니다. 설정 형식과 시계 모드는 [Ch 9](/blog/embedded/protocols/industrial-ethernet/chapter09-tsn-scheduling)에서 자세히 다룹니다.
 
-게이트가 닫히기 직전에 시작한 프레임은 끝까지 나갑니다. 그래서 예약 구간 *앞*에 아무것도 시작하지 못하게 하는 guard band를 둡니다. 예를 들어 VLAN 태그 하나를 포함해 FCS까지 1522 B인 프레임은 preamble/SFD 8 B와 IPG 12 B를 더해 1 Gbit/s에서 1542 × 8 ns = **12,336 ns**를 차지합니다. guard band는 적어도 이만큼이어야 합니다.
+게이트가 닫히기 직전에 시작한 프레임은 끝까지 나갑니다. 그래서 예약 구간 *앞*에 아무것도 시작하지 못하게 하는 guard band를 둡니다. 예를 들어 VLAN 태그 하나를 포함해 FCS까지 1522 B인 프레임은 preamble/SFD 8 B와 IPG 12 B를 더해 1 Gbit/s에서 1542 × 8 ns = **12,336 ns**를 차지합니다. 선점 없이 이 최대 길이를 허용하는 모델에서는 이 선로 점유 시간을 guard 예산의 기준으로 삼습니다.
 
 ## Qbu와 802.3br: 프레임 선점
 
@@ -174,11 +175,26 @@ TSN은 애플리케이션 데이터 모델을 정하지 않습니다. 그래서 
 | MAC Merge | `ethtool --show-mm` | Debian 12의 ethtool 6.1에 명령 없음 |
 | stream gate | `tc ... action gate` | 소프트웨어로 동작 |
 
+## 기능 이름을 실제 경로에 대응시키기
+
+가상의 경로를 `송신 NIC → bridge A → bridge B → 수신 NIC`로 잡아 봅니다. NIC 두 개만 Qbv를 지원하고 bridge A가 다른 트래픽과 같은 출력 큐를 쓴다면, NIC에서 지킨 송신 시각만으로 중간 대기를 제한할 수 없습니다. 각 hop의 출력 포트에서 어떤 큐와 시계를 쓰는지 적어야 합니다.
+
+| 요구 | 경로에서 확인할 조건 | 빠졌을 때 생기는 문제 |
+|---|---|---|
+| 예약 구간 유지 | 필요한 포트의 GCL·큐 매핑·공통 시간 기준 | 다음 hop에서 자기 시간 창을 놓침 |
+| 선점으로 guard 축소 | 해당 링크 양끝의 MAC Merge와 실제 활성 상태 | 계산보다 긴 낮은 우선순위 프레임 간섭 |
+| stream별 과다 송신 제한 | stream 식별 규칙·gate·meter와 계수기 | 정상 stream 오분류 또는 간섭 유입 |
+| 복제 경로의 독립성 | 각 복제본이 지나는 링크·전원·장치 | 공유 장애에 두 복제본 동시 손실 |
+
+Qci의 traffic policing과 802.1CB의 복제처럼 모든 TSN 기능이 같은 형태의 전역 시간 동기를 요구하는 것은 아닙니다. 어떤 기능의 어떤 시간 요구를 검증하는지 구분합니다. 하드웨어 timestamp는 정밀한 시각 측정에, PHC는 NIC 시계에 해당합니다. PHC가 있다는 사실만으로 Qbv offload나 프레임 선점 지원까지 알 수는 없습니다.
+
+앞의 12,336 ns guard는 **선점 없이 최대 1522 B MAC 프레임을 허용하는 계산 모델**의 값입니다. 실제 guard에는 적용하는 길이 제한, 장치의 gate 동작과 시간 오차 여유를 반영합니다. 선점이 실제로 동작하는 링크에서는 fragment의 간섭 시간을 기준으로 다시 계산할 수 있습니다. `TX_ENABLED`만 보고 그 짧은 값을 적용하면 조건이 맞지 않습니다.
+
 ## 정리
 
 - TSN은 IEEE 802가 정한 표준 묶음이고, 산업용 기능 조합은 IEC/IEEE 60802 프로파일이 정합니다.
-- 시간 기반 기능은 802.1AS와 하드웨어 timestamp를 전제로 합니다. VM의 software timestamp는 μs 단위 오차를 보였습니다.
-- Qbv 게이트는 송신 자격만 주고, 경계 보호에는 최대 프레임 시간(1 Gbit/s에서 1522 B 기준 12,336 ns) 이상의 guard band가 필요합니다.
+- 분산된 시간 창을 맞출 때는 공통 시간 기준과 허용 동기 오차를 정하고 하드웨어 timestamp 지원을 확인합니다. VM의 software timestamp는 μs 단위 오차를 보였습니다.
+- Qbv 게이트는 송신 자격만 줍니다. 선점 없는 예제의 guard 예산은 최대 프레임 시간(1 Gbit/s에서 1522 B 기준 12,336 ns)을 기준으로 잡습니다.
 - 선점은 `TX_ENABLED`(관리상)와 `TX_ACTIVE`(실제 동작)가 따로 있고, verify를 켜면 그 성공이 `TX_ACTIVE`의 조건입니다.
 - Qci는 입구에서 stream별로 세고 거르고 막습니다. tc gate 실험에서 닫힌 구간에 도착한 프레임(두 실행에서 170/400, 205/400)이 계수기에 drop으로 남았습니다.
 - 802.1CB는 복제로 재구성 대기를 없애지만, 공유 지점의 고장은 막지 못합니다.

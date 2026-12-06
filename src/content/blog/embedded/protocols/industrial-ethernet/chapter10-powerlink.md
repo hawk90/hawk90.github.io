@@ -2,6 +2,7 @@
 title: "POWERLINK과 OpenSAFETY 분석 — 산업 안전 통신 프로토콜"
 slug: "embedded/protocols/industrial-ethernet/chapter10-powerlink"
 date: 2026-05-13T09:10:00
+updated: 2026-12-07T09:00:00+09:00
 description: "openPOWERLINK V2.7.2를 Debian VM에서 빌드해 MN을 veth에 띄우고 SoA·SoC·ASnd 프레임과 50 ms 주기를 tshark로 확인한 뒤, 선로 시간 하한과 프로세스 이미지 API, openSAFETY의 책임 경계를 정리합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 10
@@ -164,6 +165,21 @@ wireFloorNs(32) = 443520n
 ```
 
 CN 수 상한 239는 MN 기본 주소 240(`0xF0`) 아래의 NodeID 범위에서 온 값입니다. NodeID 범위와 실제로 연결할 수 있는 CN 수는 별개입니다.
+
+### 비동기 프레임 하나를 추가하면
+
+앞의 모델은 CN마다 PReq/PRes를 한 번씩 교환하는 기본 polling을 가정합니다. multiplexing이나 PRes chaining을 사용하는 구성의 프레임 수에 그대로 적용하지 않습니다. 링크 속도 인자는 같은 산술의 민감도를 보는 입력이며, 값을 바꾼다고 사용 중인 POWERLINK 제품이 그 속도를 지원하게 되지는 않습니다.
+
+CN 8대의 하한은 120.96 μs입니다. 여기에 FCS 포함 1518 B인 비동기 Ethernet 프레임 한 개를 같은 주기 안에 허용한다고 가정하면 100 Mbit/s에서 `(1518 + 20) × 80 ns = 123.04 μs`를 더 씁니다. 합계는 **244 μs**라 200 μs 주기에는 이미 들어가지 않습니다. 비동기 전송을 매 주기 허용할지, 어떤 길이로 제한할지가 주기 예산의 일부입니다.
+
+| 관측 대상 | 확인할 질문 |
+|---|---|
+| SoC 간격 | MN이 주기를 시작하는 시각이 얼마나 흔들리는가 |
+| PReq → 대상 PRes | 해당 CN의 응답이 제한 시간 안에 오는가 |
+| application process image | 받은 데이터가 언제 애플리케이션에 반영되는가 |
+| SoA·ASnd 구간 | 비동기 데이터가 남은 시간 안에 들어오는가 |
+
+SoC가 설정 주기대로 보인다는 것만으로 CN의 process data 교환까지 성공했다고 말할 수 없습니다. 위 VM 캡처도 MN이 보낸 메시지의 관측 결과입니다. 물리 CN의 응답·실제 I/O 갱신·동기 정확도는 해당 장치에서 별도로 확인해야 합니다.
 
 ## openPOWERLINK의 실제 API로 읽기
 
