@@ -433,10 +433,12 @@ function check(post) {
   const fmtCount = (re) => (text.match(re) ?? []).length;
   const koEn = fmtCount(/[가-힣]{2,}\s?\([A-Za-z][a-z]+(?: [a-z]+)*\)/g);
   const enKo = fmtCount(/\b[A-Za-z]{3,}(?: [A-Za-z]+)*\s?\([가-힣][가-힣 ]*\)/g);
-  if (koEn && enKo) add('NOT-2', null, `병기 형식 혼용: 한글(English) ${koEn} / English(한글) ${enKo}`, '한 형식으로 (결정 전: 다수 형식 한글(English))');
+  const decided = lists.decided ?? {};
+  if (decided['NOT-2'] === 'ko-en' ? enKo : koEn && enKo) add('NOT-2', null, `병기 형식: 한글(English) ${koEn} / English(한글) ${enKo}`, decided['NOT-2'] === 'ko-en' ? '한글(English)로 (결정된 형식)' : '한 형식으로');
   const acFull = fmtCount(/\b[A-Z]{2,5}\s?\((?:[A-Z][a-z]+[ -]?){2,}\)/g);
   const fullAc = fmtCount(/(?:[A-Z][a-z]+[ -]){1,5}\([A-Z]{2,5}\)/g);
-  if (acFull && fullAc) add('NOT-3', null, `약어 풀이 형식 혼용: ACR(Full) ${acFull} / Full(ACR) ${fullAc}`, '한 형식으로 (결정 전: 다수 형식 ACR(Full Name))');
+  if (decided['NOT-3'] === 'acr-full' ? fullAc : acFull && fullAc) add('NOT-3', null, `약어 풀이 형식: ACR(Full) ${acFull} / Full(ACR) ${fullAc}`, decided['NOT-3'] === 'acr-full' ? 'ACR(Full Name)으로 (결정된 형식)' : '한 형식으로');
+  if (decided['NOT-5'] === 'KB') for (const r of prose) for (const m of r.clean.matchAll(/\b\d+(?:\.\d+)? ?(KiB|MiB|GiB)\b/g)) add('NOT-5', r.n, `“${m[0]}”`, `${m[1].replace('i', '')} (1024 기준, 결정된 형식)`);
 
   // NOT-4 unit spacing
   for (const r of prose) for (const m of r.clean.matchAll(/(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)(ms|us|µs|μs|ns|MHz|kHz|GHz|Hz|KB|MB|GB|KiB|MiB|GiB|mA|mV|V)\b/g)) add('NOT-4', r.n, `“${m[0]}”`, `${m[1]} ${m[2]}`);
@@ -530,7 +532,7 @@ function check(post) {
       else if (/[A-Za-z]{3}/.test(cm[1])) enC++;
     }
   }
-  if (koC >= crit('COD-2').min_each && enC >= crit('COD-2').min_each) add('COD-2', null, `코드 주석 한글 ${koC}줄 / 영어 ${enC}줄 혼용`, '한 언어로 (결정 대기: 축 문서 §8-5)');
+  if ((lists.decided ?? {})['COD-2'] === 'en' ? koC >= crit('COD-2').min_each : koC >= crit('COD-2').min_each && enC >= crit('COD-2').min_each) add('COD-2', null, `코드 주석 한글 ${koC}줄 / 영어 ${enC}줄`, (lists.decided ?? {})['COD-2'] === 'en' ? '주석은 영어로, 설명은 본문으로 (결정된 형식)' : '한 언어로');
 
   // COD-3 comparison labels
   const labels = new Set();
