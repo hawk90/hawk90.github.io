@@ -133,7 +133,10 @@ form axis 0–10 by band description and the AdSense axes A–G, citing lines, a
 sha256 and by a fingerprint of each axis definition. A changed post, or a
 changed axis, makes only that part stale. The script's own checks are finders:
 they list lines (a term written two ways, code with no lead sentence) and never
-score. The rubric is local-only (`<main checkout>/.claude/rubric/`); without it
+score. Each post also gets a shape summary (paragraph length, section count,
+longest code block, summary bullets, tags, cross-series links) next to the
+style guide's reference range and the series median; outside the range means
+"look for a reason", never a deduction. The rubric is local-only (`<main checkout>/.claude/rubric/`); without it
 the script prints "skipped" and exits 0. pre-push runs it on the pushed posts
 and never blocks.
 

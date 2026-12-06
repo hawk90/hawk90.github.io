@@ -10,7 +10,8 @@
 //
 // This script never scores. Its checks are finders: they point at lines a
 // reader should look at (a term written two ways, a long sentence, code with
-// no lead sentence). Their search conditions live in lists.yaml `finders`;
+// no lead sentence), and a shape summary sets measured facts next to the
+// style guide's reference ranges. Search conditions live in lists.yaml `finders`;
 // they are not criteria.
 //
 // The rubric is local-only: <main checkout>/.claude/rubric/ and
@@ -618,6 +619,54 @@ function check(post) {
   return F;
 }
 
+// ── post shape (reference ranges) ──────────────────────────────────────────
+// Measured facts about the post next to the style guide's reference range
+// ("참고: 보통 …", lists.yaml `reference`) and the series' median. Outside the
+// range means "look for a reason", never a deduction.
+const REF = lists.reference ?? {};
+function shape(post) {
+  const paras = paragraphs(post.recs).filter((p) => !p.quote).map((p) => splitSentences(p.text).length).filter((n) => n > 0);
+  const main = post.sections.filter((s) => !FIXED.has(s.title));
+  const longest = post.code.reduce((a, c) => (c.lines.length > (a?.lines.length ?? -1) ? c : a), null);
+  const wrap = post.sections.find((s) => s.title === '정리');
+  let cross = 0;
+  for (const r of post.recs.filter((x) => x.kind !== 'blank')) {
+    for (const m of r.text.matchAll(/\]\(\/blog\/([^)#\s]+?)\/?(?:#[^)]*)?\)/g)) {
+      const t = bySlug.get(m[1]);
+      if (t && t.fm.series && t.fm.series !== post.fm.series) cross++;
+    }
+  }
+  return {
+    paragraph_sentences: paras.length ? { v: median(paras) } : null,
+    main_sections: { v: main.length },
+    code_max_lines: longest ? { v: longest.lines.length, line: longest.start } : null,
+    summary_bullets: wrap ? { v: wrap.recs.filter((r) => r.kind === 'list' && /^[-*+]\s/.test(r.text)).length, line: wrap.n } : null,
+    tags: { v: Array.isArray(post.fm.tags) ? post.fm.tags.length : 0 },
+    cross_series_links: { v: cross },
+  };
+}
+const shapeCache = new Map();
+function seriesShape(series) {
+  if (!series) return {};
+  if (shapeCache.has(series)) return shapeCache.get(series);
+  const ps = (bySeries.get(series) ?? []).map(shape);
+  const out = {};
+  for (const k of Object.keys(REF)) {
+    const vs = ps.map((x) => x[k]?.v).filter((v) => typeof v === 'number');
+    out[k] = vs.length >= 5 ? median(vs) : null;
+  }
+  shapeCache.set(series, out);
+  return out;
+}
+function outside(k, v) {
+  const r = REF[k];
+  if (r.min != null && v < r.min) return r.below ?? '적음';
+  if (r.max != null && v > r.max) return r.above ?? '많음';
+  return null;
+}
+const rangeText = (r) => (r.min != null && r.max != null ? `${r.min}~${r.max}${r.unit}` : r.min != null ? `${r.min}${r.unit} 이상` : `${r.max}${r.unit} 이내`);
+const num = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
+
 // ── reader scores (receipts) ───────────────────────────────────────────────
 const FORM = Object.entries(rubric.form ?? {});
 const VALUE = Object.entries(rubric.value ?? {});
@@ -735,6 +784,8 @@ const results = targets.map((p) => ({
   draft: p.fm.draft === true,
   receipt: readReceipt(p),
   candidates: check(p).sort((a, b) => (a.line ?? 0) - (b.line ?? 0)),
+  shape: shape(p),
+  seriesShape: seriesShape(p.fm.series),
 }));
 
 const statusNote = {
@@ -776,6 +827,17 @@ if (!fileArgs.length && !seriesArg) {
       if (low.length) console.log(`   축: ${low.join(' · ')}`);
     }
     if (quiet) continue;
+    const rows = Object.entries(REF).filter(([k]) => r.shape[k]);
+    if (rows.length) {
+      console.log('   글 모양 (감점 아님 — 참고 범위를 벗어나면 이유가 있는지 본다):');
+      for (const [k, d] of rows) {
+        const m = r.shape[k];
+        const ser = r.seriesShape[k];
+        const flag = outside(k, m.v);
+        const at = m.line && k === 'code_max_lines' ? ` (L${m.line})` : '';
+        console.log(`   · ${d.label}: ${num(m.v)}${d.unit}${at} — 시리즈 보통 ${ser == null ? '-' : num(ser) + d.unit}, 참고 ${rangeText(d)} (${d.rule})${flag ? `  ← ${flag}` : ''}`);
+      }
+    }
     if (rc.findings?.length) {
       console.log('   고칠 것 (채점):');
       for (const f of rc.findings) console.log(`   - [${f.id}]${f.line ? ` L${f.line}` : ''} ${f.msg} → ${f.fix}`);
