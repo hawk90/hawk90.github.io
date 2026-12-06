@@ -111,6 +111,8 @@ if (Button::read()) {
 }
 ```
 
+`toggle()`과 `configure()`는 read-modify-write이므로 다른 task/ISR의 같은 레지스터 갱신과 경쟁할 수 있습니다. BSRR의 단일 set/reset store와 같은 원자성으로 취급하지 않으며 설정 접근을 직렬화해야 합니다.
+
 Pin number도 컴파일 타임에 결정됩니다. invalid pin은 `static_assert`로 잡힙니다.
 
 ## 어셈블리 출력
@@ -250,7 +252,7 @@ public:
     template<AltFn Af>
     static void configure_alt() {
         static_assert(static_cast<uint8_t>(Af) < 16, "invalid alternate function");
-        configure(GpioMode::Alt);
+        // 출력 전환 전 AFR 준비; 재설정 중인 peripheral은 먼저 정지
         // AFR[0] for pin 0-7, AFR[1] for pin 8-15
         constexpr int afr_idx = Pin / 8;
         constexpr int shift = (Pin % 8) * 4;
@@ -258,6 +260,7 @@ public:
         v &= ~(0b1111u << shift);
         v |= static_cast<uint32_t>(Af) << shift;
         port().AFR[afr_idx] = v;
+        configure(GpioMode::Alt);
     }
 };
 
@@ -334,7 +337,7 @@ runtime `pin`이면 shift가 명령으로 남고 범위 검사도 runtime `if`�
 Led::set();   // configure 안 함 — invalid mode
 ```
 
-configure를 RAII나 명시적 호출로 강제합니다.
+이 API의 set은 BSRR 명령을 쓸 뿐 현재 mode를 검사하지 않습니다. 실제 출력 구동에는 올바른 mode·클록·전기 설정이 먼저 필요합니다. 순서를 강제하려면 초기화 상태 타입이나 별도 factory/API 계약을 추가합니다.
 
 ### 3. Port clock 활성화 누락
 

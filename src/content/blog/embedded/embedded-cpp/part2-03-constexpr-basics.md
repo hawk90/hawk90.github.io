@@ -406,7 +406,7 @@ int main() {
 }
 ```
 
-Homebrew Clang 23.1.5와 g++-16, arm64 macOS에서 `clang++ -std=c++17 -Wall -Wextra -pedantic-errors constexpr-check.cpp -o constexpr-check && ./constexpr-check`가 경고 없이 exit 0이었습니다. 이는 해당 256개 표본의 오차 한계(1e-8)이며 임의 입력 전체의 수치 보장은 아닙니다.
+Homebrew Clang 23.1.5와 g++-16, arm64 macOS에서 `clang++ -std=c++17 -Wall -Wextra -pedantic-errors constexpr-check.cpp -o constexpr-check && ./constexpr-check`가 경고 없이 exit 0이었습니다. 이는 해당 256개 표본의 오차 한계(1e-8)이며 임의 입력 전체의 수치 보장은 아닙니다. 예제 sine/taylor_sin은 LUT 생성 범위의 유한 각도를 전제로 합니다. Infinity나 매우 큰 값을 반복 뺄셈으로 정규화하면 종료하지 않거나 정확도를 잃을 수 있으므로 일반 수학 라이브러리의 전체 입력 계약으로 쓰지 않습니다.
 
 상수식의 제약은 [C++20 초안 N4861의 expr.const](https://timsong-cpp.github.io/cppwp/n4861/expr.const)를 기준으로 합니다. 보드의 Flash/RAM 사용량과 부팅 시간은 이 호스트 실행으로 확인하지 않았습니다.
 
@@ -414,7 +414,7 @@ Homebrew Clang 23.1.5와 g++-16, arm64 macOS에서 `clang++ -std=c++17 -Wall -We
 
 - `constexpr`은 컴파일 타임에 값이 정해지는 변수와 함수에 모두 적용됩니다.
 - LUT와 CRC 테이블을 상수 초기화할 수 있으며 저장 위치는 링커 배치로 확인합니다.
-- `if constexpr`은 버려진 분기를 인스턴스화하지 않는 컴파일 타임 분기입니다. 상수 조건의 일반 `if`도 GCC에서는 같은 크기의 코드가 나왔으므로, 이 키워드의 가치는 코드 크기보다 컴파일 가능성에 있습니다.
+- Template 안에서 조건이 확정된 if constexpr의 discarded 분기는 인스턴스화하지 않습니다. Template 밖의 버려진 분기까지 문법·타입 오류를 모두 무시하는 기능은 아닙니다. 상수 조건의 일반 `if`도 GCC에서는 같은 크기의 코드가 나왔으므로, 이 키워드의 가치는 코드 크기보다 컴파일 가능성에 있습니다.
 - C++14부터 loop·branch·지역 변수를 `constexpr` 함수에 쓸 수 있고, C++20에서는 transient `new`와 virtual 호출까지 허용됐습니다.
 - `consteval` (C++20)은 런타임 호출을 차단하고, `constinit`은 static 초기화를 강제합니다.
 

@@ -218,11 +218,11 @@ Stack level 0, frame at 0xfffffffffa00:
 
 각 항목은 다음을 뜻합니다.
 
-- **`pc`** — 이 프레임에서 실행 중인 명령 주소입니다.
+- **`pc`** — 선택한 프레임에 대응하는 명령 주소입니다. 가장 안쪽 실행 프레임에서는 현재 정지 위치이고, 바깥 프레임에서는 unwind로 복원한 호출자 위치입니다. `frame`을 바꿔도 실행 위치 자체가 이동하지는 않습니다.
 - **`saved pc`** — 이 함수가 반환하면 돌아갈 주소입니다. `0xaaaaaaaa07f0`은 `bt`의 `#1` 주소와 같습니다.
 - **`called by frame at`** — 호출자 프레임의 위치(CFA)입니다.
 - **`Arglist`·`Locals`** — 인자와 지역 변수의 기준 주소입니다.
-- **`Saved registers`** — 이 함수가 프롤로그에서 저장한 레지스터의 위치입니다. arm64에서는 `x29`(FP)와 `x30`(LR)이 `stp`로 함께 저장됩니다.
+- **`Saved registers`** — 이 함수가 프롤로그에서 저장한 레지스터의 위치입니다. 위 arm64 `-O0` 빌드에서는 `x29`(FP)와 `x30`(LR)이 `stp`로 함께 저장됐습니다. 최적화·leaf 함수·프롤로그 위치에 따라 저장 여부와 위치는 달라집니다.
 
 그 자리를 직접 읽으면 호출자의 FP와 반환 주소가 나옵니다. 아래는 `gdb -batch`로 다시 실행한 별도 세션이라 스택 주소가 위와 `0x20` 다르지만, `x/2gx $fp`의 두 번째 값은 `saved pc`와 같은 `0x...07f0`입니다. 스택이 깨졌을 때 손으로 따라가는 출발점이 이 정보입니다.
 
@@ -485,13 +485,13 @@ main in section .text of /root/ch04/smash
 
 `'A'` 바로 위에 덮이지 않은 값이 보이고, 그중 `0x...081c`는 `main`의 *첫 명령* 주소입니다. 반환 주소라면 `bl` 바로 다음 명령이어야 하므로 이 값은 반환 주소가 아니라 스택에 남아 있던 다른 값입니다. 손으로 따라갈 때는 이처럼 후보 주소마다 `x/2i 주소-4`로 바로 앞이 `bl`인지 확인합니다.
 
-`bt no-filters`는 Python frame filter만 끄는 옵션이라 깨진 스택을 복구하지 못합니다. 깨진 스택의 원인은 오버런 자체이므로, [Sanitizers](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)의 ASan이나 stack protector로 *쓰는 순간*을 잡는 편이 빠릅니다.
+`bt no-filters`는 Python frame filter만 끄는 옵션이라 깨진 스택을 복구하지 못합니다. 깨진 스택의 원인은 오버런 자체입니다. [Sanitizers](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)의 ASan은 계측된 범위 밖 쓰기에서 오류를 보고하고, stack protector는 함수 반환 경로에서 canary 손상을 검사합니다. 둘을 모두 쓰는 순간에 멈추는 기능으로 보지는 않습니다.
 
 ---
 
 ## step에서 외부 함수 진입 건너뛰기
 
-`step`은 호출이 있으면 무조건 안으로 들어가서, 관심 없는 헬퍼나 라이브러리 안으로 빠지기 일쑤입니다. `skip`은 지정한 함수로 `step`이 *들어가지 않게* 합니다. backtrace에서 프레임을 숨기는 기능은 아닙니다.
+GDB의 기본 `step`은 줄 번호 정보가 있는 호출 함수에 진입하므로, 관심 없는 헬퍼나 디버그 정보가 설치된 라이브러리로 들어갈 수 있습니다. 줄 번호 정보가 없는 함수는 기본적으로 넘어갑니다. `skip`은 지정한 함수로 `step`이 *들어가지 않게* 합니다. backtrace에서 프레임을 숨기는 기능은 아닙니다.
 
 ```c title="skipdemo.c (5~10행)"
 int helper_len(const char* s) { return (int)strlen(s); }
@@ -535,7 +535,7 @@ Num   Enb Glob File                 RE Function
 
 ## *coredump의 backtrace*
 
-core 파일은 프로세스가 죽은 순간의 메모리와 레지스터 스냅샷이라, 살아 있는 프로세스와 같은 방식으로 `bt`를 풉니다. 이 VM은 `core_pattern`이 `systemd-coredump`로 설정돼 있어 `coredumpctl`로 core를 꺼냈습니다.
+core 파일은 프로세스의 메모리·레지스터 스냅샷입니다. 충돌 시 생성할 수 있고, GDB의 `generate-core-file`이나 `gcore`로 살아 있는 대상을 중지한 상태에서도 만들 수 있습니다. 어느 경우든 저장된 스냅샷에서 같은 방식으로 `bt`를 풉니다. 이 VM은 `core_pattern`이 `systemd-coredump`로 설정돼 있어 `coredumpctl`로 core를 꺼냈습니다.
 
 ```text
 $ ulimit -c unlimited; ./crash

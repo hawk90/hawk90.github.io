@@ -60,7 +60,7 @@ Make가 무엇을 하는지를 한 문장으로 줄이면 "*의존성 그래프�
 
 `hello.c`를 수정하면 `hello.c`의 mtime이 `hello.o`보다 커지고, `hello.o`의 mtime은 `hello`보다 커집니다. 이 연쇄가 끝까지 전파되어 최종 실행 파일까지 갱신됩니다. 반대로 `main.c`는 그대로이므로 `main.o`도 갱신될 이유가 없고, 결과적으로 Make는 그쪽 가지를 통째로 건너뜁니다.
 
-이 비교 규칙에는 예외가 셋 있습니다. 타겟 파일이 없으면 비교 없이 새로 만듭니다. `.PHONY`로 선언한 타겟은 같은 이름의 파일이 있어도 매번 레시피를 실행합니다([4.6절](https://www.gnu.org/software/make/manual/html_node/Phony-Targets.html)). `|` 뒤에 적는 order-only 의존성은 존재만 확인하고 시간은 비교하지 않습니다([4.3절](https://www.gnu.org/software/make/manual/html_node/Prerequisite-Types.html), Ch 2에서 실행해 봅니다). 그리고 Make가 보는 것은 파일 *내용*이 아니라 mtime입니다. 아래 "수정 후 재빌드"에서 내용은 그대로 두고 `touch`만 해도 다시 빌드되는 것으로 확인합니다.
+이 비교 규칙에는 예외가 셋 있습니다. 타겟 파일이 없으면 비교 없이 새로 만듭니다. `.PHONY`로 선언한 타겟은 같은 이름의 파일이 있어도 매번 레시피를 실행합니다([4.6절](https://www.gnu.org/software/make/manual/html_node/Phony-Targets.html)). `|` 뒤에 적는 order-only 의존성도 먼저 갱신하되 그 mtime은 현재 타겟의 재빌드 판정에서 제외합니다([4.3절](https://www.gnu.org/software/make/manual/html_node/Prerequisite-Types.html), Ch 2에서 실행해 봅니다). 그리고 Make가 보는 것은 파일 *내용*이 아니라 mtime입니다. 아래 "수정 후 재빌드"에서 내용은 그대로 두고 `touch`만 해도 다시 빌드되는 것으로 확인합니다.
 
 ---
 
@@ -327,7 +327,7 @@ Make가 한 규칙을 만났을 때 내부적으로 따지는 흐름은 이렇�
 
 1번이 비교보다 앞에 오는 것은 [매뉴얼 2.3절](https://www.gnu.org/software/make/manual/html_node/How-Make-Works.html)의 순서 그대로입니다. 4번 조건의 "하나라도"가 핵심입니다. 의존성 두 개 중 한 개만 새것이어도 레시피는 한 번 돌고, 그 결과로 타겟의 mtime이 새것이 되어 *그 타겟에 의존하는 상위 규칙*도 줄줄이 다시 돌게 됩니다. 의존성 그래프 한쪽이 자극을 받으면 위로 전파되는 셈입니다.
 
-> 📌 셸 한 줄, 한 규칙: 레시피의 각 줄은 *별도의 셸 프로세스*에서 실행됩니다([매뉴얼 5.3절](https://www.gnu.org/software/make/manual/html_node/Execution.html)). 그래서 `cd subdir`만 적어 둔 다음 줄에서 `make`를 호출해도 디렉터리는 원래대로 돌아가 있습니다. 한 셸 안에서 묶고 싶으면 `cd subdir && make`처럼 한 줄로 잇거나 `\` 줄바꿈을 사용합니다. 실행 결과는 아래 "흔한 실수 4"에 있습니다.
+> 📌 셸 한 줄, 한 규칙: 기본 설정에서는 레시피의 각 줄이 *별도의 셸 실행 문맥*에서 처리됩니다([매뉴얼 5.3절](https://www.gnu.org/software/make/manual/html_node/Execution.html)). 그래서 `cd subdir`만 적어 둔 다음 줄에서 `make`를 호출해도 디렉터리는 원래대로 돌아가 있습니다. 한 셸 안에서 묶고 싶으면 `cd subdir && make`처럼 한 줄로 잇거나 `\` 줄바꿈을 사용합니다. 실행 결과는 아래 "흔한 실수 4"에 있습니다.
 
 ---
 

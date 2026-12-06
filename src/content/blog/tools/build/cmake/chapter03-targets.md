@@ -231,7 +231,7 @@ cmake -B build                          # 기존 캐시 값을 유지
 | 둘 다 `STATIC` | `libB.a  libA.a` |
 | 둘 다 `SHARED` | `-Wl,-rpath,<빌드 디렉터리>  libB.dylib` |
 
-정적 라이브러리는 `A`의 심볼을 최종 링크에서 풀어야 하므로 `PRIVATE`이어도 `libA.a`가 따라옵니다. 공유 라이브러리는 `libB.dylib`가 `A`를 이미 링크했으므로 `app` 링크 줄에서 빠집니다. [정적 라이브러리의 링크 의존성](https://cmake.org/cmake/help/v4.4/manual/cmake-buildsystem.7.html#static-libraries)을 구분합니다.
+정적 라이브러리는 `A`의 심볼을 최종 링크에서 풀어야 하므로 `PRIVATE`이어도 `libA.a`가 따라옵니다. 공유 라이브러리는 `libB.dylib`가 `A`를 이미 링크했으므로 이 측정의 `app` 링크 줄에서 빠집니다. 이는 런타임에 A가 필요 없다는 뜻이 아닙니다. [정적 라이브러리의 링크 의존성](https://cmake.org/cmake/help/v4.4/manual/cmake-buildsystem.7.html#static-libraries)을 구분합니다.
 
 ### 한 줄 정의
 
@@ -480,7 +480,7 @@ message("After change: ${MY_VAR}")   # "child value"
 
 ### 타겟은 스코프를 가로질러 *전역*이다
 
-일반 빌드 타겟의 이름은 프로젝트 전체에서 사용할 수 있습니다. 예외는 IMPORTED 타겟입니다. 하위 디렉터리에서 `add_library(imp STATIC IMPORTED)`를 만들면 최상위의 `if(TARGET imp)`는 거짓이었고, `IMPORTED GLOBAL`로 만들면 참이었습니다(4.5.0). `find_package()`가 만드는 타겟도 IMPORTED이므로, 하위 디렉터리에서 찾은 패키지 타겟은 부모에서 보이지 않습니다. 3.24부터는 `find_package(... GLOBAL)`이나 `CMAKE_FIND_PACKAGE_TARGETS_GLOBAL`로 전역 IMPORTED 타겟을 만들 수 있습니다. [별칭 타겟 범위](https://cmake.org/cmake/help/v4.4/command/add_library.html#alias-libraries)를 참고합니다.
+일반 빌드 타겟의 이름은 프로젝트 전체에서 사용할 수 있습니다. 예외는 비전역 IMPORTED 타겟과 그것을 가리키는 로컬 ALIAS입니다. 하위 디렉터리에서 `add_library(imp STATIC IMPORTED)`를 만들면 최상위의 `if(TARGET imp)`는 거짓이었고, `IMPORTED GLOBAL`로 만들면 참이었습니다(4.5.0). `find_package()`가 만드는 타겟도 IMPORTED이므로, 하위 디렉터리에서 찾은 패키지 타겟은 부모에서 보이지 않습니다. 3.24부터는 `find_package(... GLOBAL)`이나 `CMAKE_FIND_PACKAGE_TARGETS_GLOBAL`로 전역 IMPORTED 타겟을 만들 수 있습니다. [별칭 타겟 범위](https://cmake.org/cmake/help/v4.4/command/add_library.html#alias-libraries)를 참고합니다.
 
 ```cmake
 # libs/mylib/CMakeLists.txt

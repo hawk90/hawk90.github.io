@@ -45,6 +45,71 @@ The `src` is the path under `/images/blog/`, with or without `.svg`.
 
 ## Other scripts
 
+### Industrial Ethernet article examples
+
+```bash
+node scripts/verify-industrial-ethernet-series.mjs
+```
+
+Requires the repository's Node dependencies and `clang`. Extracts examples from
+all twelve Industrial Ethernet chapters, checks synthetic packet/timing inputs,
+compiles the release-time arithmetic with ASan/UBSan, parses shell syntax, and
+checks Markdown rendering, internal links, fragments and image paths. It needs
+no private source checkout, root privileges, VM or physical NIC. It does not
+reproduce the articles' historical captures or validate hardware timing.
+
+### CAN Bus article examples
+
+```bash
+python3 -m venv /tmp/can-review-venv
+/tmp/can-review-venv/bin/python -m pip install python-can==4.6.1 cantools==40.7.1
+node scripts/verify-can-bus-series.mjs --python /tmp/can-review-venv/bin/python
+```
+
+Requires the repository's Node dependencies and `clang`. Extracts the twelve
+drafts' examples, checks timing, stuffing, arbitration keys, ESR fields, DLC,
+SDO and PGN parsing, and runs actual cantools/python-can virtual round trips
+and failure cases. Renders Markdown and checks links and image paths. Shell
+examples receive syntax checks only; no physical CAN interface or Linux vcan
+is configured. `--report /path/result.json` writes the results and article hashes.
+
+### Modern Embedded Recipes Part3 toolchain examples
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+MODERN_TOOLCHAIN_WORK=/tmp/modern-toolchain-check \
+node scripts/verify-modern-recipes-toolchain.mjs
+```
+
+Requires Arm GNU tools with newlib, QEMU ARM, Clang, Make, CMake and Ninja.
+Extracts Part3-01 through 11 examples and generates platform glue in the work
+folder. Checks ARM objects, ELF/strip, data/BSS startup, RAM execution, NOLOAD,
+constructors, newlib/nano, heap boundaries, optimization, archive order and
+Make/CMake linker dependencies. Includes expected failures and ASan/UBSan.
+Writes `commands.json` and `report.json` with article hashes. No downloads or
+repository content writes. Historical tables, silicon timing, picolibc,
+Linux sysroots, full HAL builds and remote CI remain outside this check.
+
+### Modern Embedded Recipes RTOS foundations
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+FREERTOS_KERNEL_DIR=/path/to/FreeRTOS-Kernel-11.2.0 \
+MODERN_RTOS_WORK=/tmp/modern-rtos-check \
+node scripts/verify-modern-recipes-rtos-foundations.mjs
+```
+
+Uses official FreeRTOS-Kernel V11.2.0 sources, Arm GNU 14.2.Rel1 with C headers,
+and QEMU ARM. Extracts Modern Part6-01 through 03 application examples and
+creates FreeRTOSConfig, startup, linker script and CMSDK UART glue in work.
+Runs the actual ARM_CM3 kernel: ISR assertions/priority limits, periodic drift,
+preemption/cooperation, tickless count and reload limit, zero-tick period
+rejection, and disconnect during authentication. Checks heap/size output
+against the article. No source downloads or repository content writes; writes
+commands, output, article/kernel hashes and results as JSON. QEMU counts do
+not establish physical WCET, jitter or power consumption.
+Also checks that the cited-symbol index includes both file and directory scopes.
+
 ### Write safety
 
 Scripts that rewrite content now preview by default. Pass `--apply` only after

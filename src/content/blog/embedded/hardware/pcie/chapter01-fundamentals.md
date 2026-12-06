@@ -14,11 +14,11 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"PCIe는 PCI의 공유 parallel bus를 point-to-point 직렬 링크로 바꾸고, 소프트웨어가 보는 configuration 모델은 PCI에서 그대로 물려받았습니다."** 토폴로지는 Root Port·Switch Port·Endpoint로 이루어진 트리이고, 장치는 자기 역할을 PCI Express Capability의 4비트 필드로 스스로 밝힙니다. 링크 속도는 2.5 GT/s에서 PCIe 7.0의 128 GT/s까지 올라갔고, 64 GT/s부터 Linux의 대역폭 계산은 encoding 손실을 빼지 않습니다.
 
-이 시리즈는 PCIe를 소프트웨어 쪽에서 봅니다. PCIe Base Specification 본문은 회원 전용이라 이 시리즈에서 인용하지 않습니다. 대신 Linux v6.12의 `drivers/pci`와 `include/uapi/linux/pci_regs.h`, QEMU 11.1.3의 PCIe 모델, pciutils 3.13.0 소스를 1차 자료로 씁니다. 레지스터 값은 모두 아래 QEMU 가상 머신에서 직접 읽었습니다.
+이 시리즈는 PCIe를 소프트웨어 쪽에서 봅니다. PCIe Base Specification 본문은 회원 전용이라 이 시리즈에서 인용하지 않습니다. 대신 Linux v6.12의 `drivers/pci`와 `include/uapi/linux/pci_regs.h`, QEMU 11.1.3의 PCIe 모델, pciutils 3.13.0 소스를 1차 자료로 씁니다. 본문의 레지스터 덤프는 아래 QEMU 가상 머신에서 읽은 값입니다. 소스의 필드 정의와 VM에서 관측한 동작은 실물 링크의 신호·training·처리량 검증과 구분합니다.
 
 ## 실험 환경
 
-시리즈 전체가 같은 가상 머신을 씁니다. Apple Silicon Mac에서 QEMU 11.1.3으로 Debian 13 arm64 클라우드 이미지(`debian-13-nocloud-arm64.qcow2`, SHA512SUMS로 검증)를 띄웠고, 게스트 커널은 Debian 패키지 `6.12.116+deb13-arm64`, `lspci`는 Debian의 pciutils 3.13.0입니다.
+시리즈 전체가 같은 가상 머신을 씁니다. Apple Silicon Mac에서 QEMU 11.1.3으로 Debian 13 arm64 클라우드 이미지(`debian-13-nocloud-arm64.qcow2`, SHA512SUMS로 검증)를 띄웠고, 최초 덤프의 게스트 커널은 Debian 패키지 `6.12.116+deb13-arm64`, `lspci`는 Debian의 pciutils 3.13.0입니다. 2026-12-01 재검증은 같은 장치 모델을 TCG·`-cpu max`로 실행하고 커널 `6.12.118+deb13-arm64`와 pciutils 3.13.0을 썼습니다. 별도 qcow2 overlay와 수집용 9p 장치를 추가했고 외부 네트워크는 연결하지 않았습니다. 아래 BDF·Capability chain·Link Status·ECAM 주소를 재현했으며, 이는 HVF와 TCG의 성능이 같다는 뜻은 아닙니다.
 
 ```bash
 qemu-system-aarch64 -M virt,iommu=smmuv3 -accel hvf -cpu host -smp 4 -m 4096 \
@@ -40,6 +40,8 @@ qemu-system-aarch64 -M virt,iommu=smmuv3 -accel hvf -cpu host -smp 4 -m 4096 \
  -device pcie-root-port,id=rp5,chassis=7,slot=7,x-speed=64,x-width=16 \
  -serial unix:ser.sock,server,nowait -monitor unix:mon.sock,server,nowait -display none
 ```
+
+실행 전에 `ov.qcow2`는 부팅 가능한 Debian 이미지의 작업용 overlay로 준비하고, `nvme.img`는 별도 raw 데이터 디스크로 준비해야 합니다. `-drive`에 적은 이미지 파일은 QEMU가 자동 생성하지 않습니다. 펌웨어 경로와 `hvf`·`-cpu host`는 이 Mac 환경의 설정입니다.
 
 root port 다섯 개 아래에 NVMe, e1000e(82574L), igb(82576), 그리고 TI XIO3130 모델로 만든 switch를 달았습니다. switch 아래에는 QEMU 교육용 장치 `edu`와 ATS·AER을 켠 virtio-net이 있습니다. rp5는 일부러 비워 두었습니다. 이후 장에서는 이 구성을 "시리즈 VM"이라고 부릅니다. 주소와 버스 번호는 이 VM의 값이고 실제 보드와는 다릅니다.
 
@@ -155,7 +157,7 @@ root port는 16 GT/s x16을 지원한다고 광고하지만 NVMe가 2.5 GT/s x1�
 
 ## Generation 진화 — 2.5 GT/s부터 128 GT/s까지
 
-PCI-SIG 웹사이트(pcisig.com)는 이 작업 중 자동 접근을 403으로 막아 열지 못했습니다. 그래서 세대별 발표 날짜는 적지 않고, 속도와 encoding은 열어 본 자료로만 정리합니다.
+속도 인코딩과 커널의 대역폭 계산은 Linux v6.12를 기준으로 정리합니다. PCIe 6.0·7.0의 신호·Flit 형식은 [PCI-SIG 공개 Q&A](https://pcisig.com/blog/pcie-70-specification-next-generation-performance-meet-needs-advanced-ai-applications-webinar)로 대조했습니다. 공개 설명 자료와 회원 전용 Base Specification 본문은 구분합니다.
 
 | Link speed 인코딩 (`pci_regs.h:535-541`) | Rate | Linux가 쓰는 encoding 효율 (`drivers/pci/pci.h:345-352`) | 세대 이름의 출처 |
 |------|------|------|------|
@@ -185,17 +187,17 @@ PCI-SIG 웹사이트(pcisig.com)는 이 작업 중 자동 접근을 403으로 �
 
 Mb/s 열은 커널과 같은 정수 나눗셈 결과라서 8000 × 128 / 130이 7876으로 내림됩니다. 32 GT/s x16 한 방향은 약 63.0 GB/s입니다.
 
-Linux v6.12가 아는 최고 속도는 64 GT/s입니다. `pci_regs.h:535-541`의 Link Capabilities 속도 인코딩은 `PCI_EXP_LNKCAP_SLS_64_0GB`(0x6)에서 끝나고, pciutils 3.13.0의 `link_speed()`(`ls-caps.c:755-773`)도 6까지만 이름을 붙이고 나머지는 `unknown`으로 찍습니다. QEMU 11.1.3의 `x-speed`도 `2_5/5/8/16/32/64`까지만 받습니다. 2026-11-16에 kernel.org에서 받은 mainline `pci_regs.h`(Makefile 기준 7.4-rc3)에도 128 GT/s 정의는 없습니다. 128 GT/s 장치를 이 조합으로 읽으면 속도 칸이 `unknown`으로 나온다는 뜻입니다.
+Linux v6.12가 아는 최고 속도는 64 GT/s입니다. `pci_regs.h:535-541`의 Link Capabilities 속도 인코딩은 `PCI_EXP_LNKCAP_SLS_64_0GB`(0x6)에서 끝나고, pciutils 3.13.0의 `link_speed()`(`ls-caps.c:755-773`)도 6까지만 이름을 붙이고 나머지는 `unknown`으로 찍습니다. QEMU 11.1.3의 `x-speed`도 `2_5/5/8/16/32/64`까지만 받습니다. 비교한 [Linux v7.4-rc3의 `pci_regs.h`](https://github.com/torvalds/linux/blob/v7.4-rc3/include/uapi/linux/pci_regs.h)에도 128 GT/s 속도 정의는 없습니다. pciutils 3.13.0의 `link_speed()`는 지원하지 않는 속도 인코딩에 `unknown`을 반환합니다. 이는 해당 버전의 디코더 한계이며 실제 128 GT/s 장치를 이 VM에 연결해 시험한 결과는 아닙니다.
 
 ## Encoding 진화 — 8b/10b → 128b/130b → PAM4
 
 8b/10b는 8비트를 10비트로, 128b/130b는 128비트를 130비트로 보내므로 오버헤드가 각각 20%와 2/130 ≈ 1.54%입니다. 위 Linux 매크로의 8/10과 128/130이 이 두 encoding입니다. 2.5 GT/s에서 5 GT/s로는 rate가 두 배지만, 5 GT/s에서 8 GT/s로는 1.6배만 올라갑니다. 대신 encoding 손실이 줄어 lane당 실효 대역폭은 4000 Mb/s에서 7876 Mb/s로 거의 두 배가 됩니다.
 
-64 GT/s부터의 신호 방식과 오류 정정은 CXL Consortium 자료로 확인한 범위만 적습니다. [CXL 4.0 소개 자료](https://computeexpresslink.org/wp-content/uploads/2025/12/CXL_4.0-Webinar_December-2025_FINAL.pdf) PDF 15쪽은 CXL 4.0이 PCIe 7.0 PHY를 128 GT/s로 쓰고 "PCIe 7.0 FEC and CRC"를 쓴다고 적습니다. PAM4의 레벨 수나 목표 오류율 같은 세부는 이번에 연 자료에 없어 다루지 않습니다.
+PAM4는 비트를 묶는 8b/10b·128b/130b와 달리 네 신호 레벨을 쓰는 변조 방식입니다. [PCI-SIG의 PCIe 7.0 공개 Q&A](https://pcisig.com/blog/pcie-70-specification-next-generation-performance-meet-needs-advanced-ai-applications-webinar)는 PCIe 6.0의 64 GT/s와 PCIe 7.0의 128 GT/s가 모두 PAM4·Flit Mode를 쓴다고 설명합니다. 따라서 절 제목의 화살표는 같은 종류의 encoding 세 개를 나열한 것이 아니라 세대가 바뀌며 달라진 전송 방식을 요약한 것입니다.
 
 ## FLIT Mode — 64 GT/s 이후의 큰 변화
 
-Flit Mode는 가변 길이 TLP·DLLP를 고정 크기 단위에 담아 보내는 방식입니다. [CXL 4.0 발표문](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-Specification-Release_FINAL_Website-Copy.pdf)은 CXL 3.x와 4.0이 256B Flit 형식을 쓴다고 적고, PCIe 쪽 Flit의 바이트 배치는 이번에 연 자료에 없습니다.
+Flit Mode는 TLP와 data link 정보를 고정 크기 전송 단위에 담는 방식입니다. [PCI-SIG 공개 Q&A](https://pcisig.com/blog/pcie-70-specification-next-generation-performance-meet-needs-advanced-ai-applications-webinar)는 PCIe 6.0과 7.0이 같은 256바이트 Flit 배치를 쓴다고 설명합니다. 구성은 TLP 영역 236바이트, DLP 6바이트, CRC 8바이트, FEC 6바이트입니다. TLP 영역에도 header가 들어가므로 236바이트 전부를 애플리케이션 payload로 계산하면 안 됩니다. 위 Linux 매크로의 1/1은 이 Flit 비용까지 없다는 뜻이 아닙니다.
 
 소프트웨어에 드러나는 흔적은 레지스터 정의입니다.
 
@@ -265,8 +267,8 @@ CXL 4.0 자료는 PCIe 7.0 PHY 128 GT/s를 전제로 하지만, Linux v6.12·mai
 
 이 시리즈의 1차 자료는 다음과 같습니다.
 
-- **CXL Consortium·UCIe Consortium 공개 자료**: 본문에 링크한 PDF와 페이지. PCI-SIG 웹사이트는 이 작업 중 자동 접근이 막혀 열지 못했으므로 인용하지 않습니다.
-- **Linux v6.12 소스**: kernel.org의 `linux-6.12.tar.xz`(sha256sums.asc로 검증). 본문의 `file:line`은 이 판 기준입니다. 실행은 Debian 13의 `6.12.116+deb13-arm64` 커널에서 했습니다.
+- **PCI-SIG·CXL Consortium·UCIe Consortium 공개 자료**: 본문에 링크한 공개 Q&A·PDF·페이지. PCI-SIG 공개 Q&A는 2026-12-01에 재확인했으며, Base Specification 본문은 인용하지 않습니다.
+- **Linux v6.12 소스**: kernel.org의 `linux-6.12.tar.xz`(sha256sums.asc로 검증). 본문의 `file:line`은 이 판 기준입니다. 최초 실행은 Debian 13의 `6.12.116+deb13-arm64`, 이번 재검증은 `6.12.118+deb13-arm64` 커널에서 했습니다.
 - **QEMU 11.1.3 소스**와 같은 판의 실행 바이너리
 - **pciutils 3.13.0 소스**(GitHub 태그 `v3.13.0`)와 Debian 13의 같은 판 `lspci`
 

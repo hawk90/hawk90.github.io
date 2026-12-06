@@ -15,7 +15,7 @@ topics: ["tools", "tools/debugging"]
 :::
 
 
-GDB가 실행되는 *호스트*와 디버깅 대상이 도는 *타깃*은 같은 컴퓨터가 아니어도 됩니다. 라즈베리파이, ARM 보드, Cortex-M MCU 모두 한쪽 끝에 GDB Remote Serial Protocol(이하 RSP)을 말하는 *스텁*만 있으면 GDB가 로컬처럼 디버깅합니다. 통역사를 사이에 둔 회의처럼, GDB는 상대가 어떤 기계인지 몰라도 RSP라는 공통어만 알면 됩니다.
+GDB가 실행되는 *호스트*와 디버깅 대상이 도는 *타깃*은 같은 컴퓨터가 아니어도 됩니다. 라즈베리파이, ARM 보드, Cortex-M MCU에서는 타깃을 제어하는 *스텁*이 GDB Remote Serial Protocol(이하 RSP)로 요청을 처리합니다. GDB 쪽에도 해당 아키텍처를 지원하는 빌드와 올바른 실행 파일·레지스터 배치 정보가 필요합니다. RSP가 공통 통신 형식인 것이지, CPU·ABI 차이를 없애는 것은 아닙니다.
 
 이 장은 RSP의 실제 패킷에서 출발해 두 갈래로 나아갑니다.
 
@@ -39,7 +39,7 @@ $<payload>#<checksum>
 - `#` — 끝.
 - `<checksum>` — GDB 매뉴얼 Overview 절의 정의대로 payload 바이트의 "modulo 256 sum"을 16진 두 자리로 씁니다.
 
-수신 측은 `+`(ACK)나 `-`(재전송 요청)로 답합니다. 연결 직후 GDB가 `QStartNoAckMode`를 보내고 스텁이 `OK`로 받으면 이후로는 ACK를 생략합니다. 아래 gdbserver 세션에서는 이 협상이 성공했고, QEMU의 gdbstub 세션에서는 패킷마다 `Received Ack`가 찍혔습니다.
+수신 측은 `+`(ACK)나 `-`(재전송 요청)로 답합니다. 스텁이 no-ack 기능을 지원하고 GDB의 `QStartNoAckMode` 요청에 `OK`로 응답해 전환이 완료되면 이후 ACK를 생략합니다. 아래 gdbserver 세션에서는 이 협상이 성공했고, QEMU의 gdbstub 세션에서는 패킷마다 `Received Ack`가 찍혔습니다.
 
 ### 자주 쓰이는 패킷
 
@@ -53,13 +53,13 @@ $<payload>#<checksum>
 | `p<n>` | 한 레지스터 읽기 | `<hex>` |
 | `m<addr>,<length>` | 메모리 읽기 | `<hex bytes>` |
 | `M<addr>,<length>:<hex>` | 메모리 쓰기 | `OK` |
-| `c[addr]` / `s[addr]` | continue / single-step | 다음 stop reply |
+| `c[addr]` / `s[addr]` | continue / single-step | 다음 정지 또는 종료 응답 |
 | `Z0,<addr>,<kind>` | software breakpoint 설정 | `OK` |
 | `Z1,<addr>,<kind>` | hardware breakpoint | `OK` |
 | `Z2` / `Z3` / `Z4,<addr>,<kind>` | write / read / access watchpoint | `OK` |
 | `z0`~`z4` | 위 BP/WP 제거 | `OK` |
 | `qSupported` | 기능 협상 | 세미콜론 구분 기능 목록 |
-| `vCont;<action>` | 스레드별 실행 제어 | 다음 stop reply |
+| `vCont;<action>` | 스레드별 실행 제어 | 다음 정지 또는 종료 응답 |
 | `qXfer:features:read:target.xml:...` | 레지스터 구성 XML 전송 | XML 청크 |
 | `k` | kill | 매뉴얼은 "The exact effect of this packet is not specified"라고 적습니다 |
 
@@ -97,7 +97,7 @@ VM 안에서 `gdbserver :2345 ./hello`를 띄우고 `set debug remote 1`로 연�
 
 ### qSupported — 기능 협상
 
-연결 직후 첫 패킷이 `qSupported`입니다. GDB가 자신이 아는 기능을 나열하면 스텁이 지원하는 기능으로 답합니다. GDB 16.3 매뉴얼은 각 항목의 표기를 이렇게 정의합니다.
+이 세션에서는 연결 초기에 `qSupported`로 기능을 교환했습니다. 이를 모든 스텁의 첫 패킷 순서에 대한 보장으로 해석하지 않습니다. GDB가 자신이 아는 기능을 나열하면 스텁이 지원하는 기능으로 답합니다. GDB 16.3 매뉴얼은 각 항목의 표기를 이렇게 정의합니다.
 
 | 표기 | 매뉴얼의 정의 |
 |------|------|
@@ -113,7 +113,7 @@ VM 안에서 `gdbserver :2345 ./hello`를 띄우고 `set debug remote 1`로 연�
 - **SW BP** (`Z0`) — 매뉴얼 설명대로 그 주소의 명령을 trap 명령으로 바꿉니다. 스텁이 그 메모리를 쓸 수 있어야 합니다.
 - **HW BP** (`Z1`) — 칩의 breakpoint 비교 레지스터를 씁니다. 명령을 건드리지 않으므로 ROM에서도 되지만, 개수는 칩이 정합니다. 이 시리즈의 arm64 VM 커널은 breakpoint 레지스터 6개를 보고했습니다([Ch 5](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints)).
 
-Cortex-M의 FPB(Flash Patch and Breakpoint) 비교기 수는 칩마다 다릅니다. OpenOCD 0.12.0의 `src/target/cortex_m.c`는 `FP_CTRL`을 읽어 코드 비교기 수를 `((fpcr >> 8) & 0x70) | ((fpcr >> 4) & 0xF)`로(2470행), `DWT_CTRL`의 상위 4비트(`(dwtcr >> 28) & 0xF`)로 DWT 비교기 수를 계산합니다(2196행).
+Cortex-M의 FPB(Flash Patch and Breakpoint) 비교기 수는 칩마다 다릅니다. OpenOCD 0.12.0의 [`src/target/cortex_m.c`](https://github.com/openocd-org/openocd/blob/v0.12.0/src/target/cortex_m.c)는 `FP_CTRL`을 읽어 코드 비교기 수를 `((fpcr >> 8) & 0x70) | ((fpcr >> 4) & 0xF)`로, `DWT_CTRL`의 상위 4비트(`(dwtcr >> 28) & 0xF`)로 DWT 비교기 수를 계산합니다.
 
 ## OS 있는 원격 — gdbserver
 
@@ -167,7 +167,7 @@ warning: File transfers from remote targets can be slow. Use "set sysroot" to ac
 ```
 
 :::info[중요]
-호스트의 GDB는 타깃에서 도는 것과 *같은 빌드*의 실행 파일(또는 그 디버그 정보)을 가져야 합니다. 타깃 파일을 strip하고 호스트에 디버그 정보를 보관했다면 바이트는 달라도 build-id가 같아야 합니다.
+호스트의 GDB는 타깃에서 도는 것과 *같은 빌드*의 실행 파일(또는 그 디버그 정보)을 가져야 합니다. 타깃 파일을 strip했다면 그 빌드에서 분리한 디버그 파일을 호스트에 보관합니다. build-id가 있는 빌드는 일치 여부를 확인하고, `.gnu_debuglink`를 쓰면 파일 이름과 CRC도 확인합니다. build-id가 없는 ELF도 있으므로 이를 필수 조건으로 일반화하지 않습니다. 링크 뒤 수정된 파일은 같은 build-id를 유지할 수 있어 빌드 산출물과 별도 파일 해시도 함께 관리합니다.
 :::
 
 ### target remote vs target extended-remote
@@ -235,7 +235,7 @@ identical
 
 ### SSH로 감싸기
 
-GDB 16.3 매뉴얼 Server 절은 "gdbserver does not have any built-in security"라고 경고하고, 연결한 쪽이 gdbserver를 실행한 사용자와 같은 권한으로 타깃에 접근한다며 공개 네트워크에 연결하지 말라고 적습니다. 그래서 네트워크를 건널 때는 SSH 포트 포워딩으로 감쌉니다. 이 시리즈에서는 VM 한 대 안에서만 연결했으므로 SSH 터널은 실행하지 않았습니다.
+GDB 16.3 매뉴얼 Server 절은 "gdbserver does not have any built-in security"라고 경고하고, 연결한 쪽이 gdbserver를 실행한 사용자와 같은 권한으로 타깃에 접근한다며 공개 네트워크에 연결하지 말라고 적습니다. 그래서 네트워크를 건널 때는 SSH 포트 포워딩을 쓰고 서버 포트에 직접 접근하는 경로도 제한합니다. gdbserver의 `host:port`에서 host 부분은 이 GNU 구현에서 무시되므로 `127.0.0.1:포트` 표기만으로 loopback bind가 보장되지는 않습니다. 이 시리즈에서는 VM 한 대 안에서만 연결했으므로 SSH 터널은 실행하지 않았습니다.
 
 ```bash
 # 호스트에서
@@ -244,7 +244,7 @@ $ gdb ./my_program
 (gdb) target remote localhost:2345
 ```
 
-gdbserver의 stdio 모드(`COMM` 자리에 `-`)를 쓰면 파이프 하나로 끝납니다. 로컬에서 `target remote | gdbserver - ./hello`로 확인했고, `|` 뒤를 `ssh user@target gdbserver - ./prog`로 바꾸면 SSH를 거칩니다.
+gdbserver의 stdio 모드(`COMM` 자리에 `-`)를 쓰면 파이프 하나로 끝납니다. 로컬에서 `target remote | gdbserver - ./hello`로 확인했고, `|` 뒤를 `ssh -T user@target gdbserver - ./prog`로 바꾸면 SSH를 거칩니다.
 
 ```text
 (gdb) target remote | gdbserver - ./hello
@@ -315,20 +315,34 @@ Process 1516 stopped
 
 ### platform 모드
 
-platform 모드는 파일 전송과 프로세스 실행까지 원격에 맡기는 계층입니다. LLDB 문서의 절차는 다음과 같습니다.
+platform 모드는 파일 전송과 프로세스 실행까지 원격에 맡기는 계층입니다. [LLDB 문서](https://lldb.llvm.org/use/remote.html)의 절차에 작업 디렉터리와 원격 실행 파일 경로를 명시하면 다음과 같습니다.
 
 ```bash
-# 타깃
+# 타깃: 사용할 작업 디렉터리를 먼저 생성
+$ mkdir -p /tmp/lldb-target
 $ lldb-server platform --listen "*:1234" --server
 
-# 호스트
+# 호스트: ./hello는 로컬 심볼을 포함한 실행 파일
 (lldb) platform select remote-linux
 (lldb) platform connect connect://remote:1234
-(lldb) file a.out
+(lldb) platform settings -w /tmp/lldb-target
+(lldb) target create --remote-file /tmp/lldb-target/hello ./hello
+(lldb) breakpoint set -n factorial
 (lldb) run
+(lldb) frame variable n
+(int) n = 5
 ```
 
-문서에 따르면 `--server`는 연결마다 새 프로세스를 띄우고, `run`은 로컬 실행 파일이 바뀌었을 때만 platform의 작업 디렉터리로 업로드한 뒤 lldb-server를 gdb-remote 모드로 띄워 연결합니다. 이 VM 한 대에서 호스트와 타깃을 겸해 시험했을 때 `platform connect`는 `OS Version: 6.12.116 (6.12.116+deb13-arm64)`, `WorkingDir: /root/ch08`까지 보여 줬지만, `process launch`는 `error: unable to launch a GDB server on 'localhost'`로 실패했습니다. 원인은 추적하지 않았으므로 이 장은 gdbserver 모드만 성공 사례로 둡니다.
+`--server`는 연결마다 새 프로세스를 띄웁니다. platform은 실행 파일 전송을 처리하고 별도의 gdb-remote 서버를 실행합니다. 로컬 파일 경로와 `--remote-file`의 타깃 경로를 구분해야 합니다. 같은 VM에서 두 역할을 겸하면서 같은 파일을 업로드 대상으로 지정한 시험은 launch 실패 뒤 로컬 파일도 사라졌습니다. 별도 원격 디렉터리로 분리한 Debian13·LLDB19.1.7 시험에서는 실행·중단·정상 종료와 양쪽 SHA256 일치를 확인했습니다.
+
+Debian처럼 버전 접미사가 붙은 서버만 설치된 환경에서는 platform 서버가 자식 서버를 찾지 못할 수 있습니다. 이때 타깃에서 실제 경로를 지정하고 platform 서버를 시작합니다.
+
+```bash
+$ LLDB_DEBUGSERVER_PATH="$(command -v lldb-server-19)" \
+  lldb-server-19 platform --listen "*:1234" --server
+```
+
+이 재검증은 네트워크 장치가 없는 VM 안의 loopback으로 수행했습니다. 과거의 `unable to launch a GDB server` 실패만으로 platform 모드 전체가 동작하지 않는다고 판단하지 않습니다.
 
 ### debugserver
 
@@ -352,7 +366,7 @@ com.apple.private.thread-set-state
 
 MCU에서는 gdbserver 대신 OpenOCD나 J-Link GDB Server가 probe를 통해 칩을 제어합니다. 이 장은 GDB 쪽 연결 순서만 다루고, 배선·CoreSight·trace는 전용 장으로 연결합니다. 이 시리즈에서는 probe나 보드를 연결하지 않았습니다.
 
-probe가 JTAG로 붙을 때 TMS 값에 따라 오가는 TAP 상태는 16개이며, 아래 그림의 상태 이름과 전이는 OpenOCD 0.12.0 `src/jtag/interface.c`의 `tap_state_transition()`(223행)을 옮긴 것입니다.
+probe가 JTAG로 붙을 때 TMS 값에 따라 오가는 TAP 상태는 16개이며, 아래 그림의 상태 이름과 전이는 OpenOCD 0.12.0 `src/jtag/interface.c`의 `tap_state_transition()`을 옮긴 것입니다.
 
 ![JTAG TAP 상태 머신 — RESET·RUN/IDLE과 DR·IR 두 스캔 경로의 16개 상태, 화살표마다 TMS 값 0 또는 1](/images/blog/gdb-lldb/diagrams/ch08-jtag-tap-fsm.svg)
 

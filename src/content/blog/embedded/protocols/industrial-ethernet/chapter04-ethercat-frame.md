@@ -2,6 +2,7 @@
 title: "EtherCAT 프레임 구조 분석 — Datagram·WKC·Address 모드"
 slug: "embedded/protocols/industrial-ethernet/chapter04-ethercat-frame"
 date: 2026-05-13T09:04:00
+updated: 2026-12-07T09:00:00+09:00
 description: "EtherCAT 프레임 헤더·datagram·명령 코드·WKC·mailbox 헤더를 Beckhoff ESC 데이터시트로 정리하고, SOEM이 veth로 보낸 실제 프레임과 합성 LRW·CoE 프레임을 tshark와 Node parser로 풉니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 4
@@ -194,7 +195,8 @@ EtherCAT datagram(s): 'LRW': Len: 16, Adp 0x10, Ado 0x0, Wc 0
 
 ```js title="ethercat-frame-parser.mjs"
 export function parseEtherCAT(frame) {
-  if (!Buffer.isBuffer(frame) || frame.length < 16 || frame.readUInt16BE(12) !== 0x88a4)
+  if (!Buffer.isBuffer(frame) || frame.length < 16 || frame.length > 1514 ||
+      frame.readUInt16BE(12) !== 0x88a4)
     throw new RangeError('untagged EtherCAT frame required');
   const header = frame.readUInt16LE(14), end = 16 + (header & 0x7ff);
   if ((header >>> 12) !== 1 || (header & 0x800) || end > frame.length || end > 1514)
@@ -229,6 +231,22 @@ soem-veth.pcapng 30 [{"command":7,"index":4,"address":0,"length":2,"more":false,
 ```
 
 두 번째 줄의 address 268439553은 0x10001001입니다. FPWR 같은 디바이스 주소 명령은 4 byte 중 하위 2 byte가 station address(0x1001), 상위 2 byte가 offset(0x1000)이므로, 논리 주소가 아닌 명령에서는 이 값을 둘로 나눠 읽어야 합니다.
+
+### 캡처 길이·padding·datagram 끝을 구분하기
+
+앞의 LRW는 FCS 없는 44 B 합성 입력입니다. 물리 Ethernet에서는 최소 프레임을 채우는 padding이 붙을 수 있으므로, 캡처 길이 전체를 EtherCAT data로 읽으면 안 됩니다. 이 parser는 EtherCAT header의 chain 길이까지만 해석하고 나머지 바이트는 padding 등으로 남깁니다. FCS 검증은 수행하지 않습니다. 캡처에 FCS가 포함되면 캡처 도구의 설정과 metadata를 확인해 먼저 제외해야 합니다.
+
+다음은 위 LRW 뒤에 data 2 B인 FPRD를 붙이는 **바이트 배치 예**입니다. 실제 장치 응답을 캡처한 결과가 아닙니다.
+
+| 구간 | byte 수 | 프레임 내 범위 |
+|---|---:|---|
+| Ethernet + EtherCAT header | 16 | 0~15 |
+| 첫 LRW header + data + WKC | 10 + 16 + 2 = 28 | 16~43 |
+| 둘째 FPRD header + data + WKC | 10 + 2 + 2 = 14 | 44~57 |
+
+chain Length는 `28 + 14 = 42`, 첫 datagram의 M은 1, 둘째 M은 0입니다. 첫 WKC는 offset 42, 둘째 WKC는 offset 56에 있습니다. 첫 M만 0으로 바꾸면 "마지막" 표시와 남은 chain이 충돌하므로 parser가 거부합니다. 길이를 하나 줄인 입력도 끝 WKC가 잘려 거부됩니다.
+
+송신 캡처의 WKC 0은 초기값일 수 있습니다. 요청과 반환 프레임을 구분하고 Cmd·Idx·주소·길이를 함께 대조한 뒤 반환 WKC를 해석해야 합니다. Idx는 재사용될 수 있으므로 긴 캡처에서 Idx 하나만으로 요청을 연결하지 않습니다.
 
 ## Logical Addressing — FMMU의 역할
 

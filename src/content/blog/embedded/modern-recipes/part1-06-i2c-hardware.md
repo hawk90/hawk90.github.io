@@ -25,7 +25,7 @@ topics: ["embedded"]
 
 ### 1) Open-drain wired-AND
 
-I2C는 SDA와 SCL 두 선만 씁니다. 모든 디바이스가 open-drain으로 연결되고, 버스가 쉴 때는 외부 풀업 저항이 1을 유지합니다.
+I2C는 SDA와 SCL 두 선만 씁니다. 이 글에서 다루는 Standard/Fast-mode의 디바이스는 open-drain으로 연결되고, 버스가 쉴 때는 외부 풀업 저항이 1을 유지합니다.
 
 ![I2C 버스 — SDA·SCL 두 선과 풀업 저항](/images/blog/modern-recipes/diagrams/part1-06-i2c-circuit.svg)
 
@@ -103,7 +103,7 @@ C_b는 보드마다 재야 하는 값입니다. UM10204가 주는 상한은 디�
 
 ### 5) Clock stretching
 
-slave가 느릴 때 SCL을 0으로 잡아 master를 기다리게 합니다. master는 SCL을 release한 후 line이 1이 되는지 확인합니다. 0으로 머물러 있으면 slave가 stretch 중이라는 뜻입니다.
+slave가 느릴 때 SCL을 0으로 잡아 master를 기다리게 합니다. master는 SCL을 release한 후 line이 1이 되는지 확인합니다. 0으로 머무는 원인은 clock stretching뿐 아니라 RC 상승 지연·다른 controller·단락일 수도 있으므로 실제 드라이버는 제한 시간을 두고 구분합니다.
 
 ```c
 // Master에서의 stretch 인식 — SCL idle 후 1 대기
@@ -113,13 +113,15 @@ while (gpio_read(SCL) == 0) { }        // wait slave to release too
 
 ## 코드 / 실제 사용 예
 
-가속도계(MPU6050) WHO_AM_I 레지스터 read입니다.
+가속도계(MPU-6050) WHO_AM_I 레지스터 read입니다. I2C1의 clock·GPIO AF open-drain·외부 pull-up을 준비하고 peripheral이 정지한 단일 controller 초기화 구간을 전제로 합니다. polling timeout·AF/NACK·BERR/ARLO 처리와 오류 시 STOP/복구는 생략한 정상 경로 예제입니다. MPU-6050의 AD0가 low면 7비트 주소 0x68, high면 0x69이며(PS-MPU-6000A-00 Rev 3.1, 6.4절 I²C ADDRESS 항목), WHO_AM_I 기본값 0x68은 AD0를 반영하지 않습니다(RM-MPU-6000A-00 Rev 4.0, 4.34절 Register 117).
 
 ```c
 #include "stm32f407xx.h"
 
 // I2C 초기화 — Fm 400 kHz 목표 @ PCLK1 42 MHz (RCC·GPIO AF 설정은 4-09)
 void i2c1_init(void) {
+    I2C1->CR1 = 0;                     // PE=0, POS=0; exclusive initialization
+    I2C1->OAR1 = 1u << 14;             // RM0090: bit14 must be kept at 1
     I2C1->CR2  = 42;                   // FREQ = PCLK1 in MHz
     I2C1->CCR  = (1 << 15) | 35;       // F/S = Fm, DUTY = 0: 42 MHz / (3 x 400 kHz)
     I2C1->TRISE = 13;                  // floor(300 ns / 23.8 ns) + 1
@@ -129,6 +131,7 @@ void i2c1_init(void) {
 uint8_t mpu_who_am_i(void) {
     uint8_t val;
 
+    I2C1->CR1 &= ~I2C_CR1_POS;         // one-byte receive uses POS=0
     // START + write addr (0x68 << 1 | 0)
     I2C1->CR1 |= I2C_CR1_START;
     while (!(I2C1->SR1 & I2C_SR1_SB));
@@ -145,9 +148,12 @@ uint8_t mpu_who_am_i(void) {
     while (!(I2C1->SR1 & I2C_SR1_SB));
     I2C1->DR = (0x68 << 1) | 1;
     while (!(I2C1->SR1 & I2C_SR1_ADDR));
-    I2C1->CR1 &= ~I2C_CR1_ACK;          // NACK after 1 byte
+    uint32_t irq_state = __get_PRIMASK();
+    __disable_irq();                   // keep ADDR-clear and STOP adjacent
+    I2C1->CR1 &= ~I2C_CR1_ACK;          // before clearing ADDR: NACK the only byte
     (void)I2C1->SR2;
     I2C1->CR1 |= I2C_CR1_STOP;
+    __set_PRIMASK(irq_state);           // preserve caller interrupt mask
 
     while (!(I2C1->SR1 & I2C_SR1_RXNE));
     val = I2C1->DR;
@@ -155,14 +161,14 @@ uint8_t mpu_who_am_i(void) {
 }
 ```
 
-MPU-6050의 7비트 주소 0x68과 WHO_AM_I 레지스터 0x75(117), 기대값 0x68은 Linux v6.12의 `inv_mpu6050` 드라이버(`drivers/iio/imu/inv_mpu6050/inv_mpu_iio.h`의 `INV_MPU6050_REG_WHOAMI 117`, `INV_MPU6050_WHOAMI_VALUE 0x68`)와 DT 바인딩 예제(`reg = <0x68>`)에서 확인했습니다. 이 코드는 `cmsis_device_f4` 헤더로 `arm-none-eabi-gcc` 16.2.0에서 경고 없이 빌드됩니다. QEMU의 STM32F4 머신에는 I2C 컨트롤러 모델이 없어 실행은 하지 않았습니다.
+MPU-6050의 7비트 주소 0x68과 WHO_AM_I 레지스터 0x75(117), 기대값 0x68은 Linux v6.12의 `inv_mpu6050` 드라이버(`drivers/iio/imu/inv_mpu6050/inv_mpu_iio.h`의 `INV_MPU6050_REG_WHOAMI 117`, `INV_MPU6050_WHOAMI_VALUE 0x68`)와 DT 바인딩 예제(`reg = <0x68>`)에서 확인했습니다. 이 코드는 `cmsis_device_f4` 헤더로 `arm-none-eabi-gcc` 16.2.0에서 경고 없이 빌드됩니다. QEMU11.1.4 netduinoplus2의 메모리 맵에서 I2C1은 동작 구현 없는 placeholder이므로 센서 통신은 실행하지 않았습니다. 호스트 계약 모델에서는 POS 초기값·PRIMASK 0/1·repeated START·한 바이트 NACK 순서를 확인했습니다.
 
 ```bash
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -ffreestanding -DSTM32F407xx \
   -I cmsis_device_f4/Include -I CMSIS_5/CMSIS/Core/Include -Wall -Wextra -c i2c.c
 ```
 
-PCLK1은 [4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)의 `clock_init_168mhz()`가 만드는 42 MHz이고, STM32F405/407의 fPCLK1 최대값입니다(DS8626 Table 14; 이 글에서 직접 확인한 판은 Rev 4). CCR·TRISE는 RM0090 Rev 22 27.6.8·27.6.9의 식에 UM10204 Table 11의 Fm 최대 rise time 300 ns를 넣은 값입니다. RM0090 CCR note는 400 kHz 최대 Fm 클럭에 도달하려면 fPCLK1이 10 MHz의 배수여야 한다고 적으므로, 42 MHz에서 400 kHz는 식의 목표값이고 실제 SCL이 400 kHz라는 보장은 아닙니다. 계산 과정은 [4-09: I2C 드라이버 구현](/blog/embedded/modern-recipes/part4-09-i2c-driver)에 있습니다.
+PCLK1은 [4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)의 `clock_init_168mhz()`가 만드는 42 MHz이고, STM32F405/407의 fPCLK1 최대값입니다(DS8626 Rev12 Table 14). CCR·TRISE는 RM0090 Rev 22 27.6.8·27.6.9의 식에 UM10204 Table 11의 Fm 최대 rise time 300 ns를 넣은 값입니다. RM0090 CCR note는 400 kHz 최대 Fm 클럭에 도달하려면 fPCLK1이 10 MHz의 배수여야 한다고 적으므로, 42 MHz에서 400 kHz는 식의 목표값이고 실제 SCL이 400 kHz라는 보장은 아닙니다. 계산 과정은 [4-09: I2C 드라이버 구현](/blog/embedded/modern-recipes/part4-09-i2c-driver)에 있습니다.
 
 ## 측정 / 비교
 
@@ -181,28 +187,43 @@ PCLK1은 [4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setu
 
 > ⚠️ 풀업 없음 또는 너무 약함
 
-STM32F405/407 내부 풀업은 30~50 kΩ(PA10·PB12 제외, DS8626 Table 47)입니다. 1-03의 계산대로 가장 작은 30 kΩ에 50 pF만 걸어도 rise time이 1271 ns라 Standard-mode 상한 1000 ns를 넘습니다.
+STM32F405/407 내부 풀업은 30~50 kΩ(PA10·PB12 제외, DS8626 Rev12 Table 48)입니다. 1-03의 계산대로 가장 작은 30 kΩ에 50 pF만 걸어도 rise time이 1271 ns라 Standard-mode 상한 1000 ns를 넘습니다.
 
 > ⚠️ Bus stuck — SDA 0에 멈춤
 
 master가 읽기 도중 리셋되면, slave는 다음 비트를 내보내려고 SDA를 0으로 잡은 채 SCL을 기다릴 수 있습니다. SCL이 high인 동안 SDA를 올려야 STOP인데 SDA가 0에 묶여 있으니 STOP을 만들 수 없습니다. UM10204 3.1.16절 *Bus clear*는 SDA가 low에 묶이면 controller가 클럭 9개를 보내고, 버스를 잡은 디바이스가 그 안에 SDA를 놓아야 하며, 그래도 안 되면 HW reset이나 전원 재투입을 하라고 적습니다.
 
 ```c
-// Bus recovery — SCL을 9번 토글해 slave를 idle로 강제
+// Bus recovery — isolated bus, GPIO open-drain + external pull-ups
+#include <stdbool.h>
 #define CPU_HZ 168000000u   // SYSCLK after clock_init_168mhz() (4-04)
 
-void i2c_recover(void) {
+static bool scl_release_wait(void) {
+    gpio_set_high(SCL);                 // release, never drive push-pull high
+    for (unsigned us = 0; us < 1000; ++us) {
+        if (gpio_read(SCL)) return true;
+        delay_us_dwt(1, CPU_HZ);
+    }
+    return false;                      // bounded policy for this recovery attempt
+}
+
+bool i2c_recover(void) {
+    gpio_set_high(SDA);                 // release SDA while clocking the target
     for (int i = 0; i < 9; i++) {
         gpio_set_low(SCL);  delay_us_dwt(5, CPU_HZ);
-        gpio_set_high(SCL); delay_us_dwt(5, CPU_HZ);
+        if (!scl_release_wait()) return false;
+        delay_us_dwt(5, CPU_HZ);        // high interval starts after actual SCL high
     }
-    // Manual STOP
     gpio_set_low(SCL);  delay_us_dwt(5, CPU_HZ);
     gpio_set_low(SDA);  delay_us_dwt(5, CPU_HZ);   // SCL low: no START
-    gpio_set_high(SCL); delay_us_dwt(5, CPU_HZ);
-    gpio_set_high(SDA); delay_us_dwt(5, CPU_HZ);   // SCL high: STOP
+    if (!scl_release_wait()) { gpio_set_high(SDA); return false; }
+    delay_us_dwt(5, CPU_HZ);
+    gpio_set_high(SDA); delay_us_dwt(5, CPU_HZ);   // SCL high: request STOP
+    return gpio_read(SCL) && gpio_read(SDA);      // stuck bus is not success
 }
 ```
+
+복구 전에 I2C peripheral을 끄고 핀을 GPIO open-drain으로 전환하며, 버스를 다른 controller가 사용하지 않는지 확인합니다. 복구 뒤 AF 모드·peripheral을 다시 초기화합니다. 호스트 line 모델에서 SCL 상승 지연·SCL 고착·SDA 고착을 확인했으며, 이 결과가 실물 버스 복구 보장은 아닙니다. 1ms는 이 예제의 복구 시도 정책이며 I2C 규격의 보편적인 stretch 제한이 아닙니다. SCL low가 계속되거나 SDA가 풀리지 않으면 false를 반환하고 하드웨어 reset/전원 복구를 판단합니다.
 
 SCL이 high인 동안 SDA가 high에서 low로 바뀌면 START, low에서 high로 바뀌면 STOP입니다(UM10204 Rev 7.0 3.1.4). 루프가 SCL을 high로 두고 끝나므로 SCL을 먼저 내린 뒤 SDA를 내려야 STOP 앞에 START가 끼지 않습니다. `delay_us_dwt()`는 [4-06: SysTick 타이머 활용](/blog/embedded/modern-recipes/part4-06-systick-timer)의 DWT cycle counter delay입니다.
 

@@ -145,7 +145,7 @@ class Buffer {
 Buffer<int, 16> a;
 Buffer<int, 32> b;
 Buffer<int, 64> c;
-// 3개 다른 클래스 — 코드 3배
+// 3개 다른 클래스 — 최종 코드 크기는 인라인·제거·병합 후 측정
 ```
 
 ```cpp
@@ -161,7 +161,8 @@ protected:
 
     bool push_impl(const T& v) {
         if (size_ >= capacity_) return false;
-        data_[size_++] = v;
+        data_[size_] = v;
+        ++size_;
         return true;
     }
 };
@@ -178,7 +179,7 @@ public:
 };
 ```
 
-`push_impl`은 `Buffer<T>` 단위로 한 번만 컴파일되고, N별로 인스턴스화되지 않습니다. storage만 다른 크기가 됩니다. `Buffer<int, 16/32/64>` 전역 세 개에 `push`를 한 번씩 부르는 파일로 두 구조를 비교하면 이득과 대가가 함께 보입니다(`push`는 `noinline`).
+`push_impl`은 `BufferBase<T>` 단위로 한 번만 컴파일되고, N별로 인스턴스화되지 않습니다. storage만 다른 크기가 됩니다. 대입이 성공한 다음에만 size를 증가시킵니다. T의 대입이 실패한 원소 상태까지 복구하는 계약은 아닙니다. `Buffer<int, 16/32/64>` 전역 세 개에 `push`를 한 번씩 부르는 파일로 두 구조를 비교하면 이득과 대가가 함께 보입니다(`push`는 `noinline`).
 
 | | push 코드 | `.text` | `.text.startup` | `.bss` |
 | --- | --- | ---: | ---: | ---: |
@@ -267,7 +268,7 @@ cp firmware.elf new.elf
 bloaty -d symbols --demangle=full new.elf -- base.elf
 ```
 
-증가된 함수 목록이 출력되어 어느 인스턴스가 새로 추가됐는지 보입니다. 이 글을 쓴 Mac에는 bloaty가 없어 이 명령은 실행하지 않았습니다.
+증가된 함수 목록이 출력되어 어느 인스턴스가 새로 추가됐는지 보입니다. 재검토 환경에는 Bloaty 1.1을 설치했습니다. 이 절의 `make` 프로젝트는 제공하지 않으므로 그대로 실행한 결과는 아니며, 아래 `bloat.cpp`의 두 ARM 오브젝트를 같은 명령 형태로 비교할 수 있습니다. DWARF 정보를 읽지 못하면 [Part 1-04의 호환성 절차](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)를 확인합니다.
 
 ### nm으로 인스턴스 개수
 
@@ -428,7 +429,8 @@ template<typename T, size_t N>
 class Buffer {
     T data_[N]; size_t size_ = 0;
 public:
-    __attribute__((noinline)) bool push(const T& v) { if (size_ >= N) return false; data_[size_++] = v; return true; }
+    __attribute__((noinline)) bool push(const T& v) { if (size_ >= N) return false; data_[size_] = v;
+        ++size_; return true; }
 };
 #else
 template<typename T>
@@ -437,7 +439,8 @@ protected:
     T* data_; size_t capacity_; size_t size_ = 0;
     BufferBase(T* d, size_t c) : data_(d), capacity_(c) {}
 public:
-    __attribute__((noinline)) bool push(const T& v) { if (size_ >= capacity_) return false; data_[size_++] = v; return true; }
+    __attribute__((noinline)) bool push(const T& v) { if (size_ >= capacity_) return false; data_[size_] = v;
+        ++size_; return true; }
 };
 template<typename T, size_t N>
 class Buffer : public BufferBase<T> {

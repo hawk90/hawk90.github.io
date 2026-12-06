@@ -105,12 +105,12 @@ blink(led);
 장점은 다음과 같습니다.
 
 - Application 코드는 IGpio 인터페이스만 봅니다
-- Vendor 변경은 StmGpio를 NxpGpio로 바꾸는 것으로 끝납니다
+- Vendor 변경 시 adapter와 보드 wiring을 바꾸고 전기·초기화·오류 계약이 같은지 확인합니다
 - 테스트에서 MockGpio를 주입할 수 있습니다
 
 단점은 다음과 같습니다.
 
-- 호출마다 vtable을 거칩니다. 아래 [비교](#패턴-2--template-based-hal-정적-dispatch)에서 `blink`의 `set()`·`clear()`가 각각 load 2번과 `blx` 간접 호출이 됐습니다
+- 동적 타입을 모르는 이 측정에서는 vtable을 거칩니다. 컴파일러가 타입을 증명하면 devirtualization할 수 있습니다. 아래 [비교](#패턴-2--template-based-hal-정적-dispatch)에서 `blink`의 `set()`·`clear()`가 각각 load 2번과 `blx` 간접 호출이 됐습니다
 - 구현 클래스마다 vtable과 객체 안의 vptr이 필요합니다. 아래 측정은 `set()`·`clear()`만 가진 가상 소멸자 없는 interface로 해 vtable이 16바이트였고, 위 `hal::IGpio`(가상 소멸자 + 네 함수)라면 더 큽니다. virtual 호출 자체가 RTTI를 요구하지는 않으며, 아래 `hal-check.cpp`도 `-fno-rtti`로 빌드했습니다.
 
 ## 패턴 2 — Template-based HAL (정적 dispatch)
@@ -171,6 +171,8 @@ blink(led);   // 컴파일 타임 dispatch
 | `IGpio&` (패턴 1) | 38 B | vtable load 2번 + `blx r3` 각각 | `VGpio::set`·`clear` 12·16 B, vtable 16 B |
 | `StmGpio<0x40020000, 5>&` (패턴 2) | 40 B | 인라인되어 BSRR `str` 하나씩 | 없음 |
 
+위 template StmGpio의 빈 메서드는 구조만 나타내는 스케치이며 실제 출력 구현은 별도 adapter가 필요합니다. 측정 표는 그 본문을 BSRR 쓰기로 채운 코드의 결과입니다.
+
 template 쪽 `blink` 본문이 약간 큰 것은 BSRR 주소를 literal pool에 두었기 때문이고, 대신 별도의 `set`/`clear` 함수와 vtable이 없습니다.
 
 장점은 다음과 같습니다.
@@ -180,7 +182,7 @@ template 쪽 `blink` 본문이 약간 큰 것은 BSRR 주소를 literal pool에 
 
 단점은 다음과 같습니다.
 
-- Application도 template이라 header에 정의해야 합니다
+- Application 함수 템플릿은 인스턴스화 지점에 정의를 보여 주거나 닫힌 타입 집합의 명시적 인스턴스화 정의를 제공해야 합니다
 - 핀·포트 조합마다 타입이 하나씩 생기고, 그 타입을 받는 함수 템플릿도 조합마다 인스턴스화됩니다([Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost))
 
 ## 패턴 3 — typedef 기반 (가장 단순)

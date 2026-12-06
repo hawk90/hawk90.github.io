@@ -10,7 +10,7 @@ draft: false
 topics: ["embedded"]
 ---
 
-지금까지 이 시리즈는 U-Boot가 이미 실행된 뒤를 다뤘습니다. 그런데 U-Boot의 첫 바이트를 메모리에 올려 주는 코드는 따로 있습니다. 칩 안 mask ROM에 구워진 **BootROM**입니다. BootROM은 고칠 수 없고, 그 동작을 바꾸는 손잡이는 boot 스위치와 **eFuse/OTP** 비트뿐입니다. 그래서 이 단계에서 실수하면 보드가 아예 켜지지 않습니다.
+지금까지 이 시리즈는 U-Boot가 이미 실행된 뒤를 다뤘습니다. 그런데 U-Boot의 첫 바이트를 메모리에 올려 주는 코드는 따로 있습니다. 칩 안 mask ROM에 구워진 **BootROM**입니다. BootROM은 고칠 수 없고, 이 장에서는 부팅 장치·보안 설정을 고르는 boot 스위치와 **eFuse/OTP** 비트를 중심으로 봅니다. 그래서 이 단계에서 실수하면 보드가 아예 켜지지 않습니다.
 
 BootROM의 동작은 SoC마다 다르기 때문에 이 장에서는 하나를 골라 끝까지 따라갑니다. 대상은 NXP **i.MX8M Mini**(이하 i.MX8MM)입니다. U-Boot v2024.04 트리에 보드 문서(`doc/board/nxp/imx8mm_evk.rst`)와 HAB secure boot 가이드(`doc/imx/habv4/`), OCOTP fuse 드라이버(`drivers/misc/mxc_ocotp.c`)가 함께 들어 있어서 소스만으로 확인할 수 있는 내용이 많습니다. 다른 SoC로 옮길 때는 숫자가 아니라 *어디를 봐야 하는지*만 가져가세요.
 
@@ -20,7 +20,7 @@ BootROM은 boot 장치의 **정해진 오프셋에서 IVT 헤더**를 찾아 이
 
 ## BootROM이 찾는 것 — 오프셋과 IVT
 
-BootROM은 파일 시스템을 모릅니다. 서점 직원이 "3번 서가 두 번째 칸"처럼 위치만 보고 책을 꺼내듯, ROM도 장치의 고정 위치에서 헤더를 읽습니다. 그래서 이미지 굽는 명령의 오프셋이 틀리면 ROM은 아무것도 찾지 못합니다.
+이 장의 i.MX8MM SD 부팅 경로는 파일 시스템의 경로명 대신 정해진 장치 위치를 사용합니다. 다른 SoC의 ROM까지 파일 시스템을 지원하지 않는다고 일반화할 수는 없습니다. 서점 직원이 "3번 서가 두 번째 칸"처럼 위치만 보고 책을 꺼내듯, ROM도 장치의 고정 위치에서 헤더를 읽습니다. 그래서 이미지 굽는 명령의 오프셋이 틀리면 ROM은 아무것도 찾지 못합니다.
 
 i.MX8MM EVK 문서는 SD 카드에 이미지를 쓰는 명령을 이렇게 적습니다(`doc/board/nxp/imx8mm_evk.rst:51`).
 
@@ -104,7 +104,7 @@ U-Boot의 `imx8m_detect_secondary_image_boot()`(`arch/arm/mach-imx/imx8m/soc.c:6
 			continue;
 ```
 
-소스 주석에 적힌 ID만 모아도 ROM의 단계가 보입니다. 0x80~0x82는 장치 초기화, 0x90/0x91/0x9F는 장치 읽기 시작·완료·실패, 0xA0은 이미지 인증 결과, 0xC0은 점프 직전이고, 0x51은 *secondary 이미지로 부팅했다*는 뜻입니다. U-Boot는 0x51을 보고 primary 이미지가 깨져 ROM이 백업으로 넘어갔다는 사실을 알아냅니다. 이렇게 ROM 단계의 실패도 다음 단계에서 읽어 낼 수 있습니다.
+소스 주석에 적힌 ID만 모아도 ROM의 단계가 보입니다. 0x80~0x82는 장치 초기화, 0x90/0x91/0x9F는 장치 읽기 시작·완료·실패, 0xA0은 이미지 인증 결과, 0xC0은 점프 직전이고, 0x51은 *secondary 이미지로 부팅했다*는 뜻입니다. U-Boot는 0x51을 보고 secondary 이미지로 부팅했다는 사실을 알아냅니다. primary 손상 등 전환 원인까지 이 이벤트 하나로 확정할 수는 없으므로 다른 이벤트와 부팅 설정도 함께 봅니다. 이렇게 ROM 단계의 실패도 다음 단계에서 읽어 낼 수 있습니다.
 
 같은 파일 648행의 `g_rom_api`(`0x980`)는 반대 방향의 통로입니다. `struct rom_api`(`arch/arm/include/asm/mach-imx/sys_proto.h:164`)에는 `download_image`와 `query_boot_infor` 함수 포인터가 있어서, SPL이 ROM의 장치 드라이버를 빌려 이미지를 더 읽거나 부팅 장치 종류(`BT_DEV_TYPE_SD`, `BT_DEV_TYPE_MMC`, ...)를 묻습니다. 다만 이 경로를 쓰는 `CONFIG_IMX8_ROMAPI`는 `IMX8MN || IMX8MP || IMX8ULP || IMX9`에만 켜집니다(`arch/arm/mach-imx/Kconfig:179`). i.MX8MM 빌드의 `.config`에는 이 옵션이 없고 `CONFIG_SPL_BOOTROM_SUPPORT`도 꺼져 있어서, i.MX8MM SPL은 자기 MMC 드라이버로 섹터 0x300을 직접 읽습니다. 같은 i.MX8M 제품군 안에서도 ROM과 SPL의 역할 분담이 다릅니다.
 
@@ -119,7 +119,7 @@ fuse는 연필이 아니라 볼펜입니다. 0을 1로 바꿀 수는 있어도 �
 | `fuse override` | `fuse_override()` | shadow register에 `writel()` | 리셋하면 사라짐 |
 | `fuse prog` | `fuse_prog()` | fuse를 실제로 태움 | **불가** |
 
-`override`는 다음 리셋까지만 유효한 값으로 shadow를 덮어씁니다. fuse를 태우기 전에 "이 값이면 어떻게 동작하나"를 시험해 볼 때 씁니다. 반대로 `read`와 `sense`가 다르게 나오면 shadow가 fuse 배열과 어긋난 상태입니다. override했거나, fuse를 태운 뒤 아직 리셋하지 않은 경우입니다. v2024.04 드라이버는 `BM_CTRL_RELOAD`를 정의만 하고 쓰지 않으므로, `fuse_prog()` 뒤에 shadow를 다시 읽어 오지 않습니다. `sense`가 막힌 칩도 있습니다. `fuse_sense()`는 i.MX8MQ rev 2.1 이상에서 `fuse sense is disabled`를 찍고 `-EPERM`을 돌려줍니다(`mxc_ocotp.c:338-340`).
+`override`는 다음 리셋까지만 유효한 값으로 shadow를 덮어씁니다. 현재 단계에서 shadow를 읽는 코드의 반응을 시험할 수 있습니다. 리셋 때 실제 fuse 값이 다시 반영되므로, 이것으로 다음 BootROM 부팅이나 영구 fuse 설정의 효과까지 재현했다고 볼 수는 없습니다. 반대로 `read`와 `sense`가 다르게 나오면 shadow가 fuse 배열과 어긋난 상태입니다. override했거나, fuse를 태운 뒤 아직 리셋하지 않은 경우입니다. v2024.04 드라이버는 `BM_CTRL_RELOAD`를 정의만 하고 쓰지 않으므로, `fuse_prog()` 뒤에 shadow를 다시 읽어 오지 않습니다. `sense`가 막힌 칩도 있습니다. `fuse_sense()`는 i.MX8MQ rev 2.1 이상에서 `fuse sense is disabled`를 찍고 `-EPERM`을 돌려줍니다(`mxc_ocotp.c:338-340`).
 
 bank/word 번호를 다른 칩에서 가져오면 안 되는 이유도 이 드라이버에 있습니다. `mxc_ocotp.c:107` 주석은 i.MX6 일부 모델에서 bank 5와 bank 6 사이에 0x100 크기의 shadow 주소 구멍이 있다고 적습니다. 그래서 드라이버는 논리 bank를 `fuse_bank_physical()`로 변환해서 읽습니다. 같은 "bank 6"이라도 칩마다 레지스터 위치가 다릅니다.
 
@@ -167,7 +167,7 @@ i.MX7D/S는 해시 절반이 bank 6, 나머지가 bank 7로 갈라집니다. i.M
 
 ### 닫기 전에 hab_status
 
-가이드 1.7절은 SEC_CONFIG[1] fuse를 구운 *뒤에야* 칩이 올바른 PKI로 서명되지 않은 이미지를 로드하지 않는다고 적습니다. 닫기 전에는 검증이 실패해도 이미지가 실행되고, 실패는 HAB 이벤트로만 남는다는 뜻입니다. 그래서 순서가 중요합니다. 서명 이미지를 올리고, `hab_status`로 이벤트가 없는지 확인한 뒤에야 닫습니다. 가이드 1.6절에 실린 정상 출력입니다.
+가이드 1.7절은 SEC_CONFIG[1] fuse를 구운 *뒤에야* 칩이 올바른 PKI로 서명되지 않은 이미지를 로드하지 않는다고 적습니다. 닫기 전에는 검증이 실패해도 이미지가 실행되고, 실패는 HAB 이벤트로만 남는다는 뜻입니다. 그래서 순서가 중요합니다. 서명 이미지를 올리고, `hab_status`로 이벤트가 없는지 확인한 뒤에야 닫습니다. 다만 이벤트 부재만으로 의도한 이미지·단계에서 인증이 실행됐거나 제품의 전체 신뢰 사슬이 검증됐다고 단정할 수는 없습니다. 이 명령은 보고된 상태·이벤트를 읽으며 `get_hab_status()` 자체는 마지막에 0을 반환하므로, 종료 코드만으로도 인증 성공을 판정하지 않습니다. 가이드 1.6절에 실린 정상 출력입니다.
 
 ```text
 => hab_status

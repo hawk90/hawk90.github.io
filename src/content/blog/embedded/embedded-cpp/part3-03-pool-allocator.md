@@ -140,7 +140,7 @@ public:
 
 핵심 아이디어는 `union`을 활용해 같은 메모리를 객체 또는 next pointer로 양분한다는 점입니다. 각 슬롯은 max(sizeof(T), sizeof(Slot*))와 정렬 패딩만큼 차지합니다.
 
-O(1)이 실제로 어떤 코드인지 보려고, 아래 `Order`(12바이트)로 `ObjectPool<Order, 32>` 전역 하나를 만들고 `allocate`·`deallocate`만 부르는 함수 두 개를 arm-none-eabi-g++ 16.2.0 `-mcpu=cortex-m4 -mthumb -Os`로 컴파일했습니다. 이 툴체인에는 C++ 표준 헤더가 없어 `<new>`·`<type_traits>`·`<utility>`의 해당 부분만 짧은 대체 헤더로 넣었습니다.
+O(1)이 실제로 어떤 코드인지 보려고, 아래 `Order`(12바이트)로 `ObjectPool<Order, 32>` 전역 하나를 만들고 `allocate`·`deallocate`만 부르는 함수 두 개를 arm-none-eabi-g++ 16.2.0 `-mcpu=cortex-m4 -mthumb -Os`로 컴파일했습니다. 이전 측정 당시 설치된 툴체인에는 C++ 표준 헤더가 없어 `<new>`·`<type_traits>`·`<utility>`의 해당 부분만 짧은 대체 헤더로 넣었습니다.
 
 ```text
 00000000 <get()>:                          ; order_pool.allocate()
@@ -244,7 +244,7 @@ void process() {
 }
 ```
 
-`std::unique_ptr`처럼 scope를 벗어나는 모든 경로에서 `destroy`가 불립니다.
+wrapper 소멸자가 실행되는 scope 이탈·예외 unwinding에서 `destroy`가 불립니다. `abort`, `_Exit`, reset처럼 소멸자가 실행되지 않는 종료 경로는 포함하지 않습니다. wrapper보다 pool이 오래 살아 있어야 하며, pool은 남은 T를 자동 소멸시키지 않습니다.
 
 ## Thread-safe pool의 경계
 
@@ -321,7 +321,9 @@ public:
 };
 ```
 
-시작 시점에 한 번만 malloc을 호출하고 이후로는 같은 크기 블록만 다루므로 heap fragmentation이 생기지 않습니다. 시스템 init 단계에서 만들어 두면 운용 중 malloc이 사라집니다.
+시작 시점에 한 번만 malloc을 호출하고 이후로는 같은 크기 블록만 다루므로 이 pool 내부의 외부 단편화는 생기지 않습니다. 공유 heap 전체의 단편화나 단일 큰 초기 할당의 성공까지 보장하지는 않습니다. 시스템 init 단계에서 만들어 두면 운용 중 malloc이 사라집니다.
+
+이 HeapPool은 구조만 보여 주며 Slot 정의·곱셈 overflow 검사·malloc 실패·초과 정렬 지원·활성 객체 소멸을 생략한 스케치입니다. 완성 allocator로 그대로 사용할 수 없습니다.
 
 static pool은 크기가 링크 단계에서 확정되어 RAM 초과가 링크 오류로 드러나고, heap pool의 malloc 실패는 부팅 때 런타임에야 드러납니다. 그래서 heap pool은 시작 시점에야 크기가 결정되는 경우(설정 파일로 슬롯 수를 정하는 경우 등)에만 씁니다.
 

@@ -70,7 +70,7 @@ STM32F405/407 데이터시트 DS8626 Rev 12는 오차 1/4 LSB 이내를 기준�
 
 R_AIN = (k − 0.5) / (f_ADC × C_ADC × ln(2^(N+2))) − R_ADC
 
-Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입니다. R_ADC는 최대값 6 kΩ만 있고, 그 값은 V_DD = 1.8 V 조건입니다(3.3 V 값은 비어 있음). f_ADC 최대는 V_DDA 1.8~2.4 V에서 18 MHz, 2.4~3.6 V에서 36 MHz(typ 30 MHz)이고, V_DDA는 V_DD에 연결해야 합니다(DS8626 3.14절). 그래서 R_ADC = 6 kΩ과 f_ADC = 30 MHz는 한 칩에서 함께 성립하지 않습니다. 아래 표는 두 동작점을 따로 계산했습니다. 변환 시간은 RM0090 Rev 22 13.5절의 T_conv = sampling time + 12 cycles입니다.
+Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입니다. R_ADC는 최대값 6 kΩ만 있고, 그 값은 V_DD = 1.8 V 조건입니다(3.3 V 값은 비어 있음). f_ADC 최대는 V_DDA 1.8~2.4 V에서 18 MHz, 2.4~3.6 V에서 36 MHz(typ 30 MHz)이고, V_DDA는 V_DD에 연결해야 합니다(DS8626 3.14절). 그래서 R_ADC = 6 kΩ과 f_ADC = 30 MHz는 한 칩에서 함께 성립하지 않습니다. 아래 표는 두 동작점을 따로 계산했습니다. C_ADC=4pF는 대표값이므로 이 RC 계산을 부품 편차까지 포함한 정착 보장으로 쓰지 않습니다. 외부 R_AIN 최대50kΩ는 R_AIN+R_ADC 합의 상한과 별도로 적용합니다. 변환 시간은 RM0090 Rev 22 13.5절의 T_conv = sampling time + 12 cycles입니다.
 
 | sampling (cycles) | R_AIN 상한 (V_DD = V_DDA = 1.8 V, f_ADC = 18 MHz, R_ADC = 6 kΩ) | R_AIN + R_ADC 상한 (V_DDA 2.4~3.6 V, f_ADC = 30 MHz) | T_conv @ 30 MHz |
 | ---: | ---: | ---: | ---: |
@@ -78,15 +78,16 @@ Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입�
 | 15 | 14.8 kΩ | 12.5 kΩ | 0.9 µs |
 | 28 | 33.4 kΩ | 23.6 kΩ | 1.33 µs |
 | 56 | 50 kΩ (식은 73.4 kΩ, Table 67의 R_AIN max 50 kΩ이 상한) | 47.7 kΩ | 2.27 µs |
-| 84 이상 | 50 kΩ (R_AIN max) | 50 kΩ (R_AIN max) | 3.2 µs 이상 |
+| 84 | 50 kΩ (식은 113.5 kΩ) | 71.7 kΩ (합); 별도로 R_AIN ≤ 50 kΩ | 3.2 µs |
+| 480 | 50 kΩ (식은 680.3 kΩ) | 411.8 kΩ (합); 별도로 R_AIN ≤ 50 kΩ | 16.4 µs |
 
 1.8 V 동작점에서 3 cycles는 R_AIN = 0이어도 1/4 LSB 기준을 만족하지 못합니다. R_ADC 하나만으로 상한을 넘기 때문에 op-amp buffer로 source 저항을 낮춰도 이 행은 살아나지 않습니다. buffer가 살리는 것은 15·28 cycles 행입니다. source 저항이 14.8 kΩ보다 큰 센서도 buffer를 거치면 15 cycles를 쓸 수 있습니다.
 
-30 MHz 동작점에서는 R_AIN과 R_ADC의 합만 정해집니다. 3 cycles에서는 합이 2.1 kΩ 이하여야 하는데, DS8626이 3.3 V의 R_ADC를 주지 않으므로 buffer를 달아도 3 cycles가 이 기준을 만족하는지는 이 데이터시트로 판정할 수 없습니다. 비교 표의 8채널 계산에 15 cycles를 쓴 것은 이 때문입니다.
+30 MHz 동작점에서는 R_AIN과 R_ADC의 합만 정해집니다. 3 cycles에서는 합이 2.1 kΩ 이하여야 하는데, DS8626이 3.3 V의 R_ADC를 주지 않으므로 buffer를 달아도 3 cycles가 이 기준을 만족하는지는 이 데이터시트로 판정할 수 없습니다. 비교 표의 8채널 계산은 15 cycles를 가정한 처리량입니다. 이 선택만으로 임의 source가 정착한다는 뜻은 아니며 합12.5kΩ 조건과 source·기생 용량을 따로 확인해야 합니다.
 
 ## 코드 / 실제 사용 예
 
-STM32F407에서 PA0(ADC123_IN0)을 ADC1로 한 번 변환하는 bare-metal 코드입니다. 레지스터 이름은 [cmsis-device-f4 v2.6.9 `stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.9/Include/stm32f407xx.h)에 있는 매크로입니다. 클럭 트리는 다른 곳에서 HCLK = 120 MHz, PCLK2 = 60 MHz로 맞춰 두었고 V_DDA는 2.4~3.6 V라고 가정합니다. PCLK2 = 60 MHz는 DS8626 Table 68과 RM0090 13.5절 예제의 조건입니다.
+STM32F407에서 PA0(ADC123_IN0)을 ADC1로 한 번 변환하는 bare-metal 코드입니다. 레지스터 이름은 [cmsis-device-f4 v2.6.9 `stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.9/Include/stm32f407xx.h)에 있는 매크로입니다. 클럭 트리는 다른 곳에서 HCLK = 120 MHz, PCLK2 = 60 MHz로 맞춰 두었고 V_DDA는 2.4~3.6 V라고 가정합니다. PCLK2 = 60 MHz는 DS8626 Table 68과 RM0090 13.5절 예제의 조건입니다. ADC1·공통 ADC 설정을 이 코드가 단독으로 소유하고 ADC2/3·DMA·IRQ가 정지한 초기화 구간을 전제로 합니다. EOC polling의 timeout과 오류 처리는 실제 드라이버에서 추가합니다.
 
 ```c
 #include "stm32f407xx.h"
@@ -96,12 +97,15 @@ STM32F407에서 PA0(ADC123_IN0)을 ADC1로 한 번 변환하는 bare-metal 코�
 
 void adc_init(void) {
     RCC->AHB1ENR |= RCC_AHB1ENR_GPIOAEN;
+    (void)RCC->AHB1ENR;
     GPIOA->MODER |= GPIO_MODER_MODER0;              // PA0 = analog mode (0b11)
 
     RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
+    (void)RCC->APB2ENR;
+    ADC1->CR2 = 0;                                  // stop before configuration
+    ADC1->CR1 = 0;                                  // RES=00: 12-bit, no scan/IRQ
 
-    ADC123_COMMON->CCR &= ~ADC_CCR_ADCPRE;          // ADCPRE = 00: ADCCLK = PCLK2 / 2 = 30 MHz
-    ADC1->CR2   = 0;
+    ADC123_COMMON->CCR = 0;                       // independent, DMA off; ADCPRE=00 -> 30 MHz
     ADC1->SQR1  = 0;                                // L = 0: 1 conversion
     ADC1->SQR3  = 0;                                // 1st conversion = channel 0
     ADC1->SMPR2 = (0b111 << ADC_SMPR2_SMP0_Pos);    // 480 cycles
@@ -128,7 +132,7 @@ float adc_to_volt(uint16_t code, float vref) {
 - ADON 뒤 첫 변환 전에 power-up time t_STAB(Table 67 최대 3 µs)을 기다립니다. 반복 한 번이 HCLK 한 cycle 이상 걸리므로 360회 반복은 120 MHz에서 3 µs 이상입니다.
 - 1 LSB = V_REF+/2^n는 DS8626 Figure 49의 정의입니다. 그래서 4095가 아니라 4096으로 나눕니다.
 
-위 코드는 `cmsis_device_f4` 헤더로 다음과 같이 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). 보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 ADC 모델(`hw/adc/stm32f2xx_adc.c`)은 `ADON`과 `SWSTART`가 켜져 있을 때 `DR`을 읽으면 이전 값에 7을 더한 가짜 값을 돌려주고 `SWSTART`를 지우며(그 밖에는 0), `SR`의 `EOC`는 세우지 않으므로, `adc_read()`의 `EOC` 대기 루프가 끝나지 않아 QEMU 실행으로는 확인할 것이 없습니다.
+위 코드는 `cmsis_device_f4` 헤더로 다음과 같이 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). 보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 ADC 모델(`hw/adc/stm32f2xx_adc.c`)은 `ADON`과 `SWSTART`가 켜져 있을 때 `DR`을 읽으면 이전 값에 7을 더한 가짜 값을 돌려주고 `SWSTART`를 지우며(그 밖에는 0), `SR`의 `EOC`는 세우지 않으므로, `adc_read()`의 `EOC` 대기 루프가 끝나지 않아 실제 변환 정확도는 검증할 수 없습니다. QEMU11.1.4 bounded probe에서 EOC를 1000회 확인해도0이고 DR 직접 읽기는7/14로 증가하며 SWSTART가 지워짐을 재확인했습니다. 이 probe는 EOC 대기·아날로그 변환 성공이 아닙니다. 호스트 모델에서는 초기 RES/scan/IRQ 상태를 바꿔 12비트 단발 설정과 4096개 code의 전압 환산을 확인했습니다.
 
 ```bash
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2 \
@@ -166,7 +170,7 @@ TI 링크(`/lit/ds/symlink/`)는 항상 최신판을 열고, ST 링크도 판이
 
 - STMicroelectronics, [DS8626 STM32F405xx/STM32F407xx 데이터시트](https://www.st.com/resource/en/datasheet/stm32f407vg.pdf), Rev 12(2026-03). Table 67, Equation 1, Table 68, Figure 49, 3.14절.
 - STMicroelectronics, [RM0090 참조 매뉴얼](https://www.st.com/resource/en/reference_manual/rm0090-stm32f405415-stm32f407417-stm32f427437-and-stm32f429439-advanced-armbased-32bit-mcus-stmicroelectronics.pdf), Rev 22(2026-05). 8.3.12, 13.3.8, 13.5, 13.13.5, 13.13.16절.
-- STMicroelectronics, [AN2834 How to optimize the ADC accuracy in the STM32 MCUs](https://www.st.com/resource/en/application_note/an2834-how-to-improve-adc-accuracy-when-using-stm32f2xx-and-stm32f4xx-microcontrollers-stmicroelectronics.pdf), Rev 10(2024-10). 링크 주소에는 옛 제목이 남아 있습니다. 4.2.1·4.2.2·4.2.13·4.4.2·4.4.3절, Figure 20.
+- STMicroelectronics, [AN2834 How to optimize the ADC accuracy in the STM32 MCUs](https://www.st.com/content/ccc/resource/technical/document/application_note/group0/3f/4c/a4/82/bd/63/4e/92/CD00211314/files/CD00211314.pdf/jcr%3Acontent/translations/en.CD00211314.pdf), Rev 10(2024-10). 공식 보관 PDF 링크입니다. 4.2.1·4.2.2·4.2.13·4.4.2·4.4.3절, Figure 20.
 - Texas Instruments, [ADS8326 데이터시트](https://www.ti.com/lit/ds/symlink/ads8326.pdf), SBAS343C(2009-09 개정). 전기적 특성 표, serial interface timing 그림 주석, ENOB 정의, Layout 절.
 - Texas Instruments, [ADS1255/ADS1256 데이터시트](https://www.ti.com/lit/ds/symlink/ads1256.pdf), SBAS288K(2013-09 개정). Noise Performance 절, Table 2, Table 12, Table 14, Figure 25.
 - STMicroelectronics, [cmsis-device-f4 v2.6.9 `stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.9/Include/stm32f407xx.h). 레지스터 매크로.

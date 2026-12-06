@@ -2,6 +2,7 @@
 title: "PROFINET 개요 분석 — RT·IRT 클래스와 실시간 등급"
 slug: "embedded/protocols/industrial-ethernet/chapter06-profinet"
 date: 2026-05-13T09:06:00
+updated: 2026-12-07T09:00:00+09:00
 description: "PROFINET의 CC-A·B·C·D 기능 구분, RT의 VLAN 우선순위 6과 250 μs~512 ms update time, IRT의 예약 구간과 31.25 μs 주기를 PI 자료와 p-net 소스로 정리하고, GSDML의 타이밍 속성을 읽습니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 6
@@ -29,7 +30,7 @@ PI 자료는 기능을 Conformance Class로 묶습니다. 2018년 System Descrip
 | CC-C | 하드웨어 지원 대역 예약과 동기화를 갖춘 IRT. jitter 1 μs 미만(5장) | IRT |
 | CC-D | "Recently Conformance Class D (CC-D) was defined for PROFINET over TSN" (FAQ) | TSN |
 
-FAQ는 "CC-A and CC-B are also called PROFINET RT (Real-Time), and CC-C is called PROFINET IRT"라고 정리합니다. 클래스는 아래에서 위로 쌓이므로 CC-C 장치는 CC-A·B의 기능도 갖습니다. 같은 클래스 안에서도 장치마다 지원하는 주기와 데이터 크기가 다르며, 그 값은 장치의 GSDML 파일에 적힙니다.
+FAQ는 "CC-A and CC-B are also called PROFINET RT (Real-Time), and CC-C is called PROFINET IRT"라고 정리합니다. 2018년 자료의 CC-A·B·C는 기능이 누적되는 구조입니다. 이를 확장해 CC-D가 모든 기존 IRT 장치·망과 자동 호환된다고 해석하지 않습니다. 같은 클래스 안에서도 장치마다 지원하는 주기와 데이터 크기가 다르며, 그 값은 장치의 GSDML 파일에 적힙니다.
 
 ## RT: VLAN 우선순위로 대기를 줄이기
 
@@ -47,7 +48,9 @@ u16 = p_header->vlan_id & 0x0FFF;
 u16 |= (p_header->iocr_user_priority & 0x0007) << 13; /* Three leftmost bits
 ```
 
-우선순위 큐는 *줄 서는 순서*를 바꿀 뿐 *이미 나가고 있는 프레임*을 멈추지는 못합니다. 100 Mbit/s에서 VLAN 태그 없는 최대 프레임 1518 byte 하나가 선로를 차지하는 시간은 preamble·IFG를 포함해 (1518 + 20) × 80 ns = 123.04 μs입니다. store-and-forward 스위치에서 RT 프레임이 그 직후에 도착하면 hop마다 그만큼 기다릴 수 있습니다. 그래서 RT의 최악 지연은 경로의 hop 수와 경쟁 트래픽의 최대 프레임 길이로 정해지며, 이 한계를 넘으려면 IRT가 필요합니다.
+우선순위 큐는 *줄 서는 순서*를 바꿀 뿐 *이미 나가고 있는 프레임*을 멈추지는 못합니다. 100 Mbit/s에서 VLAN 태그 없는 최대 프레임 1518 byte 하나가 선로를 차지하는 시간은 preamble·IFG를 포함해 (1518 + 20) × 80 ns = 123.04 μs입니다. RT 프레임이 그 송신 시작 직후에 준비되면 잔여 송신 시간에 가까운 대기가 생길 수 있습니다. 이것은 지연 성분 하나입니다. 같은 우선순위의 burst, switch 내부 처리, 다른 큐의 서비스 정책까지 알아야 전체 상한을 계산할 수 있습니다.
+
+낮은 우선순위 프레임 하나가 출력 포트 세 곳에서 각각 앞을 막는다고 가정하면 그 간섭 예산만 `3 × 123.04 = 369.12 μs`입니다. 250 μs deadline에는 이미 들어가지 않습니다. 반대로 hop 하나라서 이 계산을 통과하더라도 전체 지연이 250 μs 이내라는 뜻은 아닙니다. IRT 예약 구간이나 TSN 같은 다른 전송 구성을 검토할 때도 제품과 경로 전체의 지원을 확인합니다.
 
 ## IRT: 동기화된 예약 구간
 
@@ -114,11 +117,13 @@ alarm 단계는 System Description 3장의 기본 기능 목록에 있는 분류
 
 ## 설비에 적용할 때의 판단 순서
 
-먼저 제어 주기와 허용 데이터 나이, 통신이 끊겼을 때의 동작을 정합니다. 그다음 주기가 250 μs 이상이고 경로의 hop 수와 경쟁 트래픽이 RT 지연 예산 안에 들어오면 RT로, 아니면 IRT로 갑니다. 마지막으로 후보 장치의 GSDML에서 `SendClock`·`ReductionRatio`·`SupportedRT_Classes`가 그 주기를 허용하는지 봅니다.
+먼저 제어 주기와 허용 데이터 나이, 통신이 끊겼을 때의 동작을 정합니다. 그다음 후보 Controller·Device의 GSDML과 구성 도구에서 지원되는 전송 방식과 주기 조합을 좁힙니다. 앞의 Siemens 예제에서는 250 μs를 `SendClock=8, ReductionRatio=1`로 표현할 수 있습니다. 산술상 같은 250 μs인 `2 × 4`는 SendClock 목록에 2가 없으므로 이 예제의 허용 구성으로 선택할 수 없습니다.
+
+그 뒤 경로의 큐 정책·경쟁 트래픽·장치 처리 시간을 포함해 RT가 시간 예산을 만족하는지 판단합니다. 부족하면 IRT 또는 지원되는 TSN 구성을 검토하고, 변경한 구성에서 다시 확인합니다. 프로토콜 이름이나 주기 숫자 하나만으로 전송 방식을 결정하지 않습니다.
 
 ## 정리
 
-- Conformance Class는 쌓이는 기능 묶음입니다. CC-A·B는 RT, CC-C는 IRT, CC-D는 PROFINET over TSN입니다.
+- 2018년 자료의 CC-A·B·C는 기능이 누적되는 묶음입니다. CC-A·B는 RT, CC-C는 IRT, CC-D는 PROFINET over TSN입니다.
 - 주기 IO 데이터는 EtherType 0x8892의 L2 프레임이고, RT는 VLAN priority 6으로 우선 처리합니다. RT update time은 250 μs~512 ms입니다.
 - 우선순위 큐는 이미 나가는 프레임을 멈추지 못하므로, 100 Mbit/s에서 최대 프레임 하나당 약 123 μs의 대기가 hop마다 남습니다.
 - IRT는 PTCP 동기와 예약 red phase로 jitter 1 μs 미만, 기본 최소 250 μs, 하드웨어에 따라 31.25 μs 주기까지 지원합니다.

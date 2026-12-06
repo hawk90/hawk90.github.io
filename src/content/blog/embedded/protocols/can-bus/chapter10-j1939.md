@@ -1,8 +1,8 @@
 ---
-title: "Ch 10: J1939 — 상용차·트럭·건설 표준 (29-bit ID 위)"
+title: "Ch 10: J1939 — PGN·PDU1·PDU2와 Transport"
 slug: "embedded/protocols/can-bus/chapter10-j1939"
 date: 2026-05-16T10:00:00
-description: "SAE J1939 — Extended ID로 자동 주소 + 표준 PGN. 트럭·버스·건설 장비의 사실상 표준."
+description: "29 bit ID에서 PGN과 목적지 주소를 분리하고, SPN 위치·주소 관리·TP 길이 한도와 Linux J1939 API의 역할을 정리합니다."
 series: "CAN Bus 심화"
 seriesOrder: 10
 tags: [j1939, sae, heavy-duty, pgn, spn, transport-protocol]
@@ -12,234 +12,103 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"29-bit ID = Priority + PGN + Source"** — ID 자체가 *우선순위 + 메시지 의미 + 송신자*를 모두 인코딩.
+> **PF가 240 미만이면 PS는 목적지 주소이고 PGN에 넣지 않습니다. PGN·CAN ID·source address를 같은 값처럼 다루지 않습니다.**
 
-## J1939 — SAE 상용차 표준
+29 bit ID를 통째로 메시지 종류라고 쓰면 같은 PGN이라도 송신자나 목적지가 바뀔 때 다른 종류로 분류할 수 있습니다. J1939는 우선순위·파라미터 그룹·주소를 나누어 읽어야 합니다. 우편의 등급·내용 종류·보낸 사람·받는 사람을 분리하는 것과 같습니다.
 
-SAE (Society of Automotive Engineers)가 1990년대 트럭·버스·건설장비의 *공통 통신* 표준화. 250 kbps 또는 500 kbps CAN 2.0B (Extended ID).
+## 29 bit ID를 분해하기
 
-### 적용 범위
+[Linux J1939 문서](https://docs.kernel.org/6.12/networking/j1939.html)는 다음 필드와 PDU1/PDU2 구분을 설명합니다. 아래 decoder에는 SocketCAN의 EFF/RTR flag를 제거한 순수 29 bit ID만 넣습니다. 프레임이 실제 Extended data인지 확인하는 것은 별도 단계입니다.
 
-- **트럭/트랙터** — Volvo, Daimler, MAN, PACCAR, Scania, Hyundai
-- **버스** — Mercedes Citaro, BYD eBus, 현대 일렉시티
-- **건설장비** — Caterpillar, Komatsu, Volvo CE, Hyundai HCE
-- **농기계** — John Deere, Kubota, AGCO
-- **해양 (NMEA 2000)** — Garmin, Furuno (J1939 변형)
+![Priority·R·DP·PF·PS·Source로 분해한 J1939 ID](/images/blog/can-bus/diagrams/ch10-j1939-id-structure.svg)
 
-승용차 OBD-II와는 *다른 표준*. 승용차 = ISO 15765-4 (UDS), 상용차 = J1939.
+| 필드 | bit 위치 | 역할 |
+|---|---|---|
+| Priority | 28~26 | 작은 값이 높은 우선순위 |
+| R / DP | 25 / 24 | PGN의 상위 page 비트 |
+| PF | 23~16 | PDU Format |
+| PS | 15~8 | PDU1이면 목적지, PDU2이면 group extension |
+| SA | 7~0 | 송신 주소 |
 
-## 29-bit ID 구조
+PF < 240인 PDU1에서 PGN의 하위 8 bit는 0으로 정규화합니다. PS=0xFF이면 PDU1도 global destination을 사용할 수 있으므로 PDU1을 무조건 1:1 통신이라고 설명하지 않습니다. PDU2의 PS는 PGN에 포함됩니다.
 
-![J1939 29-bit ID dissection](/images/blog/can-bus/diagrams/ch10-j1939-id-structure.svg)
+다음 함수는 주소·PGN·priority를 분리합니다. J1939 payload나 address claim 상태는 해석하지 않습니다.
 
-```text
-Bit 28          Bit 26  Bit 25                      Bit 8    Bit 0
-[Priority (3)] [R (1)] [DP (1)] [PGN High (8)] [PGN Low (8)] [Source Addr (8)]
-                              └── 18-bit PGN ──────────┘
+```js title="j1939-id.mjs"
+export function decodeJ1939Id(id) {
+  if (!Number.isSafeInteger(id) || id < 0 || id > 0x1fffffff) {
+    throw new RangeError('bare 29-bit identifier required');
+  }
+  const pf = (id >>> 16) & 0xff;
+  const ps = (id >>> 8) & 0xff;
+  const rawPgn = (id >>> 8) & 0x3ffff;
+  return {
+    priority: (id >>> 26) & 7,
+    reserved: (id >>> 25) & 1,
+    dataPage: (id >>> 24) & 1,
+    pgn: pf < 240 ? rawPgn & 0x3ff00 : rawPgn,
+    source: id & 0xff,
+    destination: pf < 240 ? ps : null,
+  };
+}
 ```
 
-### Priority (3-bit)
+| 합성 입력 ID | PGN | SA | 목적지 | 의미 |
+|---|---:|---:|---|---|
+| 0x0CF00400 | 0xF004 | 0x00 | 없음(PDU2) | EEC1 그룹 예 |
+| 0x18EAFF80 | 0xEA00 | 0x80 | 0xFF | global Request 예 |
+| 0x18EEFF80 | 0xEE00 | 0x80 | 0xFF | Address Claimed 예 |
 
-`000` = 최고, `111` = 최저. 보통:
-- `0-2` — 안전 critical (브레이크, 조향)
-- `3-5` — 일반 운전 데이터
-- `6-7` — 진단·로깅
+Request의 PGN을 0xEAFF, Address Claimed의 PGN을 0xEEFF라고 쓰면 destination을 메시지 종류에 섞은 것입니다. Priority나 SA가 달라도 PGN이 같을 수 있습니다.
 
-### PGN (Parameter Group Number, 18-bit)
+## PGN과 SPN·신호 위치
 
-메시지의 *종류*. 표준 PGN 카탈로그 (J1939-71).
+PGN은 메시지 그룹이고 SPN은 그 안의 파라미터 식별자입니다. PGN을 맞췄다고 모든 byte가 일반 정수인 것은 아닙니다. 단위·scale·reserved·not-available 값을 해당 파라미터 정의와 함께 확인합니다.
 
-| PGN | 이름 | 내용 |
-| --- | --- | --- |
-| 0x00F004 | Engine Controller 1 (EEC1) | RPM, torque, demanded |
-| 0x00FEF1 | Cruise Control / Vehicle Speed | 차속 |
-| 0x00FEEE | Engine Temperature 1 | 냉각수온, 엔진오일온 |
-| 0x00FECA | Diagnostic Trouble Code | DTC 코드 |
-| 0x00EAFF | Request | 다른 PGN 요청 |
-| 0x00EEFF | Address Claimed | 노드 주소 선언 |
+[Kvaser의 J1939 소개](https://kvaser.com/about-can/higher-layer-protocols/j1939-introduction/)는 EEC1의 engine speed가 **1부터 센 byte 4·5**에 있다고 설명합니다. C/Python의 0부터 센 index로는 3·4입니다. 원래 byte 3·4라고 적힌 코드와 혼동하면 한 바이트 어긋납니다.
 
-### Source Address (8-bit)
+이 장은 최신 전체 SPN 카탈로그나 OEM 데이터 정의를 제공하지 않습니다. 지원 PGN·반복 주기·정상/오류 값은 장치 매뉴얼과 해당 J1939DA/프로파일로 확인합니다. DBC를 쓰는 구체적인 decode 예는 [Ch 12](/blog/embedded/protocols/can-bus/chapter12-debugging)에서 독립적인 가상 메시지로 다룹니다.
 
-송신 노드의 *주소* (1-255). 0x00은 *Engine Controller 1*, 0xF8 = Tachograph, 등 *표준 할당*.
+## 주소와 NAME
 
-J1939-81 — *Address Claim*으로 주소 동적 할당 가능 (충돌 시 우선순위 NAME으로 결정).
+SA는 8 bit이지만 1~255를 전부 일반 노드 주소로 쓰는 범위가 아닙니다. 0도 유효한 주소이고 254는 null, 255는 global 용도로 구분합니다. 실제 사용 주소와 장치 기능의 관계는 주소 관리 규칙을 따릅니다.
 
-## PGN 분해
+Address Claim은 64 bit NAME과 주소의 관계를 관리합니다. 단순히 서로 다른 CAN ID를 정하는 절차가 아니며, 다른 protocol stack이 같은 SA를 동시에 소유하면 충돌할 수 있습니다. 사서함 번호를 두 사람이 같은 이름으로 사용하지 않도록 소유 관계를 정하는 과정과 비슷합니다.
 
-```text
-PGN = (DP << 16) | (PF << 8) | (GE 또는 0)
+Linux 문서는 static addressing의 책임과 dynamic addressing 지원을 구분합니다. socket을 생성했다는 이유만으로 적절한 NAME과 주소가 자동 선택되어 전 네트워크의 address claim이 끝나는 것은 아닙니다. 주소를 관리하는 애플리케이션과 kernel의 역할을 나눕니다.
 
-DP = Data Page (bit 25)
-PF = PDU Format (bit 16-23)
-GE = Group Extension (bit 8-15)
-```
+## 8 B를 넘는 데이터
 
-### PDU 두 종류
+고전적인 J1939-21 TP는 TP.CM과 TP.DT로 데이터를 나눕니다. DT 하나에는 순번 1 B와 데이터 최대 7 B가 들어갑니다. 순번 255개이므로 이 방식의 payload 한도는 `255 × 7 = 1785 B`입니다. 한 TP 세션으로 수 MB를 옮긴다고 설명하지 않습니다.
 
-- **PDU1 (PF = 0x00-0xEF)**: GE = *Destination Address* — 1:1 통신
-- **PDU2 (PF = 0xF0-0xFF)**: GE = *Group Extension* — broadcast
+| 전송 방식 | 대상 | 확인할 동작 |
+|---|---|---|
+| BAM | broadcast | announce와 순번별 DT, timing·누락 처리 |
+| RTS/CTS 방식 | 목적지 기반 | 요청·허용 packet 수·DT·완료 확인 |
+| 확장 전송 체계 | 해당 상위 규격·구현 | 지원 범위와 별도 길이 조건 |
 
-PDU1 메시지는 *특정 노드만 받음*, PDU2는 *모두 받음*. EEC1 (0x00F004)은 PDU2 → broadcast.
+예를 들어 20 B를 DT에 나누면 3개 packet이 필요합니다. 마지막 packet의 실제 데이터는 6 B이고 나머지 1 B는 규칙에 따른 padding입니다. 수신 측은 announce의 전체 길이를 사용하며 padding을 애플리케이션 데이터에 붙이지 않습니다.
 
-## SPN (Suspect Parameter Number)
+Linux J1939 구현은 문서에 명시한 ETP도 처리합니다. 그러므로 kernel API의 최대 packet 크기와 J1939-21 TP의 1785 B를 같은 값으로 쓰지 않습니다. 기본 TP와 확장 transport를 구분해 로그에 남깁니다.
 
-각 PGN 안의 *바이트·비트별 파라미터*. 진단·계측 표준.
+## SocketCAN J1939 API
 
-```text
-PGN 0xF004 (EEC1)의 데이터 8 byte:
-Byte  Bit   SPN     Name              Range/Scale
-1     1-8   899     EngTorqueMode     0=No Request, ..., 14=Reserved
-2     all   513     ActualEngTorque   -125 to 125%, 1% / bit
-3     all   190     EngineSpeed       0 to 8031.875 rpm, 0.125 rpm/bit
-4     1-8   1483    SourceAddrCMD     CAN source
-5-6   all   1675    EngStarterMode    16 modes
-7     all   2432    DemandTorquePct   -125% to 125%
-8     1-8   2978    EngTorqueLimit    valid/notvalid
-```
+Linux에서는 `socket(PF_CAN, SOCK_DGRAM, CAN_J1939)`로 J1939 socket을 만듭니다. `sockaddr_can.can_addr.j1939`의 NAME·PGN·주소로 local/remote endpoint를 지정하고 `recvfrom()` 등으로 상대 주소 정보를 받습니다. 존재하지 않는 `struct j1939_metadata`를 선언해 사용하는 예제는 피합니다.
 
-→ "엔진 RPM"을 알고 싶다 = PGN 0xF004의 byte 3-4, factor 0.125.
-
-J1939-71 (SAE 문서, ~$500) 또는 *오픈소스 디코더* (`canmatrix`, `cantools`)로 해독.
-
-## Transport Protocol — > 8 byte 메시지
-
-CAN 2.0 한계 8 byte 초과 데이터는 *J1939-21 TP*로 분할.
-
-### BAM (Broadcast Announce Message) — broadcast 대용량
-
-```text
-1. 송신자 → TP.CM_BAM (PGN 0xEC00):
-   data = [0x20, total_size_lo, total_size_hi, num_packets, 0xFF, PGN(3 byte)]
-
-2. 송신자 → TP.DT (PGN 0xEB00) × num_packets:
-   data = [seq_num (1-255), 7 bytes payload]
-```
-
-### CMDT (Connection-Mode Data Transfer) — 1:1 대용량
-
-```text
-1. RTS (Request To Send): TP.CM_RTS
-2. CTS (Clear To Send): receiver acks N packets
-3. TP.DT: data packets
-4. EOM ack
-```
-
-→ 대용량 (예: ECU 펌웨어, ~MB)은 CMDT로. 표준 처리량 ~수 KB/s.
-
-## J1939 사용처 예
-
-### 엔진 데이터 모니터링
-
-```text
-구독: PGN 0xF004 (EEC1) — 100 ms 주기로 자동 송신됨
-디코드:
-  RPM = (byte4 << 8 | byte3) × 0.125
-  Torque = byte2 - 125 (%)
-  ...
-```
-
-### DTC (Diagnostic Trouble Code) 읽기
-
-```text
-1. Request (PGN 0xEA00, Dest=Engine):
-   Data = [PGN of interest = 0x00FECA 분해]
-
-2. Response (PGN 0xFECA from Engine):
-   DTC 리스트 (SPN + FMI + Occurrence Count + Conversion)
-```
-
-### 차속·연료·온도 등
-
-모두 표준 PGN으로 표준화 — *어느 트럭이든 같은 PGN으로 같은 데이터*.
-
-## OBD-II 진단과 차이
-
-| | OBD-II (승용차) | J1939 (상용차) |
-| --- | --- | --- |
-| 표준 | ISO 15765-4 (UDS over CAN) | SAE J1939 |
-| ID 폭 | 11-bit 또는 29-bit (UDS) | 29-bit (J1939) |
-| 진단 요청 | 0x7DF (request) | PGN 0xEA00 |
-| 진단 응답 | 0x7E8-7EF | PGN 0xEAFF or 정상 PGN |
-| Bit rate | 500 kbps | 250 kbps (또는 500) |
-| 커넥터 | DLC J1962 (16-pin) | 9-pin Deutsch 또는 J1939-13 |
-
-승용차 OBD-II 스캐너는 *대형 트럭에 안 됨* — J1939 별도 필요.
-
-## 오픈소스 도구
-
-- **canmatrix** — DBC/KCD/CAN_FD 파일 변환 + J1939 디코드
-- **cantools** — Python, DBC 파일로 J1939 디코드
-- **SocketCAN + j1939 모듈** — Linux 커널 5.4+ J1939 stack
-- **OpenJ1939** — 임베디드 stack
-
-```python
-# cantools 예
-import cantools, can
-
-db = cantools.database.load_file('j1939.dbc')
-
-bus = can.interface.Bus('can0', bustype='socketcan')
-for msg in bus:
-    decoded = db.decode_message(msg.arbitration_id, msg.data)
-    if 'EngineSpeed' in decoded:
-        print(f"RPM = {decoded['EngineSpeed']}")
-```
-
-## Linux Kernel J1939 — SocketCAN
-
-```c
-#include <linux/can.h>
-#include <linux/can/j1939.h>
-
-int sock = socket(PF_CAN, SOCK_DGRAM, CAN_J1939);
-struct sockaddr_can addr = {
-    .can_family = AF_CAN,
-    .can_addr.j1939 = {
-        .name = J1939_NO_NAME,
-        .addr = 0xF8,            // Tachograph 주소
-        .pgn = J1939_NO_PGN,
-    },
-};
-bind(sock, (struct sockaddr*)&addr, sizeof(addr));
-
-// 메시지 수신
-struct j1939_metadata meta;
-uint8_t buf[1785];               // J1939 max payload
-recv(sock, buf, sizeof(buf), 0);
-```
-
-→ Address claim, TP 등을 *커널이 자동 처리*. Userspace는 그냥 read/write.
-
-## 자주 하는 실수
-
-> ⚠️ Address 충돌
-
-두 노드가 같은 SA 사용 시도 → *Address Claim에서 NAME 우선순위로 한쪽 패배*. NAME 정확히 설정 (J1939-81).
-
-> ⚠️ 250 kbps vs 500 kbps
-
-옛 트럭 = 250, 신차 = 500. *틀리면 모든 메시지 NACK*. 차량 매뉴얼 확인.
-
-> ⚠️ Endianness
-
-J1939는 *little-endian*. CANopen도. 그러나 *일부 자동차 OEM CAN*은 big-endian (Motorola format). DBC 파일에 명시.
-
-> ⚠️ TP 미구현 + 큰 메시지
-
-ECU가 *TP 응답* 안 하면 large message 못 받음. CMDT는 *RTS/CTS 핸드셰이크* 필수.
+일반 raw CAN socket으로 TP.CM/DT를 직접 처리하는 애플리케이션과 kernel J1939 socket이 같은 주소를 독립 관리하지 않도록 합니다. DBC는 신호 정의를 도울 뿐 address claim이나 transport state machine을 대신하지 않습니다.
 
 ## 정리
 
-- J1939 = **29-bit ID** (Priority + PGN + SA) + Extended CAN 2.0 + 250/500 kbps.
-- **PGN**이 메시지 종류, **SPN**이 그 안의 파라미터.
-- **PDU1** (1:1) vs **PDU2** (broadcast).
-- **Transport Protocol**로 8 byte 초과 분할 — BAM (broadcast), CMDT (1:1).
-- 상용차 모든 시스템의 표준 — 트럭·버스·건설·농기계.
-- Linux 5.4+ 커널이 *네이티브 J1939 stack*.
+- PDU1의 목적지는 PGN에서 제외합니다.
+- PDU1도 global destination을 사용할 수 있습니다.
+- SPN의 byte 번호와 배열 index를 구분합니다.
+- J1939-21 TP와 확장 transport의 길이 한도를 섞지 않습니다.
+- kernel과 사용자 stack의 주소 소유권을 분명히 합니다.
 
-다음 편은 **SocketCAN** — Linux의 CAN 인터페이스.
+다음 편에서는 raw frame·상위 transport와 가상 backend를 SocketCAN 관점에서 연결합니다.
 
 ## 관련 항목
 
 - [Ch 9: CANopen](/blog/embedded/protocols/can-bus/chapter09-canopen)
-- [Ch 11: SocketCAN](/blog/embedded/protocols/can-bus/chapter11-socketcan)
+- [Ch 11: Linux SocketCAN](/blog/embedded/protocols/can-bus/chapter11-socketcan)
+- [Linux v6.12 J1939 documentation](https://docs.kernel.org/6.12/networking/j1939.html)

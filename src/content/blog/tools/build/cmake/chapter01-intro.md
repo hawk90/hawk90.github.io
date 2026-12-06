@@ -592,7 +592,7 @@ single-config 생성기에서 `CMAKE_BUILD_TYPE`을 주지 않으면 캐시에 `
 | `Debug` | `-g -arch arm64` |
 | `Release` | `-O3 -DNDEBUG -arch arm64` |
 
-빈 구성은 디버그 정보도 최적화도 없는 빌드라서, Debug로도 Release로도 쓸 수 없습니다. `assert`도 살아 있습니다.
+이 환경의 빈 구성에는 구성별 디버그 정보·최적화 옵션이 붙지 않습니다. 빈 구성이 잘못된 빌드라는 뜻은 아니지만, Debug나 Release 옵션을 기대한 결과와는 다르므로 목적에 맞게 명시합니다. `assert`도 살아 있습니다.
 
 **해결**: 명시적으로 지정.
 
@@ -627,7 +627,7 @@ $ cmake --build build
 ninja: no work to do.
 ```
 
-Unix Makefiles 빌드 트리에서도 같은 실험에서 `cmake --build`가 재구성 메시지를 먼저 찍었습니다. 구성 명령을 직접 다시 실행해야 하는 때는 `-D`로 캐시 값을 바꾸거나 생성기·toolchain 파일을 바꿀 때입니다. 빌드 시스템이 추적하는 입력이 아니기 때문입니다.
+Unix Makefiles 빌드 트리에서도 같은 실험에서 `cmake --build`가 재구성 메시지를 먼저 찍었습니다. 사용자가 `-D` 캐시 값을 바꾸려면 구성 명령을 다시 실행합니다. 이미 읽은 toolchain 파일의 내용 수정은 CMake 입력 의존성에 포함되어 빌드 시 자동 재구성을 유발할 수 있습니다. 생성기·컴파일러·toolchain 선택을 바꾸는 실험은 별도 빌드 디렉터리로 분리합니다. 특히 CMake 4.5는 다른 `CMAKE_TOOLCHAIN_FILE` 값으로 재구성하면 캐시를 초기화하므로 이전 캐시가 유지된다고 가정하지 않습니다([공식 변수 문서](https://cmake.org/cmake/help/latest/variable/CMAKE_TOOLCHAIN_FILE.html)).
 
 ```bash
 cmake -B build       # 재구성
@@ -643,7 +643,7 @@ add_definitions(-DDEBUG)            # 모든 타겟에 적용
 add_executable(app main.cpp)
 ```
 
-이런 코드는 *프로젝트가 커지면 통제 불가*가 됩니다. 라이브러리 A에는 `-DDEBUG`가 필요한데 B에는 필요 없는 상황이 생기면 분리할 방법이 없습니다.
+이런 코드는 *프로젝트가 커지면 통제 불가*가 됩니다. 같은 디렉터리의 A와 B에 설정이 퍼져 타겟별 의도를 추적하기 어려워집니다. 디렉터리 분리나 속성 재설정도 가능하지만, 처음부터 필요한 타겟에만 붙이는 방식이 범위를 더 명확하게 표현합니다.
 
 **해결**: 타겟 중심 명령 사용.
 

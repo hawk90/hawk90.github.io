@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"CXL.io는 PCIe의 enumeration·configuration·MMIO·DMA·오류 보고를 그대로 씁니다."** — 여기서는 CXL DVSEC의 기능 발견과 DOE의 데이터 객체 교환을 다룹니다. DVSEC와 DOE 자체는 PCI-SIG가 정의한 메커니즘이고, CXL은 그 위에 Vendor ID 1E98h로 자기 구조를 얹습니다. CXL.io는 *모든 CXL 디바이스에 필수*입니다(3.1 §1.4.1).
 
-[Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features)에서 *CXL 4.0의 새 기능*을 봤습니다. 이 장부터 *프로토콜 별 본격 분해*입니다. 이 장의 출력은 모두 QEMU 11.1.3 게스트(Debian 13 arm64, 커널 6.12.116, pciutils 3.13.0)에서 에뮬레이션한 Type 3 장치 `0f:00.0`을 읽은 것입니다.
+[Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features)에서 *CXL 4.0의 새 기능*을 봤습니다. 이 장부터 *프로토콜 별 본격 분해*입니다. 최초 출력은 QEMU 11.1.3 게스트(Debian 13 arm64, 커널 6.12.116, pciutils 3.13.0)의 Type 3 장치에서 얻었습니다. 이번 재검증은 같은 두 memdev topology의 6.12.118에서 수행했습니다. BDF·memdev·endpoint 번호는 실행마다 확인합니다.
 
 ## CXL.io가 하는 일
 
@@ -75,7 +75,7 @@ Capabilities: [17c v1] Designated Vendor-Specific: Vendor=1e98 ID=0007 Rev=2 Len
 	PCIe DVSEC for Flex Bus Port
 ```
 
-(ID 0000의 `CXLSta`·`CXLCtl2`·`CXLSta2`·`CXLCap2`·`CXLCap3`·Range1 세부 줄·Range2, GPF·Flex Bus의 세부 줄은 줄였습니다.) `Rev=3`은 Table 8-2가 ID 0000h에 적은 최고 revision 3과 같습니다. `CXLCap`의 `Cache-`는 이 장치가 Type 3라는 뜻이고, `Range1` 크기 `0x10000000`은 256 MiB HDM입니다. Register Locator는 component register가 BAR0, 메일박스 등 device register가 BAR2에 있다고 알려 줍니다.
+(ID 0000의 `CXLSta`·`CXLCtl2`·`CXLSta2`·`CXLCap2`·`CXLCap3`·Range1 세부 줄·Range2, GPF·Flex Bus의 세부 줄은 줄였습니다.) `Rev=3`은 Table 8-2가 ID 0000h에 적은 최고 revision 3과 같습니다. 이 모델의 class/prog-if와 `IO+ Mem+ Cache-` 조합은 Type 3의 프로토콜 구성에 맞습니다. `Cache-` 하나만으로 장치 타입을 판정하지 않습니다. `Range1` 크기 `0x10000000`은 256 MiB이고, base가 0이라는 출력이 CPU가 그 주소의 메모리를 사용할 수 있다는 뜻은 아닙니다. 실제 region의 HPA·DPA·활성 상태를 별도로 확인합니다. Register Locator는 component register가 BAR0, 메일박스 등 device register가 BAR2에 있다고 알려 줍니다.
 
 같은 게스트에서 switch upstream port `0d:00.0`과 root port `0c:00.0`에는 ID 0003h(CXL Extensions DVSEC for Ports)가 있었고, endpoint에는 없었습니다. Table 8-2의 필수·금지 열과 그대로 맞습니다.
 
@@ -123,7 +123,9 @@ od -A d -t x1 /sys/bus/cxl/devices/endpoint3/CDAT
 0000048 10 27 00 00 00 00 00 00 0f 00 00 00 00 00 00 00
 ```
 
-160바이트(`0xa0`) 가운데 앞 64바이트입니다. 첫 16바이트가 CDAT header(길이 160, revision 2)이고, offset 16의 type `00`·길이 `0x18`이 DSMAS(DPA 0부터 길이 `0x10000000`), offset 40의 type `01`이 DSLBIS입니다. DSLBIS의 base unit `0x2710`(10000)과 값 `0x0f`(15)는 QEMU `hw/mem/cxl_type3.c:85-92`의 "read latency, 10 ns base, 150 ns"와 같습니다. 같은 소스(98-131행)는 write latency 250 ns, read·write bandwidth 16 GB/s를 넣습니다. 모두 에뮬레이터가 정한 값이지 측정값이 아닙니다.
+160바이트(`0xa0`) 가운데 앞 64바이트입니다. 첫 16바이트가 CDAT header(길이 160, revision 2)이고, offset 16의 type `00`·길이 `0x18`이 DSMAS(DPA 0부터 길이 `0x10000000`), offset 40의 type `01`이 DSLBIS입니다. DSLBIS의 base unit `0x2710`(10000)과 값 `0x0f`(15)는 QEMU `hw/mem/cxl_type3.c:85-92`의 "read latency, 10 ns base, 150 ns"와 같습니다. 같은 소스(98-131행)는 write latency 250 ns, read·write bandwidth 16 GB/s를 넣습니다. 모두 에뮬레이터가 정한 값이지 측정값이 아닙니다. Latency의 base unit은 ps이므로 `10000 × 15 = 150000 ps = 150 ns`이고, bandwidth는 `1000 MB/s × 16 = 16 GB/s`로 읽습니다. Linux의 `cdat_normalize()`도 latency를 ns로 바꿀 때 1000으로 나누고 올림합니다.
+
+재검증에서는 두 endpoint의 CDAT 160바이트·checksum·entry 길이와 DPA 범위, 위 네 latency/bandwidth 값을 직접 대조했습니다. Sysfs `CDAT` 읽기는 커널이 보관한 table을 읽는 것이므로 매번 새 DOE 교환이 일어나는 것은 아닙니다. Persistent-capacity endpoint를 unbind/rebind하는 동안 `pci_doe()` 호출 8회를 function trace로 확인했고, 다시 발견된 CDAT가 이전 byte와 일치했습니다. 이 trace는 함수 호출과 재조회 경로의 증거이며 실제 링크 패킷 캡처는 아닙니다.
 
 인증·measurement에 쓰는 SPDM은 DMTF가 정의한 프로토콜이고, CXL.cachemem IDE의 키 관리는 *CXL_IDE_KM* 프로토콜로 합니다([Ch 14 Security](/blog/embedded/hardware/cxl/chapter14-security)).
 
@@ -144,7 +146,7 @@ HDM-DB 영역이면 일관성은 BISnp로 맞춥니다([Ch 3](/blog/embedded/har
 
 ## Linux 측 — CXL.io 인식 경로
 
-Linux v6.12 `drivers/cxl/pci.c:956`의 match table은 `PCI_DEVICE_CLASS((PCI_CLASS_MEMORY_CXL << 8 | CXL_MEMORY_PROGIF), ~0)`입니다. `PCI_CLASS_MEMORY_CXL`은 `0x0502`(`include/linux/pci_ids.h:54`), `CXL_MEMORY_PROGIF`는 `0x10`(`drivers/cxl/cxlpci.h:8`)입니다. PCI function의 Vendor/Device ID가 아니라 class code로 잡으므로, QEMU의 `8086:0d93`이든 다른 제조사 ID든 `0502`/`10`이면 `cxl_pci`가 probe합니다. 게스트의 dmesg가 그 결과입니다.
+Linux v6.12 `drivers/cxl/pci.c:956`의 match table은 `PCI_DEVICE_CLASS((PCI_CLASS_MEMORY_CXL << 8 | CXL_MEMORY_PROGIF), ~0)`입니다. `PCI_CLASS_MEMORY_CXL`은 `0x0502`(`include/linux/pci_ids.h:54`), `CXL_MEMORY_PROGIF`는 `0x10`(`drivers/cxl/cxlpci.h:8`)입니다. PCI function의 Vendor/Device ID가 아니라 class code로 잡으므로, QEMU의 `8086:0d93`이든 다른 제조사 ID든 일반 ID matching에서 `0502`/`10`이 후보가 됩니다. Override와 실제 probe의 register·mailbox 초기화 성공 여부까지 이 class match가 보장하지는 않습니다. 게스트의 dmesg가 그 결과입니다.
 
 ```text
 [   24.355091]  pci0000:0c: host supports CXL

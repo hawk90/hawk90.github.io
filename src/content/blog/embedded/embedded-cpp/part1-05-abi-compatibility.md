@@ -24,7 +24,7 @@ C++로 쓰는 임베디드 프로젝트에도 C가 섞입니다. 벤더가 제�
 2. **Calling convention**: 인자 전달, 반환값, stack 정리 규칙을 결정합니다.
 3. **Struct layout**: 패딩, 정렬, virtual table 포함 여부를 결정합니다.
 
-이 셋이 맞아야 링크가 통과하고 런타임에 정확히 동작합니다.
+링커는 이 셋을 모두 검사하지 않습니다. 이름이 맞아 링크가 성공해도 구조체 packing이나 수명·소유권 계약이 다르면 실행은 잘못될 수 있습니다.
 
 ## Name Mangling — 왜 필요한가
 
@@ -154,8 +154,10 @@ STMicroelectronics의 `stm32f4xx_hal.h`도 24번째 줄에서 이 블록을 열�
 
 C는 class를 모릅니다. C++ 객체를 C에서 다루려면 opaque pointer로 감싸 C 인터페이스만 노출합니다.
 
-```cpp
+```c title="logger.h"
 // logger.h — C/C++ 양쪽
+#ifndef EMBEDDED_LOGGER_H
+#define EMBEDDED_LOGGER_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -169,16 +171,17 @@ void    logger_log(Logger* l, const char* msg);
 #ifdef __cplusplus
 }
 #endif
+#endif // EMBEDDED_LOGGER_H
 ```
 
-```cpp
+```cpp title="logger.cpp"
 // logger.cpp — C++ 구현
 #include "logger.h"
 #include <new>
 class LoggerImpl {
 public:
-    LoggerImpl(int level) : level_(level) {}
-    void log(const char* msg) { /* */ }
+    LoggerImpl(int level) noexcept : level_(level) {}
+    void log(const char* msg) noexcept { /* */ }
 private:
     int level_;
 };
@@ -202,7 +205,7 @@ void logger_log(Logger* l, const char* msg) {
 
 C에서의 사용은 다음과 같습니다.
 
-```c
+```c title="app.c"
 // app.c
 #include "logger.h"
 
@@ -408,7 +411,7 @@ m.cpp:13:8: warning: padding struct size to alignment boundary with 2 bytes [-Wp
 
 ### `__attribute__((packed))` — 위험
 
-padding을 강제로 제거합니다. 프로토콜 메시지나 하드웨어 레지스터에 사용합니다.
+GCC 계열 packed 속성은 이 선언의 member alignment와 padding을 줄입니다. 일반 memory layout의 도구이며, MMIO에 적용할 때는 장치가 허용하는 접근 폭·정렬·부수 효과를 별도로 확인해야 합니다.
 
 ```cpp
 struct __attribute__((packed)) NetworkHeader {
@@ -482,7 +485,7 @@ C 소스를 C++로 다시 컴파일하면 C++ linkage 규칙을 따르므로, �
 void init(void);   // C++에서 include하면 _Z4initv 기대
 ```
 
-모든 C 헤더에 `extern "C"` 블록을 추가합니다.
+C++에서도 포함할 공용 C API 헤더에 조건부 `extern "C"` 블록을 둡니다. C++ 전용 선언이나 이미 linkage가 지정된 헤더까지 무조건 다시 감싸지는 않습니다.
 
 ### 2. C++ class를 C에 직접 노출
 

@@ -68,7 +68,7 @@ GDB와 LLDB 모두 Linux에서는 `ptrace`로 대상 프로세스를 다룹니�
 - *시스템 호출 추적* (`PTRACE_SYSCALL`, ptrace(2)가 tracer의 예로 드는 `strace(1)`도 같은 메커니즘)
 - *시그널 가로채기* (SIGSEGV 같은 시그널이 대상보다 디버거에 먼저 보고됨)
 
-열쇠를 빌려주는 정책은 Yama LSM의 `/proc/sys/kernel/yama/ptrace_scope`가 정합니다. 이 글의 Debian 13 arm64 VM(커널 6.12.116)에서 기본값은 `0`이었고, 값을 `1`로 올리면 같은 사용자의 프로세스라도 *자식이 아니면* attach가 거부됩니다. 아래는 `dev` 사용자가 띄운 `sleep`에 같은 `dev` 사용자로 붙어 본 결과입니다.
+attach 권한은 사용자 자격·대상의 dumpable 상태·capability·LSM 검사에 따라 정해집니다. Yama가 활성화된 Linux에서는 `/proc/sys/kernel/yama/ptrace_scope`가 추가 제한을 둡니다. 이 글의 Debian 13 arm64 VM(커널 6.12.116)에서 기본값은 `0`이었고, 값을 `1`로 올리면 일반 사용자 debugger는 원칙적으로 자손 프로세스에만 attach할 수 있습니다. 대상이 `PR_SET_PTRACER`로 허용한 debugger나 `CAP_SYS_PTRACE`를 가진 경우는 예외입니다. 아래는 `dev` 사용자가 띄운 `sleep`에 같은 `dev` 사용자로 붙어 본 결과입니다.
 
 ```text
 # echo 1 > /proc/sys/kernel/yama/ptrace_scope
@@ -230,7 +230,7 @@ lldb-2103.0.34.407
 
 ## 컴파일러 옵션 — *디버그 정보를 위한 준비*
 
-디버거가 *변수 이름·줄 번호·타입 정보*를 보려면 *디버그 정보*가 필요합니다. 지도 없이 낯선 도시에서 주소만 들고 헤매는 상황을 떠올리면 됩니다. 기계어만 있는 실행 파일에서 디버거가 보는 것은 주소뿐이고, 디버그 정보가 그 주소를 "hello.c 5번째 줄, 변수 `n`"으로 번역하는 지도입니다.
+디버거가 *변수 이름·줄 번호·타입 정보*를 보려면 *디버그 정보*가 필요합니다. 지도 없이 낯선 도시에서 주소만 들고 헤매는 상황을 떠올리면 됩니다. 일반 심볼 테이블이 남아 있으면 디버그 정보 없이도 함수 이름을 볼 수 있습니다. 디버그 정보는 그 주소를 "hello.c 5번째 줄, 변수 `n`"으로 번역하는 지도입니다.
 
 ```bash
 gcc -g -O0 -fno-omit-frame-pointer main.c -o myapp
@@ -465,7 +465,7 @@ $ gdb -p 3309
 ptrace: Operation not permitted.
 ```
 
-위 `ptrace` 절에서 `ptrace_scope=1`로 재현한 메시지입니다. 같은 사용자라도 자식이 아닌 프로세스에 붙으려 하면 거부됩니다. 이 경우에는 붙으려는 프로세스를 디버거가 직접 실행하는 방법(`gdb ./prog`)이 가장 간단하고, attach가 꼭 필요하면 [Yama 문서](https://www.kernel.org/doc/html/latest/admin-guide/LSM/Yama.html)가 설명하는 `ptrace_scope` 값과 `CAP_SYS_PTRACE` 조건을 확인합니다. 호스트 전체의 `ptrace_scope`를 영구히 낮추는 것은 보안 설정을 바꾸는 일이므로 피합니다.
+위 `ptrace` 절에서 `ptrace_scope=1`로 재현한 메시지입니다. 이 실습에서는 일반 사용자 debugger가 허용 관계가 없는 별도 프로세스에 붙으려 해 거부됐습니다. 이 경우에는 붙으려는 프로세스를 디버거가 직접 실행하는 방법(`gdb ./prog`)이 가장 간단하고, attach가 꼭 필요하면 [Yama 문서](https://www.kernel.org/doc/html/latest/admin-guide/LSM/Yama.html)가 설명하는 `ptrace_scope` 값과 `CAP_SYS_PTRACE` 조건을 확인합니다. 호스트 전체의 `ptrace_scope`를 영구히 낮추는 것은 보안 설정을 바꾸는 일이므로 피합니다.
 
 ---
 
@@ -491,7 +491,7 @@ ptrace: Operation not permitted.
 ## 정리
 
 - *디버거*는 프로그램을 *멈추고 조사*하는 도구입니다. Linux에서는 `ptrace`를 쓰고, macOS의 LLDB는 `debugserver`를 띄워 대상을 제어합니다.
-- attach 권한은 Yama `ptrace_scope`가 정합니다. 값이 `1`이면 자식이 아닌 프로세스에 `ptrace: Operation not permitted.`가 납니다.
+- attach에는 자격·dumpable 상태·capability·LSM 검사가 적용됩니다. Yama `ptrace_scope=1`은 자손 관계를 기본으로 제한하며, `PR_SET_PTRACER` 허용과 `CAP_SYS_PTRACE` 예외가 있습니다.
 - LLDB의 `run`·`next`·`p`는 풀 명령의 alias이고, `help <명령>`이 무엇으로 펼쳐지는지 알려 줍니다.
 - Apple Silicon Mac에는 GDB 네이티브 지원이 없습니다(`gdb/configure.nat`). macOS에서는 LLDB를 씁니다.
 - `hello.c`의 `-O2` 빌드에서는 `factorial(5)`가 상수 120으로 접혀 breakpoint가 한 번도 걸리지 않았습니다. `-O0`·`-Og`·`-O1`에서는 `n`이 보였습니다.

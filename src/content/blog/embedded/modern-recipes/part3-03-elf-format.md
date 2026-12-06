@@ -54,12 +54,21 @@ int main(void) {
 
 `ext.c`는 `ext_func`와 strong `Default_IRQ`를 정의하고, startup·linker script는 [3-02](/blog/embedded/modern-recipes/part3-02-compile-pipeline)의 것에 `.rodata` 출력 section만 따로 둔 것입니다.
 
+`ext.c`는 다음처럼 저장합니다. strong handler가 weak handler를 대체하는지 확인하는 용도입니다.
+
+```c
+int ext_func(int x) { return x + 1; }
+void Default_IRQ(void) { for (;;) {} }
+```
+
+`app.c`는 위 예제, `startup.c`와 `linker.ld`는 3-02의 예제를 사용합니다. script의 `.text` 안에서 `*(.rodata*)`를 빼고, 바로 다음에 `.rodata : { *(.rodata*) } > FLASH`를 넣습니다. 아래 명령은 Bash에서 실행합니다. 배열로 옵션을 나누므로 Zsh에서도 한 문자열을 옵션 하나로 넘기는 문제가 없습니다.
+
 ```bash
-M="-mcpu=cortex-m4 -mthumb -O1 -g"
-arm-none-eabi-gcc $M -c app.c -o app.o
-arm-none-eabi-gcc $M -c ext.c -o ext.o
-arm-none-eabi-gcc $M -c startup.c -o startup.o
-arm-none-eabi-gcc $M -nostartfiles -nostdlib -T linker.ld startup.o app.o ext.o -o app.elf
+M=(-mcpu=cortex-m4 -mthumb -O1 -g)
+arm-none-eabi-gcc "${M[@]}" -c app.c -o app.o
+arm-none-eabi-gcc "${M[@]}" -c ext.c -o ext.o
+arm-none-eabi-gcc "${M[@]}" -c startup.c -o startup.o
+arm-none-eabi-gcc "${M[@]}" -nostartfiles -nostdlib -T linker.ld startup.o app.o ext.o -o app.elf
 ```
 
 ### 2) Program Header vs Section Header
@@ -166,7 +175,9 @@ $ arm-none-eabi-readelf -l -W app.elf
    01     .data .bss
 ```
 
-두 번째 `LOAD` segment가 이 글의 핵심입니다. VirtAddr는 RAM(0x20000000), PhysAddr는 Flash(0x0800004F)이고, FileSiz 8은 `.data`만, MemSiz 0x228은 `.data` 8 + `.bss` 0x220입니다. 파일에는 `.data`의 초기값만 들어 있고, `.bss`는 메모리 크기만 차지합니다. `.debug_info` 이후 section은 어느 segment에도 속하지 않으므로 메모리에 올라가지 않습니다.
+아래의 주소·크기는 앞서 명시한 빌드 환경에서 얻은 값입니다. compiler 버전이나 보조 소스를 바꾸면 달라지므로 숫자를 고정해 비교하지 말고 `readelf -SWl`과 `objdump -h`로 현재 산출물을 확인합니다. 특히 `startup.c`는 링크 배치 예제이므로 이 ELF만으로 `.data` 복사 성공을 판정하지 않습니다.
+
+두 번째 `LOAD` segment가 이 글의 핵심입니다. VirtAddr는 RAM(0x20000000), PhysAddr는 Flash(0x0800004F)이고, FileSiz 8은 `.data`만, MemSiz 0x228은 `.data` 8 + `.bss` 0x220입니다. 이 GNU ld bare-metal 출력에서는 `PhysAddr`에 `.data`의 LMA가 표시됩니다. 다만 [gABI Program Header](https://gabi.xinuos.com/elf/07-pheader.html)는 System V application의 `p_paddr` 내용을 지정하지 않으므로, 모든 ELF loader가 이를 Flash 주소로 쓴다고 일반화하지 않습니다. 파일에는 `.data`의 초기값만 들어 있고, `.bss`는 메모리 크기만 차지합니다. `.debug_info` 이후 section은 어느 segment에도 속하지 않으므로 메모리에 올라가지 않습니다.
 
 weak symbol이 실제로 대체됐는지는 `.o`와 `.elf`의 symbol 표를 비교합니다.
 
@@ -191,6 +202,12 @@ Flash에 올릴 이미지는 `objcopy`로 뽑습니다. binutils 매뉴얼은 `-
 arm-none-eabi-objcopy -O binary app.elf app.bin
 arm-none-eabi-objcopy -O ihex   app.elf app.hex
 ```
+
+## 예제 재현
+
+본문 C와 보조 소스를 링크해 ARM relocation, strong IRQ 대체, `.bss`의 `NOBITS`, debug section과 LOAD segment를 확인했습니다. strip 전후의 ELF를 binary로 변환한 결과도 일치했습니다. 아래의 Debian 주소·크기 표는 당시 구성의 결과이며 이번 Arm 배포본의 값과 구분합니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## 측정 / 비교
 

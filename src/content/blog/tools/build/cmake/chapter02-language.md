@@ -386,7 +386,7 @@ endif()
 # 컴파일러별 경고 옵션
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     target_compile_options(app PRIVATE -Wall -Wextra -Wpedantic)
-elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "^(Clang|AppleClang)$")
     target_compile_options(app PRIVATE -Wall -Wextra -Wpedantic)
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(app PRIVATE /W4 /permissive-)
@@ -479,7 +479,7 @@ message("${MY_VAR}")  # from macro (호출자 스코프에서 설정됨)
 | 스코프 | 자체 스코프 | 호출자 스코프 |
 | 변수 전달 | `PARENT_SCOPE` 필요 | 자동 반영 |
 | 인자 처리 | 지역 변수 | 인자 참조의 문자열 치환 |
-| 호출자 변수 | 건드리지 않음 | 매크로 안의 `set()`이 호출자 변수를 덮어씀 |
+| 호출자 일반 변수 | 일반 set은 지역에 남음. PARENT_SCOPE·CACHE·타겟 속성 변경은 별도 | 매크로 안의 `set()`이 호출자 변수를 덮어씀 |
 
 이 글의 공통 타겟 설정에는 `function()`을 사용합니다. 임시 변수가 호출자에게 남지 않기 때문입니다. 함수 안에서도 `target_*()`로 타겟 속성을 바꿀 수 있으므로, 타겟을 설정하려고 매크로를 선택할 필요는 없습니다.
 

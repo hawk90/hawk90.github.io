@@ -25,7 +25,7 @@ topics: ["embedded"]
 - 1 Mbit/s에서 버스를 몇 m까지 쓸 수 있는가, 그리고 그 근거는 무엇인가? → [3) 왕복 지연 예산](#3-왕복-지연-예산--1-mbits에서-몇-m까지-되는가)과 [실제 사용 예](#실제-사용-예--42-mhz-bxcan-1-mbits-설정을-길이에서-거꾸로-고르기)
 - 노드 사이 GND 전위차는 어디까지 버티는가? → [4) Common-mode 전압과 공통 GND](#4-common-mode-전압과-공통-gnd), 측정은 4단계
 
-TI [SLLA270 "Controller Area Network Physical Layer Requirements"](https://www.ti.com/lit/an/slla270/slla270.pdf)(2008-01) 초록은 high-speed CAN을 *ISO 11898:1993*이라는 판 번호로 소개합니다. 그래서 아래에서 SLLA270을 거쳐 인용하는 ISO 11898 수치(1 Mbit/s에서 40 m, 노드 30개, common-mode −2~+7 V)는 1993년판 기준입니다. 현행 물리층 표준은 ISO 11898-2이고, TCAN1042-Q1 데이터시트는 ISO 11898-2:2016을 충족한다고 적습니다(1쪽 Features). 이 글은 ISO 11898-2:2016 원문과 대조하지 않았으므로, 1993년판 수치에는 판 번호를 붙여 둡니다.
+TI [SLLA270 "Controller Area Network Physical Layer Requirements"](https://www.ti.com/lit/an/slla270/slla270.pdf)(2008-01) 초록은 high-speed CAN을 *ISO 11898:1993*이라는 판 번호로 소개합니다. 그래서 아래에서 SLLA270을 거쳐 인용하는 ISO 11898 수치(1 Mbit/s에서 40 m, 노드 30개, common-mode −2~+7 V)는 1993년판 기준입니다. high-speed CAN 물리층은 ISO 11898-2 계열이고, TCAN1042-Q1 데이터시트는 ISO 11898-2:2016을 충족한다고 적습니다(1쪽 Features). 이 글은 ISO 11898-2:2016 원문과 대조하지 않았으므로, 1993년판 수치에는 판 번호를 붙여 둡니다.
 
 ## 핵심 개념
 
@@ -78,7 +78,7 @@ SLLA270 4장은 ISO 11898 고속 규격의 사양이 "최대 1 Mbps, 버스 길�
 | 100 kbit/s | 500 m |
 | 50 kbit/s | 1000 m |
 
-이 길이를 묶는 것은 arbitration입니다. Bosch의 F. Hartwich·A. Bassemir, [The Configuration of the CAN Bit Timing](http://www.oertel-halle.de/files/cia99paper.pdf)(6th iCC, 1999, 제3자 사본) 2절은 bitwise arbitration과 수신 노드의 dominant ACK 때문에 송신 노드가 자기와 동기된 다른 노드의 dominant 비트를 같은 비트 안에서 받아야 한다고 설명합니다. 다른 노드가 보낸 dominant 에지가 너무 늦게 돌아오면 송신 노드가 recessive를 sampling해 bit error를 내고, error flag로 그 frame을 깨뜨립니다. SLLA270 4.1·4.9절도 가장 먼 두 노드 사이를 *갔다 돌아오는* 지연의 합을 계산하고, 첫 비트의 입사파가 sampling보다 *충분히 먼저*("long before") 송신 노드로 돌아와야 한다고 설명합니다.
+이 길이를 묶는 것은 arbitration입니다. Bosch의 F. Hartwich·A. Bassemir, [The Configuration of the CAN Bit Timing](https://kvaser.com/wp-content/uploads/2014/08/boschcia99-can-bit-timing.pdf)(6th iCC, 1999, 제3자 사본) 2절은 bitwise arbitration과 수신 노드의 dominant ACK 때문에 송신 노드가 자기와 동기된 다른 노드의 dominant 비트를 같은 비트 안에서 받아야 한다고 설명합니다. 다른 노드가 보낸 dominant 에지가 너무 늦게 돌아오면 송신 노드가 recessive를 sampling해 bit error를 내고, error flag로 그 frame을 깨뜨립니다. SLLA270 4.1·4.9절도 가장 먼 두 노드 사이를 *갔다 돌아오는* 지연의 합을 계산하고, 첫 비트의 입사파가 sampling보다 *충분히 먼저*("long before") 송신 노드로 돌아와야 한다고 설명합니다.
 
 이 예산을 TCAN1042-Q1 값으로 직접 계산해 보겠습니다. 재료는 세 가지입니다.
 
@@ -96,7 +96,7 @@ SLLA270 4장은 ISO 11898 고속 규격의 사양이 "최대 1 Mbps, 버스 길�
 | LOOP1 · 컨트롤러 두 번 | 2 × 100 + 2 × 50 = 300 ns | 2 × 160 + 2 × 75 = 470 ns |
 | LOOP1 · 컨트롤러 한 번 (SLLA270 예시 방식) | 2 × 100 + 50 = 250 ns | 2 × 160 + 75 = 395 ns |
 
-아래 왕복 지연은 첫 행(LOOP2 · 컨트롤러 두 번) 기준입니다.
+아래 왕복 지연은 첫 행(LOOP2 · 컨트롤러 두 번) 기준입니다. 컨트롤러50~75ns는 bxCAN 보장값이 아니고 케이블5ns/m도 typical입니다. 따라서 아래 길이는 이 입력을 가정한 계산상 한계이며, transceiver max를 썼다는 이유로 전체 버스의 보장 거리가 되지는 않습니다. 실제 케이블·노드·온도·절연 지연을 확보하면 그 값으로 다시 계산합니다.
 
 | Bitrate · 길이 | 왕복 typ | 왕복 max | Sample point |
 | --- | ---: | ---: | ---: |
@@ -104,9 +104,9 @@ SLLA270 4장은 ISO 11898 고속 규격의 사양이 "최대 1 Mbps, 버스 길�
 | 500 kbit/s · 100 m | 1320 ns | 1500 ns | 87.5% · 1750 ns |
 | 250 kbit/s · 200 m | 2320 ns | 2500 ns | 87.5% · 3500 ns |
 
-sample point 비율은 Linux 커널 CAN 계층이 bitrate만 받고 sample point를 지정받지 않았을 때 고르는 값입니다. 소스 주석은 이를 "CiA recommended sample points"라 부르고, 800 kbit/s 초과는 75%, 500 kbit/s 초과는 80%, 그 이하는 87.5%를 씁니다([`drivers/net/can/dev/calc_bittiming.c` L13-L23](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/dev/calc_bittiming.c#L13-L23), v7.3-rc6 태그).
+sample point 비율은 Linux 커널 CAN 계층이 bitrate만 받고 sample point를 지정받지 않았을 때 고르는 값입니다. 소스 주석은 이를 "CiA recommended sample points"라 부르고, 800 kbit/s 초과는 75%, 500 kbit/s 초과는 80%, 그 이하는 87.5%를 씁니다([`drivers/net/can/dev/calc_bittiming.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/dev/calc_bittiming.c), v6.12 태그).
 
-**왕복은 sample point가 아니라 PROP_SEG 안에 들어와야 합니다.** Bosch [CAN Specification 2.0](http://esd.cs.ucr.edu/webres/can20.pdf)(1991, UC Riverside 사본)은 Part A 8장 "Bit Timing Requirements"에서 PROP_SEG를 "네트워크 안의 물리 지연을 보상하는 구간"으로 정의하고, 그 길이가 "버스 선 전파 시간, 입력 comparator 지연, 출력 driver 지연을 합한 값의 두 배"라고 적었습니다. Hartwich 논문 2절은 같은 조건을 `Prop_Seg ≥ 2 × max(노드 출력 지연 + 버스 지연 + 노드 입력 지연)`으로 쓰고 이유를 설명합니다. 각 노드의 oscillator 편차 때문에 송신 노드의 실제 sample point는 PHASE_SEG1·PHASE_SEG2 범위 안 어디에나 올 수 있습니다. 그래서 상대 노드의 비트는 PHASE_SEG1이 *시작되기 전에* 도착해야 합니다.
+**왕복은 sample point가 아니라 PROP_SEG 안에 들어와야 합니다.** Bosch [CAN Specification 2.0](https://www.canlab.cz/sites/default/files/pages/download/Can2spec.pdf)(1991, CANLAB 사본)은 Part A 8장 "Bit Timing Requirements"에서 PROP_SEG를 "네트워크 안의 물리 지연을 보상하는 구간"으로 정의하고, 그 길이가 "버스 선 전파 시간, 입력 comparator 지연, 출력 driver 지연을 합한 값의 두 배"라고 적었습니다. Hartwich 논문 2절은 같은 조건을 `Prop_Seg ≥ 2 × max(노드 출력 지연 + 버스 지연 + 노드 입력 지연)`으로 쓰고 이유를 설명합니다. 각 노드의 oscillator 편차 때문에 송신 노드의 실제 sample point는 PHASE_SEG1·PHASE_SEG2 범위 안 어디에나 올 수 있습니다. 그래서 상대 노드의 비트는 PHASE_SEG1이 *시작되기 전에* 도착해야 합니다.
 
 이 글은 판정선을 두 개 둡니다.
 
@@ -143,11 +143,11 @@ SLLA270 4.12절은 노드 간 기준 GND 차이를 최소로 유지하라고 하
 
 위 「왕복 지연 예산」의 PROP_SEG 선을 STM32 bxCAN 레지스터 값으로 옮겨 보겠습니다. 500 kbit/s 설정 예는 [5-10](/blog/embedded/modern-recipes/part5-10-can-communication)에 있으므로, 여기서는 길이 문제가 빠듯한 1 Mbit/s만 봅니다.
 
-BTR 레지스터는 BRP[9:0], TS1[19:16], TS2[22:20], SJW[25:24] 필드로 되어 있습니다(STM32CubeF4 CMSIS 헤더 [`stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis_device_f4/blob/v2.6.11/Include/stm32f407xx.h)의 `CAN_BTR_*_Pos`, v2.6.11 태그). Linux bxCAN 드라이버는 각 필드에 값−1을 쓰고, 허용 범위를 tseg1 1~16, tseg2 1~8, SJW 최대 4, prescaler 1~1024로 둡니다([`drivers/net/can/bxcan.c` L183-L193](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/bxcan.c#L183-L193), v7.3-rc6). 한 비트는 `1 + tseg1 + tseg2` TQ이고, sample point는 `(1 + tseg1) / (1 + tseg1 + tseg2)`입니다.
+BTR 레지스터는 BRP[9:0], TS1[19:16], TS2[22:20], SJW[25:24] 필드로 되어 있습니다(STM32CubeF4 CMSIS 헤더 [`stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.10/Include/stm32f407xx.h)의 `CAN_BTR_*_Pos`, v2.6.10 태그). Linux bxCAN 드라이버는 각 필드에 값−1을 쓰고, 허용 범위를 tseg1 1~16, tseg2 1~8, SJW 최대 4, prescaler 1~1024로 둡니다([`drivers/net/can/bxcan.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/bxcan.c), v6.12). 한 비트는 `1 + tseg1 + tseg2` TQ이고, sample point는 `(1 + tseg1) / (1 + tseg1 + tseg2)`입니다.
 
 ### TS1 안의 PROP_SEG 예산
 
-bxCAN에는 PROP_SEG 필드가 따로 없습니다. 같은 드라이버는 `prop_seg + phase_seg1`을 합쳐 TS1 필드 하나에 씁니다([bxcan.c L669-L673](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/bxcan.c#L669-L673)). Hartwich 논문 5절도 대부분의 CAN 구현이 `Prop_Seg + Phase_Seg1`의 합을 TSEG1 하나로 받는다고 적었습니다. 하드웨어 입장에서 TS1은 한 덩어리이고, 그 가운데 얼마를 지연 보상 몫으로 볼지는 설계자가 정하는 예산 분할입니다.
+bxCAN에는 PROP_SEG 필드가 따로 없습니다. 같은 드라이버는 `prop_seg + phase_seg1`을 합쳐 TS1 필드 하나에 씁니다([bxcan.c](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/bxcan.c)). Hartwich 논문 5절도 대부분의 CAN 구현이 `Prop_Seg + Phase_Seg1`의 합을 TSEG1 하나로 받는다고 적었습니다. 하드웨어 입장에서 TS1은 한 덩어리이고, 그 가운데 얼마를 지연 보상 몫으로 볼지는 설계자가 정하는 예산 분할입니다.
 
 Bosch CAN 2.0 Part A 8장이 PROP_SEG에 요구하는 최소 프로그래밍 범위는 1~8 TQ입니다. 아래 표의 PROP_SEG(9~14 TQ)는 이 범위를 넘으며, bxCAN이 16 TQ까지 받는 TS1 안에서 지연 보상 몫으로 잡은 예산이고, 레지스터에 따로 쓰는 값이 아닙니다.
 
@@ -183,13 +183,13 @@ df는 Hartwich 논문 4절의 두 조건 가운데 작은 쪽입니다. 예를 �
 
 버스 길이 질문의 답은 한 숫자가 아니라 이 표의 경계선입니다. 필요한 길이를 넘는 행 가운데 df가 가장 큰 것을 고르면, 42 MHz bxCAN · 1 Mbit/s · LOOP2 max · 컨트롤러 두 번 · isolator 없음이라는 조건에서는 다음과 같습니다.
 
-- 모든 노드 클록이 nominal 대비 ±0.556% 안이면 14.3 m까지 됩니다(3×14 · 9+2+2).
-- ±0.278% 안이면 21.4 m까지 됩니다(3×14 · 10+1+2).
-- 그 사이의 16.7 m(±0.372%)는 두 규칙 밖의 2×21 · 14+2+4로만 됩니다.
+- 모든 노드 클록이 nominal 대비 ±0.556% 안이면 계산상14.3 m까지 후보입니다(3×14 · 9+2+2).
+- ±0.278% 안이면 계산상21.4 m까지 후보입니다(3×14 · 10+1+2).
+- 그 사이의 16.7 m(±0.372%)는 두 규칙 밖의 2×21 · 14+2+4가 계산상 후보입니다.
 
 ### 40 m 판정
 
-40 m는 데이터시트 max 지연으로는 실패이고, typ 지연으로는 통과입니다.
+40 m는 위의 가정한 입력과 분할 규칙에서 transceiver max 지연으로는 불통과이고, LOOP1 typ 지연으로는 통과 후보가 있습니다. 실제40m 통신 성공이나 모든 bxCAN 구현의 불가능을 실험한 결과는 아닙니다.
 
 - **max 지연, 42 MHz**: 40 m 왕복은 기준선 900 ns, LOOP1 · 컨트롤러 두 번 870 ns, LOOP1 · 컨트롤러 한 번 795 ns입니다. 42 MHz에서 PHASE_SEG2 ≥ 2로 낼 수 있는 가장 긴 PROP_SEG는 714 ns이고, IPT가 1 TQ 이하라 PHASE_SEG2를 1로 둘 수 있다고 해도 3×14 · 11+1+1의 786 ns입니다. 셋 모두 실패합니다.
 - **max 지연, 다른 클록**: bxCAN의 tseg1 ≤ 16에서 PHASE_SEG1 ≥ 1을 남기면 PROP_SEG는 15 TQ 이하입니다. PHASE_SEG2 ≥ 2이면 한 비트는 `PROP_SEG + 4` TQ 이상이라 PROP_SEG 비율은 15/19가 최대이고, 1 Mbit/s에서 어떤 클록이든 약 789 ns입니다. 가장 짧은 795 ns에도 못 미치므로 실패합니다. PHASE_SEG2를 1로 둘 수 있으면 상한이 5/6, 약 833 ns로 올라가 컨트롤러 지연을 한 번 센 795 ns는 통과하고, 두 번 센 870 ns는 실패합니다. 이 경우 판정은 컨트롤러 지연을 몇 번 세느냐에 달립니다.
@@ -203,7 +203,7 @@ Hartwich 논문 7절은 계산 결과 프로토콜에 맞는 설정이 없으면
 
 Hartwich 논문 7절은 네트워크의 허용 편차가 가장 좁은 노드가 전체를 제한하고, 왕복 지연 계산은 지연이 가장 긴 노드 기준으로 네트워크 전체에 한 번 한다고 적었습니다. 다른 클록을 쓰는 노드는 같은 PROP_SEG 시간을 자기 TQ로 나눠 df를 따로 구합니다.
 
-Linux의 자동 계산은 tseg1을 반으로 나눠 `prop_seg = tseg1 / 2`로 둡니다([calc_bittiming.c L182-L184](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/dev/calc_bittiming.c#L182-L184)). bxCAN에서는 둘을 합쳐 쓰므로 레지스터 값에는 영향이 없지만, 이 분할을 PROP_SEG 예산으로 읽으면 2×21 · tseg1 15의 PROP_SEG는 7 TQ(333 ns)라서 기준선 고정 지연 500 ns보다 짧습니다.
+Linux의 자동 계산은 tseg1을 반으로 나눠 `prop_seg = tseg1 / 2`로 둡니다([calc_bittiming.c](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/dev/calc_bittiming.c)). bxCAN에서는 둘을 합쳐 쓰므로 레지스터 값에는 영향이 없지만, 이 분할을 PROP_SEG 예산으로 읽으면 2×21 · tseg1 15의 PROP_SEG는 7 TQ(333 ns)라서 기준선 고정 지연 500 ns보다 짧습니다.
 
 ### BTR 값
 
@@ -225,7 +225,7 @@ static const uint32_t can_btr_1m =
     | ((CAN_SJW   - 1u) << CAN_BTR_SJW_Pos);   /* = 0x011A0002 */
 ```
 
-상수가 실제로 0x011A0002가 되는지는 `cmsis_device_f4` 헤더로 빌드해 확인했습니다. 상수를 돌려주는 함수 하나를 붙여 `arm-none-eabi-gcc` 16.2.0 `-O2 -mcpu=cortex-m4 -mthumb -ffreestanding -DSTM32F407xx`로 컴파일하면(표준 라이브러리 없이 `stdint.h`를 쓰려면 `-ffreestanding`이 필요합니다) literal pool에 그 값이 그대로 들어갑니다.
+상수가 실제로 0x011A0002가 되는지는 `cmsis_device_f4` 헤더로 빌드해 확인했습니다. 상수를 돌려주는 함수 하나를 붙여 `arm-none-eabi-gcc` 16.2.0 `-O2 -mcpu=cortex-m4 -mthumb -ffreestanding -DSTM32F407xx`로 컴파일하면(표준 라이브러리 없이 `stdint.h`를 쓰려면 `-ffreestanding`이 필요합니다) literal pool에 그 값이 그대로 들어갑니다. 이번 검토에서는 실제 CMSIS v2.6.10으로 다시 빌드하고, Linux v6.12의 자동 bit timing·SJW 함수를 host shim에서 실행했습니다. 이것은 CAN controller의 실제 송수신·arbitration·전기 파형 검증은 아닙니다.
 
 ```text
 00000000 <get_btr>:
@@ -242,7 +242,7 @@ static const uint32_t can_btr_1m =
 
 아래는 측정 순서와 데이터시트가 정한 기대값, 그리고 기대값을 벗어났을 때 가리키는 원인입니다.
 
-1. **종단**: 모든 노드 전원을 끄고 CANH–CANL 저항을 잽니다. 60 Ω이 정상이고, 120 Ω이면 종단 하나가 빠졌고, 40 Ω이면 세 번째 종단이 달렸습니다.
+1. **종단**: 모든 노드 전원을 끄고 CANH–CANL 저항을 잽니다. 종단 저항만 있는 모델에서는 약60Ω이 기대값입니다. 약120Ω은 종단 누락·단선, 약40Ω은 추가 종단·병렬 부하를 조사할 단서이며 저항값만으로 원인을 하나로 확정하지 않습니다.
 2. **Recessive 레벨**: 전원을 켜고 아무도 송신하지 않을 때 CANH, CANL을 GND 기준으로 두 채널에 걸고 차이(CH1 − CH2)를 math로 봅니다. 60 Ω 종단 버스에서 TCAN1042-Q1의 recessive VOD 보장 범위는 −120~12 mV입니다(7.7절).
 3. **Dominant 레벨**: frame을 보내면서 같은 math 파형의 dominant 구간을 봅니다. 50~65 Ω 부하에서 1.5~3 V 안이어야 하고, 각 선의 GND 기준 전압은 CANH 2.75~4.5 V, CANL 0.5~2.25 V입니다(7.7절). 1단계에서 40 Ω이 나온 버스는 부하가 데이터시트 VOD 행(45 Ω 이상)의 조건 밖이므로 1.4 V 보장도 적용되지 않습니다.
 4. **GND 전위차**: 노드마다 프로브 ground를 *그 노드의* GND에 물리고 CANH와 CANL을 잽니다. MCP2561/2 데이터시트 2.1.1절의 정의대로 버스 전압은 각 노드 GND 기준이고, 두 선 모두 위 「Common-mode 전압과 공통 GND」 표에서 그 노드 transceiver와 동작 모드에 맞는 범위 안에 있어야 합니다. 같은 두 선을 두 노드에서 각자의 GND 기준으로 잰 recessive 전압의 차이가 곧 두 노드 GND 사이의 전위차입니다.
@@ -256,7 +256,7 @@ sample point 전에 왕복이 끝나도 PROP_SEG가 왕복보다 짧으면, osci
 
 ### Linux에서 SJW를 지정하지 않음
 
-SJW를 지정하지 않으면 Linux 기본값은 `max(1, min(phase_seg1, phase_seg2 / 2))`입니다([bittiming.c L10-L17](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/dev/bittiming.c#L10-L17)). 3×14 · 9+2+2를 Linux로 설정하면서 SJW를 비워 두면 1이 되고, 조건 II가 1/280 ≈ 0.357%로 df를 묶습니다. 표의 ±0.556%는 SJW = 2일 때 값입니다. Linux는 SJW가 phase_seg1이나 phase_seg2보다 크면 설정을 거부합니다([bittiming.c L19-L43](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/dev/bittiming.c#L19-L43)).
+SJW를 지정하지 않으면 Linux 기본값은 `max(1, min(phase_seg1, phase_seg2 / 2))`입니다([bittiming.c](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/dev/bittiming.c)). 3×14 · 9+2+2를 Linux로 설정하면서 SJW를 비워 두면 1이 되고, 조건 II가 1/280 ≈ 0.357%로 df를 묶습니다. 표의 ±0.556%는 SJW = 2일 때 값입니다. Linux는 SJW가 phase_seg1이나 phase_seg2보다 크면 설정을 거부합니다([bittiming.c](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/dev/bittiming.c)).
 
 ## 정리
 
@@ -272,10 +272,10 @@ SJW를 지정하지 않으면 Linux 기본값은 `max(1, min(phase_seg1, phase_s
 - TI, [SLLA270 — Controller Area Network Physical Layer Requirements](https://www.ti.com/lit/an/slla270/slla270.pdf), 2008-01, ISO 11898:1993 기준. ISO 1 Mbit/s·40 m 사양, 권장 길이, 종단, common-mode, 지연 예산.
 - TI, [TCAN1042-Q1 데이터시트](https://www.ti.com/lit/ds/symlink/tcan1042-q1.pdf), SLLSES9D, 2021-10 개정. 출력 전압, 수신 임계값, 입력 저항, loop delay(LOOP1/LOOP2 에지 방향), unpowered 동작, ISO 11898-2:2016 충족 표기.
 - Microchip, [MCP2561/2 데이터시트](https://ww1.microchip.com/downloads/en/DeviceDoc/20005167C.pdf), DS20005167C, ©2013-2014. 버스 전압 정의(2.1.1절), 수신기 입력 전압 범위, unpowered 동작.
-- Robert Bosch GmbH, [CAN Specification Version 2.0](http://esd.cs.ucr.edu/webres/can20.pdf), 1991, Part A 8장 "Bit Timing Requirements"(UC Riverside 사본). PROP_SEG·PHASE_SEG2·IPT 정의, 구간별 최소 프로그래밍 범위.
-- F. Hartwich, A. Bassemir (Robert Bosch GmbH), [The Configuration of the CAN Bit Timing](http://www.oertel-halle.de/files/cia99paper.pdf), 6th International CAN Conference, 1999(제3자 사본). PROP_SEG 조건과 에지 방향, oscillator 허용 편차 식, 노드 지연 정의(6절), 7절 설정 순서와 8~25 TQ 범위.
-- Linux v7.3-rc6 태그(2026-10-04), [`drivers/net/can/dev/calc_bittiming.c`](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/dev/calc_bittiming.c) · [`drivers/net/can/dev/bittiming.c`](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/dev/bittiming.c) · [`drivers/net/can/bxcan.c`](https://github.com/torvalds/linux/blob/v7.3-rc6/drivers/net/can/bxcan.c). 기본 sample point, prop_seg 분할, SJW 기본값·검사, bxCAN 필드 범위.
-- STMicroelectronics, [cmsis_device_f4 v2.6.11 `stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis_device_f4/blob/v2.6.11/Include/stm32f407xx.h). BTR 필드 위치.
+- Robert Bosch GmbH, [CAN Specification Version 2.0](https://www.canlab.cz/sites/default/files/pages/download/Can2spec.pdf), 1991, Part A 8장 "Bit Timing Requirements"(CANLAB 사본). PROP_SEG·PHASE_SEG2·IPT 정의, 구간별 최소 프로그래밍 범위.
+- F. Hartwich, A. Bassemir (Robert Bosch GmbH), [The Configuration of the CAN Bit Timing](https://kvaser.com/wp-content/uploads/2014/08/boschcia99-can-bit-timing.pdf), 6th International CAN Conference, 1999(제3자 사본). PROP_SEG 조건과 에지 방향, oscillator 허용 편차 식, 노드 지연 정의(6절), 7절 설정 순서와 8~25 TQ 범위.
+- Linux v6.12 소스 스냅샷, [`drivers/net/can/dev/calc_bittiming.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/dev/calc_bittiming.c) · [`drivers/net/can/dev/bittiming.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/dev/bittiming.c) · [`drivers/net/can/bxcan.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/can/bxcan.c). 기본 sample point, prop_seg 분할, SJW 기본값·검사, bxCAN 필드 범위.
+- STMicroelectronics, [cmsis_device_f4 v2.6.10 `stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.10/Include/stm32f407xx.h). BTR 필드 위치.
 
 수정 이력: 2026-10-11 — 1 Mbit/s 버스 길이를 PROP_SEG 조건(Bosch CAN 2.0, Hartwich 논문)으로 다시 계산했습니다. 컨트롤러 지연을 두 번 세는 것은 이 글의 보수적 가정으로 밝히고 한 번 센 값을 함께 적었으며, 40 m 판정이 typ·max 지연과 PHASE_SEG2 하한에 따라 어떻게 갈리는지 적었습니다. stub·노드 간격, split 종단, CAN FD 설명은 이 글의 질문 밖이라 뺐습니다.
 

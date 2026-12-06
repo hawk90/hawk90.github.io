@@ -50,7 +50,7 @@ $ valgrind --tool=helgrind ./myapp   # 다른 도구
 | 스택·전역 배열 경계 | ASan이 `stack-buffer-overflow`로 잡습니다(Ch 2의 실행). | Memcheck는 검사하지 않습니다([FAQ](https://valgrind.org/docs/manual/faq.html#faq.overruns), 3.24.0 기준 4.6). |
 | 비용 | 이 시리즈에서는 측정하지 않았습니다. | 아래 "도구별 비용" 절의 측정을 봅니다. |
 
-그래서 Valgrind를 꺼내는 자리는 분명합니다. 소스 없이 받은 SDK의 `.so`, 다시 빌드하기 어려운 의존성, GCC로만 빌드되는 코드에서 미초기화 값을 봐야 할 때입니다. 시스템 호출에 넘기는 버퍼 검사도 Memcheck의 고유 항목입니다. Ch 2에서 `fwrite`로 미초기화 버퍼를 쓰면 `Syscall param write(buf) points to uninitialised byte(s)`가 glibc 내부 스택과 함께 보고되는 것을 확인합니다.
+그래서 Valgrind를 꺼내는 자리는 분명합니다. 소스 없이 받은 SDK의 `.so`, 다시 빌드하기 어려운 의존성, GCC로만 빌드되는 코드에서 미초기화 값을 봐야 할 때입니다. Memcheck는 시스템 호출에 넘기는 버퍼의 접근 가능성과 초기화 상태도 검사합니다. MSan에도 시스템 호출 인터셉터가 있으므로 이 범위를 Memcheck만의 기능으로 단정하지는 않습니다. Ch 2에서 `fwrite`로 미초기화 버퍼를 쓰면 `Syscall param write(buf) points to uninitialised byte(s)`가 glibc 내부 스택과 함께 보고되는 것을 확인합니다.
 
 ---
 

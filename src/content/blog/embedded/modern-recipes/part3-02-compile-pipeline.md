@@ -127,6 +127,24 @@ $ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -c startup.c -o startup.o && arm
 00000000 D vectors
 ```
 
+위 명령에서 쓰는 `startup.c` 전체는 다음과 같습니다. **이 파일은 링크 구조만 보는 예제**입니다. `.data` 복사와 `.bss` 초기화는 구현하지 않았으므로 보드 부팅에는 [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)의 startup을 사용합니다.
+
+```c
+#include <stdint.h>
+extern uint32_t _estack;
+extern int main(void);
+uint32_t counter = 1;
+uint32_t scratch[8];
+void Reset_Handler(void) {
+    (void)main();
+    for (;;) {}
+}
+__attribute__((section(".isr_vector"), used))
+void (*vectors[])(void) = {
+    (void (*)(void))&_estack, Reset_Handler
+};
+```
+
 `startup.c`는 `main`과 linker script의 `_estack`을 참조만 하므로 둘 다 `U`입니다. `T`는 code, `D`는 초기화된 data, `B`는 bss입니다.
 
 ### 6) Link — `.elf`
@@ -181,7 +199,7 @@ $ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -E -H main.c -o /dev/null
 특정 함수만 assembly로 보기:
 
 ```bash
-arm-none-eabi-objdump -d main.o | grep -A 20 "<my_function>"
+arm-none-eabi-objdump -d main.o | grep -A 20 "<main>"
 ```
 
 Inline 결정은 GIMPLE dump로 확인합니다. dump 파일 이름의 번호는 pass 순서라 GCC 버전마다 다르며, 이 GCC 14.2.1에서는 `.032t.einline`이었습니다.
@@ -191,6 +209,12 @@ $ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -c -fdump-tree-einline ../main.c
 m.c.032t.einline
 m.o
 ```
+
+## 예제 재현
+
+본문의 `main.c`·`startup.c`·linker script를 추출해 `-E`·`-S`·`-c`·최종 링크를 실행했습니다. 매크로 전개와 ARM relocatable object, Flash/RAM section 배치를 확인했습니다. 이 글의 startup은 링크 설명용이며 실제 초기화 실행은 3-06의 코드로 별도 확인합니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## 측정 / 비교
 

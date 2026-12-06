@@ -30,7 +30,7 @@ build/
 | `CMakeFiles/` | CMake 내부 |
 | `cmake_install.cmake` | 설치 스크립트 (CMake가 생성) |
 
-이대로는 *배포할 수가 없습니다*. 사용자에게 "이 디렉터리를 통째로 복사하세요"라고 할 수 없기 때문입니다. 실행 파일은 `/usr/local/bin`에, 라이브러리는 `/usr/local/lib`에, 헤더는 `/usr/local/include`에 가야 합니다. 그것도 *플랫폼별 관행에 맞춰* 다른 자리에 가야 합니다.
+이대로는 *배포할 수가 없습니다*. 사용자에게 "이 디렉터리를 통째로 복사하세요"라고 할 수 없기 때문입니다. 예를 들어 prefix가 `/usr/local`이면 실행 파일은 `bin`, 라이브러리는 해당 플랫폼의 `lib` 경로, 헤더는 `include` 아래로 모읍니다. `/usr/local` 자체가 필수 설치 위치는 아닙니다. 그것도 *플랫폼별 관행에 맞춰* 다른 자리에 가야 합니다.
 
 | 설치 전 (빌드 디렉터리) | 설치 후 (Linux/macOS 표준) |
 |---|---|
@@ -420,7 +420,7 @@ cpack -G DragNDrop    # macOS DMG
 cpack -G productbuild # macOS PKG
 ```
 
-쓸 수 있는 생성기는 CPack을 빌드한 플랫폼에 따라 다르고, `cpack --help`의 `Generators` 절에 나옵니다. Homebrew CPack 4.5.0(macOS)의 목록에는 `TGZ`·`ZIP`·`NSIS`·`DragNDrop`·`productbuild` 등은 있지만 `DEB`와 `RPM`이 없었고, `cpack -G DEB`는 `CPack Error: Could not create CPack generator: DEB`로 실패했습니다. 아래 DEB·RPM 설정은 Linux에서 실행하는 것을 전제로 하며, 이 글에서는 실행하지 않았습니다.
+쓸 수 있는 생성기는 CPack을 빌드한 플랫폼에 따라 다르고, `cpack --help`의 `Generators` 절에 나옵니다. Homebrew CPack 4.5.0(macOS)의 목록에는 `TGZ`·`ZIP`·`NSIS`·`DragNDrop`·`productbuild` 등은 있지만 `DEB`와 `RPM`이 없었고, `cpack -G DEB`는 `CPack Error: Could not create CPack generator: DEB`로 실패했습니다. 아래 DEB·RPM 설정은 Linux에서 실행하는 것을 전제로 하며, 이 글에서는 실행하지 않았습니다. 의존 패키지 이름·최소 버전은 예시이며 실제 대상 배포판과 빌드 산출물의 ABI 요구에 맞춰 정해야 합니다.
 
 ### DEB 패키지 설정
 

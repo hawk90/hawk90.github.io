@@ -243,7 +243,7 @@ set_tests_properties(MyTest PROPERTIES
 
 ### 기대 결과 설정
 
-기본적으로 CTest는 반환 코드 0을 성공으로 간주합니다. 이를 변경할 수 있습니다.
+기본적으로 CTest는 정상 종료 코드0을 성공으로 간주합니다. `WILL_FAIL`은 정상적인 비0 종료 판정을 반전하지만 signal·crash·timeout 같은 시스템 수준 실패까지 통과로 바꾸지는 않습니다. `PASS_REGULAR_EXPRESSION`은 일치하면 일반 종료 코드 판정을 무시할 수 있고, `FAIL_REGULAR_EXPRESSION`은 실패를 지정합니다. 실패 테스트를 쓸 때 출력 일치와 종료 원인을 함께 확인합니다.
 
 ```cmake
 # 실패를 기대하는 테스트 (반환 코드가 0이 아니면 성공)
@@ -317,7 +317,7 @@ CTest는 *자동으로 순서를 잡습니다*:
 1. `TestQuery`를 실행해야 함 → DB fixture 필요
 2. `StartDB`(SETUP) 먼저 실행
 3. `TestQuery` 실행
-4. `StopDB`(CLEANUP) 마지막 실행 — *다른 테스트가 다 끝나기를 기다림*
+4. `StopDB`(CLEANUP) 실행 — 같은 fixture를 요구하는 테스트들이 끝나기를 기다림
 
 하나의 setup/cleanup 테스트를 여러 테스트가 공유할 수 있습니다. 같은 fixture에 setup 테스트를 여러 개 지정하면 그 테스트들이 모두 실행됩니다. setup이 실패하면 해당 fixture를 요구하는 테스트는 실행하지 않고 cleanup은 실행합니다(아래 실전 예시에서 실제 출력을 봅니다). `ctest -R TestQuery`처럼 본문 테스트만 골라도 setup·cleanup이 자동으로 함께 실행됩니다. fixture가 동시 자원 사용을 직렬화하지는 않으므로 공유 DB 접근에는 별도 `RESOURCE_LOCK`이 필요합니다.
 

@@ -78,6 +78,8 @@ hello, world
 `gdb.Command`를 상속하면 새 명령이 생깁니다. 클래스의 docstring이 `help` 문구가 됩니다.
 
 ```python
+import gdb
+
 class HelloCmd(gdb.Command):
     """간단한 인사 명령."""
 
@@ -125,6 +127,9 @@ class MySub(gdb.Command):
         super().__init__("my list", gdb.COMMAND_USER)
     def invoke(self, arg, from_tty):
         gdb.write("listing...\n")
+
+MyTop()
+MySub()
 ```
 
 ```text
@@ -253,7 +258,11 @@ GDB 매뉴얼 Pretty Printing API 절에 따르면, GDB는 값을 출력할 때 
 
 ### 단순 printer
 
+세 printer 클래스를 아래 순서로 `tools.py`에 정의하고 Map 절 끝의 등록 코드를 실행합니다. 다음 출력들은 등록을 마친 상태의 예입니다. `build_pretty_printer()`를 먼저 호출하면 아직 정의하지 않은 `MyListPrinter`·`MyMapPrinter`를 찾지 못합니다.
+
 ```python
+import gdb.printing
+
 class PointPrinter:
     def __init__(self, val):
         self.val = val
@@ -268,7 +277,6 @@ def build_pretty_printer():
     pp.add_printer('MyMap', '^MyMap$', MyMapPrinter)
     return pp
 
-gdb.printing.register_pretty_printer(gdb.current_objfile(), build_pretty_printer())
 ```
 
 ```text
@@ -339,6 +347,9 @@ class MyMapPrinter:
             node = node['next']
     def display_hint(self):
         return "map"
+
+# PointPrinter, MyListPrinter, MyMapPrinter가 모두 정의된 뒤 등록
+gdb.printing.register_pretty_printer(gdb.current_objfile(), build_pretty_printer())
 ```
 
 ```text
@@ -420,11 +431,11 @@ class VizTree(gdb.Command):
 
     def invoke(self, arg, from_tty):
         root = gdb.parse_and_eval(arg)
-        with open("/root/ch09/tree.dot", "w") as f:
+        with open("tree.dot", "w") as f:
             f.write("digraph G {\n")
             self._walk(root, f)
             f.write("}\n")
-        gdb.write("wrote /root/ch09/tree.dot\n")
+        gdb.write("wrote tree.dot\n")
 
     def _walk(self, node, f):
         if int(node) == 0:
@@ -439,8 +450,8 @@ class VizTree(gdb.Command):
 
 ```text
 (gdb) viz_tree root
-wrote /root/ch09/tree.dot
-(gdb) shell cat /root/ch09/tree.dot
+wrote tree.dot
+(gdb) shell cat tree.dot
 digraph G {
   n187649984565984 [label="2"];
   n187649984565984 -> n187649984565920;
@@ -450,7 +461,7 @@ digraph G {
 }
 ```
 
-노드 이름은 구조체의 주소(10진수)입니다. 이 파일을 `dot -Tpng tree.dot -o tree.png`로 그림으로 바꿉니다. 이 VM에는 Graphviz를 설치하지 않아 변환은 하지 않았습니다.
+노드 이름은 구조체의 주소(10진수)입니다. 출력 파일은 GDB의 현재 작업 디렉터리에 생깁니다. 이 walker는 유효한 작은 비순환 트리를 가정합니다. 순환 그래프나 손상된 포인터를 처리하려면 방문 집합·노드 상한·메모리 읽기 오류 처리가 별도로 필요합니다. 이 파일을 `dot -Tpng tree.dot -o tree.png`로 그림으로 바꿉니다. 이 VM에는 Graphviz를 설치하지 않아 변환은 하지 않았습니다.
 
 ## Convenience function
 
@@ -468,9 +479,12 @@ class StrLen(gdb.Function):
 ```
 
 ```text
+(gdb) python StrLen()
 (gdb) print $strlen2(msg)
 $5 = 12
 ```
+
+이 구현은 디코딩한 Python 문자열의 문자 수를 반환합니다. UTF-8 문자열의 C `strlen` 바이트 수와는 다를 수 있습니다.
 
 조건부 breakpoint에서 `break process if $strlen2(msg) > 100`처럼 쓰면, [Ch 2](/blog/tools/debugging/gdb-lldb/chapter02-basic-commands)에서 본 `strcmp` 반환 타입 문제 없이 문자열 조건을 걸 수 있습니다.
 
@@ -590,7 +604,7 @@ main 1
 
 LLDB에서는 모듈의 `__lldb_init_module`이 `command script import` 때 불립니다. 명령 하나와, GDB pretty-printer에 해당하는 summary(한 줄 요약)·synthetic(자식 목록) provider를 한 파일에 넣었습니다.
 
-```python
+```python title="my_cmds.py"
 import lldb
 
 def hello(debugger, command, result, internal_dict):
@@ -603,12 +617,15 @@ def Point_SummaryProvider(valobj, internal_dict):
 
 class MyListProvider:
     def __init__(self, valobj, dict):
-        self.valobj = valobj
+        self.valobj = valobj.GetNonSyntheticValue()
     def num_children(self):
-        return self.valobj.GetChildMemberWithName('size').GetValueAsUnsigned()
+        return max(0, self.valobj.GetChildMemberWithName('size').GetValueAsSigned())
     def get_child_at_index(self, idx):
+        if idx < 0 or idx >= self.num_children():
+            return None
         data = self.valobj.GetChildMemberWithName('data')
-        return data.CreateChildAtOffset(f"[{idx}]", idx * 4, data.GetType().GetPointeeType())
+        element = data.GetType().GetPointeeType()
+        return data.CreateChildAtOffset(f"[{idx}]", idx * element.GetByteSize(), element)
     def update(self):
         pass
 
@@ -627,6 +644,8 @@ hello, LLDB
 (MyList) list = ([0] = 10, [1] = 20, [2] = 30)
 ```
 
+원소 간격은 4바이트 상수 대신 target의 pointee 타입 크기에서 얻습니다. 이 작은 예제는 `size`와 `data`가 유효한 리스트를 가정하며, 손상된 core의 포인터·길이 검증까지 구현한 것은 아닙니다.
+
 GDB는 한 printer 클래스가 `to_string`과 `children`을 함께 갖지만, LLDB는 요약(`type summary`)과 자식 트리(`type synthetic`)를 따로 등록합니다.
 
 ### 외부 스크립트에서 LLDB 제어하기
@@ -637,16 +656,32 @@ LLDB는 `lldb` 모듈을 일반 Python에서 import해 디버거 자체를 스�
 #!/usr/bin/env python3
 import lldb
 
+lldb.SBDebugger.Initialize()
 debugger = lldb.SBDebugger.Create()
 debugger.SetAsync(False)
-target = debugger.CreateTarget('./hello')
-bp = target.BreakpointCreateByName('factorial')
-process = target.LaunchSimple(None, None, '.')
-frame = process.GetSelectedThread().GetSelectedFrame()
-print(frame)
-print(frame.FindVariable('n'))
-print(process.GetState() == lldb.eStateStopped, bp.GetHitCount())
-process.Kill()
+process = lldb.SBProcess()
+try:
+    target = debugger.CreateTarget('./hello')
+    if not target.IsValid():
+        raise RuntimeError("cannot create target ./hello")
+    bp = target.BreakpointCreateByName('factorial')
+    if bp.GetNumLocations() == 0:
+        raise RuntimeError("factorial breakpoint did not resolve")
+    launch = target.GetLaunchInfo()
+    launch.SetWorkingDirectory('.')
+    error = lldb.SBError()
+    process = target.Launch(launch, error)
+    if error.Fail() or process.GetState() != lldb.eStateStopped:
+        raise RuntimeError(f"launch did not stop: {error}")
+    frame = process.GetSelectedThread().GetSelectedFrame()
+    print(frame)
+    print(frame.FindVariable('n'))
+    print(process.GetState() == lldb.eStateStopped, bp.GetHitCount())
+finally:
+    if process.IsValid():
+        process.Kill()
+    lldb.SBDebugger.Destroy(debugger)
+    lldb.SBDebugger.Terminate()
 ```
 
 macOS에서는 `lldb -P`가 알려 주는 경로를 `PYTHONPATH`에 넣고 Xcode의 Python(3.9.6)으로 실행해 동작했습니다. 실행 파일은 [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)의 `hello`입니다.
@@ -658,7 +693,16 @@ frame #0: 0x0000000100000470 hello`factorial(n=5) at hello.c:5:9
 True 1
 ```
 
-같은 스크립트가 Debian 13에서는 돌지 않았습니다. `lldb -P`가 가리키는 `/usr/lib/llvm-19/lib/python3.13/site-packages/lldb/_lldb.cpython-313-aarch64-linux-gnu.so`가 존재하지 않는 `../../../liblldb.so`를 가리켜 `ImportError: cannot import name '_lldb'`가 났고, `python3-lldb-19`를 설치한 상태였습니다. GDB의 `gdb` 모듈은 GDB 프로세스 안에서만 쓸 수 있으므로, GDB를 외부에서 제어할 때는 이런 방식 대신 GDB/MI나 `gdb -batch`를 씁니다.
+이전 Debian 13 실습에서는 `python3-lldb-19`가 설치돼 있어도 `_lldb`가 가리키는 라이브러리 연결이 빠져 import가 실패했습니다. 이번 재검토에서 같은 LLDB 19.1.7 패키지 조합의 실패를 재현하고, `liblldb-19-dev`를 추가해 import를 해결했습니다. 외부 Python에서는 서버 자동 탐색도 실패해 실제 `lldb-server-19` 경로를 지정했고, 위 코드의 초기화·오류 검사와 함께 `factorial(n=5)` 정지를 확인했습니다.
+
+```bash
+sudo apt install python3-lldb-19 liblldb-19-dev
+PYTHONPATH="$(lldb-19 -P)" \
+LLDB_DEBUGSERVER_PATH="$(command -v lldb-server-19)" \
+python3 drive_lldb.py
+```
+
+`PYTHONPATH`는 Python 바인딩 경로이고 `LLDB_DEBUGSERVER_PATH`는 프로세스 실행에 쓰는 stub 경로로 역할이 다릅니다. 판이 다른 바인딩·라이브러리·서버를 섞지 않습니다. GDB의 `gdb` 모듈은 GDB 프로세스 안에서 쓰므로 외부 제어에는 GDB/MI나 `gdb -batch`를 사용합니다.
 
 ## 실전 — .gdbinit 한 페이지
 
@@ -692,7 +736,7 @@ end
 
 1. **할당 추적** — `malloc`에 `gdb.Breakpoint` 서브클래스 + `FinishBreakpoint`로 크기와 반환 주소를 기록합니다.
 2. **테스트 자동화** — `gdb -batch -ex "source script.py"`로 헤드리스 실행합니다. 이 장의 세션이 모두 이 방식입니다.
-3. **회귀 검증** — `parse_and_eval`로 변수 값을 읽어 기대값과 비교하고, 다르면 `gdb.write`로 남깁니다.
+3. **회귀 검증** — `parse_and_eval`로 읽은 값을 기대값과 비교합니다. `gdb.write`는 메시지 출력일 뿐 실패 판정이 아닙니다. 배치 검사에서는 불일치 시 `gdb.GdbError` 같은 예외를 올리고 GDB의 종료 코드도 확인합니다.
 4. **사후 분석** — core를 열고 Python으로 자료구조를 순회해 요약을 파일로 남깁니다([Ch 7](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)).
 
 ## 디버깅 자체의 디버깅
@@ -720,7 +764,7 @@ Error occurred in Python: division by zero
 - pretty-printer는 `to_string` + `children` + `display_hint`이고, `displayhint`는 MI 응답에도 그대로 실립니다.
 - `<objfile>-gdb.py`는 safe-path 안에 있을 때만 자동 실행됩니다.
 - frame filter는 `bt`의 프레임을 숨기거나 바꾸고, `bt -no-filters`로 원본을 봅니다.
-- LLDB는 SB API를 쓰고 summary·synthetic을 따로 등록합니다. 외부 Python 제어는 macOS에서 동작했고 Debian 13 패키지에서는 import가 실패했습니다.
+- LLDB는 SB API를 쓰고 summary·synthetic을 따로 등록합니다. 외부 Python은 macOS와 Debian 13에서 확인했습니다. Debian의 기존 import 실패는 개발 패키지 추가로 해결했고 실행에는 실제 서버 경로도 지정했습니다.
 
 ## 다음 장 예고
 

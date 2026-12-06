@@ -16,6 +16,30 @@
 #
 # 사용: node scripts/audit-known-falsehoods.mjs (npm run audit:falsehoods)
 
+- id: freertos-heap-reservation-vs-used
+  pattern: 'RAM 예산은 bss 전체가 아니라 실제 heap 사용량에 여유를 더해'
+  correction: 'heap_4의 ucHeap 전체가 정적으로 예약된다. 사용량은 다음 빌드의 heap 크기 산정 근거다'
+  source: 'https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/MemMang/heap_4.c'
+  fixed_in: 'working tree, Modern Embedded Recipes Part6-01 review 2026-12-07'
+
+- id: noload-implies-no-zeroing
+  pattern: '`\(NOLOAD\)` section은 파일에 내용이 없고 0으로 지워지지도 않습니다'
+  correction: 'NOLOAD는 startup 초기화를 제어하지 않는다. 초기화 범위에서도 별도로 제외해야 한다'
+  source: 'https://sourceware.org/binutils/docs/ld/Output-Section-Type.html'
+  fixed_in: 'working tree, Modern Embedded Recipes Part3 review 2026-12-07'
+
+- id: can-xl-ethernet-crc32
+  pattern: 'CRC-32\s*\(Ethernet과 동일\)'
+  correction: 'CAN XL은 PCRC-13과 FCRC-32를 사용하며 FCRC 다항식은 Ethernet CRC-32와 다르다'
+  source: 'https://www.can-cia.org/can-knowledge/cyclic-redundancy-check-crc-in-can-frames'
+  fixed_in: 'working tree, CAN Bus review 2026-12-07'
+
+- id: can-fd-rrs-recessive
+  pattern: 'RRS\s*\|[^\n]{0,100}recessive'
+  correction: 'CAN FD의 RRS는 dominant이다'
+  source: 'https://www.can-cia.org/can-knowledge/can-fd-the-basic-idea'
+  fixed_in: 'working tree, CAN Bus review 2026-12-07'
+
 - id: cxl-coherency-domain-id
   pattern: 'Coherency Domain ID'
   flags: i

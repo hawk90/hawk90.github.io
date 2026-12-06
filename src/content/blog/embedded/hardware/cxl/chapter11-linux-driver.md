@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **CXL PCI 장치의 발견, memdev 등록, decoder commit과 System RAM 추가는 서로 다른 단계입니다. QEMU arm64 게스트에서는 앞의 두 단계가 성공하고 세 번째 단계에서 `-ENXIO`로 멈췄습니다.**
 
-이 장의 소스 인용 기준은 [Linux v6.12, commit `adc218676eef`](https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/cxl)의 파일:행입니다. 실행은 Debian 커널 `6.12.116+deb13-arm64`에서 했고, 인용한 코드가 6.12.116에서 옮겨졌거나 바뀐 곳은 따로 적습니다. 공장 생산 라인에 비유하면 부품 입고(PCI probe), 품번 등록(memdev), 라인 배치(decoder commit), 출하(System RAM)가 각각 다른 검사대를 지납니다. 어느 검사대에서 멈췄는지를 알아야 원인을 찾을 수 있습니다.
+이 장의 소스 인용 기준은 [Linux v6.12, commit `adc218676eef`](https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/cxl)의 파일:행입니다. 최초 실행은 Debian 커널 `6.12.116+deb13-arm64`, 이번 재검증은 `6.12.118+deb13-arm64`에서 했고, 인용한 코드가 6.12.116에서 옮겨졌거나 바뀐 곳은 따로 적습니다. 공장 생산 라인에 비유하면 부품 입고(PCI probe), 품번 등록(memdev), 라인 배치(decoder commit), 출하(System RAM)가 각각 다른 검사대를 지납니다. 어느 검사대에서 멈췄는지를 알아야 원인을 찾을 수 있습니다.
 
 ## 소스 지도와 자료 구조
 
@@ -26,10 +26,10 @@ topics: ["embedded", "embedded/hardware"]
 | `drivers/cxl/core/hdm.c` | decoder 설정·commit·reset |
 | `drivers/cxl/core/region.c` | region 상태와 target·commit·driver binding |
 | `drivers/cxl/core/mbox.c` | 공통 mailbox 명령과 출력 검증 |
-| `drivers/cxl/core/pci.c` | PCI 오류·RAS 처리 공통부 (6.12.116에서는 `core/ras.c`로 이동) |
+| `drivers/cxl/core/pci.c` | DOE/CDAT·PCI 경로 공통부와 RAS (stable에서는 RAS 부분이 `core/ras.c`로 분리) |
 | `drivers/dax/cxl.c`, `kmem.c` | Device DAX와 메모리 hot-add 경로 |
 
-`drivers/cxl/Makefile`의 주석은 built-in 구성에서 `core` → `port` → platform root(`acpi`) → `mem`·`pmem` → `pci` 순서를 지키는 이유를 적어 둡니다. Debian 커널은 `CONFIG_CXL_BUS=y`, `CONFIG_CXL_PORT=y`이고 `CXL_PCI`·`CXL_ACPI`·`CXL_MEM`·`CXL_PMEM`은 `m`입니다. 그래서 게스트의 `lsmod`에는 `cxl_pmem`·`cxl_mem`·`cxl_pci`·`cxl_acpi` 네 모듈만 보이고 core와 port는 커널 안에 있습니다. 같은 설정에서 `CONFIG_CXL_REGION_INVALIDATION_TEST`는 꺼져 있습니다.
+`drivers/cxl/Makefile`의 주석은 built-in 구성에서 `core` → `port` → platform root(`acpi`) → `mem`·`pmem` → `pci` 순서를 지키는 이유를 적어 둡니다. 사용한 Debian 커널은 `CONFIG_CXL_BUS=y`, `CONFIG_CXL_PORT=y`이고 `CXL_PCI`·`CXL_ACPI`·`CXL_MEM`·`CXL_PMEM`은 `m`입니다. 그래서 게스트의 `lsmod`에는 `cxl_pmem`·`cxl_mem`·`cxl_pci`·`cxl_acpi` 네 모듈만 보이고 core와 port는 커널 안에 있습니다. 같은 설정에서 `CONFIG_CXL_REGION_INVALIDATION_TEST`는 꺼져 있습니다.
 
 ## PCI probe: 발견과 초기화의 차이
 
@@ -66,9 +66,11 @@ topics: ["embedded", "embedded/hardware"]
 | commit 순서 불일치 | `-EBUSY` |
 | Commit Error bit | commit bit를 정리하고 `-EIO` |
 | Committed bit | 대기 성공 |
-| 제한 안에 미완료 | `-ETIMEDOUT` |
+| 20회 검사 후 미완료 | `-ETIMEDOUT` |
 
-`cxld_await_commit()`(607-625행)은 `COMMIT_TIMEOUT_MS`(20)번 레지스터를 검사하고, 사이마다 `fsleep(1000)`으로 1 ms씩 쉽니다.
+`cxld_await_commit()`(607-625행)은 최대 20번 레지스터를 검사하고 미완료이면 `fsleep(1000)`을 호출합니다. 스케줄링·MMIO 비용이 있으므로 wall-clock의 엄밀한 20 ms 상한은 아닙니다. Error와 Committed bit가 함께 보이면 Error를 먼저 처리합니다. 상위 `cxl_decoder_commit()`은 실패 시 reset callback을 부르고 enable flag를 성공 때만 설정합니다.
+
+원본 함수를 추출한 host 시험에서 이미 enabled·순서 불일치·sanitize 거절·즉시/지연 완료·error/timeout·switch target 쓰기 8사례를 확인했습니다. MMIO·시간·reset backend는 대역이며, 실제 arm64 guest는 cache guard에서 먼저 멈춰 이 hardware commit 분기까지 도달하지 않았습니다.
 
 ## Region 상태와 메모리 노출
 
@@ -132,6 +134,8 @@ int cxl_internal_send_cmd(struct cxl_mailbox *cxl_mbox,
 }
 ```
 
+재검증에서는 실제 `/dev/cxl/memN`에 QUERY·IDENTIFY를 보내 `identify_rc=0, retval=0, size=67`을 확인했습니다. 반면 GET_HEALTH_INFO는 ioctl이 `errno=25(ENOTTY)`로 실패하고 초기 `retval=0`이 그대로 남았습니다. 커널이 전송 전에 거절한 경우의 device status 0을 성공 응답으로 읽지 않는 직접적인 예입니다.
+
 입출력 크기가 payload보다 크면 transport를 호출하기 전에 `-E2BIG`, transport가 성공해도 장치 return code가 성공·background가 아니면 오류, 출력이 요구한 최소보다 짧으면 `-EIO`입니다.
 
 `CXL_MBOX_CMD_RC_BACKGROUND`도 이 함수에서 성공 반환으로 처리되지만, 이는 명령이 백그라운드 작업으로 접수됐다는 뜻이지 sanitize나 firmware 작업의 완료가 아닙니다. 명령별 상태·완료 event·오류를 후속 경로에서 확인해야 합니다.
@@ -157,13 +161,13 @@ UEMsk:	... UncorrIntErr+ ...
 CEMsk:	... AdvNonFatalErr+ CorrIntErr+ HeaderOF+
 ```
 
-CXL RAS 오류는 PCIe AER의 *internal error*로 올라오는데, 상태 비트는 섰지만 mask가 걸려 있어 root port로 메시지가 가지 않았습니다(`aerdrv` 인터럽트 0). v6.12에서 internal error를 unmask하는 `pci_aer_unmask_internal_errors()`는 `drivers/pci/pcie/aer.c:1066-1073`의 `cxl_rch_enable_rcec()`, 곧 CXL 1.1 방식(RCH) RCEC에서만 호출됩니다. `cxl_pci_ras_unmask()`(`pci.c:525`)는 CXL RAS capability의 mask만 풀고 PCIe AER mask는 건드리지 않습니다. 이 VH 토폴로지에서는 internal error가 기본 mask 상태로 남습니다.
+이번 QEMU 주입은 CXL RAS 상태를 PCIe AER의 *internal error*로 알리는데, 상태 비트는 섰지만 mask가 걸려 있어 root port로 메시지가 가지 않았습니다(`aerdrv` 인터럽트 0). v6.12에서 internal error를 unmask하는 `pci_aer_unmask_internal_errors()`는 `drivers/pci/pcie/aer.c:1066-1073`의 `cxl_rch_enable_rcec()`, 곧 CXL 1.1 방식(RCH) RCEC에서만 호출됩니다. `cxl_pci_ras_unmask()`(`pci.c:525`)는 CXL RAS capability의 mask만 풀고 PCIe AER mask는 건드리지 않습니다. 이 VH 토폴로지에서는 internal error가 기본 mask 상태로 남습니다.
 
-시험을 위해 `setpci`로 `10:00.0`의 AER Uncorrectable Mask bit 22와 Correctable Mask bit 14를 직접 풀고 다시 넣었습니다. 아래 두 로그는 타임스탬프와 일부 줄(`error status/mask`, 오류 유형 줄)을 줄였습니다. correctable 오류는 이렇게 보고됐습니다.
+시험을 위해 `setpci`로 `10:00.0`의 AER Uncorrectable Mask bit 22와 Correctable Mask bit 14를 직접 풀고 다시 넣었습니다. 아래 두 로그는 타임스탬프와 일부 줄(`error status/mask`, 오류 유형 줄)을 줄였습니다. 아래 correctable 발췌는 6.12.118 재검증 결과입니다. 최초 6.12.116 출력의 layer/agent 표현과 구분합니다.
 
 ```text
 pcieport 0000:0c:00.0: AER: Correctable error message received from 0000:10:00.0
-cxl_pci 0000:10:00.0: PCIe Bus Error: severity=Correctable, type=Transaction Layer, (Receiver ID)
+cxl_pci 0000:10:00.0: PCIe Bus Error: severity=Correctable, type=General, (Component ID)
 cxl_pci 0000:10:00.0:    [14] CorrIntErr
 ```
 
@@ -178,7 +182,7 @@ cxl_pci 0000:10:00.0: mem1: error resume successful
 pcieport 0000:0e:01.0: AER: device recovery successful
 ```
 
-`cxl monitor`에는 `cxl_aer_uncorrectable_error` event가 `"status":128,"first_error":128`과 QMP로 넣은 header log(3, 4, …, 18)를 담아 기록됐습니다. 128은 bit 7이고, CXL 3.1 §8.2.4.17.1에서 Uncorrectable Error Status의 bit 7은 Mem_Data_ECC입니다. correctable event의 `"status":2`는 §8.2.4.17.4의 bit 1, Mem_Data_ECC입니다.
+명시적 파일 로그로 실행한 `cxl monitor`에는 `cxl_aer_uncorrectable_error` event가 `"status":128,"first_error":128`과 QMP로 넣은 header log(3, 4, …, 18)를 담아 기록됐습니다. 128은 bit 7이고, CXL 3.1 §8.2.4.17.1에서 Uncorrectable Error Status의 bit 7은 Mem_Data_ECC입니다. correctable event의 `"status":2`는 §8.2.4.17.4의 bit 1, Mem_Data_ECC입니다.
 
 이 순서는 v6.12 소스와 그대로 맞습니다. `cxl_error_detected()`(`core/pci.c:921`, 6.12.116에서는 `core/ras.c:142`)는 채널 상태별로 다음을 돌려줍니다.
 
@@ -206,15 +210,17 @@ CXL_LOG=debug cxl list -m mem0 -H
 journalctl -u cxl-monitor -o cat
 ```
 
-Debian의 `cxl` 81 패키지는 `cxl-monitor.service`를 켜 두므로, trace event JSON은 journal에서 바로 읽을 수 있습니다. 관련 방법은 [CXL 커널 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)과 [driver 코드 워크스루](/blog/tools/debugging/kernel/chapter09-drivers-cxl-walkthrough)로 이어집니다.
+이번 Debian 게스트의 `cxl-monitor.service`는 enabled·active였지만, 첫 주입 직후 journal에는 시작 메시지만 보여 이벤트 JSON을 바로 확인하지 못했습니다. Service 상태만으로 출력 수집을 보장하지 않습니다. 재검증은 기본 service를 잠시 정지하고 `cxl monitor --log=/mnt/cxl-review/monitor-events.jsonl`로 목적지를 지정했습니다. 전용 trace instance의 `buffer_percent`를 50에서 0으로 바꿔 소량 이벤트를 즉시 관찰한 뒤 원래 값과 service 상태를 복원했습니다. 이 비교에서 출력 방식과 watermark를 함께 바꿨으므로 journal에 바로 보이지 않은 원인을 한 가지로 확정하지는 않습니다.
+
+일반 환경에서는 unit의 실행 인자·출력 목적지·해당 trace event enable·reader 대기 조건을 먼저 확인합니다. 커널 trace의 출력 문자열에는 header log 전체가 표시되지 않으므로, 실제 JSON의 `status`·`first_error`·`header_log`를 대조했습니다. 관련 방법은 [CXL 커널 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)과 [driver 코드 워크스루](/blog/tools/debugging/kernel/chapter09-drivers-cxl-walkthrough)로 이어집니다.
 
 ## 정리
 
 - PCI probe·memdev 등록·decoder commit·DAX/System RAM 노출은 서로 다른 단계입니다. arm64 게스트에서는 commit에서 멈췄습니다.
 - commit 실패는 `region.c:385`의 CPU cache 무효화 단계에서 났고, v6.12에서 그 기능을 선언하는 아키텍처는 x86뿐입니다.
-- decoder commit은 순서·sanitize·hardware error·timeout으로 실패할 수 있고, 대기는 1 ms씩 20번입니다.
+- Hardware commit은 endpoint에서 상위 port 방향으로 진행하며 순서·sanitize·error·timeout 제약이 있습니다. 20회 polling과 실제 경과 시간을 구분합니다.
 - mailbox는 커널의 명령 허용(`enabled_cmds`), 장치 return code, 출력 크기를 따로 검사합니다. QEMU가 CEL에 없는 Get Health Info는 `-ENOTTY`로 거부됐습니다.
-- CXL RAS 오류는 AER internal error mask가 풀려야 보고되고, 풀린 뒤에는 frozen → slot reset → resume 경로로 복구됐습니다.
+- 이번 QEMU RAS 주입은 AER internal error mask를 푼 뒤 보고됐고, fatal 주입은 frozen → slot reset → resume 경로로 복구됐습니다.
 
 다음 [Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에서 에뮬레이터의 topology와 guest driver 관측을 구분합니다.
 

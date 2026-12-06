@@ -203,7 +203,7 @@ Boost가 검증된 lock-free 자료구조를 제공합니다.
 #include <boost/lockfree/queue.hpp>
 #include <boost/lockfree/stack.hpp>
 
-// SPSC — 가장 빠름
+// SPSC — 단일 producer/consumer 전용; 성능은 workload에서 비교
 boost::lockfree::spsc_queue<int, boost::lockfree::capacity<128>> q;
 
 // MPMC — fixed capacity
@@ -213,7 +213,7 @@ boost::lockfree::queue<int, boost::lockfree::capacity<128>> mpmc_q;
 boost::lockfree::stack<int, boost::lockfree::capacity<128>> stack;
 ```
 
-Boost.Lockfree 문서는 각 자료구조의 lock-free 조건과 고정 용량 설정을 설명합니다. 이 글을 쓴 Mac에는 Boost가 없어 위 코드는 빌드하지 않았습니다.
+Boost.Lockfree 문서는 각 자료구조의 lock-free 조건과 고정 용량 설정을 설명합니다. 재검토에서는 Boost1.87.0의 고정 용량 SPSC·MPMC·stack을 host에서 빌드했습니다. MPMC 2P/2C 40000개 전달은 ASan/UBSan을 통과했지만 별도 Apple Clang21 TSan은 queue/freelist 내부 race를 보고했습니다([Part 4-03](/blog/embedded/embedded-cpp/part4-03-lock-free-basics#mpmc-queue--복잡)). 원인을 확정하지 않았으므로 추가 확인 항목이며 무경고·ISR 안전을 보장하는 예제로 읽지 않습니다.
 
 ## moodycamel::ConcurrentQueue
 
@@ -333,7 +333,7 @@ std::atomic<HugeStruct> obj;   // lock-free 여부와 runtime helper 제공 확�
 pointer 게시를 atomic으로 바꿔도 pointee 수명·동시 접근·회수는 별도 protocol이 필요합니다.
 
 ### 4. ABA problem 무시
-Treiber stack 같은 복잡한 lock-free에는 tagged pointer를 적용하거나 전문 라이브러리를 사용합니다.
+Treiber stack 같은 복잡한 lock-free에는 tagged pointer의 wrap·재사용·회수 계약까지 검토하거나 전문 라이브러리의 해당 판과 타깃을 검증합니다. tag만으로 node 수명과 data race가 해결되지는 않습니다.
 
 ### 5. Cache line alignment 무시
 multi-core target에서는 같은 line의 두 카운터가 서로를 느리게 합니다(위 M2 Pro 측정에서 약 세 배). target의 line 크기로 `alignas`를 줍니다. single core Cortex-M에서는 해당하지 않습니다.

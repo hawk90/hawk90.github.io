@@ -2,6 +2,7 @@
 title: "TSN 스케줄링 메커니즘 — Qbv·Qbu·gPTP 동기화 분석"
 slug: "embedded/protocols/industrial-ethernet/chapter09-tsn-scheduling"
 date: 2026-05-13T09:09:00
+updated: 2026-12-07T09:00:00+09:00
 description: "1 Gbit/s 포트 하나의 GCL과 주기 경계 guard band를 계산기로 검산하고, Linux taprio의 software·txtime-assist·full offload 모드를 Debian VM의 veth에서 실제로 설정해 커널이 받아들이는 조건과 거부 메시지를 확인합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 9
@@ -222,6 +223,34 @@ tc -s -d qdisc show dev ethLAB
 ILP/MILP 정식화에서는 송신 시작 시각, 경로·큐 배정, 순서 선택을 변수로 두고 deadline과 링크 비중첩을 제약으로 씁니다. "A가 B보다 먼저 또는 B가 A보다 먼저" 같은 순서 선택은 정수 변수 하나와 큰 상수(big-M)를 써서 선형 제약 두 개로 바꿀 수 있습니다. 주기마다 release가 여러 번 있으면 hyperperiod 전체를 펼쳐야 하고, gate 해상도와 장치가 허용하는 GCL entry 수도 제약에 들어갑니다.
 
 Greedy·list scheduling이 해를 못 찾았다는 것은 해가 없다는 증명이 아닙니다. 반대로 해를 찾았어도 모델에 빠진 지연이 있으면 장치에서 실패합니다. 위 계산기가 100 Mbit/s에서 바로 실패한 것처럼, 모델의 입력 하나가 바뀌면 결과 전체를 다시 검산합니다.
+
+## 계산을 통과해도 실패하는 두 경우
+
+첫째는 프레임의 준비 시각입니다. 앞의 네 프레임이 차지하는 8832 ns는 큐에 네 개가 준비되어 있을 때의 합계입니다. 첫 프레임이 주기 시작 후 5000 ns에야 준비되면, 그 시점부터 12,000 ns까지는 7000 ns만 남습니다. 같은 네 프레임을 전부 보낼 수 없습니다. 이 모델에서 다른 여유를 모두 0으로 두어도 준비 시각은 늦어도 `12000 - 8832 = 3168 ns`여야 합니다.
+
+둘째는 프레임 길이의 정의입니다. 계산 입력 256 B는 **FCS 포함 MAC 길이**입니다. 위 veth 송신 실험의 256 B는 **FCS 제외 캡처 길이**라, 같은 숫자여도 같은 프레임이 아닙니다. 후자를 물리 선로 시간으로 계산하려면 FCS 4 B를 더해야 하며, 네 프레임은 `(256 + 4 + 20) × 8 × 4 = 8960 ns`입니다. veth 송신 통계로 8832 ns라는 물리 선로 시간을 측정했다고 해석하지 않습니다.
+
+큐 매핑도 별도로 확인합니다. `taprio map`은 Linux의 skb priority를 TC에 대응시킵니다. VLAN PCP와 skb priority가 자동으로 같은 값이 되는 것은 아니므로 애플리케이션의 `SO_PRIORITY`, ingress/egress mapping과 실제 캡처를 대조합니다. TC1에 들어가야 할 프레임이 TC0에 있으면 올바른 GCL도 그 프레임을 예약 구간에 내보내지 못합니다.
+
+### txtime-assist의 지연 여유를 고친 구성 예
+
+앞의 200 μs/200 μs는 기존 VM 실행 기록입니다. 문서 권고대로 `txtime-delay > delta`를 만족시키는 **구성 예**는 300 μs/200 μs입니다. 아래 명령은 송신 큐가 둘 이상인 별도 시험 인터페이스 `tsn0`에 적용하는 예이며, root qdisc가 없는 상태 또는 같은 txtime-assist 모드를 전제로 합니다. 기존 software/full-offload 모드에서 실행 중인 flags를 바로 바꾸는 용도가 아닙니다. 이 수정 조합의 실제 송신 시각을 측정한 결과는 아닙니다.
+
+```bash title="etf-with-delay-margin.sh"
+tc qdisc replace dev tsn0 parent root handle 100 taprio \
+  num_tc 2 \
+  map 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 \
+  queues 1@0 1@1 \
+  base-time 200 \
+  sched-entry S 02 12000 \
+  sched-entry S 01 972000 \
+  sched-entry S 00 16000 \
+  flags 0x1 txtime-delay 300000 clockid CLOCK_TAI
+tc qdisc replace dev tsn0 parent 100:2 etf \
+  clockid CLOCK_TAI delta 200000 skip_sock_check
+```
+
+수치 차이 100 μs가 모든 시스템에 충분한 여유라는 뜻은 아닙니다. 경로 지연과 늦게 도착한 프레임의 drop 통계를 보고 정합니다. PHC 보유, 드라이버의 offload 수락, 실제 선로 송신은 각각 별도 확인 단계입니다.
 
 ## 정리
 

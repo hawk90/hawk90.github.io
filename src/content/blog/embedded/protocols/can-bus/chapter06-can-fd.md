@@ -1,8 +1,8 @@
 ---
-title: "Ch 6: CAN FD — Flexible Data-Rate (5 Mbps × 64 byte)"
+title: "Ch 6: CAN FD — 두 Bit Timing과 64 B Payload"
 slug: "embedded/protocols/can-bus/chapter06-can-fd"
 date: 2026-05-16T06:00:00
-description: "Bosch 2012. 중재는 그대로 1 Mbps, 데이터만 가속 5 Mbps. 페이로드 8 → 64 byte."
+description: "CAN FD를 고정 속도로 설명하지 않고 BRS·장치 공존·트랜시버·nominal/data timing의 조건과 처리량 예산을 구분합니다."
 series: "CAN Bus 심화"
 seriesOrder: 6
 tags: [can-fd, flexible-data-rate, bosch, iso-11898-1]
@@ -12,170 +12,77 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"중재는 천천히, 데이터만 빠르게"** — CAN의 우선순위 시스템은 그대로 두고, 페이로드 구간만 5 Mbps로 가속.
+> **CAN FD는 최대 64 B 데이터와 선택적인 bit-rate switching을 제공합니다. nominal과 data 속도는 지원 장치와 네트워크 조건에 맞춰 정합니다.**
 
-## 어떤 문제를 푸는가
+CAN CC의 8 B 제한은 큰 설정 데이터나 여러 계측값을 보낼 때 프레임 수를 늘립니다. CAN FD는 상자를 크게 하고, 중재가 끝난 구간을 더 빠르게 전송하는 방법입니다. 다만 더 큰 상자를 가득 채워야 언제나 효율적인 것도 아니고, 데이터 속도 비율만큼 전체 처리량이 늘어나는 것도 아닙니다.
 
-CAN 2.0의 한계:
-- 페이로드 **8 byte** — ECU 메모리 dump, 펌웨어 OTA에 부족.
-- 최대 **1 Mbps** — 카메라 데이터 등 고대역에 부적합.
+## CC와 FD의 차이
 
-해결책 후보:
-1. CAN 클럭 그냥 올리기 → *중재 latency* 깨짐, 긴 버스 못 씀.
-2. 별도 전용 버스 (FlexRay) → *비싸고 복잡*.
-3. **CAN FD** — 중재 phase는 그대로, 데이터 phase만 가속.
+[CiA CAN FD 설명](https://www.can-cia.org/can-knowledge/can-fd-the-basic-idea)은 nominal 구간과 data 구간의 두 bit timing, 최대 64 B 데이터, BRS에 따른 속도 전환을 구분합니다. BRS=0인 FD frame도 존재합니다. 따라서 FD 형식과 빠른 데이터 속도를 동일한 속성으로 보지 않습니다.
 
-Bosch가 2012년 CAN FD 발표, ISO 11898-1:2015 표준화. 자동차 새 ECU의 *기본*이 되어 가는 중.
+![CAN CC와 CAN FD의 필드 및 두 속도 구간 비교](/images/blog/can-bus/diagrams/ch06-can-fd-frame.svg)
 
-## 한눈에 보는 구조
+| 항목 | CAN CC | CAN FD |
+|---|---|---|
+| ID | 11/29 bit | 11/29 bit |
+| 데이터 | 0~8 B | 최대 64 B, DLC mapping 적용 |
+| remote frame | 지원 | 지원하지 않음 |
+| 속도 설정 | nominal | nominal과 data, BRS로 선택 |
+| CRC sequence | 15 bit | 17/21 bit |
+| 오류 상태 표시 | 별도 ESI 없음 | ESI 사용 |
 
-![CAN FD frame compared to CAN 2.0](/images/blog/can-bus/diagrams/ch06-can-fd-frame.svg)
+FDF가 FD 형식을, BRS가 속도 전환을, ESI가 송신 노드의 error-active/passive 상태를 나타냅니다. CRC·stuff count의 구조는 [Ch 7](/blog/embedded/protocols/can-bus/chapter07-can-fd-frame)에서 따로 다룹니다.
 
-CAN 2.0 frame과 비교. *중재 phase*는 동일, *BRS bit*에서 클럭 가속, *CRC + ACK*까지 빠른 속도, *그 후 원속도 복귀*.
+## 두 timing을 계산하는 예
 
-## CAN 2.0 vs CAN FD — 핵심 차이
+두 구간은 같은 출발 clock에서도 다른 prescaler와 segment 설정을 쓸 수 있습니다. 택배 분류장에서는 천천히 순서를 정하고 전용 운송 구간에서는 빠르게 달리는 것과 비슷합니다. 아래는 CAN kernel clock이 80 MHz라는 **가정의 산술 예**입니다.
 
-| 항목 | CAN 2.0 | CAN FD |
-| --- | --- | --- |
-| **Arbitration 클럭** | 1 Mbps | 1 Mbps (동일) |
-| **Data 클럭** | 1 Mbps | **5 Mbps** (또는 8) |
-| **Payload** | 0-8 byte | **0-64 byte** |
-| **CRC 다항식** | 15-bit | 17-bit (≤16B) / **21-bit** (>16B) |
-| **DLC 해석** | 0-15 → 0-8 byte | 0-15 → 0-64 byte 매핑 |
-| **호환성** | 표준 | CAN 2.0 노드와 *섞이면 문제* (FD-Tolerant 모드 필요) |
+| 구간 | prescaler | TSEG1 | TSEG2 | bit rate | sample point |
+|---|---:|---:|---:|---:|---:|
+| nominal | 10 | 13 | 2 | 500 kbit/s | 87.5% |
+| data | 2 | 15 | 4 | 2 Mbit/s | 80% |
 
-## 새 비트들 — FDF·BRS·ESI
+[Ch 2의 계산 함수](/blog/embedded/protocols/can-bus/chapter02-physical)는 두 결과를 검산할 수 있습니다. 같은 분모나 정수배 관계를 CAN 전체의 보편 규칙으로 요구하지 않습니다. 컨트롤러가 허용하는 segment 범위, SJW, clock 허용 오차와 data 구간의 delay compensation 조건을 별도로 확인합니다.
 
-| 비트 | 의미 |
-| --- | --- |
-| **FDF** (Flexible Data Format) | 1 = CAN FD, 0 = CAN 2.0 (구 r0 비트) |
-| **res** | reserved, dominant |
-| **BRS** (Bit Rate Switch) | 1 = data phase 가속, 0 = data phase도 원속도 |
-| **ESI** (Error State Indicator) | 송신 노드의 error state — Active(0) / Passive(1) |
+[Bosch M_CAN v3.3.1](https://www.bosch-semiconductors.com/media/ip_modules/pdf_2/m_can/mcan_users_manual_v331.pdf)은 DBTP·NBTP와 transmitter delay compensation을 구분합니다. 컨트롤러의 송신 비트 모니터링을 위한 secondary sample point를 원격 노드의 data sample point와 혼동하지 않습니다. 빠른 속도에서 왕복 transceiver 지연을 어떻게 다루는지가 중요합니다.
 
-### Bit Rate Switching 동작
+## 속도 전환과 전기 모드
 
-```text
-arbitration phase (1 Mbps)        data phase (5 Mbps)         arbitration (1 Mbps)
-SOF | ID | RTR | FDF | r | BRS | ESI | DLC | Data | CRC | ACK | EOF
-                                   ↑                            ↑
-                              여기부터 5 Mbps                 여기서 1 Mbps 복귀
-```
+BRS가 설정되면 BRS의 sample point에서 data timing으로, CRC delimiter의 sample point에서 nominal timing으로 돌아갑니다. ACK는 nominal 구간입니다. BRS 직전 별도 GPIO로 모든 일반 FD 트랜시버를 fast mode로 바꾸어야 하는 규칙은 아닙니다.
 
-BRS 직전에 트랜시버가 *fast mode* 전환. CRC delimiter에서 *원속도 복귀*. 결과 — **중재는 모든 노드 같은 속도**, 데이터는 *고속 호환 노드끼리만*.
+CAN XL의 transceiver mode switching과 CAN FD의 bit-rate switching은 다른 메커니즘입니다. 부품의 standby·silent 기능도 전송 속도 전환용 핀이 아닐 수 있습니다. 실제 핀 기능과 timing 조건은 데이터시트로 확인합니다.
 
-## DLC 매핑 — 8 → 64
+## 어떤 노드와 공존하는가
 
-```text
-DLC 0-8  → 0-8 byte    (CAN 2.0과 동일)
-DLC 9    → 12 byte
-DLC 10   → 16 byte
-DLC 11   → 20 byte
-DLC 12   → 24 byte
-DLC 13   → 32 byte
-DLC 14   → 48 byte
-DLC 15   → 64 byte
-```
+FD 컨트롤러는 CC frame을 주고받을 수 있지만, CC 전용 컨트롤러가 FD frame을 오류 없이 넘기는 것은 별도 조건입니다. 오래된 수신기가 새 문법을 읽지 못하는 상황과 같습니다. 같은 버스에서 CC frame만 보내는 구성과 실제 FD frame을 보내는 구성을 구분합니다.
 
-> 💡 9-15가 *불연속*. 페이로드 17 byte짜리는 *없음*. 20 byte 보내거나 16 + 16으로 분할.
+| 확인 질문 | 판단 자료 |
+|---|---|
+| FD frame을 송수신하는가 | controller의 ISO FD 지원 |
+| FD frame 동안 기존 노드는 어떻게 동작하는가 | FD tolerance·운영 모드의 명시적 지원 |
+| 목표 data 속도를 처리하는가 | transceiver의 보장 timing과 배선 |
+| 장치 사이 frame 규칙이 맞는가 | ISO/non-ISO 설정 |
 
-## CRC 강화
+[NXP TJA1051 Rev. 9](https://www.nxp.com/docs/en/data-sheet/TJA1051.pdf)는 CAN FD fast phase에서 5 Mbit/s timing을 명시합니다. 따라서 이 부품명을 일괄적으로 FD 부적합이라고 분류하면 틀립니다. 부품 suffix·데이터시트 revision·전원 조건과 목표 속도를 대조합니다.
 
-CAN 2.0의 15-bit CRC는 *bit stuffing*과 결합해 *간헐 미감지*. CAN FD에선:
+## Payload와 선로 시간의 차이
 
-- ≤ 16 byte payload: **CRC-17**
-- > 16 byte payload: **CRC-21**
+64 B payload를 2 Mbit/s로 나눈 256 μs는 **data 바이트 자체**의 시간일 뿐입니다. nominal header와 trailer, CRC·stuff bits·속도 전환 구간이 추가됩니다. payload 처리량을 선로 속도와 같다고 보면 bus load를 과소평가합니다.
 
-+ **Stuff Count** 필드 추가 → bit stuffing 카운트 검증 → *stuff-related 에러* 더 잘 감지.
-
-## 호환성 — FD-Tolerant vs FD-Active
-
-CAN FD 표준 정의:
-
-- **FD-Active** — CAN FD 송수신 가능 (모던 ECU)
-- **FD-Tolerant** — CAN FD 프레임을 *무시*하지만 *에러 일으키지 않음* (기존 CAN 2.0 노드 + 패치)
-- **CAN 2.0 only** — CAN FD 프레임 보면 *에러* → 버스 망
-
-→ 같은 버스에 CAN 2.0과 CAN FD 섞으려면 *모든 CAN 2.0 노드가 FD-Tolerant*여야. 신차 설계는 *FD-Active* 일원화.
-
-## STM32 FDCAN 페리퍼럴
-
-STM32H7·G4 등 모던 STM32는 *FDCAN 페리퍼럴* (구 bxCAN 대체). HAL `FDCAN_HandleTypeDef` 사용.
-
-```c
-FDCAN_HandleTypeDef hfdcan1;
-
-void can_fd_init(void) {
-    hfdcan1.Instance = FDCAN1;
-    hfdcan1.Init.FrameFormat = FDCAN_FRAME_FD_BRS;  // FD + BRS
-    hfdcan1.Init.Mode = FDCAN_MODE_NORMAL;
-    hfdcan1.Init.AutoRetransmission = ENABLE;
-    hfdcan1.Init.TransmitPause = DISABLE;
-    hfdcan1.Init.ProtocolException = DISABLE;
-
-    // Arbitration: 500 kbps (nominal)
-    hfdcan1.Init.NominalPrescaler = 8;
-    hfdcan1.Init.NominalTimeSeg1 = 13;
-    hfdcan1.Init.NominalTimeSeg2 = 2;
-    hfdcan1.Init.NominalSyncJumpWidth = 1;
-
-    // Data: 2 Mbps (BRS phase)
-    hfdcan1.Init.DataPrescaler = 2;
-    hfdcan1.Init.DataTimeSeg1 = 13;
-    hfdcan1.Init.DataTimeSeg2 = 2;
-    hfdcan1.Init.DataSyncJumpWidth = 1;
-
-    HAL_FDCAN_Init(&hfdcan1);
-}
-```
-
-## 트랜시버 요구
-
-CAN 2.0 트랜시버 (TJA1051) — *5 Mbps 못 견딤*. CAN FD에는 **fast transceiver** 필요:
-
-- **TJA1043 BSF**, **TJA1463** (NXP)
-- **TCAN1043** (TI)
-- 일반 *Symbol rate ≤ 5 Mbps* (CAN FD), ≤ 8 Mbps (CAN FD SIC)
-
-PCB도 *더 짧은 stub, matched length* 필요.
-
-## 응용 — 어디 쓰나
-
-- **ECU 펌웨어 OTA** — 64 byte payload로 빠른 download
-- **카메라 ROI 데이터** — 압축한 영역 ROI 결과 전송
-- **차량 진단** (UDS over CAN FD) — 1.5x 빠른 진단 세션
-- **AUTOSAR Classic + Adaptive** — 새 AUTOSAR 표준이 CAN FD 권장
-
-## 자주 하는 실수
-
-> ⚠️ Data prescaler 잘못
-
-CAN FD에서 *data prescaler*가 *arbitration prescaler*의 *정수배 또는 약수*여야 — 클럭 동기. ST CubeMX의 *automatic calculator* 활용 권장.
-
-> ⚠️ 옛 노드와 섞기
-
-CAN 2.0 노드 (FD-Tolerant 아닌)와 CAN FD 노드 같은 버스 → *Bus Off 폭격*. 버스 분리.
-
-> ⚠️ 트랜시버 fast mode 미지원
-
-저가 TJA1051 사용 + 5 Mbps 시도 → *signal 깨짐*. 트랜시버 데이터시트의 *최대 symbol rate* 확인.
-
-> ⚠️ Stub 길이 안 줄임
-
-CAN 2.0에서 *0.3 m stub OK*였지만 CAN FD 5 Mbps에서는 *0.1 m 이하* 필요. PCB 재설계.
+가상 예로 nominal 시간 예산 40 μs와 data 시간 예산 300 μs를 따로 잡으면 합계는 340 μs입니다. 실제 프레임 비트 수로부터 얻은 측정값은 아닙니다. 목표 프레임의 형식·길이·CRC·stuffing을 반영한 전송 시간과 실측을 비교해야 합니다.
 
 ## 정리
 
-- CAN FD = **중재 = 1 Mbps**, **데이터 = 5 Mbps**, **payload = 64 byte**.
-- *BRS·FDF·ESI* 새 비트.
-- CRC-17 / CRC-21 + Stuff Count로 에러 감지 강화.
-- CAN 2.0과 같은 버스 공존엔 *모든 CAN 2.0 노드 FD-Tolerant* 필요.
-- 트랜시버·PCB 모두 *fast mode* 대응 필요.
+- FD 형식과 BRS는 다른 설정입니다.
+- nominal/data timing을 각각 계산하고 장치 제약을 확인합니다.
+- ACK는 nominal 구간이며 전환은 sample point에서 일어납니다.
+- FD 지원 controller와 적합한 transceiver를 함께 확인합니다.
+- 큰 payload와 빠른 data 속도가 전체 지연을 자동 보장하지 않습니다.
 
-다음 편은 **CAN FD 프레임 상세** — 각 필드 비트별, 실제 캡처 예.
+다음 편은 FD 필드·DLC·ISO CRC와 Linux API의 길이 표현을 연결합니다.
 
 ## 관련 항목
 
-- [Ch 5: 에러 처리](/blog/embedded/protocols/can-bus/chapter05-error-handling)
-- [Ch 7: CAN FD 프레임 상세](/blog/embedded/protocols/can-bus/chapter07-can-fd-frame)
+- [Ch 5: 오류 상태](/blog/embedded/protocols/can-bus/chapter05-error-handling)
+- [Ch 7: CAN FD 프레임](/blog/embedded/protocols/can-bus/chapter07-can-fd-frame)
 - [Ch 8: CAN XL](/blog/embedded/protocols/can-bus/chapter08-can-xl)

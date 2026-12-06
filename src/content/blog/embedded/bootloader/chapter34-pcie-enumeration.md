@@ -353,7 +353,7 @@ extended capability header는 하위 16비트가 ID, 상위 12비트가 다음 o
 | 0x190 | ID 0x2e, DOE | — |
 | 0x200 | ID 0x01, AER | 다음 offset 0, 사슬 끝 |
 
-BAR 크기는 앞 절의 방법으로 쟀습니다(command register 0x0000, decode 꺼짐 확인 후). BAR0 64 KiB, BAR2 4 KiB, BAR4 4 KiB입니다. Register Locator대로 component register(HDM decoder 포함)가 BAR0, mailbox 등 memory device register가 BAR2에 있습니다. **256 MiB 메모리는 어느 BAR로도 노출되지 않습니다.** 그 용량은 DVSEC의 Range Size에만 적혀 있고, 실제로 접근하려면 host physical address 범위(QEMU의 `cxl-fmw.0`, 4 GiB)를 host bridge와 장치의 HDM decoder가 이 장치로 보내도록 프로그래밍해야 합니다. 이 실행에서 Range Base는 0이고 Mem_Enable도 0입니다. 펌웨어 누구도 이 메모리를 켜지 않았습니다.
+BAR 크기는 앞 절의 방법으로 쟀습니다(command register 0x0000, decode 꺼짐 확인 후). BAR0 64 KiB, BAR2 4 KiB, BAR4 4 KiB입니다. Register Locator대로 component register(HDM decoder 포함)가 BAR0, mailbox 등 memory device register가 BAR2에 있습니다. **256 MiB 메모리는 어느 BAR로도 노출되지 않습니다.** 이 ECAM 덤프에서는 DVSEC의 Range Size로 그 용량을 확인했습니다. Linux가 장치의 RAM·persistent 용량을 구성할 때는 mailbox의 Identify·partition 정보도 사용합니다([Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)). 실제로 메모리에 접근하려면 host physical address 범위(QEMU의 `cxl-fmw.0`, 4 GiB)를 host bridge와 장치의 HDM decoder가 이 장치로 보내도록 프로그래밍해야 합니다. 이 실행에서 Range Base는 0이고 Mem_Enable도 0입니다. 펌웨어 누구도 이 메모리를 켜지 않았습니다.
 
 그 host physical 범위와 host bridge의 component register 위치를 OS에 알리는 수단도 PCI가 아닙니다. QEMU 문서에 따르면 CXL fixed memory window는 CFMWS, host bridge register 위치는 CHBS 구조로 ACPI CEDT 테이블에 실립니다. QEMU virt가 U-Boot에 넘긴 DT에는 CXL 노드가 없습니다. `fdt list /`의 최상위 노드 중 PCI 관련은 `pcie@10000000` 하나뿐입니다. 이 토폴로지를 Linux가 CXL로 인식하는 경로는 UEFI·ACPI이고, [다음 장](/blog/embedded/bootloader/chapter35-uefi-cxl-init)에서 다룹니다.
 

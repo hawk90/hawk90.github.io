@@ -79,7 +79,7 @@ b 42 if i == count - 1            # 산술
 
 문자열 비교에 `strcmp`를 그대로 쓰면 GDB 16.3에서 반환 타입 오류가 나고 조건과 상관없이 멈춘다는 점은 [Ch 2](/blog/tools/debugging/gdb-lldb/chapter02-basic-commands)에서 확인했습니다.
 
-조건은 공짜가 아닙니다. 소프트웨어 breakpoint는 조건이 거짓이어도 매번 프로세스를 멈추고, GDB가 식을 평가한 뒤 다시 재개합니다. 아래 `ignore` 절에서 이 비용을 직접 잽니다.
+조건은 공짜가 아닙니다. 이 native 실습에서는 조건이 거짓이어도 breakpoint hit마다 프로세스가 멈추고, host GDB가 식을 평가한 뒤 재개했습니다. [GDB Break Conditions](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Conditions.html)에 따르면 지원하는 remote target에서는 agent expression으로 조건을 평가해 참일 때만 GDB에 알릴 수도 있습니다. `show breakpoint condition-evaluation`으로 설정을 확인하고 실제 평가 위치는 target 지원 여부와 함께 판단합니다. 아래 `ignore` 절에서 이 비용을 직접 잽니다.
 
 ### `commands` — Breakpoint에 *동작 첨부*
 
@@ -119,7 +119,7 @@ Num     Type           Disp Enb Address            What
         continue
 ```
 
-무시한 1425번도 `hit` 횟수에 들어갑니다. 무시도 결국 *멈춘 뒤 다시 재개하는 것*이기 때문입니다. 같은 1429번째 호출에서 멈추는 두 방법을 `gdb -batch`로 5회씩 재 봤습니다.
+무시한 1425번도 `hit` 횟수에 들어갑니다. 이 native 실습에서는 무시 횟수도 host GDB가 hit를 처리하며 감소시킵니다. 이를 모든 remote target의 통신·평가 비용과 같다고 해석하지는 않습니다. 같은 1429번째 호출에서 멈추는 두 방법을 `gdb -batch`로 5회씩 재 봤습니다.
 
 | 방법 | 명령 | 중앙값 |
 |------|------|--------|
@@ -128,7 +128,7 @@ Num     Type           Disp Enb Address            What
 | 조건 | `break process if r.id == 9996` | 0.342 s |
 | (참고) 디버거 없이 실행 | `./bp` | 0.001 s |
 
-breakpoint 없는 실행을 빼면 ignore는 1428번에 약 0.16초(한 번에 0.11 ms), 조건은 1429번에 약 0.23초(한 번에 0.16 ms)였습니다. ignore가 조건식 평가만큼 더 빠르지만, 두 방법 모두 매번 멈추고 재개하는 비용은 같이 냅니다. 수백만 번 지나가는 자리라면 둘 다 느리므로 breakpoint 위치를 루프 밖으로 옮기는 편이 낫습니다.
+breakpoint 없는 실행을 빼면 ignore는 1428번에 약 0.16초(한 번에 0.11 ms), 조건은 1429번에 약 0.23초(한 번에 0.16 ms)였습니다. 이 측정에서는 ignore가 더 빨랐지만, 두 방법 모두 native breakpoint hit 처리와 재개의 비용을 냈습니다. 수백만 번 지나가는 자리라면 둘 다 느리므로 breakpoint 위치를 루프 밖으로 옮기는 편이 낫습니다.
 
 ---
 
@@ -173,7 +173,7 @@ Successfully created breakpoints 4-5.
 
 ## Watchpoint — *변수 변경 추적*
 
-어떤 변수가 *어디서 망가졌는지* 모를 때, 코드 전체를 뒤지는 대신 그 변수의 메모리를 감시합니다. `watch`는 값이 바뀔 때, `-location`은 식이 아니라 *주소*를 감시하므로 스코프와 상관없이 그 메모리를 계속 봅니다.
+어떤 변수가 *어디서 망가졌는지* 모를 때, 코드 전체를 뒤지는 대신 그 변수의 메모리를 감시합니다. `watch`는 값이 바뀔 때, `-location`은 식이 아니라 *주소*를 감시하므로 원래 식의 지역 변수 스코프를 벗어나도 같은 주소 범위를 봅니다. 객체 수명을 연장하거나 해제된 메모리를 유효하게 만드는 것은 아니며, 주소가 재사용되면 다른 객체의 변경을 잡을 수 있습니다.
 
 ```text
 (gdb) watch balance
@@ -232,6 +232,8 @@ new value: 50
 (gdb) awatch x         # 읽기 + 쓰기 (access)
 ```
 
+`rwatch`·`awatch`는 hardware 지원이 필요하며 software watchpoint로 대체되지 않습니다. 지원하지 않는 식이나 target에서는 오류가 납니다.
+
 세 종류를 `balance` 하나에 함께 걸고 실행하면 차이가 그대로 보입니다. `balance -= amount`는 읽고 쓰는 문장이라 한 줄에서 read와 write가 따로 잡히고, `reader()`의 `balance + 1`에서는 read만 잡힙니다.
 
 ```text
@@ -264,7 +266,7 @@ reader () at bp.cpp:25
 
 ### Hardware vs Software Watchpoint
 
-hardware watchpoint는 CPU의 디버그 레지스터에 감시 주소를 넣고, CPU가 그 주소에 접근하는 순간 예외를 냅니다. 프로그램은 제 속도로 달립니다. 개수는 CPU가 정합니다. 이 VM의 커널은 부팅 때 이렇게 보고했습니다.
+hardware watchpoint는 CPU의 디버그 레지스터에 감시 주소를 넣고, CPU가 그 주소에 접근하는 순간 예외를 냅니다. GDB가 매 명령을 single-step할 필요는 없지만, 감시 접근의 trap과 정지 처리에는 비용이 듭니다. 사용 가능한 개수·크기·정렬은 CPU와 커널·debug target이 함께 제한합니다. 이 VM의 커널은 부팅 때 이렇게 보고했습니다.
 
 ```text
 [    0.077873] hw-breakpoint: found 6 breakpoint and 4 watchpoint registers.
@@ -296,11 +298,11 @@ Command aborted.
 | hardware | `watch balance` | 0.119 s |
 | software | `set can-use-hw-watchpoints 0` + `watch balance` | 37.425 s |
 
-같은 결과(`Old value = 100`, `New value = 50`)를 얻는 데 약 300배가 걸렸습니다. 매뉴얼도 software watchpoint를 "hundreds of times slower than normal execution"이라고 적고 있습니다. software watchpoint는 짧은 구간에만 쓰고, 감시 범위가 크면 레지스터에 들어가는 크기(이 VM에서는 4개)로 쪼개 hardware로 겁니다.
+같은 결과(`Old value = 100`, `New value = 50`)를 얻는 데 약 300배가 걸렸습니다. 매뉴얼도 software watchpoint를 "hundreds of times slower than normal execution"이라고 적고 있습니다. software watchpoint는 짧은 구간에만 쓰고, 감시 범위가 크면 지원하는 길이·정렬에 맞춰 일부 범위를 선택합니다. 여러 watchpoint로 나눌 수도 있지만 하드웨어 슬롯 예산(이 VM에서는 4개)을 넘지 않아야 합니다.
 
 ### Watchpoint 함정 — *스코프*
 
-지역 변수에 건 watchpoint는 그 함수가 끝나면 함께 사라집니다. 식이 가리키는 스택 슬롯이 더는 유효하지 않기 때문입니다.
+지역 변수 식을 감시하는 watchpoint는 그 변수의 유효 블록을 벗어나면 삭제됩니다. 아래 `inner()`에서는 함수 반환이 그 경계입니다. 스택의 바이트가 남아 있더라도 같은 지역 변수를 계속 읽을 수 있다는 뜻은 아닙니다.
 
 ```c
 void inner() {
@@ -561,7 +563,7 @@ Breakpoint 1, my_plugin_function (x=7) at plugin.c:3
 
 ### 시나리오 2: 깊은 루프의 특정 자리
 
-특정 레코드를 만났을 때만 상태를 덤프하려면 조건부 breakpoint에 `commands`를 붙입니다. 조건이 거짓인 동안에도 매번 멈췄다 재개하는 비용(위 표의 0.16 ms/회)은 듭니다.
+특정 레코드를 만났을 때만 상태를 덤프하려면 조건부 breakpoint에 `commands`를 붙입니다. 위 native 측정에서는 조건이 거짓인 동안에도 hit를 처리하고 재개하는 비용이 들었습니다. 0.16 ms/회는 이 VM의 측정값이며 target 측 조건 평가나 다른 환경에 그대로 적용하지 않습니다.
 
 ```text
 (gdb) b process if r.id == 9996
@@ -581,12 +583,12 @@ Breakpoint 1, my_plugin_function (x=7) at plugin.c:3
 
 ## 정리
 
-- **조건부 break**는 조건이 거짓이어도 매번 멈췄다 재개합니다. 1429회 기준 조건 0.16 ms/회, `ignore` 0.11 ms/회였습니다.
+- **조건부 break**의 평가는 host 또는 지원하는 target에서 이뤄집니다. 이 native 실습의1429회 기준 조건0.16 ms/회, `ignore`0.11 ms/회는 해당 환경의 관찰입니다.
 - **`commands`** + `silent` + `printf` + `continue`로 코드 수정 없이 로그를 꽂습니다.
-- **`watch`**는 값을 바꾼 명령 직후에 멈춥니다. `rwatch`·`awatch`는 읽기도 잡습니다.
+- **`watch`**는 값 변경을 감시합니다. hardware 방식은 변경 명령 수준에서, software 방식은 다음 소스 문장에서 보고합니다. `rwatch`·`awatch`는 hardware 지원이 필요합니다.
 - 이 VM은 hardware watchpoint 4개, hardware breakpoint 6개였습니다. 다섯 번째 watchpoint와 일곱 번째 `hbreak`는 `continue`에서 실패했습니다.
 - software watchpoint는 같은 결과에 37.4초(hardware 0.12초)가 걸렸습니다.
-- 지역 변수 watchpoint는 함수가 끝나면 지워집니다. 메모리 자체를 보려면 `watch -location`.
+- 지역 변수 watchpoint는 해당 블록을 벗어나면 지워집니다. `watch -location`은 주소를 유지하지만 객체 수명을 보장하지 않으며 재사용된 메모리도 감시합니다.
 - **`catch`**: 예외(타입 지정 가능), 시그널, 시스템 콜(arm64에는 `open`이 없고 `openat`만), fork, 라이브러리 로드.
 - **`enable count` / `enable delete`**, **`handle`**, *pending breakpoint*로 멈춤을 세밀하게 제어합니다.
 

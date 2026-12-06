@@ -218,7 +218,7 @@ gABI §7.2의 `PT_LOAD` 설명은 `p_memsz`가 `p_filesz`보다 크면 나머지
 
 `GNU_RELRO`는 `LOAD (RW)` 세그먼트의 앞부분을 덮습니다. `ls`에서는 offset 0x2ef20부터 0x10e0바이트이고, 매핑 11번이 `.init_array .fini_array .data.rel.ro .dynamic .got`입니다. 같은 RW 세그먼트의 `.data`와 `.bss`는 RELRO 밖에 있어 계속 쓸 수 있습니다.
 
-동적 로더는 재배치를 마친 뒤 이 범위를 `mprotect`로 읽기 전용으로 바꿉니다. 그러면 GOT 덮어쓰기를 이용한 공격이 막히는데, lazy binding을 쓰는 `.got.plt`가 RELRO 밖에 남아 있으면(Partial RELRO) 그 부분은 보호되지 않습니다. 아래 PLT/GOT 절에서 Debian 기본 빌드와 `ls`의 차이를 봅니다.
+동적 로더는 재배치를 마친 뒤 이 범위를 `mprotect`로 읽기 전용으로 바꿉니다. 그러면 이 범위에 대한 쓰기가 막히지만, lazy binding을 쓰는 `.got.plt`가 RELRO 밖에 남아 있으면(Partial RELRO) 그 부분은 보호되지 않습니다. 아래 PLT/GOT 절에서 Debian 기본 빌드와 `ls`의 차이를 봅니다.
 
 ## Section Headers
 
@@ -472,7 +472,7 @@ Displaying notes found in: .note.gnu.build-id
   GNU                  0x00000014	NT_GNU_BUILD_ID (unique build ID bitstring)	    Build ID: 87a7eadc711cd002f7b00ba923179e5713498159
 ```
 
-ID는 링크 시점에 출력 내용으로 계산되고 이후 다시 계산되지 않습니다. 그래서 파일 무결성 체크섬으로 쓸 수 없습니다. 게스트에서 `sections`를 복사해 `.comment`의 `GCC: (Debian` 첫 글자 한 바이트를 바꿨더니 `sha1sum`은 달라졌지만 `readelf -n`의 Build ID는 `4fb21187d3a81120e79b522617ebff583d23c44c`로 그대로였습니다.
+ID는 링크 시점에 스타일에 따라 정해지며, sha1·md5는 출력 내용 기반 해시이고 uuid·직접 지정값은 그와 다릅니다. 링크 뒤 파일을 바꾸어도 ID가 자동으로 다시 계산되지는 않습니다. 그래서 파일 무결성 체크섬으로 쓸 수 없습니다. 게스트에서 `sections`를 복사해 `.comment`의 `GCC: (Debian` 첫 글자 한 바이트를 바꿨더니 `sha1sum`은 달라졌지만 `readelf -n`의 Build ID는 `4fb21187d3a81120e79b522617ebff583d23c44c`로 그대로였습니다.
 
 Build ID는 다음 세 곳에서 쓰입니다(6장에서 실제로 돌립니다).
 

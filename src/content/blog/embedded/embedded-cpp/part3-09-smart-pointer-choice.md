@@ -21,7 +21,7 @@ C++의 스마트 포인터 세트는 다음과 같습니다.
 - **`unique_ptr<T>`**는 단일 소유를 표현하며 RAII로 자동 해제합니다.
 - **`shared_ptr<T>`**는 공유 소유를 표현하며, 참조 계수를 스레드 안전하게 갱신합니다.
 - **`weak_ptr<T>`**는 shared의 non-owning 참조입니다.
-- **raw pointer(`T*`)**는 non-owning이며 소유권을 갖지 않습니다.
+- **raw pointer(`T*`)**는 이 글의 설계 규칙에서 non-owning으로 사용합니다. C++ 타입 시스템 자체가 소유권을 금지하거나 판정하지는 않습니다.
 
 각각을 임베디드에서 언제 쓸지 정리합니다.
 
@@ -39,7 +39,7 @@ auto other = std::move(sensor);   // sensor → other로 소유권 이전
 // sensor는 이제 nullptr
 ```
 
-기본 deleter는 빈 타입이라 공간을 차지하지 않습니다. 64비트 호스트에서 `sizeof(std::unique_ptr<int>)`는 libstdc++·libc++ 모두 8바이트, 즉 포인터 하나였습니다. 표준이 이 크기를 보장하지는 않으며, 상태 있는 deleter는 그만큼 크기를 늘립니다([Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#함수-포인터-deleter--runtime-비용-발생)의 크기 표).
+기본 deleter는 빈 타입이며 이 측정 구현은 별도 추가 저장 공간을 없앴습니다. 빈 타입 자체의 sizeof가 0이라는 뜻은 아닙니다. 64비트 호스트에서 `sizeof(std::unique_ptr<int>)`는 libstdc++·libc++ 모두 8바이트, 즉 포인터 하나였습니다. 표준이 이 크기를 보장하지는 않으며, 상태 있는 deleter는 그만큼 크기를 늘립니다([Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#함수-포인터-deleter--runtime-비용-발생)의 크기 표).
 
 ### 임베디드 활용
 
@@ -103,7 +103,7 @@ control block은 객체와 수명이 다른 관리 정보입니다. `make_shared
 ### 임베디드에서의 문제
 
 1. 복사·소멸마다 참조 계수를 갱신합니다. libstdc++는 이 갱신을 `__gnu_cxx::__exchange_and_add_dispatch`로 하며, 스레드가 활성이면 원자 연산을 씁니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#5-stdshared_ptr로-모든-소유권-표현)). 여러 코어가 같은 카운터를 갱신하면 그 캐시 라인을 코어끼리 주고받습니다.
-2. control block이 heap을 사용합니다(`make_shared`는 1번, 별도 `new`는 2번 할당).
+2. 이 기본 allocator 기반 예제는 control block에 heap을 사용합니다(`make_shared`는 측정1회, 별도 `new`는2회). `allocate_shared`나 allocator 인자를 제공하는 생성자는 관리 저장소의 출처를 바꿀 수 있습니다.
 3. cyclic reference에서 `weak_ptr`을 쓰지 않으면 leak이 발생합니다. 아래 함정 4에서 실행해 봅니다.
 
 공유 수명 관리가 필요한지 먼저 확인합니다. control block의 thread safety는 pointee 데이터의 thread safety가 아니며, 같은 shared_ptr 객체의 동시 변경도 별도 동기화가 필요합니다.
@@ -146,7 +146,7 @@ if (auto locked = weak.lock()) {
 }
 ```
 
-cyclic reference를 회피할 때 씁니다.
+cyclic reference를 회피할 때 씁니다. 마지막 strong owner가 사라지면 T는 소멸하지만 weak가 남으면 control block은 유지됩니다. make_shared처럼 객체와 함께 할당했다면 결합 저장소도 마지막 weak가 사라질 때까지 남을 수 있습니다.
 
 ```cpp
 struct Parent {

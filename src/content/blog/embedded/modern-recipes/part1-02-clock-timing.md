@@ -25,7 +25,7 @@ topics: ["embedded"]
 
 ### 1) Clock source 계층
 
-MCU는 원본 발진기 하나를 PLL로 체배한 뒤 버스마다 나눠 씁니다. 아래 표는 ST의 STM32CubeF4(v1.28.3) `Projects/STM32F4-Discovery/Examples/GPIO/GPIO_EXTI/Src/main.c`의 `SystemClock_Config()` 주석에 적힌 설정값과, 그 값으로 계산한 각 단계 클럭입니다. PLLQ 출력의 용도(OTG FS·SDIO·RNG)는 HAL `stm32f4xx_hal_rcc_ex.h` 63행의 설명을 따랐습니다.
+MCU는 여러 발진기와 PLL·분주기를 조합해 클럭을 만듭니다. 아래는 HSE를 메인 PLL의 소스로 선택한 한 구성입니다. 아래 표는 ST의 STM32CubeF4(v1.28.3) `Projects/STM32F4-Discovery/Examples/GPIO/GPIO_EXTI/Src/main.c`의 `SystemClock_Config()` 주석에 적힌 설정값과, 그 값으로 계산한 각 단계 클럭입니다. PLLQ 출력의 용도(OTG FS·SDIO·RNG)는 HAL `stm32f4xx_hal_rcc_ex.h` 63행의 설명을 따랐습니다.
 
 | 단계 | 클럭 | 비고 |
 | --- | --- | --- |
@@ -47,6 +47,13 @@ MCU는 원본 발진기 하나를 PLL로 체배한 뒤 버스마다 나눠 씁�
 /* STM32F407: 8 MHz HSE -> PLL -> 168 MHz SYSCLK, AHB /1, APB1 /4, APB2 /2. */
 void clock_168mhz(void)
 {
+    RCC->CR |= RCC_CR_HSION;
+    while (!(RCC->CR & RCC_CR_HSIRDY)) { }
+    RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_HSI;
+    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) { }
+    RCC->CR &= ~RCC_CR_PLLON;
+    while (RCC->CR & RCC_CR_PLLRDY) { }
+
     RCC->APB1ENR |= RCC_APB1ENR_PWREN;          /* PWR clock */
     (void)RCC->APB1ENR;                         /* HAL처럼 enable 뒤 read-back */
     PWR->CR |= PWR_CR_VOS;                      /* regulator Scale 1 */
@@ -71,21 +78,24 @@ void clock_168mhz(void)
 
     RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_SW) | RCC_CFGR_SW_PLL;
     while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_PLL) { }
+    SystemCoreClockUpdate();
 }
 ```
+
+STM32F407·V_DD=3.3 V·8 MHz HSE 크리스털, 사용 중인 주변장치를 멈춘 초기화 단일 실행 흐름을 전제로 합니다. HSI로 먼저 전환하고 PLL을 꺼 ready 해제를 확인한 뒤 PLLCFGR를 씁니다. 기존 PLL이 켜진 상태에서 설정 레지스터를 덮어쓰면 안 됩니다. `SystemCoreClockUpdate()`는 CMSIS의 소프트웨어 클럭 값을 갱신하며, 기존 SysTick·UART 설정은 새 클럭에 맞춰 별도로 다시 설정해야 합니다. 또한 `system_stm32f4xx.c`도 `HSE_VALUE=8000000U`로 빌드해야 합니다. 이 CMSIS 템플릿의 기본 HSE 값은 25 MHz여서, 8 MHz 크리스털에 기본값을 그대로 쓰면 계산된 클럭 값이 틀립니다.
 
 `PLLP` 필드가 0일 때 ÷2인 것은 HAL이 확인해 줍니다. HAL v1.8.6의 `RCC_PLLP_DIV2`는 2이고(`stm32f4xx_hal_rcc.h` 168행), `HAL_RCC_OscConfig()`는 이 값을 `((PLLP >> 1) - 1)`로 바꿔 필드에 씁니다(`stm32f4xx_hal_rcc.c` 495행). 2를 넣으면 0입니다. 같은 HAL은 M을 2~63, N을 50~432로 검사합니다(`IS_RCC_PLLM_VALUE`, `IS_RCC_PLLN_VALUE`).
 
 `arm-none-eabi-gcc` 16.2.0으로 `cmsis_device_f4`(commit 9192c7b)와 `CMSIS_5` Core 헤더를 써서 경고 없이 빌드됩니다.
 
 ```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -ffreestanding -DSTM32F407xx \
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -ffreestanding -DSTM32F407xx -DHSE_VALUE=8000000U \
   -I cmsis_device_f4/Include -I CMSIS_5/CMSIS/Core/Include -Wall -Wextra -c clock168.c
 ```
 
 read-back 한 줄은 HAL의 `__HAL_RCC_PWR_CLK_ENABLE()`(`stm32f4xx_hal_rcc.h` 510~516행)이 "Delay after an RCC peripheral clock enabling"이라는 주석과 함께 하는 일을 따라 한 것입니다.
 
-보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 머신(`netduinoplus2`)에도 RCC 모델(`hw/misc/stm32_rcc.c`)은 있지만, 파일 첫 주석대로 reset·enable 레지스터만 구현하고 나머지는 쓴 값을 저장만 합니다. `HSERDY` 같은 ready 비트를 세우지 않으므로 코드는 첫 `HSERDY` 대기에서 멈춥니다. 실제 보드에서 HSE가 발진하지 않을 때도 같은 자리에서 멈춥니다. 양산 코드라면 이 대기 루프에 timeout을 둡니다.
+보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 머신(`netduinoplus2`)에도 RCC 모델(`hw/misc/stm32_rcc.c`)은 있지만, 파일 첫 주석대로 reset·enable 레지스터만 구현하고 나머지는 쓴 값을 저장만 합니다. `HSERDY` 같은 ready 비트를 세우지 않으므로 코드는 ready 대기를 끝내지 못합니다. 수정 전 예제의 첫 대기는 `HSERDY`였지만, 현재 코드는 HSI 전환을 먼저 확인하므로 중단 지점은 초기 레지스터 상태에도 달려 있습니다. 실제 보드에서 HSE가 발진하지 않을 때도 `HSERDY` 대기에서 멈춥니다. 양산 코드라면 이 대기 루프에 timeout을 둡니다.
 
 ### 2) Jitter — 주기의 흔들림
 
@@ -123,7 +133,7 @@ eps_eff=4.3: 6.92 ns/m, 10 cm=0.692 ns, 5 cm=0.346 ns, skew=0.346 ns
 
 ![Setup time / Hold time](/images/blog/modern-recipes/diagrams/part1-02-setup-hold.svg)
 
-TI 앱노트 SCZA004A(*Metastability Performance of Clocked FIFOs*)는 이 창을 이렇게 설명합니다. 데이터는 클럭 전 setup time 동안, 클럭 뒤 hold time 동안 유효해야 출력이 예측대로 움직입니다. 그 창 안에서 데이터가 바뀌면 출력이 두 유효 레벨 사이의 중간 레벨로 가서 정해지지 않은 시간 동안 머물다가 high나 low로 정착하거나, 정상 전이가 그냥 늦어집니다. 이것이 metastability이고, 다음 단이 그 값을 써야 하는 시점까지 정착하지 못했을 때만 실패가 됩니다.
+TI 앱노트 SCZA004A(*Metastability Performance of Clocked FIFOs*)는 이 창을 이렇게 설명합니다. 데이터는 클럭 전 setup time 동안, 클럭 뒤 hold time 동안 유효해야 출력이 예측대로 움직입니다. 그 창 안에서 데이터가 바뀌면 출력이 두 유효 레벨 사이의 중간 레벨로 가서 정해지지 않은 시간 동안 머물다가 high나 low로 정착하거나, 정상 전이가 그냥 늦어집니다. 이것이 metastability입니다. setup/hold 위반 때마다 반드시 발생하는 것은 아니며, 신호가 잘못 포착되거나 다음 단이 사용하기 전까지 정착하지 못할 위험이 생깁니다.
 
 ## 코드 / 실제 사용 예
 
@@ -191,14 +201,14 @@ D=9: Rslow=95.81% Rfast=104.14%  -> tolerable +4.14%/-4.19%
 
 ## 측정 / 비교
 
-UART 예산이 정해지면 클럭 소스의 오차를 그 안에 맞춥니다. 위 계산에서 나눗셈 오차는 0~0.64%였으므로, 나머지가 발진기 몫입니다. 발진기 오차는 클럭 소스 종류의 일반값이 아니라 쓰는 부품 데이터시트의 정확도 항목(STM32F4 HSI라면 데이터시트의 HSI oscillator characteristics 표)으로 확인합니다. STM32F405/407 데이터시트(DS8626, DocID022152 Rev 4) Table 33은 공장 보정된 HSI 16 MHz의 정확도를 25 °C에서 ±1%, −10~85 °C에서 ±4%, −40~105 °C에서 −8~+4.5%로 적습니다. 25 °C 값만 써도 ±1% + 나눗셈 0.04%로 AVR 기준 수신기 권장 ±2.0% 안이지만, −40~105 °C 범위의 −8%는 총 허용치 −4.64%도 넘습니다. 넓은 온도에서 UART를 쓰려면 HSE가 필요하다는 결론이 숫자로 나옵니다.
+UART 예산이 정해지면 클럭 소스의 오차를 그 안에 맞춥니다. 위 계산의 나눗셈 오차는 절댓값 최대 약 0.64%입니다. 송신기·수신기 양쪽의 클럭과 분주 오차를 함께 계산해야 합니다. 각 baud 오차가 e_tx·e_rx이면 상대 속도 비는 `(1 + e_tx) / (1 + e_rx)`이며, 단순 합은 작은 오차에서의 근사입니다. 발진기 오차는 클럭 소스 종류의 일반값이 아니라 쓰는 부품 데이터시트의 정확도 항목(STM32F4 HSI라면 데이터시트의 HSI oscillator characteristics 표)으로 확인합니다. [STM32F405/407 DS8626 Rev 12](https://www.st.com/resource/en/datasheet/stm32f407vg.pdf) Table 34는 V_DD = 3.3 V·PLL OFF를 기본 조건으로 공장 보정된 HSI 16 MHz의 정확도를 25 °C에서 ±1%, −10~85 °C에서 ±4%, −40~105 °C에서 −8~+4.5%로 적습니다. 25 °C의 ±1%는 납땜하지 않은 공장 보정 부품의 값이며 온도 범위 수치는 특성 평가 조건입니다. 한쪽의 ±1%와 HAL 반올림 분주 오차(16 MHz·115200 baud에서 −0.08%)만으로 송수신 전체 통신을 보장할 수는 없고, −40~105 °C 범위의 −8%는 총 허용치 −4.64%도 넘습니다. 따라서 요구 온도·전압 범위와 양쪽 오차를 만족하는 소스가 필요합니다. HSE나 보정·추적한 내부 클럭 등은 그 예산을 만족하는지 각각 확인합니다.
 
 jitter는 스코프로 잽니다. SiTime AN10007 3.2.1절의 period jitter 측정법(Method A)은 다음과 같습니다.
 
 1. 스코프가 첫 cycle만이 아니라 화면 안의 모든 주기를 재도록 설정합니다.
 2. 화면에 10,000 cycle이 들어오게 합니다. 100 MHz 클럭이면 100 µs, 10칸이므로 10 µs/div입니다.
 3. 평균·표준편차·peak-to-peak를 기록합니다.
-4. peak-to-peak는 상한이 없는 값이라 한 번으로는 정확하지 않으므로, 2~3단계를 25번 반복해 peak-to-peak의 평균을 냅니다.
+4. random jitter의 관측 peak-to-peak는 표본 수와 관측 시간에 의존하므로, 2~3단계를 25번 반복해 peak-to-peak의 평균을 냅니다.
 
 ## 자주 보는 함정
 
@@ -220,9 +230,9 @@ STM32CubeF4 예제는 168 MHz·3.3 V에서 Flash latency 5 WS를 씁니다. HAL 
 
 ## 정리
 
-- STM32F4의 168 MHz 설정은 HSE 8 MHz ÷ 8 × 336 ÷ 2이고, Flash 5 WS를 먼저 설정합니다(STM32CubeF4 예제).
+- STM32F4의 168 MHz 설정은 HSE 8 MHz ÷ 8 × 336 ÷ 2이고 Flash 5 WS를 씁니다(STM32CubeF4 예제). 이 글의 레지스터 코드는 HSI 전환·PLL 비활성화 뒤 PLL을 구성하고, SYSCLK를 올리기 전에 latency를 설정합니다.
 - Jitter는 period·cycle-to-cycle·long-term으로 나누고, period jitter는 10,000 cycle × 25회로 잽니다(SiTime AN10007).
-- Setup/hold 창 안에서 데이터가 바뀌면 metastability가 생기고, 다음 단이 쓰기 전에 정착하지 못할 때 실패가 됩니다(TI SCZA004A).
+- Setup/hold 위반은 metastability와 잘못된 포착의 위험을 높입니다(TI SCZA004A).
 - UART 오차 예산은 수신기 구조에서 나옵니다. AVR 8N1은 총 +4.58/−4.64%, 수신기 권장 ±2.0%이고, BRR 나눗셈만으로 0.64%를 쓸 수 있습니다.
 - 크리스털 커패시터는 C = 2 × (C_L − C_S)로 고르고 C_S는 2~5 pF로 잡습니다(Microchip AN826).
 

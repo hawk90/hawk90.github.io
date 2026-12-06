@@ -1,8 +1,8 @@
 ---
-title: "Ch 11: Linux SocketCAN — BSD Socket으로 CAN 다루기"
+title: "Ch 11: Linux SocketCAN — RAW·FD·필터와 가상 통신"
 slug: "embedded/protocols/can-bus/chapter11-socketcan"
 date: 2026-05-16T11:00:00
-description: "AF_CAN socket — Raw·BCM·ISO-TP·J1939 4 종류. can-utils + vcan으로 PC에서도 시험."
+description: "SocketCAN의 프레임 구조·software filter·timestamp를 구분하고, vcan 명령과 python-can virtual 예제로 수신 경로를 설명합니다."
 series: "CAN Bus 심화"
 seriesOrder: 11
 tags: [socketcan, can-utils, linux, candump, vcan, j1939]
@@ -12,315 +12,130 @@ topics: ["embedded", "embedded/protocols"]
 
 ## 한 줄 요약
 
-> **"socket(AF_CAN, ...)"** — Linux 표준. CAN 트랜잭션이 *TCP/UDP와 같은 API*로.
+> **SocketCAN은 CAN 장치를 Linux network interface로 제공합니다. vcan과 Python virtual backend는 소프트웨어 경로를 시험하며 실제 중재·ACK·전기 파형을 재현하지 않습니다.**
 
-## SocketCAN의 위치
+Linux에서 CAN controller마다 다른 장치 파일 API를 쓰면 프로그램을 옮기기 어렵습니다. SocketCAN은 공통 socket API와 network interface 모델로 이 차이를 줄입니다. 같은 우체국 창구를 이용해도 운송 수단마다 봉투 형식과 운영 규칙이 다른 것처럼 TCP stream과 CAN frame의 의미까지 같아지는 것은 아닙니다.
 
-Linux 2.6.25+ 표준 *서브시스템*. 옛 방식 (캐릭터 디바이스 ioctl)을 대체.
+## RAW와 상위 Transport
 
-- 노드: `/sys/class/net/can0` (Ethernet처럼)
-- API: BSD socket — `AF_CAN`, `PF_CAN`
-- 도구: `can-utils` 패키지 — `candump`, `cansend`, `cangen`, `cansniffer`
+[Linux SocketCAN 문서](https://docs.kernel.org/networking/can.html)는 CAN core와 protocol module을 나눕니다. 자주 쓰는 경로는 다음과 같으며 이것이 모든 지원 protocol의 목록은 아닙니다. 선택한 API가 frame을 전달하는지 재조립된 메시지를 전달하는지 확인합니다.
 
-> 💡 *Ethernet과 같은 인터페이스 모델* — `ip link set can0 up type can bitrate 500000` 으로 enable.
+| protocol | socket 종류 | 애플리케이션이 다루는 단위 |
+|---|---|---|
+| CAN_RAW | SOCK_RAW | CAN CC/FD 등의 frame |
+| CAN_BCM | SOCK_DGRAM | 반복 송수신·변경 감시 작업 |
+| CAN_ISOTP | SOCK_DGRAM | ISO-TP로 분할·재조립한 payload |
+| CAN_J1939 | SOCK_DGRAM | J1939 주소·PGN과 transport payload |
 
-## 4 가지 Socket Protocol
+ISO-TP는 전송 계층이고 UDS는 진단 서비스입니다. OBD-II와 UDS를 같은 이름으로 바꾸어 쓰거나, `0x7E0/0x7E8`을 모든 시스템의 고정 주소로 두지 않습니다. 실제 장치가 요구하는 addressing·서비스를 상위 명세로 확인합니다.
 
-| Protocol | 설명 | 사용처 |
-| --- | --- | --- |
-| **CAN_RAW** | 원시 frame send/recv | 디버깅·로깅 |
-| **CAN_BCM** (Broadcast Manager) | cyclic 송신·필터링 by ID | 정기 메시지 |
-| **CAN_ISOTP** | ISO 15765-2 자동 분할 (UDS) | OBD-II 진단 |
-| **CAN_J1939** | J1939 stack (Address Claim, TP 자동) | 상용차 |
+## 프레임 구조와 FD 옵션
 
-## CAN_RAW — 가장 기본
+[Linux v6.12 UAPI](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/can.h)의 CC frame과 FD frame은 메모리 레이아웃과 크기가 다릅니다. 구조체 전체 크기는 선로 비트 수가 아닙니다. 구조체에 CRC나 bit stuffing을 직접 채우지 않습니다.
 
-```c
-#include <linux/can.h>
-#include <linux/can/raw.h>
+| 항목 | CAN CC | CAN FD |
+|---|---|---|
+| 구조체 | `struct can_frame` | `struct canfd_frame` |
+| 메모리 크기 / MTU 상수 | CAN_MTU, 16 B | CANFD_MTU, 72 B |
+| 데이터 byte 길이 | `len`, 0~8 | `len`, 0~64 |
+| ID·형식 | `can_id`와 EFF/RTR/ERR flag | `can_id`, FD용 flags 추가 |
 
-int sock = socket(PF_CAN, SOCK_RAW, CAN_RAW);
+RAW socket에서 FD 수신을 사용하려면 `CAN_RAW_FD_FRAMES`를 설정하고 충분한 버퍼를 사용합니다. 반환 길이가 CAN_MTU인지 CANFD_MTU인지 확인한 뒤 해석합니다. `CANFD_BRS`는 FD bit-rate switching 요청이고 `CANFD_ESI`는 오류 상태 관련 정보라 일반 송신 예제에서 무조건 둘 다 세우지 않습니다.
 
-struct ifreq ifr;
-strcpy(ifr.ifr_name, "can0");
-ioctl(sock, SIOCGIFINDEX, &ifr);
+## 필터와 자기 송신 수신
 
-struct sockaddr_can addr = {
-    .can_family = AF_CAN,
-    .can_ifindex = ifr.ifr_ifindex,
-};
-bind(sock, (struct sockaddr*)&addr, sizeof(addr));
+Socket filter는 Linux 수신 경로의 software 필터입니다. 하드웨어 acceptance filter가 자동으로 같은 조건으로 설정되는 것은 아닙니다. 또 socket 단위 수신과 버스 전체 캡처는 다른 범위입니다.
 
-// 송신
-struct can_frame frame = {
-    .can_id = 0x123,
-    .can_dlc = 8,
-    .data = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88},
-};
-write(sock, &frame, sizeof(frame));
+Standard data ID 0x123만 선택하려면 SFF 11 bit뿐 아니라 EFF/RTR 구분도 고려합니다. Linux 문서의 정확 일치 mask는 `CAN_SFF_MASK | CAN_EFF_FLAG | CAN_RTR_FLAG`입니다. ID 하위 11 bit만 비교하면 Extended ID의 일부나 remote frame이 함께 통과할 수 있습니다.
 
-// 수신
-struct can_frame rx;
-ssize_t n = read(sock, &rx, sizeof(rx));
-printf("ID=0x%X DLC=%d\n", rx.can_id, rx.can_dlc);
-```
+RAW socket의 local loopback과 같은 socket의 자기 송신 수신 옵션도 별개입니다. 기본적으로 다른 socket은 local echo를 받을 수 있어도 송신한 그 socket이 자기 메시지를 반드시 받는 것은 아닙니다. 송수신 두 객체를 쓰면 시험 의도가 명확해집니다.
 
-### CAN FD 변형 — `canfd_frame`
+## Linux vcan에서 형식 확인하기
 
-```c
-int enable = 1;
-setsockopt(sock, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &enable, sizeof(enable));
+다음 명령은 Linux 시험 환경의 `vcan0`를 생성합니다. 실제 장비의 `can0` 설정 명령이 아니며, 이미 같은 이름이 있으면 생성 명령은 실패합니다. `vcan`과 CAN FD를 지원하는 kernel 및 can-utils가 필요합니다.
 
-struct canfd_frame fd;
-fd.can_id = 0x123;
-fd.len = 64;                                      // FD 페이로드
-fd.flags = CANFD_BRS | CANFD_ESI;                 // BRS on
-write(sock, &fd, sizeof(fd));
-```
-
-## Filter — 관심 ID만
-
-```c
-struct can_filter rfilter[2];
-rfilter[0].can_id = 0x123;
-rfilter[0].can_mask = CAN_SFF_MASK;
-rfilter[1].can_id = 0x200;
-rfilter[1].can_mask = 0x700;                      // 0x200-0x2FF 매치
-
-setsockopt(sock, SOL_CAN_RAW, CAN_RAW_FILTER,
-           rfilter, sizeof(rfilter));
-```
-
-페리퍼럴 단에서 필터링 → CPU 부담 ↓.
-
-## Timestamp
-
-```c
-int enable = 1;
-setsockopt(sock, SOL_SOCKET, SO_TIMESTAMP, &enable, sizeof(enable));
-
-// recvmsg로 ancillary 데이터 추출
-struct msghdr msg = {...};
-struct cmsghdr *cmsg;
-struct timeval tv;
-
-recvmsg(sock, &msg, 0);
-for (cmsg = CMSG_FIRSTHDR(&msg); cmsg; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
-    if (cmsg->cmsg_type == SO_TIMESTAMP) {
-        tv = *(struct timeval*)CMSG_DATA(cmsg);
-        printf("rx @ %ld.%06ld\n", tv.tv_sec, tv.tv_usec);
-    }
-}
-```
-
-µs 정확도. CAN frame이 *언제 수신됐는지* 정확히. 진단·기록에 필수.
-
-## can-utils
-
-### candump — 캡처
-
-```bash
-$ candump can0
-  can0  123   [8]  11 22 33 44 55 66 77 88
-  can0  7E8   [8]  03 41 0C 1F 40 00 00 00
-  can0  18EEFF00  [8]  ...                  # J1939 29-bit
-```
-
-옵션:
-- `-t a` — absolute timestamp
-- `-l` — log to file (rotation)
-- `-x` — extended view (DLC, flags)
-- `123#` — ID 0x123 필터링
-- `,#FFFFFFFF~~~` — error frame 캡처
-
-### cansend — 한 메시지
-
-```bash
-$ cansend can0 123#1122334455667788
-$ cansend can0 123#R                # Remote frame
-$ cansend can0 123##8.1122334455667788   # CAN FD, BRS on
-```
-
-### cangen — 부하 생성
-
-```bash
-$ cangen can0 -g 4 -I 123 -L 8 -D random
-                  ↑       ↑   ↑   ↑
-                  4ms 간격  ID  8B  random data
-```
-
-부하 시험·penetration test에 필수.
-
-### cansniffer — 변화 표시
-
-같은 ID의 *데이터 변화*만 highlight. 디버깅에 강력.
-
-```bash
-$ cansniffer can0
-  delta  ID    data
-   1.0   123   11 22 33 44 55 66 77 88
-   ----  ...
-```
-
-## 인터페이스 설정 — `ip link`
-
-```bash
-# bitrate 설정 + up
-sudo ip link set can0 type can bitrate 500000 sample-point 0.875
-sudo ip link set up can0
-
-# CAN FD
-sudo ip link set can0 type can \
-    bitrate 500000 sample-point 0.875 \
-    dbitrate 2000000 dsample-point 0.75 fd on
-sudo ip link set up can0
-
-# Listen-only mode
-sudo ip link set can0 type can listen-only on
-
-# Berr counters
-sudo ip -s -d link show can0
-```
-
-`-s -d link show` — 통계 (TX/RX frames, errors, bus-off events).
-
-## Virtual CAN — vcan
-
-물리 CAN 인터페이스 없이 *시뮬레이션*. PC 개발·테스트에 필수.
-
-```bash
+```bash title="vcan-setup.sh"
 sudo modprobe vcan
 sudo ip link add dev vcan0 type vcan
-sudo ip link set up vcan0
+sudo ip link set dev vcan0 up
+ip -details -statistics link show dev vcan0
+```
 
-# 다른 터미널 — 통상 candump처럼
-candump vcan0
-# 또 다른 터미널
+수신 터미널에서 먼저 캡처를 시작한 뒤 다른 터미널에서 frame을 보냅니다. [can-utils v2023.03 cansend](https://github.com/linux-can/can-utils/blob/v2023.03/cansend.c)와 [candump](https://github.com/linux-can/can-utils/blob/v2023.03/candump.c)의 문법을 기준으로 한 실행 예입니다.
+
+```bash title="vcan-candump.sh"
+candump -t a vcan0
+```
+
+```bash title="vcan-send.sh"
 cansend vcan0 123#1122
+cansend vcan0 123##1AABB
 ```
 
-CI/CD 자동 테스트에 활용 — 가상 CAN으로 *유닛 테스트*.
+둘째 송신은 FD 형식의 flags 1(BRS)과 data `AA BB`입니다. `##8`을 BRS라고 부르지 않습니다. `candump -l`은 파일 logging이며 자동 파일 rotation 기능이라고 해석하지 않습니다. 수신 오류를 표시하려면 `candump -e`와 error mask 등 사용 버전의 옵션을 함께 확인합니다.
 
-## 커널 CAN 드라이버
+## python-can으로 수신하기
 
-```bash
-# 어떤 driver 사용 중?
-dmesg | grep -i can
-lsmod | grep can
-```
+[python-can SocketCAN 문서](https://python-can.readthedocs.io/en/stable/interfaces/socketcan.html)의 backend를 사용하면 interface 이름을 인자로 받아 수신할 수 있습니다. 아래 코드는 존재하는 시험 interface를 열기만 하며 bitrate와 배선은 설정하지 않습니다. 한 번의 대기 timeout을 명시하고 context manager로 자원을 해제합니다.
 
-| Driver | 칩 |
-| --- | --- |
-| `mcp251x` | Microchip MCP2515/MCP25625 SPI |
-| `flexcan` | NXP i.MX, S32K |
-| `peak_pci` | PEAK PCAN-PCI |
-| `kvaser_pciefd` | Kvaser PCIe |
-| `slcan` | Serial-Line CAN (USB-Serial adapter) |
-| `can-cdc-acm` | USB CDC ACM 모드 일부 |
-
-### DT 예 — MCP2515 (Raspberry Pi)
-
-```dts
-&spi0 {
-    can0: mcp2515@0 {
-        compatible = "microchip,mcp2515";
-        reg = <0>;
-        spi-max-frequency = <10000000>;
-        clocks = <&can_osc>;              // 외부 8 MHz osc
-        interrupt-parent = <&gpio>;
-        interrupts = <25 2>;              // GPIO25, falling edge
-    };
-};
-```
-
-## ISO-TP socket — UDS 진단
-
-UDS (ISO 14229) 메시지 전송 시 *프로토콜이 자동 분할*. `CAN_ISOTP` 사용.
-
-```c
-#include <linux/can/isotp.h>
-
-int sock = socket(PF_CAN, SOCK_DGRAM, CAN_ISOTP);
-
-struct sockaddr_can addr = {
-    .can_family = AF_CAN,
-    .can_ifindex = if_nametoindex("can0"),
-    .can_addr.tp = {
-        .tx_id = 0x7E0,        // OBD-II 진단 request
-        .rx_id = 0x7E8,
-    },
-};
-bind(sock, (struct sockaddr*)&addr, sizeof(addr));
-
-// 큰 메시지 송신 (ISO-TP가 자동 분할)
-uint8_t uds_req[] = {0x22, 0xF1, 0x90};   // Read VIN
-write(sock, uds_req, sizeof(uds_req));
-
-// 응답 받음 (분할 자동 재조합)
-uint8_t resp[4096];
-ssize_t n = read(sock, resp, sizeof(resp));
-```
-
-VIN(17 byte), DTC 리스트 등 *8 byte 초과* 데이터를 *raw socket으로 분할 코드 작성 안 하고* 받음.
-
-## J1939 socket
-
-10편에서 본 J1939 stack. 5.4+ 커널.
-
-```c
-int sock = socket(PF_CAN, SOCK_DGRAM, CAN_J1939);
-// ... bind, send/recv (TP 자동, Address Claim 자동)
-```
-
-## Python 사용
-
-`python-can` 라이브러리 — SocketCAN·virtual·USB-CAN 어댑터 모두 추상화.
-
-```python
+```python title="socketcan-receive.py"
+import sys
 import can
 
-bus = can.interface.Bus(channel='can0', bustype='socketcan', fd=True)
-
-# 송신
-msg = can.Message(arbitration_id=0x123, data=[0x11, 0x22],
-                  is_extended_id=False, is_fd=True, bitrate_switch=True)
-bus.send(msg)
-
-# 수신
-for msg in bus:
-    print(msg)
+with can.Bus(interface="socketcan", channel=sys.argv[1], fd=True) as bus:
+    bus.set_filters([{"can_id": 0x123, "can_mask": 0x7FF, "extended": False}])
+    message = bus.recv(timeout=1.0)
+    if message is None:
+        raise TimeoutError("no matching frame received")
+    if message.is_remote_frame or message.is_error_frame:
+        raise ValueError("data frame required")
+    print(hex(message.arbitration_id), message.is_fd, message.data.hex())
 ```
 
-## 자주 하는 실수
+실제 Linux에서는 `python socketcan-receive.py vcan0`처럼 실행합니다. Timeout은 그 socket에 조건을 만족한 메시지가 오지 않았다는 뜻이지 모든 CAN 선로가 멈췄다는 뜻은 아닙니다. 이 수신 예제는 macOS에서 SocketCAN 실행 검증을 한 코드로 표시하지 않습니다.
 
-> ⚠️ `ip link set up` 빼먹음
+## OS 독립적인 virtual 시험
 
-`bitrate` 설정만 하고 `up` 안 하면 *조용히 안 됨*. `ip link show can0`로 *UP* 상태 확인.
+Python virtual backend는 Linux vcan과 다릅니다. 같은 Python process의 같은 channel에 연결된 Bus 객체끼리 메시지를 주고받습니다. 프로세스 밖 kernel interface가 생기는 것은 아닙니다.
 
-> ⚠️ Filter mask 잘못
+다음 예는 python-can 4.6.1의 [virtual backend](https://python-can.readthedocs.io/en/stable/interfaces/virtual.html)로 두 객체 사이의 FD 전달을 확인합니다. 실제 중재나 bit rate에 따른 지연 모델은 없습니다.
 
-`can_mask = 0` 이면 *모든 ID 매치*. `CAN_SFF_MASK` (0x7FF, 11-bit) 또는 `CAN_EFF_MASK` (0x1FFFFFFF, 29-bit) 사용.
+```python title="can-virtual-roundtrip.py"
+import can
 
-> ⚠️ CAN FD 명시 안 함
+with can.Bus(interface="virtual", channel="can-series") as receiver, \
+     can.Bus(interface="virtual", channel="can-series") as sender:
+    message = can.Message(arbitration_id=0x123, is_extended_id=False,
+                          is_fd=True, bitrate_switch=True,
+                          data=[0xAA, 0xBB], check=True)
+    sender.send(message)
+    received = receiver.recv(timeout=1.0)
+    assert received is not None
+    assert received.arbitration_id == 0x123
+    assert received.is_fd and received.bitrate_switch
+    assert bytes(received.data) == bytes([0xAA, 0xBB])
+```
 
-기본 socket은 *CAN 2.0 frame*만 받음. FD 사용 시 `CAN_RAW_FD_FRAMES = 1` 설정.
+이 예는 실제 라이브러리의 virtual 경로를 실행할 수 있습니다. 반면 transceiver·ACK·bus load·bus-off·hardware timestamp를 확인한 결과가 아닙니다. 다음 편에서 이 경로에 DBC 해석을 연결합니다.
 
-> ⚠️ vcan에서 CAN FD가 안 됨
+## 실제 인터페이스와 Timestamp
 
-vcan 모듈은 CAN FD frame 처리 가능 — *그러나 일부 도구가 인식 안 함*. `cansend vcan0 123##8.11...`로 명시.
+물리 interface 설정은 해당 interface를 내린 뒤 nominal/data rate와 mode를 구성하고 다시 올리는 순서를 따릅니다. 먼저 `ip -details -statistics link show dev can0`로 지원·현재 상태를 읽습니다. USB adapter나 `slcan`처럼 별도 설정 경로가 필요한 장치도 있습니다.
+
+수신 timestamp의 단위가 μs 또는 ns라고 정확도도 그만큼인 것은 아닙니다. Software receive 시각, controller/adapter의 hardware 시각, 애플리케이션의 처리 시각을 구분합니다. 송수신 시간 차이를 구하려면 같은 시계 기준과 동일 메시지의 대응 관계부터 확인합니다.
 
 ## 정리
 
-- SocketCAN = **BSD socket으로 CAN** — Ethernet과 같은 모델.
-- 4 가지 protocol: **CAN_RAW · CAN_BCM · CAN_ISOTP · CAN_J1939**.
-- `can-utils` — candump · cansend · cangen · cansniffer 4 도구.
-- `vcan`이 시뮬레이션 표준 — PC 개발 + CI.
-- `ip link` 로 bitrate · FD · listen-only 등 설정.
-- python-can 라이브러리로 추상화.
+- frame API와 재조립 transport API를 구분합니다.
+- CAN_MTU·CANFD_MTU는 메모리 구조 크기입니다.
+- software filter에는 ID뿐 아니라 frame 형식 조건도 넣습니다.
+- vcan과 Python virtual backend는 다른 시험 경로입니다.
+- timestamp 해상도와 실제 정확도·측정 경계를 구분합니다.
 
-다음 편 (마지막) — **CAN 디버깅** — CANalyzer, hardware scope, 시나리오별 도구.
+마지막 편에서는 DBC와 가상 송수신을 실행하고 실버스 디버깅의 관측 순서를 정리합니다.
 
 ## 관련 항목
 
 - [Ch 10: J1939](/blog/embedded/protocols/can-bus/chapter10-j1939)
-- [Ch 12: 디버깅](/blog/embedded/protocols/can-bus/chapter12-debugging)
+- [Ch 12: DBC와 디버깅](/blog/embedded/protocols/can-bus/chapter12-debugging)
+- [Linux SocketCAN documentation](https://docs.kernel.org/networking/can.html)

@@ -115,6 +115,8 @@ GPIOA_ODR::set_bits(1 << 5);   // Pin 5 high
 GPIOA_BSRR::write(1 << 5);     // Atomic set (HW supported)
 ```
 
+주소가 32비트 접근에 맞게 정렬되어 있고 해당 장치에서 유효한 read/write 폭이라는 사전조건이 필요합니다. 임의의 template 주소를 넣어도 하드웨어 유효성이 자동 검증되지는 않습니다.
+
 각 register 주소가 별도 type을 가지지만 둘 다 write(uint32_t)를 제공하므로 잘못된 값을 주는 실수까지 막지는 않습니다. BSRR처럼 명령용 쓰기 레지스터에는 write만 노출하고, W1C나 read-to-clear 레지스터에는 이 RMW API를 제공하지 않는 별도 정책이 필요합니다.
 
 ## Bit field — 명명된 비트
@@ -261,7 +263,7 @@ gpio_a.set_mode(5, GpioMode::Output);
 gpio_a.set_pin(5);
 ```
 
-method 호출이 명확합니다. 대신 `regs_` 포인터를 객체에 저장하므로 객체마다 4바이트를 쓰고, 핀 범위 검사가 런타임 `if`로 남습니다.
+method 호출이 명확합니다. 대신 `regs_` 포인터를 객체에 저장합니다. Cortex-M4의 해당 ABI에서 포인터는4바이트이며 호스트64비트 환경에서는 크기가 다릅니다. 핀 범위 검사는 일반적으로 런타임 `if`이지만 인자가 상수이고 인라인되면 제거될 수 있습니다.
 
 ## Template 기반 register
 
@@ -278,7 +280,7 @@ struct GpioPort {
 
     template<int Pin>
     static void set_mode(GpioMode mode) {
-    if (static_cast<uint32_t>(mode) > 3u) return;
+        if (static_cast<uint32_t>(mode) > 3u) return;
         static_assert(Pin >= 0 && Pin < 16, "pin out of range");
         constexpr uint32_t shift = Pin * 2;
         constexpr uint32_t mask = 0b11u << shift;

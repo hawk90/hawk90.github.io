@@ -15,7 +15,7 @@ topics: ["tools", "tools/debugging"]
 :::
 
 
-프로덕션에서 가장 답답한 순간은 서버가 한 번 죽고, 다시 켜면 문제가 보이지 않을 때입니다. 이때 *시신*만 남아 있으면 부검할 수 있습니다. core dump는 프로세스가 죽은 순간의 메모리·레지스터 스냅샷이고, 라이브 디버깅이 환자 진료라면 core 분석은 부검입니다.
+프로덕션에서 가장 답답한 순간은 서버가 한 번 죽고, 다시 켜면 문제가 보이지 않을 때입니다. 이때 *시신*만 남아 있으면 부검할 수 있습니다. core dump는 프로세스의 메모리·레지스터 스냅샷입니다. 충돌 시 만들거나 GDB로 살아 있는 대상을 중지해 만들 수 있습니다. 아래에서는 Linux의 충돌 core를 중심으로 보며, 라이브 디버깅이 환자 진료라면 core 분석은 부검입니다.
 
 이 장은 Linux의 core 생성 조건, core 파일의 내부 구조(ELF + note), systemd-coredump, debuginfo 매칭, `coredump_filter`로 크기 줄이기를 실제로 돌려 봅니다. 출력은 Debian 13 arm64(커널 6.12.116, systemd 257, GDB 16.3, lldb 19.1.7)에서 얻었습니다. 실습 프로그램 `server.cpp`는 인자에 따라 세 가지로 죽습니다.
 
@@ -41,7 +41,7 @@ core(5)와 signal(7)이 정리한 조건은 다음과 같습니다.
 1. **시그널** — signal(7)의 표에서 기본 동작이 `Core`인 시그널입니다. `SIGSEGV`, `SIGABRT`, `SIGBUS`, `SIGFPE`, `SIGILL`이 여기에 속합니다.
 2. **크기 제한** — `RLIMIT_CORE`(셸의 `ulimit -c`)가 0이면 파일형 core는 생기지 않습니다. 다만 core(5)는 core를 프로그램으로 *파이프*하는 설정에서는 커널이 `RLIMIT_CORE`를 적용하지 않는다고 적고 있습니다.
 3. **저장 위치** — `/proc/sys/kernel/core_pattern`이 정합니다.
-4. **dumpable** — setuid 프로그램처럼 dumpable이 꺼진 프로세스는 `/proc/sys/fs/suid_dumpable` 설정을 따릅니다(core(5)).
+4. **dumpable** — 실행 파일의 권한 전환 등에 따른 dumpable 재설정에는 `/proc/sys/fs/suid_dumpable`이 영향을 줍니다. 대상이 `PR_SET_DUMPABLE=0`으로 비활성화하면 일반 core 생성이 제한됩니다. 크기 제한과 저장 경로가 맞는 것만으로 충분하지는 않습니다(core(5)).
 
 2번에는 실제 환경에서 확인할 함정이 있습니다. Debian 13의 `core_pattern`은 systemd-coredump로 가는 파이프인데, 커널이 제한을 무시하는 대신 *systemd-coredump가* 제한을 봅니다. systemd-coredump(8)은 "the core dump will only be processed when the related process resource limits (RLIMIT_CORE) are sufficient"라고 적고 있고, 실제로 `ulimit -c 0`으로 죽인 프로세스는 셸에는 `(core dumped)`로 찍혔지만 저장된 core가 없었습니다.
 
@@ -117,7 +117,7 @@ core(5)의 `/proc/sys/kernel/core_pipe_limit` 설명에 따르면, 이 값은 �
 
 ## ELF core 파일의 정체
 
-core 파일은 `e_type`이 `ET_CORE`인 ELF입니다. `coredumpctl dump`로 꺼낸 `maperr.core`(540672바이트)를 열어 보면 다음과 같습니다.
+이 절의 Linux core 파일은 `e_type`이 `ET_CORE`인 ELF입니다. macOS의 Mach-O core와는 형식이 다릅니다. `coredumpctl dump`로 꺼낸 `maperr.core`(540672바이트)를 열어 보면 다음과 같습니다.
 
 ```text
 $ readelf -h maperr.core | grep -E "Class|Type|Machine|Entry"
@@ -261,7 +261,7 @@ Program terminated with signal SIGABRT, Aborted.
 $1 = (Config &) @0xffffdbc6d8d0: {name = "prod", entries = -1}
 ```
 
-`entries = -1`이 `size_t`로 바뀌어 `__n=18446744073709551615`가 된 것이 원인입니다. 스택과 힙이 core에 있으므로 변수 검사는 라이브 디버깅과 같습니다. 다만 프로세스가 없으므로 진행 명령은 동작하지 않습니다.
+`entries = -1`이 `size_t`로 바뀌어 `__n=18446744073709551615`가 된 것이 원인입니다. 이 core에는 필요한 스택·힙 메모리가 들어 있어 같은 조회 명령으로 변수를 조사할 수 있습니다. 일반적으로는 저장 정책과 매핑 필터, 디버그 정보·최적화 상태에 따라 빠진 메모리나 복원할 수 없는 값이 있을 수 있습니다. 다만 프로세스가 없으므로 진행 명령은 동작하지 않습니다.
 
 ```text
 (gdb) continue
@@ -338,7 +338,7 @@ $ gdb -q -batch -iex "set debug-file-directory /opt/symbols" ./server.stripped m
 #1  0x0000aaaad001131c in main (argc=2, argv=0xfffff3c60128) at server.cpp:32
 ```
 
-`set debug-file-directory`는 실행 파일을 읽기 전에 적용되도록 `-iex`로 줬습니다. CI가 빌드할 때마다 디버그 파일을 이 구조로 쌓아 두면, 어느 core든 build-id만으로 맞는 디버그 정보를 찾을 수 있습니다.
+`set debug-file-directory`는 실행 파일을 읽기 전에 적용되도록 `-iex`로 줬습니다. 이 구조는 build-id가 있는 실행 파일의 디버그 정보를 찾는 방법입니다. core에 대응하는 정확한 실행 파일·공유 라이브러리·디버그 파일과 소스를 함께 보존해야 합니다. build-id는 모든 ELF에 필수인 값이 아니며, 링크 뒤 파일을 수정해도 그대로 남을 수 있으므로 파일 무결성의 보장으로 쓰지 않습니다.
 
 ### debuginfod — 자동 다운로드
 
@@ -365,7 +365,7 @@ Downloading 37.93 K separate debug info for system-supplied DSO at 0xffff9460900
 
 ## 코어 크기 줄이기 — coredump_filter
 
-큰 서버의 core는 메모리 크기만큼 커집니다. `/proc/<pid>/coredump_filter`의 비트마스크가 어떤 매핑을 core에 넣을지 정하고, core(5)에 비트의 의미가 있습니다.
+포함할 익명 메모리와 매핑이 많으면 core도 커질 수 있습니다. `/proc/<pid>/coredump_filter`의 비트마스크가 어떤 매핑을 core에 넣을지 정하고, core(5)에 비트의 의미가 있습니다.
 
 | 비트 | core(5)의 정의 |
 |---|---|
@@ -436,7 +436,7 @@ $ lldb -c hello.core ./hello -o bt -o "frame variable n"
 (int) n = 5
 ```
 
-`--style stack`은 경고가 말하듯 스택과 수정된 메모리만 담아 36,864바이트였습니다. 정지 사유 `ESR_EC_BRK_AARCH64`는 breakpoint 명령(BRK)에서 멈춘 상태로 저장했기 때문입니다. lldb 19.1.7은 Linux의 ELF core도 같은 방식으로 엽니다.
+`--style stack`은 스택 중심의 저장 스타일이며, 이 실행의 파일은 36,864바이트였습니다. 위 경고는 stack과 modified-memory 스타일에 공통으로 적용되므로 둘을 모두 포함한다는 뜻으로 읽지 않습니다. 실행 파일·라이브러리 사본을 함께 담은 full core로 가정하지 않습니다. 정지 사유 `ESR_EC_BRK_AARCH64`는 breakpoint 명령(BRK)에서 멈춘 상태로 저장했기 때문입니다. lldb 19.1.7은 Linux의 ELF core도 같은 방식으로 엽니다.
 
 ```text
 $ lldb -c maperr.core ./server -o bt
@@ -448,7 +448,7 @@ Core file '/root/ch07/maperr.core' (aarch64) was loaded.
 
 ## ASan과 core
 
-ASan으로 빌드한 프로그램은 오류를 찾으면 보고서를 찍고 `_exit`로 끝나므로 기본으로는 core가 남지 않습니다. GCC 14.2의 libasan에 `ASAN_OPTIONS=help=1`을 주면 관련 플래그의 설명과 현재 값이 나옵니다.
+이 Linux GCC 14.2 libasan 실습에서는 오류를 보고한 뒤 종료 코드1로 끝났고 기본값으로 core가 남지 않았습니다. ASan의 종료 방식과 core 관련 기본값은 플랫폼·런타임마다 다릅니다. 예를 들어 Apple 런타임은 기본 abort 동작이 다를 수 있으므로 여기의 Linux 결과를 그대로 적용하지 않습니다. GCC 14.2의 libasan에 `ASAN_OPTIONS=help=1`을 주면 관련 플래그의 설명과 현재 값이 나옵니다.
 
 ```text
 	disable_coredump
@@ -499,12 +499,12 @@ $ ls -l /root/ch07/sleep.core.917
 
 - core는 기본 동작이 `Core`인 시그널 + 크기 제한 + `core_pattern` + dumpable이 맞아야 남습니다.
 - 파이프 `core_pattern`에서는 커널이 `RLIMIT_CORE`를 무시하지만 systemd-coredump가 다시 확인합니다. `ulimit -c 0`이면 COREFILE이 `none`이었습니다.
-- core는 `ET_CORE` ELF입니다. `PT_NOTE`에 `NT_PRSTATUS`·`NT_SIGINFO`·`NT_FILE`과 arm64 전용 `NT_ARM_*`, `PT_LOAD`에 메모리가 들어 있습니다.
+- 이 장의 Linux core는 `ET_CORE` ELF입니다. `PT_NOTE`에 `NT_PRSTATUS`·`NT_SIGINFO`·`NT_FILE`과 arm64 전용 `NT_ARM_*`, `PT_LOAD`에 메모리가 들어 있습니다.
 - `gdb exe core` 또는 `coredumpctl debug PID`. `$_siginfo`의 `si_code`·`si_addr`로 원인의 첫 단서를 잡습니다.
-- debuginfo는 build-id로 찾습니다. `set debug-file-directory`를 쓰거나 debuginfod로 내려받습니다.
+- debuginfo는 build-id 또는 debuglink로 찾습니다. 정확한 실행 파일·공유 라이브러리도 함께 보존하며 build-id만으로 파일 무결성을 보장하지 않습니다.
 - 기본 `coredump_filter` 0x33은 file-backed 매핑을 이미 뺍니다. 0x3f로 켜자 원본 core가 17 MB에서 86 MB가 됐습니다.
 - macOS core는 Mach-O이고, LLDB `process save-core`로 만들고 `lldb -c`로 엽니다.
-- ASan은 `abort_on_error=1:disable_coredump=0`을 줘야 core를 남겼습니다.
+- 이 Linux GCC 실습의 ASan은 `abort_on_error=1:disable_coredump=0`과 core 저장 조건을 맞춰 core를 남겼습니다. 다른 런타임의 기본값은 별도로 확인합니다.
 
 ## 다음 장 예고
 

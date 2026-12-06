@@ -2,6 +2,7 @@
 title: "EtherCAT 아키텍처 분해 — Processing on the Fly 메커니즘"
 slug: "embedded/protocols/industrial-ethernet/chapter03-ethercat-architecture"
 date: 2026-05-13T09:03:00
+updated: 2026-12-07T09:00:00+09:00
 description: "EtherCAT 슬레이브가 프레임을 저장하지 않고 통과시키며 읽고 쓰는 방식을 Beckhoff ESC 데이터시트와 SOEM v1.4.0 코드로 따라가며 FMMU·Sync Manager·DC·상태 머신을 정리합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 3
@@ -14,7 +15,7 @@ topics: ["embedded", "embedded/protocols"]
 
 > **"EtherCAT 슬레이브는 프레임을 받아 *통과시키면서* 자기 몫의 비트만 읽고 쓴다. 응답을 위해 멈추는 일이 없다."** 이 *on-the-fly* 모델이 EtherCAT의 결정성을 만드는 핵심입니다.
 
-EtherCAT을 처음 접할 때 가장 받아들이기 어려운 개념이 *Processing on the Fly*입니다. 표준 Ethernet 노드는 프레임을 *끝까지 받아 처리한 다음 새 프레임을 만들어 보냅니다*. EtherCAT은 이걸 뒤집습니다. 슬레이브는 *지나가는 프레임 안에서 직접* 자기 비트를 수정합니다.
+EtherCAT을 처음 접할 때 가장 받아들이기 어려운 개념이 *Processing on the Fly*입니다. 일반적인 요청·응답 통신에서는 끝점이 요청을 수신·처리한 뒤 별도 응답 프레임을 만듭니다. EtherCAT 슬레이브는 *지나가는 프레임 안에서 직접* 자기 비트를 수정합니다.
 
 이 장은 그 모델을 Beckhoff의 EtherCAT Slave Controller(ESC) 데이터시트 Section I v2.3과 ET1100 Section III v2.1, 그리고 SOEM v1.4.0 소스로 따라갑니다. ESC가 가진 자원(FMMU·Sync Manager·DC)이 무엇을 하는지, 마스터가 그 자원을 어떤 순서로 설정하는지까지 봅니다.
 
@@ -28,7 +29,7 @@ EtherCAT을 처음 접할 때 가장 받아들이기 어려운 개념이 *Proces
 
 ## On-the-Fly Processing — 어떻게 가능한가
 
-일반 Ethernet 스위치나 NIC는 프레임을 FIFO에 받아 둔 뒤 판단합니다. 택배 분류장이 상자를 컨베이어에서 내려 송장을 읽고 다시 싣는 방식입니다. ESC는 컨베이어를 멈추지 않고, 상자가 지나가는 동안 손을 뻗어 자기 칸의 물건만 바꿉니다.
+store-and-forward Ethernet 스위치는 프레임 전체를 받아 검사한 뒤 전달합니다. cut-through 스위치도 있으므로 모든 일반 스위치가 이 방식이라고 볼 수는 없습니다. EtherCAT ESC의 차이는 빠른 전달에 더해, 프레임을 통과시키는 동안 주소에 해당하는 데이터를 직접 읽고 쓴다는 데 있습니다. 컨베이어를 멈추지 않고 상자가 지나가는 동안 자기 칸의 물건만 바꾸는 방식입니다.
 
 데이터시트 3장은 이를 이렇게 적습니다. 프레임은 ESC 안에 저장되지 않고, 데이터는 비트가 ESC를 지나가는 동안 읽히고 쓰입니다. forwarding 지연은 수신 FIFO 크기와 Processing Unit 지연으로 정해지며, 지연을 줄이려고 송신 FIFO를 아예 두지 않습니다. ET1100의 실제 숫자는 Section III Table 91에 있습니다(FIFO size 7, TX shift 00, ESC MII 포트 사이 기준).
 
@@ -135,6 +136,21 @@ SOEM v1.4.0은 이 순서를 두 함수에 나눠 담습니다.
 
 상태 전이가 실패하면 슬레이브는 AL Status의 Error Indication 비트(0x0130[4])를 세우고 AL Status Code에 원인을 씁니다(10.1.3절). 마스터는 이 코드를 읽어야 실패 원인을 알 수 있습니다.
 
+### 상태·매핑·데이터 갱신을 함께 읽기
+
+[Beckhoff의 ESM 설명](https://infosys.beckhoff.com/content/1033/el6201/1036980875.html)은 Pre-Op에서 mailbox 설정을, Safe-Op에서 입력 process data 교환을, Op에서 유효 출력의 적용을 구분합니다. Safe-Op의 출력 동작에는 watchdog 설정도 영향을 주므로, 상태 이름만 보고 실제 출력값을 단정하지 않습니다.
+
+앞의 두 슬레이브 배치에서 입력은 논리 주소 `0x0C`부터 시작합니다. 마스터가 입력 포인터를 `0x00`으로 잘못 해석하면 출력 영역을 센서값으로 읽게 됩니다. FMMU가 정상 설정되어 프레임 WKC가 6이어도 애플리케이션 해석은 틀릴 수 있습니다. 반대로 입력값이 같게 유지되는 것은 센서가 정지해 있어서일 수도 있고, 새 샘플이 올라오지 않아서일 수도 있습니다.
+
+| 관찰 | 먼저 확인할 층 |
+|---|---|
+| Pre-Op에서 멈춤 | process data용 SM·FMMU와 장치별 PDO 구성 |
+| Safe-Op인데 입력이 보임 | 입력 교환과 출력 적용을 구분하고 AL Status Code 확인 |
+| Op·기대 WKC인데 값이 엉뚱함 | 논리 offset·bit 위치·자료형·단위 |
+| 값이 계속 같음 | 장치 측 sample counter·timestamp 또는 알려진 입력 변화 |
+
+ESM은 통신 서비스를 준비하는 상태이고, 드라이브의 운동 상태나 애플리케이션의 준비 상태는 별도로 판단합니다. 그 상태들을 확인할 데이터도 process image 설계에 포함합니다.
+
 ## Beckhoff와 ETG
 
 ESC 데이터시트 8.2.1절은 mailbox 프로토콜의 세부를 ETG(EtherCAT Technology Group)가 배포하는 ETG.1000.6과 IEC 61158 Type 12 문서에서 보라고 안내합니다. 즉 프로토콜 사양은 ETG 문서와 IEC 표준으로 공개되어 있고, Beckhoff는 ESC ASIC(ET1100·ET1200)을 만드는 제조사 중 하나입니다.
@@ -147,7 +163,7 @@ ESC 데이터시트 8.2.1절은 mailbox 프로토콜의 세부를 ETG(EtherCAT T
 
 ### "EtherCAT은 ring 토폴로지다"
 
-배선은 line이고 프레임 경로가 ring입니다. 마지막 슬레이브의 closed 포트가 프레임을 되돌리므로 두 번째 케이블이 필요 없습니다. 마스터 쪽에 케이블을 하나 더 연결하는 cable redundancy는 별도 구성입니다. SOEM v1.4.0에는 두 번째 NIC를 여는 `ecx_init_redundant()`가 있고(`ethercatmain.c` 300행), ESC 데이터시트 9.1.2.1절은 마스터가 port 1~3에 연결된 reverse mode의 지연 측정을 따로 설명합니다.
+이 글의 기본 예제는 line 배선이고 프레임 경로가 논리적 ring입니다. 분기 포트를 쓰는 tree 등 다른 물리 배선도 가능하므로 EtherCAT 전체를 line 전용으로 해석하지 않습니다. 마지막 슬레이브의 closed 포트가 프레임을 되돌리므로 두 번째 케이블이 필요 없습니다. 마스터 쪽에 케이블을 하나 더 연결하는 cable redundancy는 별도 구성입니다. SOEM v1.4.0에는 두 번째 NIC를 여는 `ecx_init_redundant()`가 있고(`ethercatmain.c` 300행), ESC 데이터시트 9.1.2.1절은 마스터가 port 1~3에 연결된 reverse mode의 지연 측정을 따로 설명합니다.
 
 ### "Slave 한 개가 잘못되면 전체 망이 죽는다"
 

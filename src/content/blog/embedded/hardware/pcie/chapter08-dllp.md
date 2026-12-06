@@ -12,13 +12,13 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"Data Link Layer는 소프트웨어가 직접 만지지 못하는 층이지만, 그 상태와 실패는 레지스터 몇 개로 드러납니다."** 링크가 TLP를 주고받을 수 있는지는 Link Status의 DL_Active 비트가, 재전송·무결성·흐름 제어의 실패는 AER의 Data Link 계열 비트가 알려 줍니다. Flit Mode에서는 DLLP가 Flit 안의 고정 자리로 들어가고, 재전송 정보는 Flit header로 옮겨 갑니다.
+> **"Data Link Layer는 소프트웨어가 직접 만지지 못하는 층이지만, 그 상태와 실패는 레지스터 몇 개로 드러납니다."** 링크가 TLP를 주고받을 수 있는지는 Link Status의 DL_Active 비트가, 재전송·무결성·흐름 제어의 실패는 AER의 Data Link 계열 비트가 알려 줍니다. 이 장에서 대조한 CXL.io Standard 256B Flit은 DLLP payload를 Flit 안에 담고 replay 정보를 Flit header에 둡니다. PCIe 공개 자료의 배치와 CXL 고유 필드는 구분합니다.
 
 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 AER 오류를 주입했습니다. 이 장은 그중 Data Link Layer에 해당하는 부분을 모으고, 공개 자료로 확인할 수 있는 DLL 구조를 정리합니다.
 
 ## 이 장의 한계
 
-DLLP의 바이트 형식, ACK/NAK 규칙, sequence number 폭, flow control credit의 단위 같은 세부는 회원 전용인 PCIe Base Specification에 있습니다. 이 장은 그 세부를 적지 않습니다. 대신 세 종류의 공개 자료로 확인한 것만 씁니다.
+DLLP의 바이트 형식, ACK/NAK 규칙, sequence number 폭, flow control credit의 단위 같은 세부는 회원 전용인 PCIe Base Specification에 있습니다. 이 장은 확인하지 못한 세부를 추정하지 않습니다. 공개 규격·kernel 소스와 VM 레지스터 관측을 나눠 설명합니다. 2026-12-01 재검증은 Linux6.12.118·TCG/max에서 LLActRep/DLActive와 제어 비트 쓰기·읽기값을 대조했습니다. QEMU 모델에서 replay buffer·credit 교환 자체를 실행해 검증한 것은 아닙니다.
 
 | 자료 | 이 장에서 확인하는 것 |
 |------|------|
@@ -46,7 +46,7 @@ DLL이 링크 위에서 TLP를 주고받을 준비가 됐는지는 Link Status�
 			TrErr- Train- SlotClk- DLActive- BWMgmt- ABWMgmt-
 ```
 
-NVMe가 달린 00:03.0은 `DLActive+`, 아무것도 없는 00:07.0은 `DLActive-`입니다. switch upstream port 04:00.0은 `LLActRep-`, 즉 보고 능력이 없으므로 `DLActive-`가 링크 상태를 뜻하지 않습니다. 이 비트를 읽기 전에 `LLActRep`부터 봐야 하는 이유입니다. QEMU 11.1.3의 `pcie_cap_fill_slot_lnk()`(`hw/pci/pcie.c:186-221`)는 2.5 GT/s를 넘는 slot 포트에 `DLLLARC`를 고정으로 켜고, 주석대로 `DLLLA` 비트는 hotplug 함수에서 바꿉니다.
+NVMe가 달린 00:03.0은 `DLActive+`, 아무것도 없는 00:07.0은 `DLActive-`입니다. switch upstream port 04:00.0은 `LLActRep-`, 즉 보고 능력이 없으므로 `DLActive-`가 링크 상태를 뜻하지 않습니다. 이 비트를 읽기 전에 `LLActRep`부터 봐야 하는 이유입니다. `DLActive+`만으로 driver 연결·DMA·실제 애플리케이션 I/O 성공까지 확인되는 것은 아닙니다. QEMU 11.1.3의 `pcie_cap_fill_slot_lnk()`(`hw/pci/pcie.c:186-221`)는 2.5 GT/s를 넘는 slot 포트에 `DLLLARC`를 고정으로 켜고, 주석대로 `DLLLA` 비트는 hotplug 함수에서 바꿉니다.
 
 Linux v6.12의 PCI core에서 이 비트를 읽는 곳은 다음과 같습니다. 이 밖에 Altera·Qualcomm·Tegra194·Aardvark·mvebu 같은 host controller 드라이버와 mlx5 같은 장치 드라이버도 이 비트를 읽습니다(`grep -rn PCI_EXP_LNKSTA_DLLLA drivers`).
 
@@ -86,19 +86,19 @@ virtio-pci 0000:07:00.0:   device [1af4:1041] error status/mask=00001000/0000e00
 virtio-pci 0000:07:00.0:    [12] Timeout
 ```
 
-Bad DLLP는 받는 쪽(`Receiver ID`), Replay Timer Timeout은 보내는 쪽(`Transmitter ID`)으로 찍힙니다. `aer.c:400-416`의 agent 분류가 Correctable 오류 중 REPLAY_NUM Rollover와 Replay Timer Timeout 두 개만 송신기(`AER_AGENT_TRANSMITTER`)로 묶기 때문입니다. 재전송은 보낸 쪽의 일이라는 뜻입니다. 두 오류 모두 Correctable이라 Linux는 기록만 하고 복구 절차를 돌리지 않습니다.
+Bad DLLP는 받는 쪽(`Receiver ID`), Replay Timer Timeout은 보내는 쪽(`Transmitter ID`)으로 찍힙니다. `aer.c:400-416`의 agent 분류가 Correctable 오류 중 REPLAY_NUM Rollover와 Replay Timer Timeout 두 개만 송신기(`AER_AGENT_TRANSMITTER`)로 묶기 때문입니다. 재전송은 보낸 쪽의 일이라는 뜻입니다. 두 오류 모두 Correctable이라 이 Linux AER 경로는 기록·통계를 갱신하고 Uncorrectable 복구 절차를 돌리지 않습니다. 위 주입은 알려진 status와 Linux 분류를 확인한 것이며, 실제 DLLP 손상·NAK 발생·재전송 성공을 관측한 캡처가 아닙니다.
 
 ## ACK/NAK와 Replay
 
 공개 자료로 확인할 수 있는 replay 구조는 이름과 CXL 문장 몇 개입니다. 위 AER 비트 이름에는 재전송 횟수(REPLAY_NUM)와 재전송 타이머(Replay Timer)가 있고, CXL 3.1 §6.2.3.1.1은 256B Flit header 안의 `Replay Command[1:0]`과 `Flit Sequence Number[9:0]`이 "as defined in PCIe Base Specification"이라고 적습니다. 같은 절은 Prior Flit Type 필드 덕분에 받는 쪽이 앞 flit이 NOP나 IDLE이었다는 것을 알면, 그 flit에 CRC 오류가 있어도 replay 없이 버릴 수 있다고 설명합니다.
 
-정리하면 송신 쪽은 보낸 것을 확인받을 때까지 들고 있다가 문제가 있으면 다시 보내고, Flit Mode에서는 그 번호와 명령이 각 Flit header에 실립니다. NAK의 정확한 조건과 replay 범위, Non-Flit Mode의 sequence number 폭은 이번에 연 자료에 없어 적지 않습니다.
+정리하면 송신 쪽은 retry 대상 전송을 확인받을 때까지 보존하고, 문제가 있으면 해당 규칙에 따라 재전송합니다. 여기서 직접 확인한 CXL.io Standard 256B 형식은 그 번호와 명령을 Flit header에 둡니다. 같은 절의 NOP·IDLE 예외처럼 모든 Flit이 같은 retry buffer 처리를 받는 것은 아닙니다. NAK의 정확한 조건과 replay 범위, Non-Flit Mode의 sequence number 폭은 이번에 연 자료에 없어 적지 않습니다.
 
 ## Credit-Based Flow Control
 
-받는 쪽 buffer가 넘치지 않도록 credit을 주고받는 흐름 제어도 공개 자료에는 조각으로만 나옵니다. CXL 3.1 §7.7.7(Inter-Switch Links)은 "PCI Base Specification"의 Shared·Merged FC 초기화 규칙이 CXL switch 사이 링크에도 적용된다고 하면서 예를 듭니다. Dedicated buffer용으로 `InitFC1/2` 동안 Posted HDR credit 하나와 Posted DATA credit 하나를 교환했다면, 송신 쪽은 그것을 두 트래픽 종류에 각각 하나씩 있다고 가정한다는 예입니다. 같은 절은 buffer 해제를 알리는 데 `Update-FC DLLP`를 쓴다고 적습니다.
+받는 쪽 buffer가 넘치지 않도록 credit을 주고받는 흐름 제어도 공개 자료에는 조각으로만 나옵니다. CXL 3.1 §7.7.7.1(ISL의 .io deadlock 회피)은 "PCI Base Specification"의 Shared·Merged FC 초기화 규칙이 CXL switch 사이 링크에도 적용된다고 하면서 예를 듭니다. 이 절의 예는 CXL ISL의 **DSAR·USAR별 dedicated buffer**에 관한 특례입니다. `InitFC1/2`에서 Posted HDR·DATA credit을 각각 하나로 협상하면 DSAR와 USAR 각각에 해당 credit 하나가 있다고 가정합니다. 이를 일반 PCIe의 모든 트래픽에 credit 하나를 두 번 쓸 수 있다는 규칙으로 옮기면 안 됩니다. 같은 절은 ISL의 `Update-FC DLLP`도 DSAR·USAR buffer 해제를 구분하도록 수정한다고 적습니다(§7.7.7.1, 규격435~436쪽).
 
-이 문장들에서 확인되는 것은 세 가지입니다. 링크가 올라올 때 `InitFC1`·`InitFC2`로 credit을 초기화하고, 운영 중에는 `Update-FC` DLLP로 credit을 돌려주며, credit은 Posted처럼 트래픽 종류마다 Header와 Data를 나눠 센다는 것입니다. 식당 예약석으로 치면 "4인 테이블 2개, 2인 테이블 3개"처럼 자리 종류별로 남은 수를 알려 주고, 손님이 나가면 빈자리를 다시 알려 주는 방식입니다. Non-Posted·Completion 클래스까지의 전체 목록과 credit 하나의 크기는 Base Specification 영역이라 적지 않습니다. CXL 3.1 Table 6-6은 보낼 다른 flit이 없을 때도 CXL.io link layer가 DLLP만 실은 NOP flit을 주기적으로 넣는다고 하고, 그 이유를 "PCIe Base Specification requirement for a credit update interval"로 적습니다. credit 갱신에는 정해진 주기 요구가 있다는 뜻입니다. 흐름 제어 규칙 위반은 위의 `PCI_ERR_UNC_FCP`로 보고됩니다.
+이 문장들에서 확인되는 것은 세 가지입니다. 링크가 올라올 때 `InitFC1`·`InitFC2`로 credit을 초기화하고, 운영 중에는 buffer 해제에 따른 credit 정보를 갱신하고, Header와 Data credit을 나눠 센다는 것입니다. CXL ISL의 추가 규칙과 일반 PCIe FC 규칙을 같은 것으로 취급하지 않습니다. 식당 예약석으로 치면 "4인 테이블 2개, 2인 테이블 3개"처럼 자리 종류별로 남은 수를 알려 주고, 손님이 나가면 빈자리를 다시 알려 주는 방식입니다. 같은 CXL ISL의 Figure7-48은 Posted·Non-Posted·Completion별 dedicated/shared buffer를 보여 줍니다. 이 세 클래스의 확인과 credit 하나의 바이트 크기·전체 PCIe FC 규칙을 검증하는 것은 구분합니다. CXL 3.1 Table 6-6은 보낼 다른 flit이 없을 때도 CXL.io link layer가 DLLP만 실은 NOP flit을 주기적으로 넣는다고 하고, 그 이유를 "PCIe Base Specification requirement for a credit update interval"로 적습니다. credit 갱신에는 정해진 주기 요구가 있다는 뜻입니다. 흐름 제어 규칙 위반은 위의 `PCI_ERR_UNC_FCP`로 보고됩니다.
 
 ## LCRC vs ECRC
 
@@ -111,14 +111,14 @@ Flit Mode에서는 DLLP가 독립된 packet으로 오가지 않고 Flit 안의 �
 | 영역 | 크기 | CXL 3.1 §6.2.3.1.1의 설명 |
 |------|------|------|
 | Flit Header | 2 B | Flit Type, Prior Flit Type, Type of DLLP Payload, Replay Command, Flit Sequence Number |
-| Flit Data (TLP) | 126 + 110 B | CXL.io TLP payload |
+| Flit Data (TLP) | 126 + 110 B | TLP 영역(header 포함) |
 | DLLP | 4 B | Flit Data 끝. "as specified in PCIe Base Specification" |
 | CRC | 8 B | Flit Header와 Flit Data 보호, 계산은 PCIe Base Specification대로 |
 | FEC | 6 B | Header·Data·CRC 보호, 계산은 PCIe Base Specification대로 |
 
-합계는 2 + 240 + 8 + 6 = 256바이트입니다. 이 표는 CXL.io가 쓰는 Standard 256B Flit이고, 같은 절은 이 flit의 CRC·FEC·DLLP 정의를 PCIe Base Specification에서 가져온다고 밝힙니다. PCIe 자체 Flit의 바이트 배치를 이 표로 단정하지는 않습니다.
+합계는 2 + 240 + 8 + 6 = 256바이트입니다. 이 표는 CXL.io가 쓰는 Standard 256B Flit이고, 같은 절은 이 flit의 CRC·FEC·DLLP 정의를 PCIe Base Specification에서 가져온다고 밝힙니다. PCIe 자체 Flit의 필드를 이 표로 단정하지는 않습니다. [PCI-SIG 공개 Q&A](https://pcisig.com/blog/pcie-70-specification-next-generation-performance-meet-needs-advanced-ai-applications-webinar)는 PCIe6.0·7.0의256B Flit을 TLP236B·DLP6B·CRC8B·FEC6B로 설명합니다. 여기의 CXL.io Flit Header2B+DLLP4B와 수치가 대응하더라도, CXL Flit Type 같은 고유 필드를 그대로 PCIe 필드라고 부르지는 않습니다.
 
-오류 기록 방식도 Flit Mode에서 달라집니다. 2026-11-16에 kernel.org에서 받은 mainline `pci_regs.h`(7.4-rc3)에는 AER에 `PCI_ERR_CAP_TLP_LOG_FLIT`("TLP was logged in Flit Mode")와 `PCI_ERR_CAP_TLP_LOG_SIZE`("Logged TLP Size (only in Flit mode)")가 추가돼 있습니다. Linux v6.12에는 이 두 정의가 없습니다.
+오류 기록 방식도 Flit Mode에서 달라집니다. 비교한 [Linux v7.4-rc3의 `pci_regs.h`](https://github.com/torvalds/linux/blob/v7.4-rc3/include/uapi/linux/pci_regs.h)에는 AER에 `PCI_ERR_CAP_TLP_LOG_FLIT`("TLP was logged in Flit Mode")와 `PCI_ERR_CAP_TLP_LOG_SIZE`("Logged TLP Size (only in Flit mode)")가 추가돼 있습니다. Linux v6.12에는 이 두 정의가 없습니다.
 
 ## DLLP CRC와 NOP
 

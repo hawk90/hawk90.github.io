@@ -54,20 +54,24 @@ topics: ["embedded"]
 많은 linker script가 `.bss` 끝에 `_end` symbol을 정의하고 heap 시작점으로 사용합니다. 이름과 위치는 linker script의 계약이므로 실제 map 파일에서 확인해야 합니다.
 
 ```c
-extern uint32_t _end;
-extern uint32_t _estack;        // stack top
-static uint8_t *heap_ptr = (uint8_t *)&_end;
+#include <stddef.h>
+#include <stdint.h>
+extern unsigned char _sheap[], _eheap[];
+static uintptr_t heap_ptr;
 
 void *malloc_simple(size_t size) {
-    uint8_t *ret = heap_ptr;
-    // Production code should also enforce allocator alignment and overflow checks.
-    heap_ptr += size;
-    if (heap_ptr > (uint8_t *)&_estack - 1024) {   // stack 여유 1KB
-        return NULL;   // OOM
-    }
-    return ret;
+    const size_t align = _Alignof(max_align_t);
+    uintptr_t base = (uintptr_t)_sheap, limit = (uintptr_t)_eheap;
+    uintptr_t current = heap_ptr ? heap_ptr : base;
+    if (!size || current > limit || size > SIZE_MAX - (align - 1)) return NULL;
+    size_t padded = (size + align - 1) / align * align;
+    if (padded > limit - current) return NULL;
+    heap_ptr = current + padded;
+    return (void *)current;
 }
 ```
+
+이 예제는 linker script에서 `_sheap`을 `max_align_t` 정렬에 맞춰 놓는 단일 실행 흐름용 bump allocator입니다. 0 byte 요청과 용량 초과는 NULL을 반환하고 할당 포인터를 유지합니다. `free`와 동시 호출은 지원하지 않습니다. ARM 예제의 heap 정렬은 8 byte이며 다른 ABI에서는 `max_align_t`의 정렬에 맞춰 script도 바꿉니다.
 
 ### 4) Stack 크기 결정
 
@@ -90,10 +94,12 @@ __attribute__((noinline)) void stack_paint(void) {
 }
 uint32_t stack_high_water(void) {
     uint32_t *p = &_sstack;
-    while (*p == 0xDEADBEEF) p++;
+    while (p < &_estack && *p == 0xDEADBEEF) p++;
     return (uint32_t)(&_estack) - (uint32_t)p;   // 사용된 byte
 }
 ```
+
+이 측정은 예외·다른 task가 같은 stack을 쓰지 않는 조건에서 수행합니다. painting 중에는 인터럽트와 task 전환을 막고, 현재 frame을 건드리지 않도록 범위를 정해야 합니다. paint 값과 우연히 같은 데이터, 건너뛴 stack 공간은 측정을 빗나가게 하므로 high water만으로 최악의 사용량을 보장하지 않습니다.
 
 호출 깊이를 바꿔 가며 high water를 읽었습니다. `burn(n)`은 64 byte 지역 배열을 가진 재귀 함수이고, `-fstack-usage`가 보고한 frame 크기는 72 byte입니다.
 
@@ -170,6 +176,12 @@ ld: region `RAM' overflowed by 520 bytes
 
 stack overflow를 fault로 잡으려면 stack 바닥에 MPU no-access region을 둡니다. 실제 레지스터 설정과 QEMU 실행 결과는 [2-07](/blog/embedded/modern-recipes/part2-07-arm-mpu)에 있습니다. ARMv7-M MPU region은 크기의 배수 주소에서 시작해야 하므로, 위 script의 `_sstack`(0x20000208)은 그대로 쓸 수 없고 `.stack`을 guard 크기(예: 32 byte)에 맞춰 정렬해야 합니다.
 
+## 예제 재현
+
+본문의 allocator를 linker가 예약한 heap에 연결해 ARM/QEMU로 정렬, 0 byte, SIZE_MAX, 용량 소진, 실패 뒤 포인터 유지 조건을 확인했습니다. stack painting의 과거 high water 값은 이번에 다시 측정하지 않았습니다. 현재 시험은 allocator와 메모리 배치의 기능 검사이며 실제 보드의 최대 stack 사용량을 보장하지 않습니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
+
 ## 측정 / 비교
 
 | 변수 종류 | 위치 | 크기 추적 도구 |
@@ -217,7 +229,7 @@ malloc/free를 반복하면 작은 hole이 많이 생겨 큰 할당이 실패합
 
 > ⚠️ `_end` 위치 오해
 
-`_end`는 `.bss` 끝이지 RAM의 끝이 아닙니다. 위 실행에서 `_end`는 0x20000004였고 `.heap`의 시작 `_sheap`은 `ALIGN(8)` 때문에 0x20000008이었습니다. 3)절의 `malloc_simple`처럼 `_end`에서 바로 할당하면 첫 블록이 0x20000004로, 8 byte 정렬이 아닙니다. heap 시작은 정렬된 `_sheap`을 쓰거나 할당기가 정렬을 맞춥니다.
+`_end`는 `.bss` 끝이지 RAM의 끝이 아닙니다. 위 실행에서 `_end`는 0x20000004였고 `.heap`의 시작 `_sheap`은 `ALIGN(8)` 때문에 0x20000008이었습니다. 이전처럼 `_end`에서 바로 할당하면 첫 블록이 0x20000004로, 8 byte 정렬이 아닙니다. heap 시작은 정렬된 `_sheap`을 쓰거나 할당기가 정렬을 맞춥니다.
 
 ## 정리
 

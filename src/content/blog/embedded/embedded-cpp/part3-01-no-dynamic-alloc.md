@@ -44,7 +44,7 @@ for (auto& order : input) {
 ```cpp
 #include <array>
 
-std::array<int, 16> buffer{};             // stack, 64 byte
+std::array<int, 16> buffer{};             // 함수 지역 automatic 선언이면 통상 stack, int가 4B이면 64B
 std::array<float, 256> sin_table{};       // 1024 byte
 std::array<Order, 8> recent_orders;     // sizeof(Order)*8
 
@@ -87,10 +87,10 @@ orders.insert({1, Order{}});
 
 - 컨테이너 크기가 type의 일부이며 compile-time에 결정됩니다.
 - `push_back` 등이 실패할 수 있으므로 `full()`로 체크합니다.
-- internal storage가 stack 또는 .bss에 자리잡습니다.
+- internal storage는 컨테이너 객체 내부에 있으며 저장 기간·섹션은 선언과 링크 배치에 달립니다. 원소 내부의 할당은 별도입니다.
 - `<algorithm>`, `<iterator>`와 모두 호환됩니다.
 
-ETL은 MIT license의 header-only 라이브러리입니다. 이 글의 환경에는 ETL을 설치하지 않아 위 코드는 실행하지 않았습니다. 용량 초과 시 동작과 버전별 계약은 [Part 4-02](/blog/embedded/embedded-cpp/part4-02-etl-library)에서 다룹니다.
+ETL은 MIT license의 header-only 라이브러리입니다. 재검토에서는 ETL 20.49.0 공식 헤더로 고정 저장소 컨테이너를 빌드·실행했습니다. 용량 초과 시 동작과 버전별 계약은 [Part 4-02](/blog/embedded/embedded-cpp/part4-02-etl-library)에서 다룹니다.
 
 ## std::pmr (C++17) — polymorphic allocator
 
@@ -188,7 +188,7 @@ auto* o = order_pool.construct(/* args */);
 order_pool.destroy(o);
 ```
 
-이 검색형 pool의 할당은 최대 N개 슬롯을 살피므로 O(N)입니다. 생성자가 예외를 던지면 슬롯을 반환하는 복구도 필요합니다. 아래 미리보기는 nothrow 생성·소멸 타입과 같은 pool에서 얻은 유효 포인터만 받는다고 가정합니다. O(1) free-list 구현과 완전한 예제는 Part 3-03에서 다룹니다.
+이 검색형 pool의 할당은 최대 N개 슬롯을 살피므로 O(N)입니다. 생성자가 예외를 던지면 슬롯을 반환하는 복구도 필요합니다. 아래 미리보기는 nothrow 생성·소멸 타입과 같은 pool에서 얻은 슬롯 시작의 현재 유효 포인터만 받으며, 중복 destroy/deallocate는 금지합니다. pool 소멸 전에 모든 살아 있는 T를 destroy해야 합니다. pool 자체는 남은 객체의 소멸자를 자동 호출하지 않습니다. O(1) free-list 구현과 완전한 예제는 Part 3-03에서 다룹니다.
 
 ## 패턴 2 — placement new
 
@@ -203,7 +203,7 @@ o->process();
 o->~Order();   // 명시 destructor 호출
 ```
 
-heap을 전혀 쓰지 않고 기존 메모리 위에 객체를 construct합니다.
+표준 placement allocation 함수는 heap을 할당하지 않고 기존 메모리를 돌려줍니다. T 생성자 자체의 내부 할당은 별도이며, 충분한 크기·정렬·독점적인 저장소 사용과 명시적 소멸을 보장해야 합니다.
 
 ## 패턴 3 — std::optional (C++17)
 
@@ -236,6 +236,7 @@ optional 자체가 값을 내부에 저장하지만 Order의 내부 할당과 �
 ```cpp
 class Logger {
 public:
+    void log(const char* message) { /* 보드별 출력 구현 */ (void)message; }
     static Logger& instance() {
         static Logger inst;   // C++11 — thread-safe, 최초 호출 시 1번 생성
         return inst;
@@ -249,7 +250,7 @@ private:
 Logger::instance().log("hello");
 ```
 
-Construct-On-First-Use 패턴입니다. .bss에 자리만 잡아두고 최초 호출 시점에 생성합니다.
+Construct-On-First-Use 패턴입니다. 저장소는 static이며 동적 초기화가 필요한 객체는 최초 호출 때 생성합니다. 여기의 빈 기본 생성자는 상수 초기화될 수 있어 guard나 최초 호출 작업이 반드시 생기지는 않습니다. 원소 생성자 내부 할당·스레드 안전 플래그와 런타임 guard 지원은 별도로 확인합니다.
 
 ## std::vector 대신
 
@@ -429,7 +430,7 @@ Homebrew Clang 23.1.5에서 `-fsanitize=address,undefined`를 더해 실행해�
 
 ## 근거와 검증 범위
 
-2026-11-16에 `fixed-storage.cpp`를 Homebrew Clang 23.1.5·libc++의 macOS arm64 host에서 ASan·UBSan으로 실행했고, `--wrap` 실험은 arm-none-eabi-g++ 16.2.0과 QEMU `mps2-an386`에서 했습니다. 보드 실행·WCET·ETL 빌드는 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `fixed-storage.cpp`를 Homebrew Clang 23.1.5·libc++의 macOS arm64 host에서 ASan·UBSan으로 실행했고, `--wrap` 실험은 arm-none-eabi-g++ 16.2.0과 QEMU `mps2-an386`에서 했습니다. 보드 실행·WCET는 검증하지 않았습니다. ETL 빌드는 재검토에서 20.49.0으로 추가 확인했습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [고정 저장소와 배열 계약](https://eel.is/c++draft/array)
 - [std::function의 함수 포인터 생성 계약](https://eel.is/c++draft/func.wrap.func.con)

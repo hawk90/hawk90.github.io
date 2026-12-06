@@ -10,11 +10,11 @@ draft: false
 topics: ["embedded"]
 ---
 
-[Ch 16](/blog/embedded/bootloader/chapter16-verified-boot)에서는 U-Boot가 FIT 이미지를 자기 키로 검증하는 흐름을, [Ch 27](/blog/embedded/bootloader/chapter27-chain-of-trust)에서는 root key부터 커널 모듈까지 이어지는 chain of trust를 봤습니다. 그 체인은 *키를 신뢰한다*는 전제 위에 서 있습니다. UEFI Secure Boot에서 가장 널리 신뢰되는 키는 Microsoft의 2011년 인증서들이고, 이 인증서들은 2026년 6월과 10월에 만료됐습니다.
+[Ch 16](/blog/embedded/bootloader/chapter16-verified-boot)에서는 U-Boot가 FIT 이미지를 자기 키로 검증하는 흐름을, [Ch 27](/blog/embedded/bootloader/chapter27-chain-of-trust)에서는 root key부터 커널 모듈까지 이어지는 chain of trust를 봤습니다. 그 체인은 *키를 신뢰한다*는 전제 위에 서 있습니다. UEFI Secure Boot에 널리 배포되어 온 Microsoft의 2011년 인증서들은 2026년 6월과 10월에 만료됐습니다.
 
 ## 한 줄 요약
 
-인증서 파일에서 직접 읽은 만료일은 KEK CA 2011이 2026-06-24, UEFI CA 2011이 2026-06-27, Windows Production PCA 2011이 2026-10-19입니다. 세 날짜가 모두 지난 2026-11-15(게스트 시계 기준)에 Secure Boot를 켠 EDK2에서 Debian 13을 부팅했습니다. db에 만료된 UEFI CA 2011만 있어도, 2023 CA만 있어도 부팅됐습니다. Debian shim이 두 CA로 이중 서명돼 있기 때문입니다. db에 Windows UEFI CA 2023만 넣었을 때만 펌웨어가 shim을 `Access Denied`로 거부했습니다. 즉 갈림길은 만료일이 아니라 *db에 어떤 CA가 있고, 이미지가 누구의 서명을 달고 있느냐*입니다.
+인증서 파일에서 직접 읽은 만료일은 KEK CA 2011이 2026-06-24, UEFI CA 2011이 2026-06-27, Windows Production PCA 2011이 2026-10-19입니다. 세 날짜가 모두 지난 2026-11-15(게스트 시계 기준)에 Secure Boot를 켠 EDK2에서 Debian 13을 부팅했습니다. db에 만료된 UEFI CA 2011만 있어도, 2023 CA만 있어도 부팅됐습니다. Debian shim이 두 CA로 이중 서명돼 있기 때문입니다. 아래 네 가지 구성 중 db에 Windows UEFI CA 2023만 넣은 경우에는 펌웨어가 shim을 `Access Denied`로 거부했습니다. 이 비교에서는 만료일만으로 부팅 결과를 가를 수 없었습니다. 실제 판정은 db의 인증서·이미지 해시 허용과 dbx의 폐기 항목, 이미지 서명을 함께 봐야 합니다.
 
 ## 실험 환경
 
@@ -26,7 +26,7 @@ topics: ["embedded"]
 | 인증서 | `virt-firmware` 26.9에 들어 있는 Microsoft 인증서 PEM 8개 |
 | 게스트 | Debian 13 nocloud arm64, 커널 `6.12.116+deb13-arm64`, shim `shimaa64.efi` |
 
-QEMU에 기본으로 들어 있는 `edk2-aarch64-code.fd`로는 이 실험을 할 수 없었습니다. db를 채운 변수 저장소로 부팅해도 SecureBoot 변수가 없었고, 커널이 "Secure boot disabled"를 냈습니다. Windows CA만 넣은 db로도 shim이 그대로 부팅됐습니다. Secure Boot가 빠진 빌드이기 때문입니다. Debian 패키지가 secboot 빌드와 no-secboot 빌드(`AAVMF_CODE.fd`는 `AAVMF_CODE.no-secboot.fd`의 링크)를 따로 내는 이유입니다.
+이 환경의 QEMU 번들 `edk2-aarch64-code.fd`에서는 Secure Boot가 활성화된 CA 비교 실험을 할 수 없었습니다. db를 채운 변수 저장소로 부팅해도 SecureBoot 변수가 없었고, 커널이 "Secure boot disabled"를 냈습니다. Windows CA만 넣은 db로도 shim이 그대로 부팅됐습니다. 이 실행에서 검증이 활성화되지 않았으므로 CA별 허용·거절을 비교하는 펌웨어로 쓰지 않았습니다. Debian 패키지가 secboot 빌드와 no-secboot 빌드(`AAVMF_CODE.fd`는 `AAVMF_CODE.no-secboot.fd`의 링크)를 따로 내는 이유입니다.
 
 ## PK·KEK·db·dbx
 
@@ -34,12 +34,12 @@ Secure Boot의 신뢰는 펌웨어 NVRAM의 네 UEFI 변수에 저장됩니다.
 
 | 변수 | 이름 | 역할 |
 |------|------|------|
-| PK | Platform Key | 최상위 키. KEK 갱신을 인가 |
+| PK | Platform Key | PK·KEK 및 db·dbx 갱신 권한의 기준 |
 | KEK | Key Exchange Key | db·dbx 갱신을 인가하는 키 목록 |
 | db | Signature Database | 부팅을 허용할 서명자 인증서·해시 |
 | dbx | Forbidden Signatures | 부팅을 금지할 서명자·해시(revocation) |
 
-UEFI 2.10 32장(Secure Boot and Driver Signing)에 따르면 User Mode의 KEK 갱신은 현재 PK의 private key로 서명해야 합니다. db·dbx 갱신은 등록된 KEK 또는 PK의 private key로 인가합니다. 그래서 db에 새 CA를 넣으려면 KEK에 있는 키의 서명이 필요하고, KEK에 새 키를 넣으려면 PK 소유자(보통 OEM)의 서명이 필요합니다. 이 글의 실험은 변수 저장소를 부팅 전에 직접 만들었으므로 이 인가 절차를 거치지 않았습니다. 운영 중인 기기에서는 이 경로가 막혀 있습니다.
+UEFI 2.10 32장(Secure Boot and Driver Signing)에 따르면 User Mode의 KEK 갱신은 현재 PK의 private key로 서명해야 합니다. db·dbx 갱신은 등록된 KEK 또는 PK의 private key로 인가합니다. 따라서 db에 새 CA를 넣는 갱신은 **현재 PK 또는 등록된 KEK**로 인가할 수 있습니다. KEK 목록 자체의 User Mode 갱신은 현재 PK 소유자(보통 OEM)가 인가합니다. 항상 KEK 교체를 먼저 해야만 db를 바꿀 수 있다는 뜻은 아닙니다. 이 글에서는 VM의 변수 저장소를 부팅 전에 직접 만들었습니다. 이 초기 프로비저닝과 운영 중 `SetVariable()`의 인증된 갱신은 다른 경로이며, 후자의 실행 결과는 이 실험에 없습니다.
 
 부팅 후 게스트에서 읽은 상태 변수입니다. efivarfs 파일의 앞 4바이트는 속성(0x06 = BOOTSERVICE_ACCESS | RUNTIME_ACCESS)이고 마지막 바이트가 값입니다.
 
@@ -156,15 +156,29 @@ name=db guid=guid:EfiImageSecurityDatabase size=3143 time=2026-01-04 18:11:43+00
 
 (`virt-fw-vars -p -v` 출력에서 PK·KEK·db 부분 발췌)
 
-변수 timestamp가 2026-01-04인데도 KEK와 db에는 2011 인증서만 있고 2023 CA는 없습니다. 지금 이 템플릿으로 VM을 만들면 2011 인증서만 가진 기기와 같은 상태가 됩니다. 오늘 부팅되는 것은 shim이 2011 체인 서명도 함께 달고 있어서입니다.
+검사한 패키지 템플릿의 KEK와 db에는 Microsoft 2011 인증서가 있고 2023 CA는 없습니다. 여기의 `time=2026-01-04`는 변수에 기록된 timestamp이며, 패키지의 빌드일이나 템플릿 생성일을 증명하지 않습니다. 이 템플릿으로 만든 VM의 부팅 허용 목록은 해당 db 내용에서 시작합니다. 이 구성의 shim 부팅은 2011 체인 서명이 남아 있어 가능했으며, 다른 버전의 Debian 템플릿도 같다고 일반화하지 않습니다.
+
+## 추가 재검증 — 부팅 시각과 해시 허용·폐기
+
+2026-12-01 재검증에서는 QEMU의 RTC를 **펌웨어 부팅 전** `2026-12-01T00:00:00`으로 지정했습니다. 로그인 후 시계만 바꾸어 만료 후 부팅으로 해석하지 않도록 조건을 고정한 것입니다. Debian `6.12.118+deb13-arm64`에서 A·B·D의 SecureBoot=1·SetupMode=0과 C의 펌웨어 거절을 다시 확인했습니다. 앞의 `6.12.116`·11월15일 로그는 당시 기록으로 유지합니다.
+
+같은 shim으로 다음 조건도 비교했습니다. 각 시험은 별도 VM 변수 저장소와 디스크 overlay를 사용했습니다.
+
+| 추가 구성 | db·dbx 또는 펌웨어 조건 | 결과 |
+| --- | --- | --- |
+| E | db에 CA 없이 해당 shim의 PE 이미지 SHA-256 해시만 등록 | Secure Boot 상태로 Debian 부팅 |
+| F | db는 UEFI CA 2023, dbx에는 같은 이미지 해시 등록 | 펌웨어가 `Access Denied`로 거절 |
+| G | Windows용 CA만 등록하고 Debian의 no-secboot 펌웨어 사용 | Debian 부팅, Secure Boot는 비활성 |
+
+E는 Microsoft CA가 db에 없어도 해당 이미지를 해시로 허용할 수 있다는 반례입니다. F는 신뢰하는 CA가 있어도 이미지 해시 폐기가 우선하는 경우를 보여 줍니다. 여기의 이미지 해시는 파일 전체의 단순 SHA-256이 아니라 PE/COFF Authenticode 해시입니다. 또 G처럼 검증 기능이 없는 펌웨어에서 단지 부팅됐다는 사실은 신뢰 체인 검증의 증거가 아닙니다. 이 환경의 QEMU 번들 `edk2-aarch64-code.fd`도 같은 Windows용 CA 조건에서 Secure Boot 비활성 상태로 부팅됐습니다.
 
 ## 무엇이 깨지고, 무엇이 안 깨지나
 
 위 결과와 Microsoft 안내를 함께 놓으면 다음과 같이 정리됩니다.
 
 - **이미 서명된 이미지의 부팅:** 이 실행에서는 만료 후에도 구성 A가 부팅했습니다. Microsoft 안내도 새 인증서를 받지 않은 Windows 기기가 계속 시작·동작한다고 설명합니다.
-- **새로 서명되는 이미지:** 만료된 CA로는 새 서명을 하지 않습니다. 앞으로 나오는 shim이 2023 체인 서명만 단다면, db에 2011 CA만 있는 기기(구성 A·D)는 그 shim을 구성 C처럼 거부합니다. 지금 Debian shim이 이중 서명이라는 사실이 그 시점을 늦추고 있을 뿐입니다.
-- **db·dbx 갱신:** 새 dbx(취약 부트로더 폐기)나 db에 2023 CA를 추가하는 업데이트는 KEK의 키로 서명돼야 합니다. KEK에 2023 KEK가 없는 기기는 2023 KEK로 서명된 갱신을 받지 못합니다. 그 KEK를 넣으려면 PK 소유자가 서명한 KEK 갱신이 먼저 필요합니다.
+- **새로 서명되는 이미지:** 앞으로 나오는 shim이 2023 체인 서명만 달고, 이미지 해시 같은 별도 허용 경로가 없다면 db에 2011 CA만 있는 기기(구성 A·D)는 그 새 체인을 신뢰할 수 없습니다. 지금 Debian shim이 이중 서명이라는 사실이 그 시점을 늦추고 있을 뿐입니다.
+- **db·dbx 갱신:** 현재 PK 또는 등록된 KEK로 인가해야 합니다. 2023 KEK만으로 서명된 갱신 패키지를 그대로 적용하려면 해당 KEK가 등록돼 있어야 하고, KEK 목록에 그 키를 추가하는 User Mode 갱신은 현재 PK가 인가합니다. PK가 db를 직접 인가하는 경로도 있으므로, 모든 기기에 KEK 교체가 반드시 선행된다고 단정하지 않습니다.
 
 Microsoft 안내가 미갱신 기기의 영향으로 꼽는 것(새 DBX revocation, Boot Manager 갱신, 새 bootkit 완화를 받지 못함)은 이 세 번째 항목에 해당합니다. 이 글의 실험은 db·dbx 갱신 자체를 실행하지 않았습니다.
 
@@ -172,10 +186,10 @@ Microsoft 안내가 미갱신 기기의 영향으로 꼽는 것(새 DBX revocati
 
 영향은 기기가 누구의 키를 신뢰하느냐로 갈립니다.
 
-- **자체 키 Secure Boot:** [Ch 27](/blog/embedded/bootloader/chapter27-chain-of-trust)처럼 제품 root key에서 시작하고 Microsoft 인증서를 db에 두지 않는 체계는 이 CA 교체의 직접 대상이 아닙니다. 구성 C가 보여 주듯, 그런 기기는 애초에 Microsoft 서명 shim을 부팅하지 않습니다.
+- **자체 키 Secure Boot:** 제품의 실제 부팅·갱신 경로가 Microsoft 2011 CA에 의존하지 않는다면 그 CA 교체의 직접 대상은 아닙니다. 다만 자체 키 체계라는 이름만으로 Microsoft 서명 shim을 부팅하지 않는다고 단정할 수는 없습니다. UEFI db는 인증서 외에 이미지 해시도 허용할 수 있으므로, 어떤 경로로 해당 이미지를 신뢰하는지 확인해야 합니다.
 - **Microsoft 서드파티 CA를 신뢰하는 Linux 기기:** 표준 UEFI 펌웨어에서 shim으로 배포판을 부팅하는 x86·arm64 게이트웨이와 엣지 서버가 여기에 해당합니다. db에 `Microsoft UEFI CA 2023`이 있는지, 부팅하는 shim이 어느 체인으로 서명됐는지 둘 다 확인해야 합니다. 위의 PE 인증서 테이블 읽기가 두 번째 확인입니다.
 - **VM 이미지와 펌웨어 템플릿:** 구성 D처럼 배포판의 펌웨어 템플릿이 2011 인증서만 담고 있을 수 있습니다. 템플릿으로 만든 VM은 출하 시점의 db를 그대로 갖습니다.
-- **펌웨어 갱신 경로가 없는 현장 기기:** KEK·db 갱신은 PK 소유자와 KEK 소유자의 서명을 거쳐야 하므로 OS 업데이트만으로 끝나지 않을 수 있습니다. [Ch 20](/blog/embedded/bootloader/chapter20-rauc-swupdate)의 펌웨어 업데이트 인프라가 보안 요구사항이 됩니다.
+- **펌웨어 갱신 경로가 없는 현장 기기:** User Mode의 KEK 갱신과 db 갱신은 각각 현재 PK, 현재 PK 또는 등록 KEK의 인가 조건을 따르므로 OS 업데이트만으로 끝나지 않을 수 있습니다. [Ch 20](/blog/embedded/bootloader/chapter20-rauc-swupdate)의 펌웨어 업데이트 인프라가 보안 요구사항이 됩니다.
 
 ## 현재 상태를 읽는 방법
 
@@ -193,28 +207,28 @@ virt-fw-vars -i VARS.fd -p -v
 openssl x509 -in cert.pem -noout -subject -enddate -fingerprint -sha256
 ```
 
-EFI 바이너리의 서명자는 PE Certificate Table에서 `WIN_CERTIFICATE`를 잘라 `openssl pkcs7 -inform DER -print_certs`로 읽었습니다. 인증서 subject 문자열만 grep해서 갱신 완료를 판정하지 말고, fingerprint와 이미지의 실제 서명 체인을 함께 대조합니다. shim의 MOK 목록(`mokutil --list-enrolled`)은 펌웨어 db와 별개의 신뢰 계층입니다.
+EFI 바이너리의 서명자는 PE Certificate Table에서 `WIN_CERTIFICATE`를 잘라 `openssl pkcs7 -inform DER -print_certs`로 읽었습니다. PKCS#7의 인증서 목록은 포함된 인증서를 보여 주며, 그 목록을 출력한 것만으로 이미지 서명 검증이 끝난 것은 아닙니다. subject 문자열만 grep해서 갱신 완료를 판정하지 말고, fingerprint·서명 체인·실제 펌웨어의 허용/거절 결과를 함께 대조합니다. shim의 MOK 목록(`mokutil --list-enrolled`)은 펌웨어 db와 별개의 신뢰 계층입니다.
 
 ## Post-Quantum 서명과의 관계
 
 이번 전환은 알고리즘 전환이 아닙니다. 위 표의 KEK·UEFI CA·Windows CA를 `openssl x509 -text`로 보면 2011과 2023 인증서가 모두 RSA 2048비트 공개키입니다. 다만 이 경험은 서명 알고리즘을 바꿀 때 무엇이 필요한지 미리 보여 줍니다.
 
-[NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)의 ML-DSA는 디지털 서명이고, [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)의 ML-KEM은 키 캡슐화입니다. 펌웨어 이미지 서명에 해당하는 것은 ML-DSA 쪽입니다. 위 shim처럼 서명을 여러 개 다는 방식은 전환 기간의 호환성을 주지만, 그것은 검증하는 펌웨어가 두 서명 중 하나라도 이해할 때의 이야기입니다. 새 알고리즘이 들어오려면 db에 그 알고리즘의 인증서를 넣는 KEK·PK 경로와, 그 서명을 해석하는 펌웨어 verifier가 함께 바뀌어야 합니다. 이 글은 PQC 서명 검증을 실행하지 않았습니다.
+[NIST FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)의 ML-DSA는 디지털 서명이고, [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final)의 ML-KEM은 키 캡슐화입니다. 펌웨어 이미지 서명에 해당하는 것은 ML-DSA 쪽입니다. 위 shim처럼 서명을 여러 개 다는 방식은 서명 기반 허용 경로에서 전환 기간의 호환성을 줄 수 있습니다. 이 경우 검증하는 펌웨어가 적어도 하나의 서명을 이해해야 합니다. PQC 서명 자체를 검증하려면 필요한 신뢰 데이터를 배포하는 PK·KEK 권한 경로와 새 서명 형식을 해석하는 펌웨어 verifier의 지원 범위를 함께 검토해야 합니다. 모든 PK·KEK·db 알고리즘을 한 번에 바꿔야 한다는 뜻은 아닙니다. 이 글은 PQC 서명 검증을 실행하지 않았습니다.
 
 ## 자주 하는 실수
 
-- **"만료되면 기기가 안 켜진다"** — 이 실행에서는 만료된 CA만 있는 db로도 부팅됐습니다. 막히는 것은 새로 서명되는 이미지와 새 db·dbx 갱신입니다.
-- **만료일만 보고 판단** — 구성 B와 C는 둘 다 2023 인증서였지만 결과가 반대였습니다. 어느 CA가 db에 있고, 이미지가 어느 체인으로 서명됐는지가 결정합니다.
-- **배포판 펌웨어 템플릿이 최신 키를 담았다고 가정** — Debian 13의 2026년 1월 템플릿도 2011 인증서만 가졌습니다.
-- **Secure Boot가 켜졌다고 가정** — QEMU 기본 EDK2는 db를 채워도 검증하지 않았습니다. `SecureBoot` 변수와 커널 로그로 확인합니다.
+- **"만료되면 기기가 안 켜진다"** — 이 실행에서는 만료된 CA만 있는 db로도 부팅됐습니다. 확인할 것은 앞으로 배포될 이미지의 신뢰 경로와 db·dbx 갱신을 인가할 현재 키입니다.
+- **만료일만 보고 판단** — 구성 B와 C는 둘 다 2023 인증서였지만 결과가 반대였습니다. db의 인증서·이미지 해시와 dbx의 폐기 항목, 실제 이미지 서명을 함께 확인합니다.
+- **배포판 펌웨어 템플릿이 최신 키를 담았다고 가정** — 검사한 패키지 템플릿은 Microsoft 2011 인증서만 가졌습니다. 변수 timestamp로 템플릿 제작 시점이나 키의 최신성을 판단하지 않습니다.
+- **Secure Boot가 켜졌다고 가정** — 이 환경의 QEMU 번들 펌웨어는 db를 채워도 검증하지 않았습니다. `SecureBoot` 변수와 커널 로그로 확인합니다.
 
 ## 정리
 
 - 2011 Microsoft 인증서의 notAfter는 KEK 2026-06-24, UEFI CA 2026-06-27, Windows PCA 2026-10-19이고, 모두 지났습니다.
 - Debian 13 shim은 UEFI CA 2011과 2023 두 체인으로 이중 서명돼 있어, db에 둘 중 하나만 있어도 Secure Boot로 부팅했습니다.
-- db에 Windows UEFI CA 2023만 있으면 펌웨어가 shim을 `Access Denied`로 거부합니다.
-- Debian 13의 Microsoft 프로파일 변수 템플릿은 2011 인증서만 담고 있습니다.
-- KEK·db·dbx 갱신에는 PK·KEK 소유자의 서명이 필요하므로, 2023 CA로의 전환은 기기의 펌웨어 갱신 경로에 달려 있습니다.
+- 이 실험에서 db에 Windows UEFI CA 2023만 있고 별도 이미지 해시 허용이 없으면 shim이 거절됐습니다. 이미지 해시 허용과 dbx의 해시 폐기도 별도로 검증했습니다.
+- 검사한 Debian 패키지의 Microsoft 프로파일 변수 템플릿은 Microsoft 2011 인증서만 담고 있습니다. 변수 timestamp는 제작일의 증거가 아닙니다.
+- User Mode의 KEK 갱신은 현재 PK가, db·dbx 갱신은 현재 PK 또는 등록된 KEK가 인가합니다. 2023 CA 전환은 실제로 제공되는 갱신 경로까지 확인해야 합니다.
 
 ## 다음 확인
 

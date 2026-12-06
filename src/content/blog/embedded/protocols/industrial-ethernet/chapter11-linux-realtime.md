@@ -2,6 +2,7 @@
 title: "리눅스 실시간 산업 통신 — PREEMPT_RT·EtherCAT Master 운영"
 slug: "embedded/protocols/industrial-ethernet/chapter11-linux-realtime"
 date: 2026-05-13T09:11:00
+updated: 2026-12-07T09:00:00+09:00
 description: "Debian VM에서 일반 커널과 PREEMPT_RT 커널의 cyclictest를 유휴·부하 조건으로 돌려 VM 지연이 무엇을 보여 주고 무엇을 못 보여 주는지 구분하고, Linux v6.12 문서로 RT·CPU 격리 설정을, overrun 산술과 IgH API로 통신 주기의 경계를 정리합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 11
@@ -66,7 +67,7 @@ CONFIG_PREEMPT_RCU=y
 | `rcu_nocbs=` | RCU callback을 해당 CPU 밖으로 offload |
 | `irqaffinity=` | 기본 IRQ affinity mask |
 
-`isolcpus`의 `nohz` flag 설명은 남는 1 Hz tick이 workqueue로 넘어가고, 기본적으로 global workqueue가 모든 CPU에서 돌므로 `/sys/devices/virtual/workqueue/cpumask`를 따로 설정해야 한다고 적습니다. 즉 부트 옵션 하나로 CPU가 완전히 조용해지지 않습니다. 격리가 실제로 됐는지는 `/proc/interrupts`의 CPU별 카운터가 늘지 않는지로 확인합니다.
+`isolcpus`의 `nohz` flag 설명은 남는 1 Hz tick이 workqueue로 넘어가고, 기본적으로 global workqueue가 모든 CPU에서 돌므로 `/sys/devices/virtual/workqueue/cpumask`를 따로 설정해야 한다고 적습니다. 즉 부트 옵션 하나로 CPU가 완전히 조용해지지 않습니다. 격리한 CPU에서 원치 않는 IRQ가 실행되는지는 `/proc/interrupts`의 CPU별 카운터 차이로 확인합니다. 의도적으로 배치한 IRQ와 시스템 내부 인터럽트는 구분합니다.
 
 ## cyclictest: VM에서 돌려 본 것
 
@@ -188,6 +189,27 @@ ethtool -k ethLAB
 | 종료 | `ecrt_release_master()` (692행) |
 
 `ecrt.h` 1052~1054행 주석대로 활성화 뒤에는 애플리케이션이 `ecrt_master_send()`와 `ecrt_master_receive()`를 주기적으로 불러야 통신이 유지됩니다. 즉 위 cyclictest가 잰 wakeup 지연은 EtherCAT 프레임 송신 시각 흔들림의 첫 성분이 되고, 그 위에 루프 처리와 driver 경로 지연이 더해집니다. 실제 시험에서는 루프마다 wakeup 시각, `ecrt_master_send()` 직전 시각, domain WKC를 같이 기록해 앞의 측정 경계 표 첫째·둘째·넷째 줄을 연결합니다.
+
+## 한 주기의 시간 기록을 연결하기
+
+다음은 모든 시각을 같은 `CLOCK_MONOTONIC` 기준의 μs로 둔 **합성 로그**입니다. 송신 요청과 수신 함수 반환 시각이며 NIC hardware timestamp가 아닙니다.
+
+| 사건 | 시각 | 바로 앞 단계에서 지난 시간 |
+|---|---:|---:|
+| 목표 release | 1000 | — |
+| 실제 wakeup | 1020 | 20 |
+| 송신 요청 | 1055 | 35 |
+| 유효 입력 수신 처리 완료 | 1190 | 135 |
+| 제어 연산 완료 | 1240 | 50 |
+| 요구 deadline | 1250 | 남은 여유 10 |
+
+wakeup 지연은 20 μs지만 전체 완료 시간은 release부터 240 μs입니다. 통신 구간이 20 μs 더 길어지면 wakeup 값이 그대로여도 완료 시각은 1260이 되어 deadline을 놓칩니다. 이 로그를 EtherCAT DC나 PHC 시각과 합치려면 시계 사이의 대응과 오차를 먼저 알아야 합니다.
+
+`next_deadline()`이 돌려주는 것은 이름과 달리 다음 **release 목표**입니다. 작업 완료 deadline은 요구사항으로 별도 관리합니다. skipped 횟수를 기록하더라도 놓친 입력 샘플을 복원하는 것은 아니므로, 오래된 값을 사용하는 경우의 처리도 정해야 합니다.
+
+CPU 격리를 검증할 때도 모든 IRQ 카운터가 0이어야 한다고 보지 않습니다. 해당 CPU에 의도적으로 둔 NIC IRQ와 timer/IPI, 옮길 수 없는 IRQ를 구분합니다. [Linux의 SMP IRQ affinity 문서](https://docs.kernel.org/6.12/core-api/irq/irq-affinity.html)는 허용 CPU 목록의 의미와 변경 후 카운터 대조 방법을 설명합니다. 부하 전후 카운터 차이와 IRQ 스레드의 실제 CPU·우선순위를 함께 남깁니다.
+
+같은 조건의 반복 실행과 부하 조건을 늘리면 관측 범위는 넓어지지만, 관측 최대가 곧 수학적인 지연 상한이 되는 것은 아닙니다. 앞의 VM 비교도 한 번의 실행 결과로 PREEMPT_RT 일반 성능이나 특정 지연 원인의 비중을 확정할 수는 없습니다.
 
 ## 정리
 

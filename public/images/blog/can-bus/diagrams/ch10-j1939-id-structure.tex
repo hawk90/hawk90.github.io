@@ -32,15 +32,15 @@
 
 % Group bracket — PGN
 \draw[draw=hibord, line width=0.8pt] (3.3, -0.3) -- (3.3, -0.6) -- (21.7, -0.6) -- (21.7, -0.3);
-\node[font=\tiny, anchor=north, color=hibord] at (12.5, -0.6) {\textbf{PGN} (Parameter Group Number) — 18 bit};
+\node[font=\tiny, anchor=north, color=hibord] at (12.5, -0.6) {PGN: PDU2는 R·DP·PF·PS / PDU1은 PS를 0으로 정규화};
 
 % Example
 \node[font=\tiny, anchor=west, align=left] at (-1, -2.5) {
   \textbf{예 — EEC1 (Engine Electronic Control 1)}: ID = \texttt{0x0CF00400}\\
-  \quad Priority = 3 (안전 critical), R=0, DP=0, PF=0xF0, GE=0x04 → PGN = 0xF004, SA = 0x00 (Engine Controller 1)\\[4pt]
+  \quad Priority = 3 (이 예의 값), R=0, DP=0, PF=0xF0, GE=0x04 → PGN = 0xF004, SA = 0x00 (Engine Controller 1)\\[4pt]
   \textbf{PDU 형식}:\\
-  \quad PF = 0x00-0xEF → \textbf{PDU1}: GE = *Destination Address* (1:1 통신)\\
-  \quad PF = 0xF0-0xFF → \textbf{PDU2}: GE = *Group Extension* (broadcast)
+  \quad PF = 0x00-0xEF → \textbf{PDU1}: PS = Destination Address (0xFF는 global)\\
+  \quad PF = 0xF0-0xFF → \textbf{PDU2}: PS = Group Extension (PGN에 포함)
 };
 
 \end{tikzpicture}

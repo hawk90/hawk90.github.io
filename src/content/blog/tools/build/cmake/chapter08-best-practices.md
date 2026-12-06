@@ -481,7 +481,7 @@ if(NOT HAS_STD_FILESYSTEM)
 endif()
 ```
 
-4.5.0·AppleClang 21에서 이 검사는 `-- Performing Test HAS_STD_FILESYSTEM - Success`였습니다. 같은 파일에서 `CMAKE_CXX_STANDARD`만 11로 바꾸자 `- Failed`가 되고 `FATAL_ERROR`에서 멈췄습니다. 검사용 컴파일이 `CMAKE_CXX_STANDARD`를 따르기 때문인데, 이 동작은 3.8의 정책 `CMP0067`이 정합니다. 그래서 검사 전에 표준을 설정합니다.
+4.5.0·AppleClang 21에서 이 검사는 `-- Performing Test HAS_STD_FILESYSTEM - Success`였습니다. 새 빌드 디렉터리에서 같은 파일의 `CMAKE_CXX_STANDARD`를11로 바꾸자 `- Failed`가 되고 `FATAL_ERROR`에서 멈췄습니다. 검사용 컴파일이 `CMAKE_CXX_STANDARD`를 따르기 때문인데, 이 동작은 3.8의 정책 `CMP0067`이 정합니다. 그래서 검사 전에 표준을 설정합니다. check 결과는 변수명으로 캐시되므로 같은 빌드 디렉터리에서 표준만 바꾸면 재검사하지 않을 수 있습니다. 비교할 때는 새 디렉터리나 해당 cache 항목 해제를 사용합니다.
 
 ---
 
@@ -513,7 +513,7 @@ find_or_fetch(spdlog https://github.com/gabime/spdlog.git v1.15.0)
 target_link_libraries(myapp PRIVATE fmt::fmt spdlog::spdlog)
 ```
 
-Homebrew로 fmt 12.2.1과 spdlog 1.17.0이 설치된 Mac에서 4.5.0으로 구성하면 `-- Found fmt on system`, `-- Found spdlog on system`이 찍혔고, 버전을 찍는 프로그램은 `fmt 120201 spdlog 1.17.0`을 출력했습니다. 매크로에 적은 `11.0.2`·`v1.15.0`은 쓰이지 않았습니다. `find_package(${PKG} QUIET)`에 버전 조건이 없기 때문이고, [Ch 5](/blog/tools/build/cmake/chapter05-find-package#시스템-우선-fetchcontent-폴백)의 `FIND_PACKAGE_ARGS`와 같은 함정입니다. 고정한 버전을 지키려면 `find_package(${PKG} ${VERSION} QUIET)`처럼 버전을 함께 넘깁니다.
+Homebrew로 fmt 12.2.1과 spdlog 1.17.0이 설치된 Mac에서 4.5.0으로 구성하면 `-- Found fmt on system`, `-- Found spdlog on system`이 찍혔고, 버전을 찍는 프로그램은 `fmt 120201 spdlog 1.17.0`을 출력했습니다. 매크로에 적은 `11.0.2`·`v1.15.0`은 쓰이지 않았습니다. `find_package(${PKG} QUIET)`에 버전 조건이 없기 때문이고, [Ch 5](/blog/tools/build/cmake/chapter05-find-package#시스템-우선-fetchcontent-폴백)의 `FIND_PACKAGE_ARGS`와 같은 함정입니다. 최소 버전만 요구하려면 `find_package(${PKG} ${VERSION} QUIET)`, 정확한 버전이 필요하면 `find_package(${PKG} ${VERSION} EXACT QUIET)`처럼 조건을 구분합니다. 패키지 버전 숫자와 `v1.15.0` 같은 Git tag 문자열도 별도 인자로 관리합니다.
 
 ### 서브프로젝트 옵션 격리
 

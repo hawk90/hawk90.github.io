@@ -2,6 +2,7 @@
 title: "EtherCAT Master 구현 — SOEM API와 구성·검증의 경계"
 slug: "embedded/protocols/industrial-ethernet/chapter05-ethercat-master"
 date: 2026-05-13T09:05:00
+updated: 2026-12-07T09:00:00+09:00
 description: "SOEM v1.4.0을 macOS와 Debian 12 VM에서 빌드하고 adapter 조회·권한·기대 WKC를 실제로 확인한 뒤, IgH 1.6.9의 커널 모듈 구조와 라이선스, 슬레이브의 SII를 소스로 정리합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 5
@@ -110,7 +111,7 @@ Linux port의 `ec_find_adapters()`는 인터페이스 이름을 `name`과 `desc`
 3. `ec_config_map(&IOmap)`가 process data를 `char IOmap[4096]`에 매핑하고 Safe-Op를 요청합니다.
 4. `ec_configdc()`로 DC를 설정합니다.
 5. 기대 WKC를 계산하고, process data를 한 번 주고받은 뒤 `ec_writestate(0)`로 Op를 요청합니다.
-6. `chk = 200`과 `while (chk-- && ...)`로 최대 201번 `ec_send_processdata()`·`ec_receive_processdata()`·`ec_statecheck(0, EC_STATE_OPERATIONAL, 50000)`를 반복하며 Op 도달을 기다립니다.
+6. `chk = 200` 뒤 `do ... while (chk-- && ...)`로 최대 201번 `ec_send_processdata()`·`ec_receive_processdata()`·`ec_statecheck(0, EC_STATE_OPERATIONAL, 50000)`를 반복하며 Op 도달을 기다립니다.
 
 두 가지를 짚어 둡니다. 먼저 `ec_config_map(void *pIOmap)`(`ethercatconfig.c` 1643행)은 buffer 크기를 받지 않습니다. 매핑할 process data가 4096 byte를 넘어도 함수는 막지 못하므로, 호출 전에 슬레이브 구성의 총 입출력 크기를 알고 buffer를 잡아야 합니다. 다음으로 6단계의 대기는 `ec_statecheck`의 timeout 50,000 μs를 최대 201번 반복하므로 송수신 시간을 빼고도 약 10초입니다.
 
@@ -138,16 +139,41 @@ while (running) {
         next_cycle.tv_sec++;
         next_cycle.tv_nsec -= 1000000000;
     }
-    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_cycle, NULL);
+    int sleep_error;
+    do {
+        sleep_error = clock_nanosleep(
+            CLOCK_MONOTONIC, TIMER_ABSTIME, &next_cycle, NULL);
+    } while (sleep_error == EINTR);  /* <errno.h> 필요 */
+    if (sleep_error != 0) {
+        /* 반환된 오류 번호를 기록하고 상위 오류 처리로 넘어갑니다. */
+        break;
+    }
 
     ec_send_processdata();
     wkc = ec_receive_processdata(EC_TIMEOUTRET);
 
-    /* control logic here */
+    /* 이번 입력으로 다음 교환에 보낼 출력을 계산합니다. */
 }
 ```
 
 `clock_nanosleep()`이 `EINTR`로 돌아오면 같은 목표로 다시 자야 하고, 처리가 늦어 목표가 이미 지났다면 다음 목표를 어떻게 잡을지 정해야 합니다. 그 계산은 [Ch 11](/blog/embedded/protocols/industrial-ethernet/chapter11-linux-realtime)에서 코드로 다룹니다.
+
+이 골격은 완전한 실행 프로그램이 아닙니다. 초기화·종료, WKC와 장치 상태 판정, overrun 처리와 메모리 준비가 추가로 필요합니다. 특히 send → receive → 계산 순서에서는 계산 결과가 **다음 송신**에 반영됩니다. 같은 주기의 입력에 즉시 대응한다고 가정하면 한 교환만큼의 지연을 빠뜨리게 됩니다.
+
+### 초기화가 멈췄을 때 남길 기록
+
+다음 표는 앞의 공식 simple_test 흐름을 진단 단계로 풀어 쓴 것입니다. 실패했다고 매번 처음부터 스캔하면 원래 실패 지점을 놓칠 수 있으므로 단계별 반환값과 관측 상태를 남깁니다.
+
+| 마지막으로 확인한 단계 | 다음에 볼 항목 |
+|---|---|
+| adapter 목록만 조회됨 | 선택한 인터페이스와 포트·링크, `ec_init()` 결과 |
+| 소켓은 열렸으나 slave 0대 | 실제 송신·반환 프레임, 배선과 전원 |
+| Pre-Op까지 도달 | 장치 식별자, PDO/SM/FMMU 매핑과 IOmap 용량 |
+| Safe-Op까지 도달 | 초기 출력 데이터, 개별 AL Status·Status Code |
+| Op 도달 후 WKC 부족 | 기대값의 근거, 반환 datagram과 장치별 상태 |
+| Op·WKC 정상인데 값이 틀림 | process image offset과 자료형·유효성·갱신 시점 |
+
+정상 상태에서도 기록할 것은 iteration 번호, 목표/실제 wakeup 시각, 반환 WKC, AL 상태 변화입니다. 주기마다 콘솔에 출력하면 그 출력 비용이 측정에 섞입니다. RT 경로에서는 미리 확보한 기록 공간에 넣고, 별도 경로에서 내보내도록 설계합니다. [Ch 11](/blog/embedded/protocols/industrial-ethernet/chapter11-linux-realtime)의 시간 경계와 같은 iteration 번호를 쓰면 통신과 호스트 로그를 연결할 수 있습니다.
 
 ## IgH EtherCAT Master
 

@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-i.MX8MM SPL은 TCM(`0x7E1000`)에서 실행되고, BSS와 스택은 OCRAM, 큰 malloc은 DDR 초기화 뒤 DDR에 둡니다. 코드가 `CONFIG_SPL_MAX_SIZE`를 넘으면 링커가 빌드를 멈추고, SPL용 DTB는 `bootph-*` 표시가 있는 노드만 남겨 241개에서 42개로 줄어듭니다. 마지막으로 FIT의 loadable인 BL31로 점프합니다.
+i.MX8MM SPL은 TCM(`0x7E1000`)에서 실행되고, BSS와 스택은 OCRAM, 큰 malloc은 DDR 초기화 뒤 DDR에 둡니다. 코드가 `CONFIG_SPL_MAX_SIZE`를 넘으면 링커가 빌드를 멈추고, SPL용 DTB는 필요한 `bootph-*` 노드와 부모·필수 노드를 남겨 241개에서 42개로 줄어듭니다. 마지막으로 FIT의 loadable인 BL31로 점프합니다.
 
 ## xPL 단계 — 어느 보드가 무엇을 쓰나
 
@@ -120,7 +120,7 @@ collect2: error: ld returned 1 exit status
 
 SPL에 전체 device tree를 넣으면 크기도 문제지만, driver model이 노드마다 드라이버를 bind하느라 시간과 malloc을 씁니다. 여행 가방을 쌀 때 옷장 전체가 아니라 첫날 입을 옷만 넣는 것처럼, SPL에는 부팅에 필요한 노드만 넣습니다.
 
-`doc/develop/spl.rst`는 빌드 중 fdtgrep이 `spl/u-boot-spl.dtb`를 만들 때 필수 노드(`/aliases`, `/chosen`, `/config`)와 `bootph-all` 또는 `bootph-pre-ram` 속성이 있는 노드만 남긴다고 설명합니다. 그리고 `CONFIG_OF_SPL_REMOVE_PROPS`의 속성(이 빌드에서 `"interrupt-parent interrupts"`)과 `bootph-*` 속성 자체도 지웁니다. 같은 문서는 2023년에 `u-boot,dm-*` 태그가 `bootph-*`로 바뀌었다고 적습니다.
+`doc/develop/spl.rst`는 빌드 중 fdtgrep이 `spl/u-boot-spl.dtb`를 만들 때 필수 노드(`/alias`, `/chosen`, `/config`)와 `bootph-all` 또는 `bootph-pre-ram` 속성이 있는 노드를 남긴다고 설명합니다. 부모 노드도 함께 남는 것은 `scripts/Makefile.lib`의 SPL fdtgrep 규칙이 `-u`로 "the properties are implied in all parents of a matching node"를 적용하기 때문입니다. 그리고 `CONFIG_OF_SPL_REMOVE_PROPS`의 속성(이 빌드에서 `"interrupt-parent interrupts"`)과 `bootph-*` 속성 자체도 지웁니다. 같은 문서는 2023년에 `u-boot,dm-*` 태그가 `bootph-*`로 바뀌었다고 적습니다.
 
 i.MX8MM EVK에서 이 표시는 U-Boot 전용 `.dtsi`에 있습니다. `arch/arm/dts/imx8mm-evk-u-boot.dtsi`의 일부입니다.
 
@@ -217,7 +217,7 @@ dtc -I dtb -O dts spl/u-boot-spl.dtb > spl-review.dts
 - v2024.04 문서에서 TPL·VPL·SPL은 모두 선택이고, i.MX8MM EVK는 SPL만 쓰며 ROM → SPL → BL31 → U-Boot proper로 이어집니다.
 - SPL 코드는 TCM `0x7E1000`, BSS(456 B)는 OCRAM `0x910000`, 초기 스택은 `0x920000`, early malloc은 `0x930000`, 전체 malloc은 DDR `0x42200000`에 있습니다.
 - `CONFIG_SPL_MAX_SIZE`는 링커 `MEMORY` 영역으로 강제되어, `0x20000`으로 줄이면 "overflowed by 13328 bytes"로 실패합니다. 뒤에 붙는 DTB는 이 검사에 들어가지 않습니다.
-- fdtgrep은 `bootph-pre-ram`/`bootph-all` 노드만 남겨 DTB를 241개 노드·41,168 B에서 42개 노드·8,199 B로 줄입니다.
+- fdtgrep은 `bootph-pre-ram`/`bootph-all` 노드와 필요한 부모·필수 노드를 보존해 DTB를 241개 노드·41,168 B에서 42개 노드·8,199 B로 줄입니다.
 - `board_init_f()`는 BSS 클리어 → driver model → 콘솔 → PMIC → DDR 순서로 짜여 있지만, v2024.04의 PMIC 조회 이름(`pca9450@25`)은 DT 노드(`pmic@4b`)와 맞지 않아 PMIC 쓰기는 건너뜁니다.
 - FIT의 U-Boot 이미지에 entry가 없으면 첫 loadable(BL31)의 entry가 점프 주소가 됩니다(`spl_fit.c:826`).
 - defconfig를 cross 전처리기 없이 처리하면 `# ... is not set` 줄이 무시될 수 있으니 Kconfig 경고를 확인합니다.

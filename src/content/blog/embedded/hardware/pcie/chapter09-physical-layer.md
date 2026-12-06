@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"Physical Layer의 상태 기계(LTSSM)는 표준 config space에 거의 드러나지 않고, 컨트롤러마다 자기 레지스터에 자기 번호로 보여 줍니다."** 표준 레지스터로 보이는 것은 현재 속도·폭, Link Training 비트, equalization 각 phase의 성공 여부, 그리고 Retrain Link·Target Link Speed 같은 제어 비트 정도입니다. 링크가 안 올라올 때 Linux 드라이버가 LTSSM 상태를 찍는 코드와 실제 erratum quirk가 이 차이를 잘 보여 줍니다.
 
-[Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)에서 속도별 encoding을, [Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)에서 DL_Active를 봤습니다. 이 장은 그 아래 link training을 다룹니다. 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에는 실제 PHY가 없으므로, 상태 이름과 순서는 Linux 컨트롤러 드라이버와 AMD PG239 문서에서, 레지스터 값은 VM에서 가져옵니다.
+[Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)에서 속도별 encoding을, [Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)에서 DL_Active를 봤습니다. 이 장은 그 아래 link training을 다룹니다. 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에는 실제 PHY가 없으므로, 상태 이름과 순서는 Linux 컨트롤러 드라이버와 AMD PG239 문서에서, 레지스터 값은 VM에서 가져옵니다. 2026-12-01에는 Linux6.12.118·TCG/max의 별도 guest에서 RL·TLS 쓰기 전후 값을 재확인했고, Linux 원본 재훈련 함수의 대기·timeout·quirk 처리는 host 대역 시험으로 확인했습니다. 이 시험에 실제 PHY training 성공은 포함되지 않습니다.
 
 ## LTSSM의 주요 상태
 
@@ -39,18 +39,18 @@ LTSSM 상태 이름은 회원 전용인 Base Specification에 정의되지만, �
 
 Detect → Polling → Configuration → L0로 링크가 올라가고, Recovery는 속도 변경·equalization·재훈련에 쓰이며, L0s·L1·L2는 절전, Disabled·Loopback·Hot Reset은 특수 상태입니다. 코드 번호는 컨트롤러마다 다릅니다. 같은 Linux 트리의 Baikal-T1 드라이버(`dwc/pcie-bt1.c:43-79`)는 L0이 0x11이고, Recovery equalization을 `RCVR_EQ0`~`RCVR_EQ3`(0x20~0x23) 네 개로 나눠 둡니다. DesignWare 공통 헤더(`dwc/pcie-designware.h:331-336`)도 `DW_PCIE_LTSSM_L0 = 0x11`입니다. 다른 보드의 로그에 찍힌 LTSSM 숫자는 그 컨트롤러의 표로만 읽어야 합니다.
 
-이 표가 쓰이는 곳은 링크가 안 올라왔을 때입니다. MediaTek 드라이버는 reset 해제 뒤 link-up 비트를 기다리다 시간이 끝나면 상태 레지스터를 읽어 `PCIe link down, current LTSSM state: %s (%#x)`를 남깁니다(`pcie-mediatek-gen3.c:427-436`). 예를 들어 `polling.compliance`에 머물러 있다면 상대가 감지되긴 했지만 정상 training을 시작하지 못했다는 단서가 됩니다.
+이 표가 쓰이는 곳은 링크가 안 올라왔을 때입니다. MediaTek 드라이버는 reset 해제 뒤 link-up 비트를 기다리다 시간이 끝나면 상태 레지스터를 읽어 `PCIe link down, current LTSSM state: %s (%#x)`를 남깁니다(`pcie-mediatek-gen3.c:427-436`). 예를 들어 `polling.compliance`가 찍히면 확인한 것은 그 컨트롤러가 보고한 상태 이름입니다. 상태 이름만으로 상대 감지 여부나 특정 고장 원인을 확정하지 않고, 해당 IP의 상태 전이·설정과 보드 로그를 함께 대조합니다.
 
 ## Link Training Timeline
 
-reset 뒤 L0까지 가는 동안 소프트웨어가 표준 레지스터로 볼 수 있는 것은 Link Status의 두 비트입니다.
+Linux의 이 재훈련 대기 경로에서 사용하는 표준 레지스터 값은 Link Status의 다음 두 비트입니다. 이것이 PHY 전체 상태나 전이 이력을 보여 준다는 뜻은 아닙니다.
 
 | 비트 (`pci_regs.h`) | 뜻 |
 |------|------|
 | `PCI_EXP_LNKSTA_LT` 0x0800 (580행) | Link Training 진행 중 |
 | `PCI_EXP_LNKSTA_DLLLA` 0x2000 (582행) | Data Link Layer Link Active |
 
-Linux v6.12 `pcie_retrain_link()`(`drivers/pci/pci.c:4715-4750`)는 이 두 비트로 재훈련을 관리합니다. 먼저 진행 중인 training이 끝나기를 LT 비트로 기다리고, Link Control의 Retrain Link 비트(`PCI_EXP_LNKCTL_RL`, 0x0020)를 쓴 뒤, 다시 LT나 DLLLA가 기대값이 될 때까지 기다립니다. 주석은 링크 파라미터를 바꾸기 전에 시작된 training과 경합하지 않으려는 것이라고 설명합니다. 일부 장치는 RL 비트를 다시 지워야 training이 성공하는 erratum이 있어 `clear_retrain_link` 플래그로 처리합니다.
+Linux v6.12 `pcie_retrain_link()`(`drivers/pci/pci.c:4715-4750`)는 이 두 비트로 재훈련을 관리합니다. 먼저 진행 중인 training이 끝나기를 LT 비트로 기다리고, Link Control의 Retrain Link 비트(`PCI_EXP_LNKCTL_RL`, 0x0020)를 쓴 뒤, 다시 LT나 DLLLA가 기대값이 될 때까지 기다립니다. 주석은 링크 파라미터를 바꾸기 전에 시작된 training과 경합하지 않으려는 것이라고 설명합니다. 일부 장치는 RL 비트를 다시 지워야 training이 성공하는 erratum이 있어 `clear_retrain_link` 플래그로 처리합니다. 뒤쪽 대기 후에는 성공·timeout 모두 LBMS를 지웁니다. 다만 처음의 기존 training 대기부터 실패하면 RL 요청과 LBMS 해제 없이 반환합니다. 함수 주석은 `use_lt=false`일 때 DLLLA 보고가 유효한지 이 함수 자체가 검증하지 않는다고 명시합니다.
 
 시리즈 VM의 root port는 이 레지스터를 이렇게 보여 줍니다.
 
@@ -74,11 +74,11 @@ link training이 실제로 어떻게 실패하는지는 Linux의 quirk 하나가
 | 4 | 실패하면 원래 값으로 되돌리고 다시 retrain |
 | 5 | 성공했고 장치가 ASM2824로 확인되면 제한을 풀고 LnkCap 최고 속도로 다시 retrain |
 
-속도를 2.5 GT/s로 낮추면 링크가 올라오는 경우가 있다는 것, 그리고 그 판단 근거가 LBMS·DLLLA 두 비트라는 것이 여기서 드러납니다. 제한을 다시 푸는 것은 안전하다고 확인된 장치에서만 해야 하므로, 코드는 Vendor:Device ID가 ASM2824일 때만 제한을 풉니다.
+속도를 2.5 GT/s로 낮추면 링크가 올라오는 경우가 있다는 것, 그리고 그 판단 근거가 LBMS·DLLLA 두 비트라는 것이 여기서 드러납니다. 제한을 다시 푸는 것은 안전하다고 확인된 장치에서만 해야 하므로, 코드는 Vendor:Device ID가 ASM2824일 때만 제한을 풉니다. firmware가 이미2.5GT/s 제한을 설정했고 DLLLA가 올라온 경우에도 제한 해제 분기를 탈 수 있습니다. 이 절은 소스의 erratum 사례와 조건을 읽은 것이며, VM에서 해당 switch 조합의 실패를 재현한 것은 아닙니다.
 
 ## TS1·TS2 Ordered Set
 
-TS1·TS2의 필드 배치는 Base Specification에만 있고, 이번에 연 공개 자료에는 바이트 단위 형식이 없어 이 장에서 다루지 않습니다. 위 LTSSM 이름에서 `config.linkwidthstart`·`config.lanenumwait` 같은 Configuration 하위 상태가 폭과 lane 번호를 정하는 단계라는 것까지가 확인 가능한 범위입니다.
+TS1·TS2 규칙의 기준은 Base Specification이며, 이번에 연 공개 자료에는 바이트 단위 형식이 없어 이 장에서 다루지 않습니다. 위 LTSSM 이름에서 `config.linkwidthstart`·`config.lanenumwait` 같은 Configuration 하위 상태가 폭과 lane 번호를 정하는 단계라는 것까지가 확인 가능한 범위입니다.
 
 ## Equalization — Phase 0~3
 
@@ -105,7 +105,7 @@ TS1·TS2의 필드 배치는 Base Specification에만 있고, 이번에 연 공�
 | 0x10 | Equalization Phase 3 Successful |
 | 0x20 | Link Equalization Request |
 
-시리즈 VM의 root port는 모두 `-`입니다. QEMU 11.1.3은 Link Status 2에서 Flit Mode 비트만 다룹니다(`hw/pci/pcie.c:163-164`, `1200-1203`).
+시리즈 VM의 root port는 모두 `-`입니다. 이 실험의 QEMU11.1.3 공통 PCIe 경로는 Link Status2의 Flit Mode 비트를 채우고 복사하지만 실제 equalization phase를 수행하지 않습니다(`hw/pci/pcie.c:163-164`, `1200-1203`).
 
 ```text
 		LnkSta2: Current De-emphasis Level: -6dB, EqualizationComplete- EqualizationPhase1-
@@ -124,7 +124,7 @@ SKP ordered set의 목적·간격·형식은 Base Specification 영역이고 이
 
 ## Encoding 진화 (재확인)
 
-[Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 표대로 Linux v6.12 `PCIE_SPEED2MBS_ENC()`(`drivers/pci/pci.h:345-352`)는 2.5·5 GT/s에 8/10, 8·16·32 GT/s에 128/130, 64 GT/s에 1/1을 씁니다. 64 GT/s 이상의 신호 방식은 [CXL 4.0 소개 자료](https://computeexpresslink.org/wp-content/uploads/2025/12/CXL_4.0-Webinar_December-2025_FINAL.pdf) PDF 15쪽의 "PCIe 7.0 FEC and CRC"까지만 확인했습니다.
+[Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 표대로 Linux v6.12 `PCIE_SPEED2MBS_ENC()`(`drivers/pci/pci.h:345-352`)는 2.5·5 GT/s에 8/10, 8·16·32 GT/s에 128/130, 64 GT/s에 1/1을 씁니다. [PCI-SIG 공개 Q&A](https://pcisig.com/blog/pcie-70-specification-next-generation-performance-meet-needs-advanced-ai-applications-webinar)는 PCIe6.0의64GT/s와7.0의128GT/s가 PAM4·Flit Mode를 쓴다고 설명합니다. PAM4 변조와 block encoding은 같은 개념이 아니며, Linux 매크로의1/1이 CRC·FEC·Flit 비용까지 없다는 뜻도 아닙니다.
 
 ## Recovery State
 
@@ -156,7 +156,7 @@ ASM2824 quirk는 2.5 GT/s로 내려야만 링크가 올라오는 장치를 다�
 
 ### "equalization 결과는 볼 수 없다"
 
-Link Status 2의 Equalization Complete·Phase 1~3 Successful 비트가 결과를 보여 줍니다. pciutils 3.13.0은 이를 `LnkSta2` 줄에 찍습니다. Linux v6.12 헤더에는 정의가 없으므로 커널 코드에서는 직접 쓰지 않습니다.
+Link Status 2의 Equalization Complete·Phase 1~3 Successful·Link Equalization Request 비트가 결과를 보여 줍니다. pciutils 3.13.0은 이를 `LnkSta2` 줄에 찍습니다. 이 글에서 대조한 Linux v6.12 표준 헤더에는 해당 다섯 정의가 없어서 이 표는 pciutils3.13.0의 정의를 기준으로 설명합니다. 한 헤더의 정의 부재만으로 모든 controller별 코드의 구현 부재를 판정하지 않습니다.
 
 ## 정리
 

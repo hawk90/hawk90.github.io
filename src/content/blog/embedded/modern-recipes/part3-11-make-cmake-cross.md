@@ -58,7 +58,7 @@ DEPS = $(OBJS:.o=.d)
 all: $(TARGET).bin $(TARGET).elf
 	$(SIZE) $(TARGET).elf
 
-$(TARGET).elf: $(OBJS)
+$(TARGET).elf: $(OBJS) linker.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o $@
 
 $(TARGET).bin: $(TARGET).elf
@@ -79,6 +79,8 @@ clean:
 
 .PHONY: all clean
 ```
+
+`linker.ld`도 ELF target의 선행 조건에 넣었습니다. script의 영역 크기·주소만 바꿔도 다시 링크해야 하기 때문입니다. CMake 쪽은 아래의 `LINK_DEPENDS`가 같은 역할을 합니다.
 
 헤더 의존성은 `DEPFLAGS`가 맡습니다. `-MMD`는 컴파일하면서 `-o` 파일 이름의 확장자를 `.d`로 바꾼 의존성 파일을 만들고(시스템 헤더는 빼고), `-MP`는 헤더마다 빈 규칙을 더해 헤더를 지웠을 때 make가 멈추지 않게 합니다([GCC 14.2 Preprocessor Options](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Preprocessor-Options.html)). `-include`는 첫 빌드처럼 `.d`가 아직 없을 때 오류 없이 넘어갑니다([GNU make, Including Other Makefiles](https://www.gnu.org/software/make/manual/html_node/Include.html)). `DEPFLAGS`를 `CFLAGS`에 넣지 않은 것은 `LDFLAGS`가 `CFLAGS`를 다시 쓰기 때문입니다.
 
@@ -155,12 +157,14 @@ add_link_options(
     --specs=nano.specs
 )
 
-file(GLOB SRCS src/*.c)
+file(GLOB SRCS CONFIGURE_DEPENDS src/*.c)
 
 add_executable(${CMAKE_PROJECT_NAME}.elf
     ${SRCS}
     startup.s
 )
+set_property(TARGET ${CMAKE_PROJECT_NAME}.elf APPEND PROPERTY
+    LINK_DEPENDS "${LD_SCRIPT}")
 
 add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
@@ -168,6 +172,8 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
     COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
 )
 ```
+
+[`LINK_DEPENDS`](https://cmake.org/cmake/help/v3.31/prop_tgt/LINK_DEPENDS.html)는 Makefile·Ninja generator에서 linker script 변경에 따른 재링크를 걸어 줍니다. `CONFIGURE_DEPENDS`는 GLOB 결과의 변경을 확인하지만 소스 목록을 명시하는 방식이 더 분명합니다. 소스 파일 추가·삭제와 script 변경은 각각 configure·link 의존성으로 관리합니다.
 
 `MCU_FLAGS`는 따옴표 없이 씁니다. `set()`은 여러 인자를 세미콜론 목록으로 저장하고, 따옴표 없는 `${MCU_FLAGS}`는 그 목록을 인자 여러 개로 펼칩니다([set](https://cmake.org/cmake/help/v3.31/command/set.html), [cmake-language(7) Lists](https://cmake.org/cmake/help/v3.31/manual/cmake-language.7.html#lists)). `COMPILE_OPTIONS`는 목록 원소 하나를 옵션 하나로 담으므로, `set(MCU_FLAGS "-mcpu=cortex-m4 -mthumb ...")`처럼 따옴표로 묶으면 공백이 든 문자열 전체가 옵션 하나로 들어갑니다. 한 문자열을 옵션 여러 개로 나누는 방법은 `SHELL:` 접두어입니다([add_compile_options, Option De-duplication](https://cmake.org/cmake/help/v3.31/command/add_compile_options.html#option-de-duplication)).
 
@@ -330,6 +336,12 @@ jobs:
 ```
 
 `on`은 workflow를 실행할 이벤트이고([workflow syntax, `on`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#on)), `submodules: recursive`는 Drivers를 submodule로 둔 프로젝트에서 HAL·CMSIS 디렉터리를 채웁니다([actions/checkout v4](https://github.com/actions/checkout/blob/v4/action.yml)). `POST_BUILD` 명령이 `arm-none-eabi-size`를 실행하므로 크기는 Build 단계 로그에 남습니다.
+
+## 예제 재현
+
+본문 Makefile·toolchain file·CMakeLists·preset을 추출해 최소 ARM 펌웨어를 Make와 Ninja의 Debug·MinSizeRel 구성으로 빌드했습니다. linker script를 바꾼 뒤 Make의 재링크 계획과 실제 링크, CMake의 재링크도 확인했습니다. HAL 전체·GitHub Actions 원격 실행은 수행하지 않았습니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## Make와 CMake 비교
 

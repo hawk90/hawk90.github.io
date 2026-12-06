@@ -11,7 +11,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> SMCCC는 "어떻게 부르는가"(함수 ID와 레지스터 규약)이고, PSCI는 그 위에서 "CPU와 시스템 전원을 어떻게 바꾸는가"를 정한 계약입니다. U-Boot에서 `CPU_ON`을 직접 보내 보니, 대상 CPU는 요청한 주소에서 EL1로 깨어나 x0에 context id를 받았고, 같은 CPU에 다시 보내면 `PSCI_E_ALREADY_ON`(-4), 존재하지 않는 CPU에 보내면 영원히 `ON_PENDING`으로 남았습니다.
+> SMCCC는 "어떻게 부르는가"(함수 ID와 레지스터 규약)이고, PSCI는 그 위에서 "CPU와 시스템 전원을 어떻게 바꾸는가"를 정한 계약입니다. U-Boot에서 `CPU_ON`을 직접 보내 보니, 대상 CPU는 요청한 주소에서 EL1로 깨어나 x0에 context id를 받았고, 같은 CPU에 다시 보내면 `PSCI_E_ALREADY_ON`(-4), 포트가 유효하다고 보는 범위 안에 있지만 QEMU에는 없는 CPU 7을 부르면 `ON_PENDING`으로 남았습니다. 포트의 범위 밖 MPIDR은 별도로 거절됐습니다.
 
 [Ch 31](/blog/embedded/bootloader/chapter31-tfa-bl31-runtime)에서 BL31이 OEN 4 칸을 `std_svc`에 연결해 두고, `PSCI_VERSION`이 `0x10001`(PSCI 1.1)을 돌려주는 것을 봤습니다. 이 장은 그 칸 안으로 들어가 PSCI 함수를 실제로 호출합니다. 환경은 Ch 31과 같습니다. TF-A **v2.15.0** `PLAT=qemu` release BL31, `CONFIG_CMD_SMC=y`로 빌드한 U-Boot v2024.04를 BL33으로, QEMU 11.1.3 `virt,secure=on`, `cortex-a57`이고, 이번에는 CPU를 4개(`-smp 4`) 줬습니다.
 
@@ -92,7 +92,9 @@ Res:  0xfffffffffffffffc 0x1 0x50000000 0x0
 5. `AFFINITY_INFO(1)` = 0: 이제 `AFF_STATE_ON`입니다.
 6. 같은 CPU에 `CPU_ON`을 다시 보내면 `0xfffffffffffffffc` = -4, `PSCI_E_ALREADY_ON`입니다.
 
-QEMU는 캐시를 흉내 내지 않으므로, CPU 1이 MMU를 끈 채 쓴 값을 CPU 0이 캐시 관리 없이 바로 읽을 수 있었습니다. 실제 하드웨어에서 같은 실험을 하면 쓴 쪽의 캐시 정리와 읽는 쪽의 무효화가 필요합니다.
+이 QEMU TCG 실험에서는 CPU 1이 남긴 값을 CPU 0이 별도 캐시 관리 없이 읽었습니다. 이것이 실제 보드의 캐시 일관성을 검증한 결과는 아닙니다. 보드에서는 공유 메모리의 캐시 속성과 참여 CPU의 상태에 맞춰 배리어 및 필요한 clean·invalidate를 따로 설계해야 합니다.
+
+EL1 진입도 이 구성의 관측입니다. 같은 firmware와 fixture를 `virt,secure=on,virtualization=on`으로 다시 실행하자 기록된 `CurrentEL`은 `0x8`, 곧 EL2였습니다. `psci_get_ns_ep_info()`는 `SCR_EL3.HCE`에 따라 EL1 또는 EL2의 복귀 상태를 만듭니다. 따라서 `CPU_ON` 자체가 EL1 진입을 고정하는 것은 아닙니다.
 
 6번의 -4는 TF-A `lib/psci/psci_on.c:38`의 `cpu_on_validate_state()`에서 나옵니다.
 
@@ -151,6 +153,8 @@ static int qemu_pwr_domain_on(u_register_t mpidr)
 
 상태도의 "플랫폼 hook 실패 시 OFF로 복원"은 `psci_cpu_on_start()`가 `pwr_domain_on()`의 반환이 `PSCI_E_SUCCESS`가 아니면 `psci_set_aff_info_state_by_idx(target_idx, AFF_STATE_OFF)`로 되돌리는 부분입니다. QEMU 포트의 `pwr_domain_on`은 항상 성공을 돌려주므로 이 복원 경로를 타지 않고, 그래서 CPU 7이 `ON_PENDING`에 갇혔습니다. 실제 SoC 포트라면 존재하지 않는 코어를 `plat_core_pos_by_mpidr()` 단계에서 거절하거나 `pwr_domain_on`에서 `PSCI_E_INTERN_FAIL`을 돌려줘야 이런 상태가 생기지 않습니다.
 
+포트가 받아들이는 CPU 범위와 QEMU에 실제로 만든 CPU 범위는 다릅니다. 추가 시험에서 target MPIDR `0x10`(Aff0 = 16)과 `0x200`(Aff1 = 2)은 모두 `PSCI_E_INVALID_PARAMS`(-2)로 거절됐습니다. 따라서 존재하지 않는 CPU 요청이 모두 `ON_PENDING`으로 바뀐다는 뜻은 아닙니다. CPU 7은 위 정적 토폴로지 검사를 통과한 특수한 사례입니다.
+
 ## 엔트리 주소는 누가 검사하나
 
 `CPU_ON`의 entry 주소도 시험했습니다. CPU 2에 DRAM이 아닌 `0x1000`을 줬습니다.
@@ -162,11 +166,22 @@ Res:  0x0 0x2 0x1000 0x0
 Res:  0x0 0x2 0x0 0x0
 ```
 
-성공(0)이었고 CPU 2는 `ON`이 됐습니다. PSCI에는 `PSCI_E_INVALID_ADDRESS`(-9)가 있지만, 그 검사는 플랫폼이 제공해야 합니다. `lib/psci/psci_common.c`의 `psci_validate_entry_point()`는 `psci_plat_pm_ops->validate_ns_entrypoint`가 있을 때만 그것을 부르고 실패하면 `PSCI_E_INVALID_ADDRESS`를 돌려주는데, QEMU 포트의 `plat_qemu_psci_pm_ops`(`qemu_pm.c:217`)에는 이 항목이 없습니다. 그래서 어떤 주소든 받아들였고, CPU 2는 `0x1000`의 내용을 실행하러 갔습니다. Normal world가 잘못된 주소로 CPU를 켜는 것을 막는 일은 플랫폼 포트의 몫입니다.
+성공(0)이었고 CPU 2는 `ON`이 됐습니다. PSCI에는 `PSCI_E_INVALID_ADDRESS`(-9)가 있고, 메모리 범위의 유효성 검사는 플랫폼 hook이 맡습니다. `lib/psci/psci_common.c`의 `psci_validate_entry_point()`는 `psci_plat_pm_ops->validate_ns_entrypoint`가 있을 때만 그것을 부르고 실패하면 `PSCI_E_INVALID_ADDRESS`를 돌려주는데, QEMU 포트의 `plat_qemu_psci_pm_ops`(`qemu_pm.c:217`)에는 이 항목이 없습니다. **주소 범위 검사 hook이 없다는 것이 모든 주소를 허용한다는 뜻은 아닙니다.** 공통 `psci_get_ns_ep_info()`는 AArch64 진입에서 bit 0이 1인 주소를 `PSCI_E_INVALID_ADDRESS`로 거절합니다. 새 QEMU 시험에서 `CPU_ON(2, 0x50000001, 0)`은 -9였고 CPU 2는 `OFF`로 남았습니다. 반면 앞 실험의 `0x1000`은 이 형식 검사를 통과했습니다. 플랫폼이 제공해야 하는 메모리 범위·접근 정책 검사와 공통 진입 형식 검사는 구분해야 합니다.
+
+## SMC32와 SMC64의 인자 폭
+
+호출 규약의 bit 30도 실제 인자에 영향을 줍니다. 추가 시험에서는 기록을 남긴 뒤 `PSCI_CPU_OFF`를 호출하는 작은 fixture로 CPU 3을 켰습니다. 다음은 같은 CPU를 두 번 켜고, 매번 `OFF`로 돌아온 것을 확인한 결과입니다.
+
+| 요청 | 전달한 entry·context | secondary가 기록한 context | 후속 상태 |
+| --- | --- | --- | --- |
+| SMC32 `0x84000003` | `0x150001000`, `0xfeedfacecafecafe` | `0x00000000cafecafe` | `OFF` |
+| SMC64 `0xc4000003` | `0x50001000`, `0x12345678abcdef01` | `0x12345678abcdef01` | `OFF` |
+
+SMC32 요청의 entry도 하위 32비트인 `0x50001000`으로 처리됐습니다. 첫 호출의 `CPU_OFF`가 끝난 뒤 같은 CPU의 두 번째 `CPU_ON`이 성공했으므로, 이미 켜진 CPU를 다시 켜서 생긴 결과와 구분할 수 있습니다. 이 시험은 TF-A와 QEMU의 CPU 상태 전환을 확인한 것이며, Linux의 CPU hotplug 전체 경로를 실행한 것은 아닙니다.
 
 ## Linux가 같은 계약을 쓰는 방법
 
-Linux는 위와 같은 호출을 직접 만들지 않고, device tree의 `/psci` 노드에서 호출 방법을 읽습니다. [Ch 25](/blog/embedded/bootloader/chapter25-tfa-optee)에서 이 구성의 BL2가 QEMU DTB에 써 넣은 노드를 U-Boot에서 읽었습니다.
+Linux는 셸 명령 대신 PSCI 드라이버로 호출하며, device tree의 `/psci` 노드에서 conduit를 읽습니다. [Ch 25](/blog/embedded/bootloader/chapter25-tfa-optee)에서 이 구성의 BL2가 QEMU DTB에 써 넣은 노드를 U-Boot에서 읽었습니다.
 
 ```text
 psci {
@@ -178,7 +193,9 @@ psci {
 };
 ```
 
-`method = "smc"`가 이 장에서 쓴 SMC 명령을 고르고, `cpu_on = <0xc4000003>`은 위 실험의 `PSCI_CPU_ON_AARCH64`와 같은 ID입니다. 각 CPU 노드의 `enable-method = "psci"`(Ch 25에서 `cpu@1`에 있던 속성)는 그 CPU를 이 경로로 깨우라는 표시입니다. Linux가 이 노드를 읽고 실제로 어떤 함수 ID를 고르는지는 커널 로그로 확인할 수 있고, 다음 장에서 봅니다.
+`method = "smc"`는 SMC conduit를 고릅니다. 여기서 **Linux 6.12의 PSCI 0.2 이상 경로는 DT의 `cpu_on` 속성으로 함수 ID를 정하지 않습니다.** `drivers/firmware/psci/psci.c`의 `psci_0_2_cpu_on()`이 표준 `PSCI_FN_NATIVE(0_2, CPU_ON)`을 사용하며, 이 AArch64 경로에서는 `0xc4000003`입니다. `cpu_on` 같은 DT 속성을 읽는 것은 구형 `arm,psci`의 PSCI 0.1 경로입니다. 이 DT는 `arm,psci-1.0`·`arm,psci-0.2` 호환 문자열을 먼저 제공하므로 표준 ID 경로를 탑니다.
+
+각 CPU 노드의 `enable-method = "psci"`는 해당 CPU를 이 경로로 깨우라는 표시입니다. 새 QEMU 시험에서 `/psci`의 `cpu_on`·`cpu_off`·`cpu_suspend` 값을 모두 `0xffffffff`로 바꿔도 Debian 6.12 커널은 표준 ID를 사용해 4코어를 올렸습니다. 다음 장에서 이 커널 경로를 봅니다.
 
 ## 정리
 
@@ -186,8 +203,8 @@ psci {
 - `CPU_ON(1, 0x50000000, 0xcafe)` 뒤 CPU 1은 그 주소에서 EL1로 실행을 시작했고, x0에 `0xcafe`를 받았습니다. `AFFINITY_INFO`는 1(OFF)에서 0(ON)으로 바뀌었습니다.
 - 켜진 CPU에 다시 `CPU_ON`을 보내면 `PSCI_E_ALREADY_ON`(-4)입니다(`cpu_on_validate_state()`).
 - TF-A QEMU 포트는 32코어를 가정하고 `pwr_domain_on`이 항상 성공하므로, 없는 CPU 7은 `ON_PENDING`(2)에 갇히고 재요청은 `PSCI_E_ON_PENDING`(-5)이 됩니다.
-- entry 주소 검사(`validate_ns_entrypoint`)는 플랫폼 몫이며, QEMU 포트에는 없어서 `0x1000`도 받아들였습니다.
-- Linux는 `/psci`의 `method`와 `enable-method = "psci"`로 같은 함수 ID를 씁니다.
+- 주소 범위 hook(`validate_ns_entrypoint`)은 이 QEMU 포트에 없어 `0x1000`도 받아들였지만, 공통 AArch64 진입 형식 검사는 남아 있어 bit 0이 1인 주소는 -9로 거절했습니다.
+- Linux는 DT에서 conduit와 CPU enable 방식을 읽습니다. PSCI 0.2 이상에서는 `cpu_on` 속성값 대신 표준 함수 ID를 씁니다.
 
 ## 다음 편
 

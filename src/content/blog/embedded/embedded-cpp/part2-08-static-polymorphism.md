@@ -117,6 +117,7 @@ public:
 
 class FileLogger : public LoggerBase<FileLogger> {
 public:
+    explicit FileLogger(FILE* file) : file_(file) {}
     void log_impl(const char* msg) {
         fwrite(msg, 1, strlen(msg), file_);
     }
@@ -127,6 +128,8 @@ private:
 UartLogger uart;
 uart.log("hello");      // 컴파일 타임에 UartLogger::log_impl 호출
 ```
+
+`FileLogger`는 열린 유효한 `FILE*`를 빌려 쓰며 소유하거나 닫지 않습니다. 호출자는 핸들 수명과 `fwrite` 오류·부분 쓰기 처리를 별도로 책임집니다. UART/SPI 스케치는 클록·핀·주변장치 초기화가 끝난 상태를 전제로 하며 대기에 timeout은 없습니다.
 
 위 `Shape` 두 버전에서 `area()`를 부르는 함수를 arm-none-eabi-g++ 16.2.0 `-mcpu=cortex-m4 -mthumb -Os`로 컴파일한 결과입니다. virtual 쪽은 기반 참조(`const VShape&`)로, CRTP 쪽은 `const Circle&`를 받는 함수 템플릿으로 불렀습니다.
 
@@ -180,7 +183,7 @@ s.area();   // OK
 // 한 컨테이너에 섞기 어려움 (다른 base type)
 ```
 
-CRTP는 컴파일 타임에 type set이 닫혀 있을 때 유리합니다.
+CRTP는 호출 지점에서 구체 타입을 알 수 있을 때 유리합니다. 새 타입을 소스에 추가할 수 있으므로 variant처럼 대안 목록이 반드시 닫혀 있어야 하는 것은 아닙니다.
 
 ## 임베디드 — Peripheral CRTP
 
@@ -221,14 +224,16 @@ class Spi1 : public PeripheralBase<Spi1> {
 public:
     void init_impl() { /* */ }
     void send_impl(uint8_t b) {
-        SPI1->DR = b;
         while (!(SPI1->SR & SPI_SR_TXE));
+        SPI1->DR = b;
     }
 };
 
 Uart2 uart;
 uart.send_buffer(data, 100);   // 인라인 가능
 ```
+
+위 SPI 예제는 송신 경로만 보여 줍니다. Full-duplex 수신 데이터·OVR 처리, 프레임 폭과 DR 접근 폭, 마지막 프레임의 BSY 해제·CS 제어는 해당 장치 매뉴얼에 맞춰 추가해야 합니다.
 
 `USART2`를 `SR`·`DR` 두 레지스터만 가진 구조체 포인터(`0x40004400`)로 두고 `uart.send_buffer(data, n)`을 부르는 함수를 같은 옵션으로 컴파일하면, `send_impl`이 루프 안에 인라인되어 함수 전체가 30바이트였습니다.
 
@@ -362,7 +367,7 @@ void log_all(LoggerLike auto& logger, ...) {
 
 ### 3. 런타임 type 결정이 불가능
 
-plug-in 시스템이나 동적 객체 생성에는 virtual이 필요합니다. CRTP는 컴파일 타임에 정해진 type set만 다룹니다.
+plug-in 시스템이나 동적 객체 생성에는 virtual이 필요합니다. CRTP의 각 호출은 컴파일 시점의 구체 타입으로 인스턴스화됩니다.
 
 ## CRTP가 잘 맞는 3가지 패턴
 
@@ -427,7 +432,7 @@ public:
 ```cpp
 class Concrete : public BaseA<Concrete>, public BaseB<Concrete>, public BaseC<Concrete> {};
 ```
-CRTP base는 서로 다른 타입이라 diamond는 생기지 않지만, 두 base가 같은 이름의 멤버를 가지면 아래 [함정 3](#3-multiple-crtp-base-충돌)의 모호성 오류가 납니다. base마다 이름 공간이 겹치지 않게 설계합니다.
+여기서는 각 CRTP base가 공통 조상을 갖지 않아 diamond가 생기지 않습니다. CRTP 자체가 공통 조상 중복을 방지하는 것은 아니며, 두 base가 같은 이름의 멤버를 가지면 아래 [함정 3](#3-multiple-crtp-base-충돌)의 모호성 오류가 납니다. base마다 이름 공간이 겹치지 않게 설계합니다.
 
 ## C++20 concepts + CRTP
 
@@ -544,7 +549,7 @@ Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++20 -Wall -Wextra -peda
 - CRTP는 template 기반 다형성으로, virtual 없이 컴파일 타임에 dispatch합니다.
 - 이 글의 예에서 vptr(객체 8 → 4바이트), vtable, 간접 호출이 사라지고 구현이 호출자에 인라인됐습니다.
 - 임베디드에서는 peripheral driver, logger, mixin 패턴에 적합합니다.
-- 런타임에 type을 결정할 수는 없고 컴파일 타임에 닫힌 set만 다룹니다.
+- 이 CRTP 인터페이스는 호출 지점의 구체 타입을 사용하며, 동적 타입 선택에는 별도의 런타임 다형성 장치가 필요합니다.
 - C++20 concepts와 함께 쓰면 interface가 명확해집니다.
 
 ## 관련 항목

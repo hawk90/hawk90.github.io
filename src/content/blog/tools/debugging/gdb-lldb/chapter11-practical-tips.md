@@ -52,7 +52,7 @@ $4 = {1, 2, 3}
 $5 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
 ```
 
-`_M_impl._M_start`는 libstdc++ 구현의 멤버 이름이라 libc++에서는 다릅니다.
+`_M_impl._M_start`는 libstdc++ 구현의 멤버 이름이라 libc++에서는 다릅니다. `@N`이 컨테이너의 크기를 검사해 주지는 않으므로, 유효한 저장 영역 안에서만 읽어야 합니다.
 
 ### 큰 컨테이너의 머리만
 
@@ -82,6 +82,8 @@ $1 = {mid = {...}, name = 0xaaaaaaaa3fe0 "g"}
 $2 = {...}
 ```
 
+`max-depth 0`은 구조체를 펼치지 않는 설정입니다. 제한을 없애려면 `set print max-depth unlimited`로 복원합니다. `set print elements 0`의 무제한 의미와 혼동하지 않습니다.
+
 ## "value optimized out" — 최적화 코드
 
 `-O2`로 빌드한 코드에서 변수를 찍으면 자주 만나는 메시지입니다. 같은 `tips.cpp`를 `-O2`와 `-Og`로 빌드해 `break bump` → `next` → `info locals`를 비교했습니다.
@@ -91,11 +93,11 @@ $2 = {...}
 | `-g -O2` | `bump. (2 locations)`, `bump (step=<optimized out>)` | `step = <optimized out>` | `v`는 printer가 `value has been optimized out` 예외, `g`·`graph`·`buf` = `<optimized out>` |
 | `-g -Og` | `bump (step=step@entry=5)` | `step = 5` | `v`·`m`·`s`·`huge_vector` 모두 보임, `g = <optimized out>`, `graph = <synthetic pointer>`, `buf`는 0으로 채운 배열 |
 
-`-O2`에서는 `bump`가 `main` 안에 두 번 인라인돼 breakpoint 위치가 2곳이 됐고, `-Og`에서는 함수 하나로 남았습니다. 컴파일러가 값을 레지스터에만 두거나 계산을 없애면 그 구간의 변수 위치가 DWARF에 남지 않고, GDB는 `<optimized out>`이라고 답합니다([Ch 12](/blog/tools/debugging/gdb-lldb/chapter12-dwarf)). 대처 방법은 네 가지입니다.
+`-O2`에서는 `bump`가 `main` 안에 두 번 인라인돼 breakpoint 위치가 2곳이 됐고, `-Og`에서는 함수 하나로 남았습니다. 레지스터에 있는 값도 DWARF의 레지스터 위치 식으로 읽을 수 있고, 저장 공간이 없는 값도 상수나 재계산 식으로 표현될 수 있습니다. GDB가 현재 PC에서 유효한 위치·값을 얻지 못하면 `<optimized out>`이라고 답합니다([Ch 12](/blog/tools/debugging/gdb-lldb/chapter12-dwarf)). 대처 방법은 네 가지입니다.
 
 ### 1. -Og로 다시 빌드
 
-[GCC 14.2 매뉴얼](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html)은 `-Og`를 "the optimization level of choice for the standard edit-compile-debug cycle"이라고 설명합니다. 위 표처럼 `-Og`에서는 `-O2`보다 훨씬 많은 변수가 살아남았습니다. 다만 다시 빌드한 바이너리는 사고가 난 바이너리와 다른 프로그램이므로, 원본 core를 분석하는 데는 쓸 수 없습니다.
+[GCC 14.2 매뉴얼](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html)은 `-Og`를 "the optimization level of choice for the standard edit-compile-debug cycle"이라고 설명합니다. 위 표처럼 `-Og`에서는 `-O2`보다 훨씬 많은 변수가 살아남았습니다. 다만 다시 빌드한 바이너리는 사고가 난 바이너리와 다른 프로그램이므로, 원본 core에 대응하는 실행 파일을 대체해서는 안 됩니다. `-Og`도 모든 변수의 생존과 원래 실행 동작을 보장하지는 않습니다.
 
 ```bash
 $ g++ -Og -g3 -fno-omit-frame-pointer ...
@@ -197,7 +199,7 @@ $1 = std::vector of length 3, capacity 4 = {
 
 `set print pretty on`과 `array-indexes on`이 함께 켜져 벡터 원소가 한 줄씩 번호와 함께 나왔습니다. `set confirm off`는 `quit`·`run`·`delete` 같은 확인 질문을 모두 없애므로, 실수로 실행 중인 프로세스를 죽이지 않도록 주의합니다.
 
-LLDB는 `~/.lldbinit`입니다. 아래 네 줄은 lldb 19.1.7에서 오류 없이 적용됐습니다.
+LLDB는 `~/.lldbinit`입니다. 아래는 프롤로그 생략 효과를 비교한 시험 설정이며, 일상 설정에서는 `target.skip-prologue`를 기본값 `true`로 두는 편이 소스 수준 인자 조회에 맞습니다. 네 줄 자체는 lldb 19.1.7에서 오류 없이 적용됐습니다.
 
 ```text
 settings set target.skip-prologue false
@@ -236,7 +238,7 @@ $ gdb -batch -ex 'run' -ex 'bt' --args ./my_prog
 $ gdb -batch -x my_script.gdb ./my_prog
 ```
 
-CI에서 죽은 바이너리의 콜스택만 뽑을 때 씁니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `crash`에 그대로 적용한 결과입니다.
+CI에서 실패를 재현해 콜스택을 출력할 때 씁니다. 이 명령의 GDB 종료 코드만으로 대상 프로그램의 실패 여부를 판단하지는 않습니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `crash`에 그대로 적용한 결과입니다.
 
 ```text
 $ gdb -q -batch -ex run -ex bt --args ./crash
@@ -258,7 +260,7 @@ $ gdb -batch -ex 'bt' -ex 'info locals' -ex 'quit' ./crash crash.core > postmort
 
 ## reverse-* — GDB 자체의 시간 역행
 
-GDB에는 rr 없이도 쓸 수 있는 기록·재생 기능이 있습니다. GDB 16.3 매뉴얼 Process Record and Replay 절에 따르면 `record full`(또는 `target record-full`)은 GDB의 소프트웨어 기록 구현으로, 재생과 역방향 실행을 지원합니다.
+지원되는 target에서는 GDB 자체의 기록·재생 기능을 쓸 수 있습니다. `record full`은 CPU·OS·실행 명령 지원에 제한이 있고 non-stop·비동기 실행 모드에서는 사용할 수 없으므로, 모든 타깃에서 같은 명령이 동작하는 것은 아닙니다. GDB 16.3 매뉴얼 Process Record and Replay 절에 따르면 `record full`(또는 `target record-full`)은 GDB의 소프트웨어 기록 구현으로, 재생과 역방향 실행을 지원합니다.
 
 `bump(5)`에 들어가 기록을 켜고 `finish`로 함수를 끝까지 실행한 뒤, `counter`에 watchpoint를 걸고 `reverse-continue`로 거꾸로 갔습니다.
 
@@ -304,7 +306,7 @@ Max logged instructions is 200000.
 | `break main` → `run` → `continue` | 0.083 s | — |
 | 같은 순서 + `record full` | 147.159 s | 3,202,078 |
 
-같은 실행이 약 1,800배 느려졌습니다. `record full`은 짧은 구간을 정해 놓고 그 안에서만 씁니다.
+이 과거 측정 조건에서는 같은 실행이 약 1,800배 느려졌습니다. 다른 CPU·가상화·명령 구성에 적용하는 고정 배율은 아닙니다. `record full`은 짧은 구간을 정해 놓고 그 안에서만 씁니다.
 
 ## rr — 진짜 time-travel
 
@@ -316,7 +318,7 @@ Max logged instructions is 200000.
 
 | 증상 | 원인 / 해법 | 본 곳 |
 |------|-------------|-------|
-| `??` 함수 이름 | 디버그 정보 없음. `-g`로 빌드하거나 별도 debuginfo(`set debug-file-directory`, debuginfod) | Ch 4, Ch 7 |
+| `??` 함수 이름 | 해당 주소의 함수 심볼·이미지 매핑을 찾지 못함. `-g`로 빌드하거나 별도 debuginfo(`set debug-file-directory`, debuginfod) | Ch 4, Ch 7 |
 | `<optimized out>` | 최적화로 위치 정보 없음. `-Og` 또는 레지스터 직접 보기 | 이 장, Ch 3 |
 | `No symbol "x" in current context` | 스코프 밖이거나 `-O2`로 사라짐 | Ch 1, 이 장 |
 | breakpoint가 여러 곳에 걸림 | 인라인 사본마다 위치가 생김 (`bump. (2 locations)`) | 이 장 |
@@ -356,7 +358,7 @@ $ objcopy --add-gnu-debuglink=a.debug a.out
 - STL은 `print`로 충분하고, 길면 `set print elements`, 깊으면 `set print max-depth`(GDB 16.3에 `set print depth`는 없음)로 줄입니다.
 - `-O2`에서는 인자·지역 변수 다수가 `<optimized out>`이었고, `-Og`에서는 대부분 보였습니다.
 - `-g3`는 `.debug_macro`를 더해 `info macro`·`print BUF_SIZE`를 가능하게 합니다.
-- 추천 `.gdbinit`은 GDB 16.3에서 끝까지 오류 없이 적용됐습니다. LLDB의 `skip-prologue false`는 인자를 쓰레기 값으로 보이게 합니다.
+- 추천 `.gdbinit`은 GDB 16.3에서 끝까지 오류 없이 적용됐습니다. LLDB의 `skip-prologue false`는 이번 스택 인자 저장 전 중단에서 잘못된 인자를 보였으므로 기본값과 비교해야 합니다.
 - `record full` + `watch` + `reverse-continue`로 마지막 쓰기를 거꾸로 찾습니다. 대신 20만 회 루프에서 약 1,800배 느렸습니다.
 - 함정 표의 증상은 모두 이 시리즈에서 직접 재현한 것입니다.
 

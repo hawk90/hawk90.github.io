@@ -29,7 +29,7 @@ topics: ["embedded"]
 
 ## 결정 1 — Fatal vs Recoverable
 
-모든 에러는 둘 중 하나로 분류됩니다.
+에러의 심각도는 해당 기능·운용 상태·안전 요구에 따라 분류합니다. 아래 목록은 프로젝트 정책의 예이며 같은 Timeout도 기능에 따라 fatal일 수 있습니다.
 
 **Fatal**은 시스템을 유지할 수 없는 경우입니다.
 
@@ -61,6 +61,8 @@ tl::expected<Data, Error> read_sensor() {
     return parse_data();
 }
 ```
+
+IRQ를 끈 뒤의 persistent logging은 IRQ·DMA 완료·mutex에 의존하면 멈출 수 있습니다. Fatal 경로는 독립적인 유한 시간 기록과 실패 시 안전 상태 전이를 설계해야 합니다.
 
 ## 결정 2 — Error code 표준화
 
@@ -237,14 +239,14 @@ void log_if_error(const Result<T>& r,
 ## 패턴 — 우아한 복구
 
 ```cpp
-Result<Data> read_with_retry(int max_retries = 3) {
-    for (int i = 0; i < max_retries; ++i) {
+Result<Data> read_with_retry(int max_attempts = 3) {
+    for (int i = 0; i < max_attempts; ++i) {
         auto result = read_sensor();
         if (result) return result;
 
         if (result.error() == Error::Timeout) {
             // 잠시 대기 후 재시도
-            if (i + 1 < max_retries) sleep_ms(10);
+            if (i + 1 < max_attempts) sleep_ms(10);
             continue;
         }
 
@@ -265,6 +267,8 @@ Result<float> read_or_default() {
         });
 }
 ```
+
+`max_attempts`는 첫 호출을 포함한 총 시도 수입니다. 0 이하이면 장치를 호출하지 않고 Timeout을 반환합니다. 각 read와 sleep의 종료 시간이 제한되어야 전체 복구 시간도 유한합니다. Fallback 값의 유효 기간·사용 가능 여부도 별도 계약입니다.
 
 복구 가능한 에러는 재시도나 fallback으로 처리하고, 진짜 에러는 그대로 전파합니다.
 
@@ -473,7 +477,7 @@ Homebrew Clang 23.1.5와 g++-16 모두 `-std=c++23 -fno-exceptions -Wall -Wextra
 
 ## 근거와 검증 범위
 
-2026-11-16에 `recovery.cpp`, TRY 매크로·`source_location` 시험을 Homebrew Clang 23.1.5와 g++-16으로 macOS arm64 host에서 실행했고, `CrashInfo` 배치는 arm-none-eabi-g++ 16.2.0에서 확인했습니다. 보드 실행·reset 보존·tl::expected 빌드는 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `recovery.cpp`, TRY 매크로·`source_location` 시험을 Homebrew Clang 23.1.5와 g++-16으로 macOS arm64 host에서 실행했고, `CrashInfo` 배치는 arm-none-eabi-g++ 16.2.0에서 확인했습니다. 보드 실행·reset 보존은 검증하지 않았습니다. 재검토에서 tl::expected 1.3.1의 전파·로깅 코드를 추가 빌드했습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [expected 오류 타입과 monadic 계약](https://eel.is/c++draft/expected)
 

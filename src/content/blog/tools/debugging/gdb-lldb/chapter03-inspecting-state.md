@@ -217,9 +217,11 @@ cpsr           0x60001000          [ EL=0 BTYPE=0 SSBS C Z ]
 | `x29` (`fp`) | The Frame Pointer |
 | `x19`~`x28` | Callee-saved 레지스터 |
 | `x8` | Indirect result location register |
-| `x0`~`x7` | Parameter/result registers, 인자 1~8번째와 반환값 |
+| `x0`~`x7` | 정수·포인터 인자용 레지스터. 반환값도 타입에 따라 `x0` 또는 `x0`·`x1` 등에 배치 |
 
 이 시리즈는 x86-64 머신에서 실행하지 않았으므로 x86-64의 레지스터 이름과 호출 규약은 다루지 않습니다.
+
+부동소수점·SIMD 인자는 별도의 `v0`~`v7`에 배치됩니다. 구조체 등은 타입 분류에 따라 여러 레지스터나 메모리를 쓰므로, 모든 인자·반환값이 `x0`~`x7`에 들어가는 것은 아닙니다.
 
 레지스터는 `$이름`으로 식 안에서 변수처럼 씁니다. GDB는 `$pc`와 `$sp`에 포인터 타입을 붙여 줍니다.
 
@@ -270,7 +272,7 @@ End of assembler dump.
 
 ## STL 컨테이너 — pretty printer
 
-`std::vector`의 내부는 포인터 세 개(`_M_start`·`_M_finish`·`_M_end_of_storage`)입니다. 이걸 그대로 보여 주면 원소를 보려고 포인터 계산을 해야 하므로, GDB는 libstdc++가 함께 배포하는 Python *pretty printer*로 원소를 펼쳐 보여 줍니다.
+이 실습의 libstdc++ `std::vector<int>` 내부는 포인터 세 개(`_M_start`·`_M_finish`·`_M_end_of_storage`)입니다. 이걸 그대로 보여 주면 원소를 보려고 포인터 계산을 해야 하므로, GDB는 libstdc++가 함께 배포하는 Python *pretty printer*로 원소를 펼쳐 보여 줍니다.
 
 ```text
 (gdb) print v
@@ -286,7 +288,7 @@ objfile /lib/aarch64-linux-gnu/libstdc++.so.6 pretty-printers:
 
 ### pretty printer를 끄면
 
-`print/r`(raw)로 printer를 건너뛰면 libstdc++의 실제 멤버가 보입니다. 원소 5개짜리 `int` 벡터라 `_M_finish - _M_start`가 20바이트(`0x...32c4 - 0x...32b0`)입니다.
+`print/r`(raw)로 printer를 건너뛰면 libstdc++의 실제 멤버가 보입니다. 원소 5개짜리 `int` 벡터이므로 `int*`끼리 뺀 `_M_finish - _M_start`는 원소 수 **5**입니다. 주소의 바이트 차이(`0x...32c4 - 0x...32b0`)는 **20바이트**이며, GDB에서 `(char*)v._M_impl._M_finish - (char*)v._M_impl._M_start`로 확인합니다. 이 멤버 이름과 배치는 libstdc++ 구현에 해당하며 C++ 표준의 보장은 아닙니다.
 
 ```text
 (gdb) print/r v
@@ -483,12 +485,12 @@ $7 = (char (*)[8]) 0xfffffffff918
 `0x12345678`은 `marker[1]` 자리(시작 + 4), `"ABC"`는 `pattern`의 세 번째 바이트(시작 + 2)에서 찾았습니다. LLDB의 `memory find`는 찾은 주소 뒤로 메모리를 함께 덤프합니다.
 
 ```text
-(lldb) memory find -s "ABC" -- &pattern &pattern+8
+(lldb) memory find -s "ABC" -- &pattern[0] (&pattern[0]+8)
 data found at location: 0xfffffffff96a
 0xfffffffff96a: 41 42 43 78 78 00 11 11 11 11 78 56 34 12 22 22  ABCxx.....xV4.""
 ```
 
-덤프 뒷부분에 `11 11 11 11 78 56 34 12`가 보이는 것은 스택에서 `pattern` 바로 뒤에 `marker`가 놓였기 때문입니다.
+검색 범위의 끝은 바이트 포인터 `&pattern[0]`에 8을 더합니다. `&pattern+8`은 `char (*)[8]`에 8을 더하므로 64바이트 뒤를 가리켜 의도한 범위를 벗어납니다. LLDB의 검색 결과 덤프는 검색 범위 뒤까지 표시할 수 있습니다. 위 과거 덤프 뒷부분에 `11 11 11 11 78 56 34 12`가 보이는 것은 스택에서 `pattern` 바로 뒤에 `marker`가 놓였기 때문입니다.
 
 ---
 
@@ -559,6 +561,10 @@ GDB remains in the frame where the signal was received.
 `-O2`로 빌드하면 컴파일러가 변수의 값을 레지스터에만 두거나, 더 필요 없어진 순간 그 레지스터를 다른 값으로 덮어씁니다. 그 지점에서 디버그 정보가 변수 위치를 설명하지 못하면 GDB는 `<optimized out>`을 출력합니다. 아래 `opt.c`를 `gcc -g -O2`로 빌드해 8행에 멈췄습니다.
 
 ```c title="opt.c"
+#include <stdio.h>
+#include <stdlib.h>
+
+
 __attribute__((noinline)) int scale(int x) {
     int doubled = x * 2;
     int result = doubled + atoi("1");
@@ -611,11 +617,11 @@ x19            0x53                83
 
 - **`x`**: 임의 주소의 메모리를 *원하는 형식*으로 읽습니다. LLDB의 `x`는 `memory read`의 alias이고, 배열은 `&greeting`처럼 주소로 넘깁니다.
 - **`ptype /o`**: 구조체의 *멤버 offset과 크기*, 정렬 구멍(`XXX 4-byte hole`)까지 보여 줍니다.
-- **레지스터**: arm64에서는 `x0`~`x7`이 인자·반환값, `x29`가 FP, `x30`이 LR입니다(AAPCS64 Table 2).
+- **레지스터**: AAPCS64의 정수·포인터 인자는 `x0`~`x7`, FP·SIMD 인자는 `v0`~`v7`을 씁니다. 반환값 배치는 타입에 따라 달라지며, `x29`가 FP, `x30`이 LR입니다.
 - **STL**: GDB는 libstdc++의 Python printer, LLDB는 내장 formatter를 씁니다. lldb 19.1.7은 libstdc++의 `std::span`을 펼치지 못했고, libc++에서는 펼쳤습니다.
 - **연결 리스트**: `while`과 `$p`로 순회하고, 순환이 의심되면 상한을 둡니다.
 - **`set print object on`**: GDB가 vtable로 실제 타입을 찾습니다. LLDB는 기본값이 동적 타입입니다.
-- **`compare-sections`**: 로드 주소가 고정된 타깃에서만 의미가 있습니다. PIE에서는 전부 불일치로 나옵니다.
+- **`compare-sections`**: 이 GDB 16.3 실습에서는 비 PIE의 링크·로드 주소가 같은 경우에 일치했고, PIE에서는 재배치 전 주소를 비교해 실패했습니다. 다른 target·판에서도 같은 제약인지 로드 주소와 비교 범위를 먼저 확인합니다.
 - **함수 호출**: `print free(p)`는 진짜 `free`입니다. 같은 포인터를 한 번 더 해제하자 프로세스가 SIGABRT로 끝났습니다.
 - **`<optimized out>`**: 디스어셈블리에서 값이 덮어써진 지점을 찾아 거꾸로 계산하거나 그 전에 멈춥니다.
 

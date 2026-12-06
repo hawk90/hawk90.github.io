@@ -639,7 +639,7 @@ all: $(TARGET)
 $(TARGET): $(OBJS) | $(BUILDDIR)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILDDIR)/%.o: $(SRCDIR)/%.c | $(BUILDDIR)
+$(BUILDDIR)/%.o: $(SRCDIR)/%.c config.mk Makefile | $(BUILDDIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILDDIR):
@@ -690,12 +690,14 @@ rm -f -r build
 
 `make DEBUG=1` 뒤에 다시 `make`를 부르자 릴리스 쪽은 아무것도 다시 만들지 않았습니다. 디버그 빌드가 릴리스 오브젝트를 건드리지 않았다는 뜻입니다. 헤더 값을 8로 바꾸자 릴리스 오브젝트가 다시 컴파일됐습니다. `-MMD`가 `-o build/release/main.o`를 보고 `build/release/main.d`를 만들었기 때문에 `DEPS`의 경로와 맞아떨어졌습니다.
 
+명령줄의 CC/CFLAGS 변경이나 소스 목록 삭제까지 자동 추적하는 구성은 아닙니다. 그런 변경에는 깨끗한 별도 빌드 디렉터리 또는 명령·입력 목록 signature 추적이 필요합니다.
+
 이 Makefile이 만족하는 것들입니다.
 
 - *모드 분기*: 디버그·릴리스가 *별도 디렉터리*에 빌드되어 서로의 오브젝트를 덮어쓰지 않습니다.
 - *자동 의존성*: 헤더 수정을 감지합니다.
 - *order-only 디렉터리*: Ch 2에서 본 디렉터리 mtime 때문의 반복 재빌드가 없습니다.
-- *include 분리*: `config.mk`만 바꿔 끼우면 빌드 설정이 바뀝니다.
+- *include 분리*: config.mk와 Makefile을 오브젝트의 일반 의존성에도 넣어, 파일의 설정·레시피 변경 후 재컴파일합니다.
 
 ---
 

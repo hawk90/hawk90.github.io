@@ -173,7 +173,7 @@ float compute_area(const Shape& s) {
 
 장점은 다음과 같습니다.
 
-- vtable과 type info가 모두 0입니다.
+- 이 예제의 대안 클래스에는 가상 함수가 없어 vtable이 없습니다. variant 자체의 타입 분기는 RTTI를 요구하지 않습니다. 대안에 가상 클래스가 들어가면 그 비용은 남습니다.
 - dispatch는 variant가 저장한 index로 정해집니다. 이 글에서는 `std::visit`의 생성 코드를 재지 않았습니다(이 글의 ARM 툴체인에는 `<variant>`가 없습니다).
 - value semantics를 가집니다.
 
@@ -344,12 +344,12 @@ static_assert나 factory function으로 일관성을 보장합니다.
 ### 4. variant에 큰 type
 ```cpp
 using Event = std::variant<SmallEvent, HugeEvent>;
-// sizeof(Event) = sizeof(HugeEvent) + 인덱스
+// 가장 큰 대안 저장소 + 상태 + ABI별 정렬·padding
 ```
 큰 type을 분리하거나 pointer를 사용합니다.
 
 ### 5. std::function의 RTTI 의존
-`std::function`의 호출은 `-fno-rtti`에서도 됩니다(아래 예제의 `add_one`). `target_type()`은 `std::any::type()`과 마찬가지로 두 라이브러리 모두 `-fno-rtti`에서 멤버가 없어 컴파일되지 않았습니다. 할당 여부는 RTTI와 무관하게 저장 크기가 정합니다([Part 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc#stdfunction-대신)).
+`std::function`의 호출은 `-fno-rtti`에서도 됩니다(아래 예제의 `add_one`). `target_type()`은 `std::any::type()`과 마찬가지로 두 라이브러리 모두 `-fno-rtti`에서 멤버가 없어 컴파일되지 않았습니다. 할당 여부는 RTTI와 별개이며 callable 크기·정렬·이동 특성과 구현의 작은 객체 최적화 정책에 달립니다([Part 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc#stdfunction-대신)).
 
 ### 6. exception 일부만 끔
 예외와 RTTI는 독립 옵션입니다. 다만 GCC 16 문서는 `-frtti`와 `-fno-rtti` 코드를 섞으면 "동작하지 않을 수 있다"고 적고, `-fno-rtti`로 컴파일한 클래스를 `-frtti`로 컴파일한 클래스의 base로 쓰면 링크가 실패할 수 있다는 예를 듭니다. 파생 클래스의 type_info가 base의 type_info를 참조하는데 base 쪽이 그것을 만들지 않았기 때문입니다. 공유 클래스 경계의 빌드 정책을 일관되게 관리합니다.

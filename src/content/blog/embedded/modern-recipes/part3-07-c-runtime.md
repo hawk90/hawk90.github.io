@@ -88,17 +88,17 @@ linker script는 이 section들을 모아 시작·끝 symbol을 정의합니다.
 .init_array :
 {
     PROVIDE_HIDDEN(__init_array_start = .);
-    KEEP(*(SORT(.init_array.*)))
+    KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
     KEEP(*(.init_array*))
     PROVIDE_HIDDEN(__init_array_end = .);
 } > FLASH
 ```
 
-priority를 준 constructor는 `.init_array.NNNNN`처럼 번호 붙은 section에 들어가고, `SORT`가 그 번호 순으로 모읍니다. GCC 매뉴얼은 priority를 "bounded between 101 and 65535 inclusive"라고 정하고, "A constructor with a smaller priority number runs before a constructor with a larger priority number"라고 적습니다(0~100은 컴파일러·runtime 예약). 같은 문서는 C++ static 객체 생성자와 `constructor` 함수 사이의 순서가 "normally unspecified"라고도 적습니다.
+priority를 준 constructor는 `.init_array.NNNNN`처럼 번호 붙은 section에 들어가고, [`SORT_BY_INIT_PRIORITY`](https://sourceware.org/binutils/docs/ld/Input-Section-Wildcards.html)가 번호의 수치 순서로 모읍니다. `SORT`는 이름순 정렬이므로 용도를 구분합니다. GCC 매뉴얼은 priority를 "bounded between 101 and 65535 inclusive"라고 정하고, "A constructor with a smaller priority number runs before a constructor with a larger priority number"라고 적습니다(0~100은 컴파일러·runtime 예약). 같은 문서는 C++ static 객체 생성자와 `constructor` 함수 사이의 순서가 "normally unspecified"라고도 적습니다.
 
 ### 4) `__libc_init_array` / `__libc_fini_array`
 
-newlib `misc/init.c`의 `__libc_init_array`는 `.preinit_array` → `_init()`(`_HAVE_INIT_FINI`일 때) → `.init_array` 순으로 호출합니다(전체 코드는 [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)의 4)절). `misc/fini.c`의 `__libc_fini_array`는 `__fini_array_start`·`__fini_array_end` 사이를 순회합니다. 이 함수가 불리는 것은 위 crt0처럼 누군가 `atexit`으로 등록했을 때뿐입니다.
+newlib `misc/init.c`의 `__libc_init_array`는 `.preinit_array` → `_init()`(`_HAVE_INIT_FINI`일 때) → `.init_array` 순으로 호출합니다(전체 코드는 [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)의 4)절). `misc/fini.c`의 `__libc_fini_array`는 `__fini_array_start`·`__fini_array_end` 사이를 순회합니다. 이 함수는 startup이 직접 호출하거나, 위 crt0처럼 `atexit`으로 등록한 경로에서 호출됩니다. section을 배치하는 것만으로는 호출되지 않습니다.
 
 ### 5) System call stub — `_write`, `_sbrk`, `_exit`
 
@@ -125,17 +125,34 @@ int _write(int fd, const char *buf, int len) {
     }
     return len;
 }
-extern char end;                      /* PROVIDE(end = .) in the linker script */
+extern char end;                      /* heap start from the linker script */
 extern char _estack;
-#define STACK_RESERVE 0x400           /* keep the heap below _estack - 1 KB */
-static char *heap_end = &end;
+#define STACK_RESERVE 0x400u
+static uintptr_t heap_end;
 void *_sbrk(int incr) {
-    char *prev = heap_end;
-    if (heap_end + incr > &_estack - STACK_RESERVE) { errno = ENOMEM; return (void *)-1; }
-    heap_end += incr;
-    return prev;
+    uintptr_t base = (uintptr_t)&end;
+    uintptr_t limit = (uintptr_t)&_estack - STACK_RESERVE;
+    if (!heap_end) heap_end = base;
+    uintptr_t prev = heap_end;
+    if (incr >= 0) {
+        uintptr_t n = (unsigned)incr;
+        if (heap_end > limit || n > limit - heap_end) goto oom;
+        heap_end += n;
+    } else {
+        uintptr_t n = (uintptr_t)(-(incr + 1)) + 1u;
+        if (n > heap_end - base) goto oom;
+        heap_end -= n;
+    }
+    return (void *)prev;
+oom:
+    errno = ENOMEM;
+    return (void *)-1;
 }
-void _exit(int code) { semi(0x18, (void *)(code ? 0x20024 : 0x20026)); for (;;) {} }
+void _exit(int code) {
+    uint32_t block[2] = {0x20026u, (uint32_t)code};
+    semi(0x20, block);              /* SYS_EXIT_EXTENDED: reason + status */
+    for (;;) {}
+}
 int _close(int fd)                  { (void)fd; return -1; }
 int _lseek(int fd, int off, int w)  { (void)fd; (void)off; (void)w; return 0; }
 int _read(int fd, char *buf, int n) { (void)fd; (void)buf; (void)n; return 0; }
@@ -147,6 +164,8 @@ void _init(void) {}
 void _fini(void) {}
 void *__dso_handle = 0;              /* normally defined by crtbegin.o; -nostartfiles drops it */
 ```
+
+이 `_sbrk`는 단일 실행 흐름용 예제입니다. link 시 `end`를 allocator가 요구하는 경계에 정렬하고 heap과 stack의 주소 범위를 확인해야 합니다. 증가량은 덧셈 전에 남은 크기와 비교하며, 음수 요청도 heap 시작 아래로 내려가지 않게 합니다. 실패할 때 `heap_end`는 바뀌지 않습니다. RTOS의 동시 호출에는 별도 잠금이 필요합니다. 종료 stub은 [Arm Semihosting 명세](https://github.com/ARM-software/abi-aa/blob/main/semihosting/semihosting.rst)의 `SYS_EXIT_EXTENDED`를 사용하므로 emulator가 이 확장을 지원해야 합니다. 또한 `_write`의 `SYS_WRITE0` 출력은 중간 NUL에서 끊기므로 텍스트 확인용이며, 임의 byte를 보내려면 길이를 받는 `SYS_WRITE` 또는 UART 구현으로 바꿉니다.
 
 마지막 줄은 직접 만든 startup으로 `-nostartfiles` 링크를 할 때 필요했습니다. C++ static 객체의 destructor를 등록하는 코드가 `__dso_handle`을 참조하는데, 이를 정의하는 `crtbegin.o`가 빠지기 때문입니다.
 
@@ -188,11 +207,11 @@ int main(void) {
 ```
 
 ```bash
-F="-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -O1"
-L="-nostartfiles -T stm32f4-init.ld startup.s vectors.o syscalls.o main.o"
-arm-none-eabi-g++ $F $L -o full.elf                                    # newlib
-arm-none-eabi-g++ $F --specs=nano.specs $L -o nano.elf                 # newlib-nano
-arm-none-eabi-g++ $F --specs=nano.specs -u _printf_float $L -o nano-float.elf
+F=(-mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard -O1)
+L=(-nostartfiles -T stm32f4-init.ld startup.s vectors.o syscalls.o main.o)
+arm-none-eabi-g++ "${F[@]}" "${L[@]}" -o full.elf                                    # newlib
+arm-none-eabi-g++ "${F[@]}" --specs=nano.specs "${L[@]}" -o nano.elf                 # newlib-nano
+arm-none-eabi-g++ "${F[@]}" --specs=nano.specs -u _printf_float "${L[@]}" -o nano-float.elf
 ```
 
 ```text
@@ -212,6 +231,12 @@ Sensor::~Sensor                             Sensor::~Sensor
 - `exit()`이 `atexit`에 등록된 `bye`를 먼저, 그보다 먼저 등록된 `Sensor::~Sensor`를 나중에 불렀습니다(등록의 역순).
 - `destructor my_fini`는 나오지 않았습니다. `.fini_array`의 함수는 `__libc_fini_array`가 부르는데, 이 startup은 crt0와 달리 `atexit(__libc_fini_array)`를 등록하지 않기 때문입니다.
 - newlib-nano는 `%f`를 빈 문자열로 찍었고, `-u _printf_float`를 주면 `3.141590`이 나옵니다. 200 KB `malloc`은 `_sbrk`가 `ENOMEM`을 돌려 NULL이 됐습니다.
+
+## 예제 재현
+
+본문 stub·C++ 예제를 newlib·newlib-nano·nano float 세 구성으로 실행해 생성자와 종료 처리 순서를 확인했습니다. `_sbrk`는 INT_MIN·INT_MAX, 정확한 상한, 한 byte 초과, 축소 요청을 검사했고 실패 뒤 위치가 유지됐습니다. `SYS_EXIT_EXTENDED`가 종료 코드 23을 QEMU에 전달하는지도 별도 확인했습니다. 아래 크기 표는 이전 Debian 구성의 측정이며 이번 배포본의 크기와는 다릅니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## 측정 / 비교
 

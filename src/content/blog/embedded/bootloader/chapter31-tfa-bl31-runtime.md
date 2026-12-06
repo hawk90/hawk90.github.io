@@ -39,10 +39,10 @@ TF-A 소스에는 `DECLARE_RT_SVC()`가 여러 곳에 있습니다. v2.15.0 트�
 `DECLARE_RT_SVC()`는 descriptor를 별도 섹션에 놓고, 링커 스크립트는 그 섹션을 `__RT_SVC_DESCS_START__`와 `__RT_SVC_DESCS_END__` 사이에 모읍니다. `bl31.elf`의 심볼을 주소 순으로 보면 이렇습니다.
 
 ```text
-000000000e09b070 R __RT_SVC_DESCS_START__
-000000000e09b070 r __svc_desc_std_svc
-000000000e09b090 r __svc_desc_arm_arch_svc
-000000000e09b0b0 R __RT_SVC_DESCS_END__
+000000000e09b068 R __RT_SVC_DESCS_START__
+000000000e09b068 r __svc_desc_std_svc
+000000000e09b088 r __svc_desc_arm_arch_svc
+000000000e09b0a8 R __RT_SVC_DESCS_END__
 000000000e0bcf58 b rt_svc_descs_indices
 ```
 
@@ -74,17 +74,17 @@ DECLARE_RT_SVC(
 `include/common/runtime_svc.h:61`의 `rt_svc_desc_t`는 `start_oen`, `end_oen`, `call_type`(각 `uint8_t`), 그리고 `name`, `init`, `handle` 포인터입니다. 이 배치대로 섹션의 원본 바이트를 읽으면 선언과 그대로 맞습니다.
 
 ```text
- e09b070 04040100 00000000 a5af090e 00000000  ................
- e09b080 f044090e 00000000 1048090e 00000000  .D.......H......
- e09b090 00000100 00000000 adaf090e 00000000  ................
- e09b0a0 00000000 00000000 c002090e 00000000  ................
+ e09b068 04040100 00000000 a5af090e 00000000  ................
+ e09b078 f044090e 00000000 1048090e 00000000  .D.......H......
+ e09b088 00000100 00000000 adaf090e 00000000  ................
+ e09b098 00000000 00000000 c002090e 00000000  ................
 ```
 
 첫 descriptor는 `04 04 01`(OEN 4~4, fast)이고, `init` `0xe0944f0`과 `handle` `0xe094810`은 `nm`의 `std_svc_setup`, `std_svc_smc_handler` 주소입니다. `name` `0xe09afa5`에는 문자열 `std_svc`가 있습니다. 둘째는 `00 00 01`(OEN 0~0, fast)에 `init`이 0, 곧 선언의 `NULL`이고, `handle` `0xe0902c0`은 `arm_arch_svc_smc_handler`입니다.
 
 ## 등록 — 128칸짜리 내선 표
 
-BL31 초기화의 `runtime_svc_init()`(`common/runtime_svc.c`)은 내선 표를 만듭니다. 먼저 `memset(rt_svc_descs_indices, -1, sizeof(rt_svc_descs_indices))`로 128칸(`MAX_RT_SVCS`)을 모두 "연결 안 됨"으로 채웁니다. 그다음 descriptor마다 `validate_rt_svc_desc()`로 검사하고(실패하면 `Invalid runtime service descriptor`를 찍고 `panic()`), `init`이 있으면 부르고(실패하면 `Error initializing runtime service %s`를 찍고 그 서비스만 건너뜀), OEN 범위의 칸에 descriptor 번호를 적습니다.
+BL31 초기화의 `runtime_svc_init()`(`common/runtime_svc.c`)은 내선 표를 만듭니다. 먼저 `memset(rt_svc_descs_indices, -1, sizeof(rt_svc_descs_indices))`로 128칸(`MAX_RT_SVCS`)을 모두 `0xff`(uint8_t 값 255), 곧 "연결 안 됨"으로 채웁니다. `memset`의 인자 -1이 각 바이트에 들어간 표현입니다. 그다음 descriptor마다 `validate_rt_svc_desc()`로 검사하고(실패하면 `Invalid runtime service descriptor`를 찍고 `panic()`), `init`이 있으면 부르고(실패하면 `Error initializing runtime service %s`를 찍고 그 서비스만 건너뜀), OEN 범위의 칸에 descriptor 번호를 적습니다.
 
 칸 번호는 `include/common/runtime_svc.h:108`의 `get_unique_oen()`이 정합니다.
 
@@ -142,6 +142,10 @@ Res:  0xffffffffffffffff 0x0 0x0 0x0
 | SiP `0xc2000000` | 2 → 66 | `-1` | `SMC_UNK`. 칸이 비어 있음 |
 | `0x85000000` | 5 → 69 | `-1` | `SMC_UNK`. 칸이 비어 있음 |
 | `0x84800000` | 4, 예약 비트 23 | `-1` | `SMC_UNK`. 표를 보기 전에 예약 비트 검사에서 거절 |
+
+추가로 SVE hint bit 16만 세운 `smc 0x80010000`도 `0x10005`를 돌려줬습니다. 위 `sync_handler()`가 hint를 지운 뒤 같은 아키텍처 서비스로 보낸 결과입니다. yielding 유형의 OEN 4 요청 `0x04000000`은 fast 칸 68이 아니라 yielding 칸 4를 찾으므로 `SMC_UNK`였습니다.
+
+**셸 명령의 성공과 SMC 요청의 성공도 구분해야 합니다.** U-Boot v2024.04 `cmd/smccc.c`의 `do_call()`은 레지스터를 출력한 뒤 0을 반환합니다. 실제로 미등록 SiP 호출 뒤 `echo $?`는 0이었지만 결과 x0는 -1이었습니다. 자동 검사는 `smc` 명령의 종료 상태만 보지 말고 `Res:`의 함수별 반환값을 확인해야 합니다.
 
 같은 -1이라도 출처가 둘입니다. `SYSTEM_RESET2` 질의는 내선 표에서 PSCI 부서까지 연결됐고, PSCI가 "그 기능은 없다"고 답한 것입니다(`PSCI_E_NOT_SUPPORTED`, `include/lib/psci/psci.h:163`). 반면 SiP 요청은 내선 표의 빈칸에 걸려 부서까지 가지도 못했습니다(`SMC_UNK`). 마지막 줄은 OEN 4라 PSCI 칸이 채워져 있는데도, 예약 비트 하나 때문에 `sync_handler()` 첫 검사에서 막혔습니다. 결과 x1에 보낸 인자가 그대로 보이는 것은 서비스가 x0만 써서 돌려줬기 때문입니다.
 

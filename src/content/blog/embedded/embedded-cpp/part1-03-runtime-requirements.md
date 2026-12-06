@@ -29,7 +29,7 @@ C도 데이터 초기화·C 라이브러리 지원이 필요할 수 있습니다
 
 ### libgcc
 
-GCC 컴파일러가 번역할 수 없는 명령을 함수 호출로 대체할 때 그 함수의 본체입니다. 컴파일러 번들에 포함됩니다.
+선택한 target에서 inline 명령으로 처리하지 않고 helper 호출로 내보낸 연산 등을 지원합니다. 컴파일러 번들에 포함됩니다.
 
 전형적인 호출은 다음과 같습니다.
 
@@ -71,13 +71,14 @@ C++ 언어 자체의 runtime 지원입니다. 예외 처리, RTTI, type info, vi
 - `__cxa_throw`: `throw` 키워드 구현
 - `__cxa_begin_catch` / `__cxa_end_catch`: catch 블록
 - `__cxa_pure_virtual`: 순수 virtual 호출 시 abort
-- `__cxa_atexit`: static 객체 소멸자 등록
 - `__cxa_guard_*`: thread-safe magic static
 - `__dynamic_cast`: RTTI 기반 다운캐스트
 
+ABI 함수 이름만으로 제공 archive를 판단하지 않습니다. 예를 들어 `__cxa_atexit` 소멸자 등록은 newlib의 `libc/stdlib/cxa_atexit.c`에 구현돼 있습니다. 최종 제공자는 선택한 libc·C++ runtime의 symbol/map으로 확인합니다.
+
 예외·RTTI를 꺼도 이 목록이 다 사라지지는 않습니다. [Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags)에서 `-fno-exceptions -fno-rtti`로 컴파일한 오브젝트에도 동적 static의 `__cxa_guard_acquire`/`__cxa_guard_release`와 정적 소멸자의 `__aeabi_atexit`가 남았습니다.
 
-`__cxa_pure_virtual`은 생성자·소멸자 안에서 순수 가상 함수를 부르는 식의 잘못된 호출이 닿는 곳입니다. 순수 가상 함수가 있는 클래스의 생성자를 컴파일하면 vtable 슬롯이 이 심볼을 가리킵니다. arm-none-eabi-g++ 16.2.0은 이 참조를 weak 미정의(`w __cxa_pure_virtual`)로 남겼습니다. GCC 16 libsupc++의 기본 구현(`pure.cc`)은 `"pure virtual method called\n"`을 쓴 뒤 `std::terminate()`를 부릅니다. 직접 정의하면 이 출력·terminate 경로 대신 보드 정책(무한 루프, 리셋)으로 바꿀 수 있지만, 잘못된 가상 호출 자체를 정상 동작으로 바꾸지는 못합니다.
+`__cxa_pure_virtual`은 ABI의 pure virtual vtable 슬롯에 쓰이는 handler입니다. 생성자·소멸자에서 순수 가상 함수를 잘못 호출한 결과가 모두 이 handler로 가는 것은 아닙니다. 직접 호출은 순수 가상 함수 본체를 참조하거나 링크 오류가 날 수 있고, virtual 경로의 잘못된 호출은 미정의 동작입니다. 순수 가상 함수가 있는 클래스의 생성자를 컴파일하면 vtable 슬롯이 이 심볼을 가리킵니다. arm-none-eabi-g++ 16.2.0은 이 참조를 weak 미정의(`w __cxa_pure_virtual`)로 남겼습니다. GCC 16 libsupc++의 기본 구현(`pure.cc`)은 `"pure virtual method called\n"`을 쓴 뒤 `std::terminate()`를 부릅니다. 직접 정의하면 이 출력·terminate 경로 대신 보드 정책(무한 루프, 리셋)으로 바꿀 수 있지만, 잘못된 가상 호출 자체를 정상 동작으로 바꾸지는 못합니다.
 
 ```cpp
 extern "C" [[noreturn]] void __cxa_pure_virtual() {
@@ -147,7 +148,7 @@ Counter counter;   // 자동 저장 객체의 생성자는 이 문장에서 호�
 // 위험 여부는 생성자가 의존하는 초기화·메모리·하드웨어 준비 상태로 판단
 ```
 
-C로 썼다는 사실만으로 미초기화 전역·미준비 하드웨어 접근이 안전해지지는 않습니다. `.data` 복사와 `.bss` 정리 전에는 C 코드든 C++ 코드든 전역 변수를 읽으면 안 됩니다.
+C로 썼다는 사실만으로 미초기화 전역·미준비 하드웨어 접근이 안전해지지는 않습니다. `.data` 복사와 `.bss` 정리 전에는 초기 RAM 값을 전제로 하는 전역 접근을 피해야 합니다. 초기화된 ROM 상수나 이미 준비한 메모리까지 같은 규칙으로 금지하지 않습니다.
 
 자세한 내용은 [Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code)에서 다룹니다.
 
@@ -204,11 +205,11 @@ newlib은 호스트 의존 함수를 syscall로 분리합니다. bare-metal에�
 
 ### 3. newlib 기본 사용 후 크기 폭증
 
-`nano.specs` 없이 링크하면 기본 newlib의 formatted I/O와 malloc이 들어옵니다. 어느 아카이브 멤버가 들어왔는지는 `-Wl,-Map=out.map`의 `Archive member included` 절이 이유와 함께 보여 줍니다([Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)).
+배포판이 기본 newlib를 선택해도 formatted I/O와 malloc 전체가 무조건 들어오지는 않습니다. 실제 참조·archive 추출·section GC·배포판 기본 specs가 선택을 정합니다. 어느 아카이브 멤버가 들어왔는지는 `-Wl,-Map=out.map`의 `Archive member included` 절이 이유와 함께 보여 줍니다([Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)).
 
 ### 4. float printf를 의도치 않게 활성화
 
-`printf("%f", x)`가 float 출력 코드를 링크에 끌어들입니다. 정수만 쓸 거면 `%f`를 금지합니다.
+기본 newlib와 nano formatted I/O의 float 링크 규칙은 다릅니다. Nano의 해당 구성은 `%f` 문자열만으로 float 지원을 강제 링크하지 않으므로 필요한 경우 `-u _printf_float`와 실제 출력까지 확인합니다. 정수 출력만 필요하다면 float 경로를 사용하지 않습니다.
 
 ### 5. syscall stub 누락
 
@@ -248,7 +249,7 @@ Clang 23.1.5와 arm-none-eabi-g++ 16.2.0(`-mcpu=cortex-m0`) 모두 같은 세 �
          U __aeabi_uldivmod
 ```
 
-`-mcpu=cortex-m3`로 바꾸면 `__aeabi_uidiv`가 빠집니다.
+`-mcpu=cortex-m3`로 바꾸면 `__aeabi_uidiv`가 빠집니다. 이번 재검증은 추출한 `widths.cpp`를 실제 libgcc와 링크하고 QEMU의 Cortex-M0(`microbit`)·Cortex-M3(`mps2-an385`)에서 정수32/64비트 나눗셈과 float 곱셈의 결과를 확인했습니다. 최소 startup·semihosting과 필요한 메모리 복사 지원은 시험 fixture가 제공했으며 newlib 전체·정적 생성자 초기화·실물 timing을 검증한 실행은 아닙니다.
 
 다음은 _sbrk의 ABI 구현이 아니라 경계 계산을 분리한 네이티브 진단 프로그램입니다. 실패를 nullptr로 나타내는 내부 함수이므로 실제 newlib 포트에 연결할 때는 그 ABI의 오류 규약으로 변환해야 합니다. 정렬·allocator lock·링커 메모리 배치도 이 예제 밖에서 처리합니다.
 
@@ -290,7 +291,7 @@ int main() {
 
 - GCC 계열 C++ 런타임은 libgcc, libsupc++, libc, libstdc++로 나뉘고, 정적 링크에서는 참조한 심볼이 있는 멤버만 들어옵니다.
 - newlib crt0는 `atexit(__libc_fini_array)` → `__libc_init_array` → `main` → `exit` 순서입니다. 정적 객체의 동적 초기화와 자동 객체 생성은 구분합니다.
-- libc는 newlib-nano나 picolibc를 쓰고 `nano.specs`를 잊지 않도록 합니다.
+- libc는 배포판·보드·요구에 맞게 선택합니다. `nano.specs`는 해당 specs와 nano 라이브러리를 제공하는 toolchain에서만 적용하며 picolibc 선택 옵션은 아닙니다.
 - syscall stubs는 환경에 맞춰 구현합니다 — `_write`로 printf를 UART에, `_sbrk`로 heap을 연결합니다.
 - libsupc++의 일부는 직접 작성해 제거할 수 있습니다.
 

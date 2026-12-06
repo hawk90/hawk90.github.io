@@ -107,7 +107,7 @@ def cache_key(local, subsystem_paths):
         ).strip()
     except (OSError, subprocess.CalledProcessError):
         revision = "unknown"
-    raw = json.dumps({"path": str(local.resolve()), "revision": revision,
+    raw = json.dumps({"index_format": 2, "path": str(local.resolve()), "revision": revision,
                       "subsystems": subsystem_paths or []}, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -136,7 +136,9 @@ def build_token_index(local_path, subsystem_paths=None):
     for root in roots:
         if not root.exists():
             continue
-        for path in root.rglob("*"):
+        # subsystem_paths accepts individual files as well as directories.
+        paths = [root] if root.is_file() else root.rglob("*")
+        for path in paths:
             if not path.is_file() or path.suffix not in _SOURCE_EXT:
                 continue
             files_scanned += 1

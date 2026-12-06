@@ -2,7 +2,8 @@
 title: "산업용 이더넷 프로토콜 비교 — EtherCAT·PROFINET·POWERLINK·TSN 선택"
 slug: "embedded/protocols/industrial-ethernet/chapter12-comparison"
 date: 2026-05-13T09:12:00
-description: "EtherCAT·PROFINET·EtherNet/IP·POWERLINK·Sercos·TSN을 각 단체 자료와 소스가 공개한 수치로 나란히 놓고, 그 수치가 무엇을 보장하지 않는지와 함께 주기·데이터 나이·장애 반응 요구를 증거로 비교하는 방법을 정리합니다."
+updated: 2026-12-07T09:00:00+09:00
+description: "산업용 이더넷의 공개 수치와 제품 측정값을 구분하고, EtherNet/IP의 CIP 메시징·Assembly·RPI와 패킷률 계산을 통해 주기·데이터 나이·연결 요구를 비교합니다."
 series: "Industrial Ethernet 심화"
 seriesOrder: 12
 tags: [industrial-ethernet, comparison, selection-guide, tsn, industry-4-0]
@@ -53,6 +54,69 @@ EtherCAT·PROFINET·EtherNet/IP·POWERLINK·Sercos는 각자의 통신 방식과
 | POWERLINK | MN/CN mode, polling·응답·비동기 예산 | CN 응답 시간을 더한 실제 주기 |
 | Sercos | 지원되는 주기 통신·장치 profile | 특정 제조사 제품 사이의 상호운용 |
 | TSN 기반 구성 | IEC/IEEE 60802 프로파일, 시계·gate·policing·설정 경로 | 애플리케이션과 안전 기능의 통합 |
+
+## EtherNet/IP의 CIP 메시징과 RPI
+
+EtherCAT은 프레임이 ESC를 통과하며 데이터를 교환합니다. EtherNet/IP에서는 표준 Ethernet·IP 위에서 **CIP(Common Industrial Protocol)**가 장치 데이터와 서비스를 정의합니다. [ODVA의 CIP 설명](https://www.odva.org/technology-standards/key-technologies/common-industrial-protocol-cip/)에 따르면 CIP는 producer-consumer 통신과 객체 모델을 사용합니다. 객체의 class는 종류, instance는 개별 대상, attribute는 데이터, service는 요청할 동작을 나타냅니다. Device Profile은 장치 종류별 객체와 I/O 형식을 묶습니다. 따라서 같은 Ethernet 포트를 가졌다는 사실보다 **필요한 profile과 데이터 모델이 맞는가**를 먼저 확인합니다.
+
+### Explicit와 implicit: 두 통신 경로
+
+[ODVA Quick Start for Vendors Handbook PUB00213R0](https://www.odva.org/wp-content/uploads/2020/05/PUB00213R0_EtherNetIP_Developers_Guide.pdf)의 인쇄 페이지 11~12·24~25가 구분하는 경로는 다음과 같습니다. 2008년 입문 자료이므로 개념을 읽는 기준으로 쓰고, 제품 지원 범위는 해당 펌웨어 문서로 확인합니다.
+
+| 경로 | 메시지의 의미 | 주된 용도 |
+|---|---|---|
+| Explicit messaging | 요청에 대상과 service를 명시, TCP 사용 | 설정·속성 조회·진단 |
+| Implicit I/O messaging | 미리 정한 연결의 Connection ID로 데이터 의미를 식별, UDP 2222 사용 | 반복적인 I/O 교환 |
+
+여기서 **CIP connection은 TCP connection과 다릅니다.** Explicit 메시징은 CIP 연결을 맺고도, 맺지 않고도 사용할 수 있습니다. Implicit I/O는 UDP를 쓰면서도 CIP 연결을 유지합니다. UDP라는 이유로 장치 사이의 연결 상태나 감시가 없어지는 것은 아닙니다.
+
+I/O Scanner가 연결을 요청하고 Adapter가 받아들입니다. ForwardOpen 요청·응답에는 전송 방식, timing, connection ID 등의 매개변수가 들어갑니다. Assembly는 함께 교환할 애플리케이션 데이터를 묶는 객체입니다. EDS(Electronic Data Sheet)와 장치 매뉴얼에서 연결할 Assembly와 데이터 크기·형식을 확인합니다(같은 Handbook, 인쇄 페이지 18·24·29).
+
+### 방향과 시간 조건을 따로 적기
+
+O→T는 Originator에서 Target으로, T→O는 그 반대 방향입니다. 일반적인 PLC Scanner와 I/O Adapter 구성에서는 O→T가 PLC 출력, T→O가 PLC 입력입니다. 아래는 **제품과 무관한 구성 검토 예시**입니다.
+
+| 구성 항목 | 가상 요구 | 확인할 근거 |
+|---|---|---|
+| O→T | 출력 데이터 32 B, RPI 1 ms | 출력 Assembly의 instance·layout·지원 주기 |
+| T→O | 입력 데이터 64 B, RPI 2 ms | 입력 Assembly의 instance·layout·지원 주기 |
+| 연결 수 | Adapter 32대에 각각 연결 | Scanner·Adapter의 연결 수와 packet/s 한도 |
+| 데이터 해석 | 상태 비트와 수치의 위치 | 필드 offset·자료형·byte order·단위 |
+| 통신 단절 | 정해진 시간 이후 오류 처리 | 연결 timeout 설정과 장치의 출력 동작 |
+
+**RPI(Requested Packet Interval)는 요청한 패킷 간격입니다.** Handbook의 인쇄 페이지 25·29는 RPI와 방향별 size·format을 설명합니다. RPI 1 ms를 설정했다고 센서 취득부터 PLC 연산·출력까지 1 ms 안에 끝난다는 뜻은 아닙니다. 그 경로에는 장치의 샘플링 시점, 전송 대기, 네트워크 지연, PLC task 시점이 함께 들어갑니다([Ch 2의 시간 지표](/blog/embedded/protocols/industrial-ethernet/chapter02-realtime-requirements)).
+
+RPI를 줄이면 데이터 갱신 기회와 함께 처리할 패킷 수도 늘어납니다. 아래 함수는 각 방향에서 **지정한 간격마다 한 패킷씩 보내는 경우**의 packet/s와 application payload bit/s만 계산합니다. 실제 장비의 성능값이나 EtherNet/IP wire-rate 계산은 아닙니다.
+
+```js title="ethernet-ip-load.mjs"
+export function cyclicLoad(nodes, outputBytes, inputBytes, outputRpiUs, inputRpiUs) {
+  const values = [nodes, outputBytes, inputBytes, outputRpiUs, inputRpiUs];
+  if (!values.every(Number.isSafeInteger) || nodes <= 0 ||
+      outputBytes < 0 || inputBytes < 0 || outputRpiUs <= 0 || inputRpiUs <= 0) {
+    throw new RangeError('integer node count, byte sizes and positive intervals required');
+  }
+  const outputPps = nodes * (1_000_000 / outputRpiUs);
+  const inputPps = nodes * (1_000_000 / inputRpiUs);
+  return {
+    packetsPerSecond: outputPps + inputPps,
+    payloadBitsPerSecond: 8 * (outputPps * outputBytes + inputPps * inputBytes),
+  };
+}
+
+console.log(cyclicLoad(32, 32, 64, 1000, 2000));
+```
+
+```text
+{ packetsPerSecond: 48000, payloadBitsPerSecond: 16384000 }
+```
+
+payload는 16.384 Mbit/s이지만 packet/s는 48,000입니다. 두 방향의 RPI를 모두 절반으로 줄이면 각각 32.768 Mbit/s와 96,000 packet/s가 됩니다. 0 B payload도 이 모델에서는 패킷을 없애지 않습니다. Ethernet·IP·UDP·CIP 헤더와 padding·IFG, explicit 트래픽은 계산에 포함하지 않았습니다. Multicast 복제에 따른 부하는 각 switch 포트별로 따로 계산해야 합니다.
+
+### RPI·시계 동기·유효 데이터는 다른 확인 항목
+
+[ODVA CIP Sync](https://www.odva.org/technology-standards/distinct-cip-services/cip-sync/)는 IEEE 1588 기반의 시계 동기 기능입니다. RPI는 패킷 간격, CIP Sync는 공통 시간 기준을 다룹니다. 지원되는 기능과 출력 적용 시각까지 확인해야 동기 모션 후보로 비교할 수 있습니다.
+
+시험 결과도 단계별로 남깁니다. 예를 들어 "설정 도구가 연결을 수락함", "대상 연결의 I/O가 도착함", "필드 해석과 데이터 갱신을 확인함", "최대 부하에서 취득→소비 deadline을 만족함"은 서로 다른 결과입니다. TCP로 속성 조회에 성공한 결과만으로 UDP I/O 경로나 주기 성능까지 확인했다고 적지 않습니다.
 
 ## 요구사항을 측정 가능한 값으로 쓰기
 
@@ -127,6 +191,25 @@ Gateway로 다른 망을 연결할 때는 안전·보안·시간 기준이 자�
 
 최종 결정에는 Controller·Device·switch의 모델·revision·firmware, 설정 파일과 description 파일의 버전, topology와 IO량을 남깁니다. 시험의 부하·시간·관측 지점, 실패 조건과 복구 결과도 함께 기록합니다. 이 기록이 있어야 교체나 업데이트 뒤에 재검증할 범위를 정할 수 있습니다.
 
+## 비교 결과를 다시 시험할 수 있게 남기기
+
+후보를 고른 뒤에는 실패 조건까지 같은 형식으로 적습니다. 다음 표는 이 시리즈의 계산과 진단을 하나의 **가상 평가 기록**에 연결한 예입니다. 실제 제품의 합격 결과가 아닙니다.
+
+| 시험 항목 | 입력·관측 조건 | 이 단계에서 내릴 결론 |
+|---|---|---|
+| EtherCAT 데이터 매핑 | Ch 3~4의 두 장치, 출력 12 B·입력 12 B, 기대 WKC 6 | WKC와 offset·자료형을 함께 확인해야 함 |
+| PROFINET 주기 설정 | Ch 6의 SendClock 목록에 8 존재, ratio 1 | 250 μs 조합의 구성 가능성. 실제 지연 시험은 남음 |
+| EtherNet/IP 처리량 | 32대, O→T 32 B/1 ms, T→O 64 B/2 ms | 48,000 packet/s와 payload 16.384 Mbit/s를 처리할 용량 확인 필요 |
+| TSN 한 포트의 예약 | Ch 9의 1 Gbit/s·256 B×4, 모두 미리 준비 | 12 μs 창의 산술 통과. 준비 시각·다음 hop·시계 시험은 남음 |
+| POWERLINK 주기 | Ch 10의 8 CN + 1518 B 비동기 프레임 1개, 100 Mbit/s | 선로만 244 μs라 200 μs 요구에 미충족 |
+| Linux 전체 완료 | Ch 11의 합성 release 1000·완료 1240·deadline 1250 μs | 그 입력에서는 여유 10 μs. 실장비 측정값은 아님 |
+
+EtherCAT의 WKC 6, PROFINET의 DataValid, EtherNet/IP의 Connection ID는 서로 다른 의미의 신호입니다. "통신 정상" 열 하나에 모두 넣으면 데이터 나이와 의미 검증이 빠집니다. 공통 비교 열은 **요구를 만족했는가**로 두고, 판단 근거 열에는 각 프로토콜의 관측값을 그대로 남깁니다.
+
+구성 변경 뒤 재시험할 범위도 원인에 연결합니다. IO 크기 변경은 매핑·packet/s·선로 시간에, RPI나 update time 변경은 부하와 watchdog에, 경로 변경은 hop·큐·시계 전달에 영향을 줍니다. 따라서 이전의 합격 기록에는 모델·펌웨어·설정 hash와 시험 조건을 붙여, 어떤 입력이 바뀌었는지 비교할 수 있게 합니다.
+
+장비 없는 계산은 `node scripts/verify-industrial-ethernet-series.mjs`로 반복할 수 있습니다. 이 검산을 통과한 결과와 대상 장비의 연결·부하·장애 시험 결과는 평가 기록에서 따로 남깁니다.
+
 ## 시리즈를 마치며
 
 - 프로토콜, 기능 profile, 제품 구현을 같은 층위로 섞지 않습니다. TSN은 응용 프로토콜이 올라타는 바닥입니다.
@@ -149,3 +232,5 @@ Gateway로 다른 망을 연결할 때는 안전·보안·시간 기준이 자�
 - [Modern Embedded Recipes: IRQ affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity)
 - [PI PROFINET FAQ](https://www.profinet.com/community/faq)
 - [IEEE TSN 표준·프로파일 목록](https://1.ieee802.org/tsn/)
+- [ODVA CIP 객체 모델](https://www.odva.org/technology-standards/key-technologies/common-industrial-protocol-cip/)
+- [ODVA EtherNet/IP Quick Start for Vendors Handbook — PUB00213R0](https://www.odva.org/wp-content/uploads/2020/05/PUB00213R0_EtherNetIP_Developers_Guide.pdf)

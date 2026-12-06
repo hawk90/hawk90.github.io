@@ -12,9 +12,9 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"PCIe 오류는 Correctable, Uncorrectable Non-Fatal, Uncorrectable Fatal 세 등급이고, 장치가 오류를 '알아채는 것'과 '알리는 것'과 '복구되는 것'은 각각 다른 조건을 가집니다."** AER Capability가 오류를 비트 단위로 기록하고, Device Control의 enable 비트가 켜져 있어야 ERR_* 메시지가 root port로 올라가며, Linux는 드라이버의 `pci_error_handlers`가 있어야 복구를 끝냅니다. 세 조건 중 하나만 빠져도 결과가 달라지는 것을 QEMU 오류 주입으로 확인합니다.
+> **"PCIe 오류는 Correctable, Uncorrectable Non-Fatal, Uncorrectable Fatal 세 등급이고, 장치가 오류를 '알아채는 것'과 '알리는 것'과 '복구되는 것'은 각각 다른 조건을 가집니다."** AER Capability가 오류를 비트 단위로 기록하고, Device Control의 enable 비트가 켜져 있어야 ERR_* 메시지가 root port로 올라가며, Linux의 복구 결과는 영향 범위의 장치 유형·드라이버 callback·reset 결과에 달려 있습니다. callback이 없는 endpoint와 비어 있는 bridge는 같은 결과를 내지 않습니다. 세 조건 중 하나만 빠져도 결과가 달라지는 것을 QEMU 오류 주입으로 확인합니다.
 
-[Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)에서 AER Header Log를 봤고, [Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)은 Data Link Layer의 replay를 다룹니다. 이 장은 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에 QEMU monitor의 `pcie_aer_inject_error`로 오류를 넣고 Linux v6.12 AER 드라이버가 어떻게 반응하는지 따라갑니다.
+[Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)에서 AER Header Log를 봤고, [Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)은 Data Link Layer의 replay를 다룹니다. 이 장은 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에 QEMU monitor의 `pcie_aer_inject_error`로 오류를 넣고 Linux v6.12 AER 드라이버가 어떻게 반응하는지 따라갑니다. 2026-12-01 재검증은 Linux6.12.118·별도 overlay에서 같은 장치 모델에 합성 오류를 주입했습니다. 상태 비트·mask·보고 enable·root port 수신·복구 결과를 구분하며, 실제 PHY에서 패킷을 손상시킨 시험은 아닙니다.
 
 ## Error 3-Tier 분류
 
@@ -77,7 +77,7 @@ aer_rootport_total_err_nonfatal: 1  1
 
 ## ERR Messages — 알리려면 enable 비트가 필요하다
 
-장치가 오류를 감지해도 Device Control의 Correctable·Non-Fatal·Fatal·UR Reporting Enable 비트가 꺼져 있으면 ERR_COR·ERR_NONFATAL·ERR_FATAL 메시지를 보내지 않습니다. Linux v6.12 `pci_aer_init()`(`aer.c:367-392`)은 AER Capability가 있는 장치에서만 `pci_enable_pcie_error_reporting()`으로 이 네 비트(`PCI_EXP_AER_FLAGS`)를 켭니다.
+오류 감지·status 기록과 메시지 보고는 별개의 단계입니다. 보고 경로에는 해당 status의 mask, Device Control의 Correctable·Non-Fatal·Fatal·UR Reporting Enable, 경로 위 port와 OS의 AER 제어권도 영향을 줍니다. 시리즈 VM에서 같은 Bad DLLP를 mask하자 Correctable Status에는 비트가 남았지만 Linux에 오류 메시지는 올라오지 않았습니다. Linux v6.12 `pci_aer_init()`(`aer.c:367-392`)은 AER Capability가 있는 장치에서만 `pci_enable_pcie_error_reporting()`으로 이 네 비트(`PCI_EXP_AER_FLAGS`)를 켭니다.
 
 시리즈 VM에서 같은 오류를 igb(03:00.0)와 NVMe(01:00.0)에 넣었더니 Linux 로그가 한 줄도 나오지 않았습니다.
 
@@ -106,13 +106,13 @@ QEMU 쪽 근거는 `hw/pci/pcie_aer.c:196-231`의 `pcie_aer_msg_alldev()`입니�
 
 ## DPC — Downstream Port Containment
 
-DPC(Extended Capability 0x1D)는 downstream port가 오류를 감지하면 link를 끊어 오류가 퍼지지 않게 막는 기능입니다. QEMU 11.1.3 소스에서 `PCI_EXT_CAP_ID_DPC`는 Linux 헤더 사본에만 있고 장치 모델에는 없어서(`grep -rln PCI_EXT_CAP_ID_DPC hw include`), 이 VM에서는 DPC를 실행하지 않았습니다. Debian 커널은 `CONFIG_PCIE_DPC=y`입니다.
+DPC(Extended Capability 0x1D)는 downstream port가 오류를 감지하면 link를 끊어 오류가 퍼지지 않게 막는 기능입니다. 이 VM의 port들에는 DPC Capability가 없어 실제 containment 이벤트는 실행하지 않았습니다. 이는 시험한 모델의 범위이며 모든 QEMU 버전·장치 모델에 대한 지원 부재 판정은 아닙니다. Debian 커널은 `CONFIG_PCIE_DPC=y`입니다.
 
-Linux v6.12 `drivers/pci/pcie/dpc.c`에서 확인한 동작은 이렇습니다. DPC 인터럽트를 받으면 `dpc_handler()`(351행)가 `dpc_process_error()`(260행)를 부르고, 그 함수가 `containment event, status:%#06x source:%#06x`를 남깁니다. link를 다시 살리는 것은 DPC가 아니라 그 뒤의 `pcie_do_recovery()`와 드라이버 callback입니다. 이 장에서 다루는 AER 복구 흐름과 같은 함수를 씁니다.
+Linux v6.12 `drivers/pci/pcie/dpc.c`에서 확인한 동작은 이렇습니다. DPC 인터럽트를 받으면 `dpc_handler()`(351행)가 `dpc_process_error()`(260행)를 부르고, 그 함수가 `containment event, status:%#06x source:%#06x`를 남깁니다. `dpc_handler()`는 `pcie_do_recovery(pdev, pci_channel_io_frozen, dpc_reset_link)`로 복구를 시작합니다. `dpc_reset_link()`는 하드웨어가 containment로 link를 이미 비활성화한 것을 전제로 기다리고, DPC Trigger Status를 지워 port가 DPC에서 벗어나도록 한 뒤 secondary bus가 준비되는지 확인합니다. 따라서 DPC를 port 격리와 무관한 별도 link reset으로 설명하면 안 됩니다.
 
 ## Linux 복구 흐름 — 세 가지 결과
 
-Linux v6.12 `pcie_do_recovery()`(`drivers/pci/pcie/err.c:191-278`)는 오류를 낸 장치가 bridge가 아니면 그 위 bridge를 기준으로 삼고, 아래 장치들의 드라이버에 차례로 알립니다. Fatal이면 드라이버에 frozen 상태로 알린 뒤(`report_frozen_detected`) `reset_subordinates()`로 bridge 아래 link를 reset합니다(`err.c:220-225`). 이 함수의 결과가 드라이버 callback 유무에 따라 어떻게 갈리는지 세 경우를 주입했습니다.
+Linux v6.12 `pcie_do_recovery()`(`drivers/pci/pcie/err.c:191-278`)는 Root Port·Downstream Port·RCEC·RCiEP에서 보고됐으면 그 function을 기준으로 삼고, 다른 경우에는 그 위 port를 기준으로 복구 범위를 정합니다. subordinate bus가 있으면 그 아래 장치들을 순회하고, 없으면 기준 function 자체에 알립니다. Fatal이면 드라이버에 frozen 상태로 알린 뒤(`report_frozen_detected`) `reset_subordinates()`로 bridge 아래 link를 reset합니다(`err.c:220-225`). 이 함수의 결과가 장치 유형·callback·reset 결과에 따라 어떻게 갈리는지 아래 경우로 확인합니다. 실제 guest 오류 주입과, kernel 객체·callback·reset을 대역으로 제공한 host 실행은 구분합니다.
 
 **1. 장치에 드라이버가 없거나 callback이 없다.** virtio-net에 Fatal Malformed TLP를 넣었습니다.
 
@@ -147,28 +147,23 @@ pcieport 0000:00:07.0: AER: device recovery successful
 | Callback | `err.c`에서 부르는 단계 |
 |------|------|
 | `error_detected(dev, state)` | 모든 경우 처음. `state`는 Non-Fatal이면 normal, Fatal이면 frozen |
-| `mmio_enabled` | `error_detected`가 모두 `CAN_RECOVER`면 (`report_mmio_enabled`) |
+| `mmio_enabled` | 취합한 결과가 `CAN_RECOVER`면 (`report_mmio_enabled`). bridge의 `NONE` 투표처럼 무시되는 결과도 있음 |
 | `slot_reset` | 누군가 `NEED_RESET`을 돌려주면 (`report_slot_reset`) |
-| `resume` | 마지막 (`report_resume`) |
+| `resume` | 취합한 복구 결과가 `RECOVERED`일 때 (`report_resume`). 실패 경로에서는 호출하지 않음 |
 | `reset_prepare`·`reset_done` | AER 복구가 아니라 `pci_reset_function()` 같은 function reset 전후 |
 | `cor_error_detected` | Correctable 오류의 추가 정보 기록 |
 
-```c
-static const struct pci_error_handlers mydrv_err_handler = {
-	.error_detected = mydrv_error_detected,
-	.slot_reset     = mydrv_slot_reset,
-	.resume         = mydrv_resume,
-};
+Linux v6.12의 실제 igb callback 등록은 다음과 같습니다(`drivers/net/ethernet/intel/igb/igb_main.c`).
 
-static struct pci_driver mydrv_driver = {
-	.name        = "mydrv",
-	.id_table    = mydrv_ids,
-	.probe       = mydrv_probe,
-	.err_handler = &mydrv_err_handler,
+```c
+static const struct pci_error_handlers igb_err_handler = {
+	.error_detected = igb_io_error_detected,
+	.slot_reset = igb_io_slot_reset,
+	.resume = igb_io_resume,
 };
 ```
 
-위 등록 코드는 구조를 보이기 위한 예이고, `mydrv_*` 함수는 이 글에서 구현하지 않았습니다. 실제 예는 `drivers/net/ethernet/intel/igb/igb_main.c`의 `igb_err_handler`처럼 드라이버마다 있습니다.
+`err.c`의 `NEED_RESET` 분기는 `slot_reset` callback을 호출하지만, Non-Fatal 경로에서 별도 `reset_subordinates()`를 호출하지는 않습니다. 그 위치에 platform reset에 관한 TODO가 있으므로 callback 이름만으로 실제 slot reset을 수행했다고 해석하면 안 됩니다. 원본 복구 함수를 추출한 host 시험에서 이 경로와 frozen reset·실패 시 resume 생략·빈 bridge 예외를 확인했습니다. guest에서 igb의 성공 복구 callback 전체를 실행한 결과는 아닙니다.
 
 ## Poisoned TLP
 
@@ -222,11 +217,11 @@ IBM POWER 계열에는 EEH라는 별도 오류 처리 하드웨어가 있습니�
 
 ### "AER을 켜면 자동 복구된다"
 
-virtio-net 실험은 AER 보고와 link reset까지 됐지만 `device recovery failed`로 끝났습니다. 복구 판단은 드라이버의 `error_detected`가 돌려주는 값에 달려 있고, callback이 없는 장치가 하나라도 있으면 `PCI_ERS_RESULT_NO_AER_DRIVER`가 됩니다(`err.c:62-74`).
+virtio-net 실험은 AER 보고와 link reset까지 됐지만 `device recovery failed`로 끝났습니다. 복구 판단은 드라이버의 `error_detected`가 돌려주는 값에 달려 있고, 영향 범위에 callback이 없는 non-bridge function이 있으면 `PCI_ERS_RESULT_NO_AER_DRIVER`가 됩니다. callback이 없는 bridge는 `NONE` 투표를 내며 같은 규칙으로 실패시키지 않습니다(`err.c:62-74`).
 
 ### "Fatal이면 장치 레지스터에 원인이 찍힌다"
 
-Linux는 Fatal 오류를 낸 endpoint의 AER 레지스터를 읽지 않고 `type=Inaccessible`로 남깁니다. 원인 비트는 reset 전에 `lspci -vv`나 `setpci`로 직접 읽어야 합니다.
+Linux는 Fatal 오류를 낸 endpoint의 AER 레지스터를 읽지 않고 `type=Inaccessible`로 남깁니다. 따라서 endpoint를 다시 읽으면 언제나 원인을 얻는다고 기대할 수 없습니다. 이 시험에서는 주입한 오류와 root/downstream port 로그를 대조했고, 실제 장애에서는 port가 보존한 status·header와 플랫폼의 오류 기록을 함께 확인합니다.
 
 ### "FLR은 모든 장치가 지원한다"
 
@@ -244,7 +239,7 @@ Rollover와 Replay Timer Timeout은 Correctable이고 Linux는 복구 절차를 
 - Fatal 오류에서 Linux는 endpoint AER 레지스터를 읽지 않고 그 위 link를 reset합니다.
 - 복구 성공 여부는 드라이버 callback이 정합니다. callback 없는 virtio-net은 실패, 빈 root port는 성공이었습니다.
 - function reset 방법은 `flr`·`pm`·`bus` 등이고 장치마다 sysfs `reset_method`로 확인합니다.
-- QEMU에는 DPC 모델이 없어 DPC는 소스로만 다뤘습니다.
+- 시험한 VM에는 DPC Capability가 없어 containment는 실행하지 않았고, Linux 소스의 `dpc_reset_link` 경로로 설명했습니다.
 
 ## 다음 편
 

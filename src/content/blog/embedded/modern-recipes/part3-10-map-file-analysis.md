@@ -43,7 +43,7 @@ arm-none-eabi-gcc -T app.ld -Wl,--gc-sections -Wl,-Map=app.map \
 
 ### 실제 예시 map
 
-이 글의 발췌는 공개 저장소 [fduignan/stm32l011_nucleo_RTC_Wakeup](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup)에 커밋된 [`main.map`](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup/blob/master/main.map)을 그대로 옮긴 것입니다(저장소에 태그가 없어 `master` 브랜치를 가리킵니다). 이 프로젝트의 [`Makefile`](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup/blob/master/Makefile)은 `init.c`·`serial.c`·`main.c`를 `-c`로 따로 컴파일하고, `arm-none-eabi-ld`로 `-lgcc`, `--cref`, `-Map main.map`을 주어 링크합니다. `-ffunction-sections`와 `--gc-sections`는 쓰지 않습니다. map의 libgcc 경로로 보아 GCC 5.3.1의 `armv6-m` 라이브러리를 썼고, [linker script](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup/blob/master/linker_script.ld)는 `flash`(16 KiB)와 `ram`(2 KiB) 두 영역을 둡니다.
+이 글의 발췌는 공개 저장소 [fduignan/stm32l011_nucleo_RTC_Wakeup](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup)에 커밋된 [`main.map`](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup/blob/master/main.map)을 그대로 옮긴 것입니다(저장소에 태그가 없어 `master` 브랜치를 가리킵니다). 이 프로젝트의 [`Makefile`](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup/blob/master/Makefile)은 `init.c`·`serial.c`·`main.c`를 `-c`로 따로 컴파일하고, `arm-none-eabi-ld`로 `-lgcc`, `--cref`, `-Map main.map`을 주어 링크합니다. `-ffunction-sections`와 `--gc-sections`는 쓰지 않습니다. 아래 발췌는 과거에 만들어진 산출물이며 현재 toolchain으로 재현한 출력과 구분합니다. 원본을 다시 확인할 때는 `master`의 commit과 파일 해시를 함께 기록합니다. map의 libgcc 경로로 보아 GCC 5.3.1의 `armv6-m` 라이브러리를 썼고, [linker script](https://github.com/fduignan/stm32l011_nucleo_RTC_Wakeup/blob/master/linker_script.ld)는 `flash`(16 KiB)와 `ram`(2 KiB) 두 영역을 둡니다.
 
 ### 절 순서
 
@@ -203,14 +203,14 @@ ComBusy             0x4               serial.o
 위 예시는 남이 만든 map이라, 같은 절들을 직접 만들어 확인했습니다. Debian 13 arm64 guest의 `gcc-arm-none-eabi` 14.2.rel1(GNU ld 2.44)로 Cortex-M0+(`-mcpu=cortex-m0plus`, 하드웨어 나눗셈이 없어 `/`가 libgcc를 부름)용 파일 다섯 개를 빌드했습니다. `main.c`는 `gpio_init()`과 archive의 `drv_scale()`을 부르고, `gpio.c`에는 아무도 부르지 않는 `gpio_unused()`가 있으며, `libdrv.a`에는 `drv_scale.o`(정수 나눗셈)와 아무도 부르지 않는 `drv_log.o`가 들어 있습니다. linker script는 [3-04](/blog/embedded/modern-recipes/part3-04-linker-script-basics)의 STM32F4 script입니다.
 
 ```bash
-C="arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -O1"
-$C -c -ffunction-sections -fdata-sections main.c -o main.o
-$C -c -ffunction-sections -fdata-sections gpio.c -o gpio.o
-$C -c startup.c -o startup.o
-$C -c -ffunction-sections -fdata-sections drv_scale.c -o drv_scale.o
-$C -c -ffunction-sections -fdata-sections drv_log.c -o drv_log.o
+C=(arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -O1)
+"${C[@]}" -c -ffunction-sections -fdata-sections main.c -o main.o
+"${C[@]}" -c -ffunction-sections -fdata-sections gpio.c -o gpio.o
+"${C[@]}" -c startup.c -o startup.o
+"${C[@]}" -c -ffunction-sections -fdata-sections drv_scale.c -o drv_scale.o
+"${C[@]}" -c -ffunction-sections -fdata-sections drv_log.c -o drv_log.o
 arm-none-eabi-ar rcs libdrv.a drv_scale.o drv_log.o
-$C -nostartfiles -T app.ld -Wl,--gc-sections -Wl,-Map=app.map -Wl,--print-memory-usage \
+"${C[@]}" -nostartfiles -T app.ld -Wl,--gc-sections -Wl,-Map=app.map -Wl,--print-memory-usage \
     startup.o main.o gpio.o libdrv.a -lgcc -o app.elf
 ```
 
@@ -276,6 +276,12 @@ archive를 object 앞에 두면 이 프로젝트에서도 링크가 실패합니
 $ arm-none-eabi-gcc ... libdrv.a startup.o main.o gpio.o -lgcc -o bad.elf
 main.c:(.text.main+0xc): undefined reference to `drv_scale'
 ```
+
+## 예제 재현
+
+새 로컬 fixture로 archive 참조 연쇄, GC 제거 목록, ELF에서의 미사용 함수 제거를 확인했습니다. archive를 object 앞에 둔 링크는 의도한 undefined reference로 실패했습니다. 공개 저장소 map과 이전 Debian 출력은 과거 산출물이며 이번 fixture 출력과 구분합니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## 자주 보는 함정
 

@@ -21,7 +21,7 @@ C++ 표준 선택은 프로젝트 수명 전체에 영향을 줍니다. 너무 �
 임베디드의 관점은 데스크톱과 다릅니다. 다음을 함께 평가해야 합니다.
 
 - **컴파일러와 라이브러리 판**: 같은 vendor도 제품·release·target에 따라 지원 범위가 다릅니다
-- **표준 라이브러리 크기**: 새 라이브러리 타입은 그만큼 코드를 링크합니다. 측정 방법은 [Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)에 있습니다
+- **표준 라이브러리 크기**: 새 타입을 사용해도 최종 코드 증가는 인스턴스화·최적화·사용한 연산과 라이브러리 구현에 따라 달라집니다. 측정 방법은 [Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)에 있습니다
 - **안전 요구와 도구 근거**: 코딩 지침의 언어 판, 분석기 지원, compiler/tool qualification 범위를 구분합니다
 - **팀 친숙도**: C++20 concepts는 학습 곡선이 있습니다
 
@@ -84,7 +84,7 @@ GCC와 Clang의 공식 C++ status 표는 개별 기능별 지원 판을 제공�
 | Folding expressions | variadic template 단순화 |
 | Filesystem | OS 파일 시스템 필요. freestanding 헤더 목록에 없음 |
 
-`std::optional`과 `std::variant`만으로도 C++17 채택 가치가 충분합니다. 예외 없는 에러 처리와 closed sum type을 가능하게 합니다.
+`std::optional`과 `std::variant`만으로도 C++17 채택 가치가 충분합니다. 값/없음 표현과 closed sum type을 가능하게 합니다. 다만 optional의 value()·variant의 잘못된 get() 같은 연산은 예외 경로가 있으므로 타입 선택과 접근 계약을 구분합니다.
 
 ### C++20 — concept이 게임 체인저
 
@@ -105,7 +105,7 @@ concepts·modules·coroutines 같은 언어 기능과 span·ranges 같은 라이
 | `std::endian` | 엔디안 컴파일 타임 확인 |
 | Lambda in unevaluated context | template 단순화 |
 
-C++20의 가장 큰 가치는 concepts와 `std::span`입니다. concepts는 template error message를 읽을 수 있게 만듭니다. `std::span`은 포인터와 길이를 한 인자로 묶지만 기본 subscript의 범위 검사나 소유권을 보장하지 않습니다. 원본 배열보다 오래 저장한 span은 dangling이 됩니다.
+C++20의 가장 큰 가치는 concepts와 `std::span`입니다. concepts는 template error message를 읽을 수 있게 만듭니다. `std::span`은 포인터와 길이를 한 인자로 묶지만 C++20/23의 기본 subscript가 범위 오류를 예외로 처리하거나 소유권을 제공한다고 보장하지 않습니다. 원본 배열보다 오래 저장한 span은 dangling이 됩니다.
 
 ```cpp
 // C++17 이전

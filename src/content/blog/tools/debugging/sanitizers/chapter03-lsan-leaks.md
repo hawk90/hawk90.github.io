@@ -20,7 +20,7 @@ void leak_demo() {
 }
 ```
 
-이 함수는 *호출될 때마다 40바이트씩* 누적됩니다. 짧게 도는 프로그램이면 문제 안 되지만, *오래 도는 서버*에서는 시간이 지나면 메모리가 바닥납니다.
+할당과 쓰기가 최적화로 제거되지 않고 malloc이 성공하면, 이 함수는 호출마다 40바이트를 해제하지 않습니다. 짧게 도는 프로그램이면 문제 안 되지만, *오래 도는 서버*에서는 시간이 지나면 메모리가 바닥납니다.
 
 이 장의 예제는 `leaks.c` 하나에 모았습니다. 인자로 누수 모양을 고르고, 끝나기 전에 `clobber()`로 스택을 덮어써 남은 포인터 값이 누수를 가리지 않게 했습니다(이유는 아래 "LSan 켜기"에서 봅니다).
 
@@ -71,7 +71,7 @@ SUMMARY: AddressSanitizer: 40 byte(s) leaked in 1 allocation(s).
 종료 코드는 1이었습니다. 보고를 낸 주체는 LeakSanitizer인데 SUMMARY 줄은 `AddressSanitizer:`로 시작합니다. ASan 런타임 안에 든 LSan이 돌았기 때문이고, `-fsanitize=leak` 단독 빌드에서는 같은 줄이 `SUMMARY: LeakSanitizer:`로 나옵니다.
 
 **핵심 단어 둘**:
-- *Direct leak* — 어떤 포인터로도 접근 가능하지 않은 할당. 진짜 잃어버린 메모리.
+- *Direct leak* — 루트에서 도달하지 못하고 다른 누수 블록에서도 가리키지 않는 할당.
 - *Indirect leak* — Direct leak이 가리키던 자식 할당. 함께 잃어버린 메모리.
 
 ---
@@ -80,7 +80,7 @@ SUMMARY: AddressSanitizer: 40 byte(s) leaked in 1 allocation(s).
 
 LSan은 *마지막 순간의 reachability 분석*입니다. [LSan 설계 문서](https://github.com/google/sanitizers/wiki/AddressSanitizerLeakSanitizerDesignDocument)가 설명하는 순서는 다음과 같습니다.
 
-1. 프로세스를 멈춥니다. 문서는 포인터 그래프가 검사 중에 바뀌지 않게 하고, 실행 중인 스레드의 레지스터 값까지 모으려고 별도 태스크가 ptrace로 부모 프로세스에 붙는다고 적습니다. 제목의 *Stop-the-world*가 이 단계입니다.
+1. 프로세스를 멈춥니다. 문서는 포인터 그래프가 검사 중에 바뀌지 않게 하고, 실행 중인 스레드의 레지스터 값까지 모으려고 검사기를 별도 태스크로 실행해 ptrace로 부모 프로세스에 붙인다고 적습니다. macOS 등 다른 플랫폼까지 같은 구현이라는 뜻은 아닙니다. 제목의 *Stop-the-world*가 이 단계입니다.
 2. 루트 집합을 모읍니다. 전역 변수, 각 스레드의 스택, 범용 레지스터, TLS입니다. Debian 13의 `LSAN_OPTIONS=help=1`에서 `use_globals`·`use_stacks`·`use_registers`·`use_tls`가 모두 `true`였습니다.
 3. 루트 메모리에서 힙 블록을 가리키는 것처럼 *보이는* 바이트 패턴을 찾고, 그 블록 내용도 다시 훑으며 도달 가능 블록을 표시합니다. 블록 중간을 가리키는 포인터도 시작 포인터와 똑같이 취급합니다.
 4. 표시되지 않은 블록을 할당 스택과 함께 보고하고, 다른 누수 블록에서만 닿는 블록은 *Indirect*로 따로 묶습니다.
@@ -436,6 +436,7 @@ SUMMARY: AddressSanitizer: 16 byte(s) leaked in 1 allocation(s).
     cmake -B build \
       -DCMAKE_BUILD_TYPE=Debug \
       -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" \
+      -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -O1" \
       -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
     cmake --build build
 
@@ -445,7 +446,7 @@ SUMMARY: AddressSanitizer: 16 byte(s) leaked in 1 allocation(s).
     UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     LSAN_OPTIONS: suppressions=tests/lsan.supp
   run: |
-    ctest --test-dir build --output-on-failure
+    ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
 핵심 포인트:

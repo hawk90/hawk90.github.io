@@ -169,7 +169,7 @@ link 하나짜리 `Task`를 arm-none-eabi-g++ 16.2.0 `-Os`로 컴파일하면 `s
 
 ## Boost.Intrusive
 
-Boost가 제공하는 intrusive container 라이브러리입니다. 컨테이너가 노드를 할당하지 않으므로 heap 없이 쓸 수 있습니다. 이 글을 쓴 Mac에는 Boost가 없어 아래 Boost 예제는 빌드하지 않았습니다.
+Boost가 제공하는 intrusive container 라이브러리입니다. 컨테이너가 노드를 할당하지 않으므로 heap 없이 쓸 수 있습니다. 재검토에서는 공식 Boost 1.87.0으로 list hook·다중 tag·ordered set과 pool event queue를 빌드·실행했습니다.
 
 ```cpp
 #include <boost/intrusive/list.hpp>
@@ -237,12 +237,12 @@ using ReadyList = bi::list<Task, bi::base_hook<bi::list_base_hook<bi::tag<ReadyT
 ```cpp
 #include <etl/intrusive_list.h>
 
-class Task : public etl::list_link<0> {
+class Task : public etl::bidirectional_link<0> {
 public:
     int priority;
 };
 
-using TaskList = etl::intrusive_list<Task, etl::list_link<0>>;
+using TaskList = etl::intrusive_list<Task, etl::bidirectional_link<0>>;
 
 Task t1, t2;
 TaskList tasks;
@@ -250,7 +250,7 @@ tasks.push_back(t1);
 tasks.push_back(t2);
 ```
 
-ETL도 이 글의 환경에 설치하지 않아 빌드하지 않았습니다. ETL은 header-only이고 Boost 의존성이 없습니다.
+재검토에서는 공식 ETL 20.49.0으로 위 intrusive_list를 빌드·실행했습니다. ETL은 header-only이고 Boost 의존성이 없습니다.
 
 ## 다른 intrusive 자료구조
 
@@ -338,6 +338,8 @@ void process_events() {
     }
 }
 ```
+
+종료·queue 취소 경로도 node를 unlink한 뒤 destroy해야 합니다. 단순히 list를 clear하는 것은 객체 소멸이나 pool 슬롯 반환이 아닙니다. 또한 `handle_event`가 예외를 던지거나 중간 종료하면 현재 코드에는 반환 누락이 생기므로 nothrow 처리나 RAII 반환 정책이 필요합니다.
 
 Pool에서 객체를 할당하고 intrusive list로 enqueue하면 queue 연산에 할당이 없습니다. 할당은 pool의 O(1) free list([Part 3-03](/blog/embedded/embedded-cpp/part3-03-pool-allocator))뿐입니다.
 

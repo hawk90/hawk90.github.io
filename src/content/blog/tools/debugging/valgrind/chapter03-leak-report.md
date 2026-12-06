@@ -57,7 +57,7 @@ $ valgrind --leak-check=full --show-leak-kinds=all ./kinds
 | still reachable | 루트에서 start-pointer 사슬로 닿음 | 열쇠가 아직 주머니에 있음 |
 | definitely lost | 블록을 가리키는 포인터가 하나도 없음 | 열쇠를 잃어버림 |
 | indirectly lost | 가리키는 포인터는 있지만 그 포인터가 든 블록이 모두 lost | 열쇠가 잠긴 집 안에 있음 |
-| possibly lost | 닿는 사슬 중 하나 이상이 interior-pointer | 열쇠처럼 생긴 쇳조각만 남음 |
+| possibly lost | start-pointer 사슬로는 닿지 않고, 하나 이상의 interior-pointer를 거쳐 닿음(휴리스틱으로 reachable 처리한 경우 제외) | 열쇠처럼 생긴 쇳조각만 남음 |
 
 네 종류의 의미를 잡지 못하면 *어디서부터 고쳐야 할지* 결정하기 어렵습니다. 이 장은 각 종류를 실제 출력으로 확인합니다.
 
@@ -297,7 +297,7 @@ $ valgrind --leak-check=full --show-leak-kinds=all ./cleanup
 
 ### 우선순위: 증가 여부로 판단
 
-4.2.10절은 still reachable을 "매우 흔하고, 문제라고 보기 어렵다"고 적고 기본 출력에서 개별 레코드를 보여 주지 않습니다. 실무 판단의 기준은 *크기가 늘어나는가*입니다. 종료 시 한 번 남는 1 KiB 설정 버퍼와, 요청마다 항목이 쌓이는 캐시는 같은 still reachable로 나오지만 서버에서의 영향은 전혀 다릅니다. 같은 테스트를 입력 크기만 바꿔 두 번 돌려 바이트 수가 따라 늘면 무제한 캐시입니다.
+4.2.10절은 still reachable을 "매우 흔하고, 문제라고 보기 어렵다"고 적고 기본 출력에서 개별 레코드를 보여 주지 않습니다. 실무 판단의 기준은 *크기가 늘어나는가*입니다. 종료 시 한 번 남는 1 KiB 설정 버퍼와, 요청마다 항목이 쌓이는 캐시는 같은 still reachable로 나오지만 서버에서의 영향은 전혀 다릅니다. 입력 크기를 늘렸을 때 바이트 수가 늘면 캐시의 상한·축출 정책과 반복 요청 뒤 안정되는지를 추가 확인합니다. 두 표본의 증가만으로 무제한 캐시라고 판정할 수는 없습니다.
 
 ```bash
 # CI에서는 reachable 제외

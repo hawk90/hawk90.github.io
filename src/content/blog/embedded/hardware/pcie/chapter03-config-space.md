@@ -12,13 +12,15 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"Configuration Space는 PCIe function마다 붙은 4 KB짜리 신상 명세서이고, 앞 256바이트는 PCI와 같습니다."** 앞 64바이트 header가 Type 0(endpoint)인지 Type 1(bridge)인지로 나머지 해석이 갈리고, 기능 목록은 0x34에서 시작하는 Capability 연결 리스트와 0x100에서 시작하는 Extended Capability 리스트로 이어집니다. ECAM은 이 4 KB를 bus·device·function 번호로 계산한 주소의 MMIO로 보여 줍니다.
+> **"Configuration Space는 PCIe function마다 붙은 4 KB짜리 신상 명세서이고, 앞 256바이트는 PCI와 같습니다."** 앞 64바이트 header가 Type 0(endpoint)인지 Type 1(bridge)인지로 나머지 해석이 갈리고, 기능 목록은 0x34의 포인터를 따라가는 Capability 연결 리스트와 0x100에서 시작하는 Extended Capability 리스트로 이어집니다. ECAM은 이 4 KB를 bus·device·function 번호로 계산한 주소의 MMIO로 보여 줍니다.
 
-[Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)에서 Configuration TLP가 Bus·devfn·offset을 실어 나른다는 것을 봤습니다. 이 장은 그 offset이 가리키는 공간을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 직접 읽습니다.
+[Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)에서 Configuration TLP가 Bus·devfn·offset을 실어 나른다는 것을 봤습니다. 이 장은 그 offset이 가리키는 공간을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 최초 커널 6.12.116)에서 직접 읽습니다. 2026-12-01 재검증은 커널 6.12.118로 실행해 config 크기·Capability chain·ECAM과 VF 생성 결과를 확인했습니다.
 
 ## 256바이트와 4096바이트
 
-Linux v6.12 `pci_regs.h:29-30`은 config space 크기를 두 가지로 정의합니다. `PCI_CFG_SPACE_SIZE`는 256, `PCI_CFG_SPACE_EXP_SIZE`는 4096입니다. 장치마다 어느 쪽인지는 `pci_cfg_space_size()`(`drivers/pci/probe.c:1728-1768`)가 정합니다. PCIe 장치와 host bridge는 offset 0x100을 읽어 보고 오류 응답(0xffffffff)이 아니고 앞쪽과 겹쳐 보이지도 않으면 4096, 그 밖의 장치는 PCI-X 266/533 MHz가 아닌 한 256입니다.
+Linux v6.12 `pci_regs.h:29-30`은 config space 크기를 두 가지로 정의합니다. `PCI_CFG_SPACE_SIZE`는 256, `PCI_CFG_SPACE_EXP_SIZE`는 4096입니다. Linux가 접근 가능한 크기는 `pci_cfg_space_size()`(`drivers/pci/probe.c:1728-1768`)가 정합니다. `CONFIG_PCI_IOV`를 켠 빌드에서 VF는 4096을 바로 반환합니다. 이미 PF의 SR-IOV capability를 읽어 VF를 활성화했으므로 VF에서 확장 영역의 도달성·alias 검사를 다시 하지 않는 최적화입니다.
+
+일반 function은 먼저 bus의 `PCI_BUS_FLAGS_NO_EXTCFG`를 확인해 확장 접근이 금지됐으면 256을 반환합니다. 그렇지 않으면 PCIe function·host bridge·PCI-X 266/533 MHz 장치는 offset 0x100을 읽습니다. 읽기에 실패하거나 값이 0xffffffff이거나 앞쪽 config 영역의 alias이면 256, 정상적으로 읽히면 4096입니다. 다른 장치는 256입니다. 따라서 물리적인 config 공간의 규격 크기와 Linux가 접근 가능하다고 판정한 크기를 구분합니다.
 
 시리즈 VM에서 sysfs `config` 파일 크기가 그 결과입니다.
 
@@ -32,7 +34,11 @@ Linux v6.12 `pci_regs.h:29-30`은 config space 크기를 두 가지로 정의합
 | 06:00.0 `edu` | 없음 | 256 |
 | 07:00.0 virtio-net (switch 아래) | 있음 | 4096 |
 
-같은 virtio-net이라도 root bus의 00:01.0은 PCI Express Capability가 없어 256바이트, switch 아래의 07:00.0은 4096바이트입니다. 256바이트 장치인 `edu`에서 `setpci -s 06:00.0 100.l`로 0x100을 읽으면 `ffffffff`가 나옵니다.
+같은 virtio-net이라도 root bus의 00:01.0은 PCI Express Capability가 없어 256바이트, switch 아래의 07:00.0은 4096바이트입니다.
+
+재검증에서는 igb PF의 `sriov_numvfs`에 2를 써서 VF 03:10.0과 03:10.2를 실제 생성했고, 두 VF의 sysfs `config`도 4096바이트로 읽혔습니다. 수집 뒤 VF를 제거했습니다. VF의 config 크기를 확인한 것이며 VF I/O 성능이나 장치 격리를 검증한 것은 아닙니다.
+
+256바이트 장치인 `edu`에서 `setpci -s 06:00.0 100.l`로 0x100을 읽으면 `ffffffff`가 나옵니다.
 
 ## Type 0 vs Type 1 Header
 
@@ -111,7 +117,7 @@ Memory window는 Base·Limit의 상위 12비트가 주소의 [31:20]이므로 1 
 
 ## Capabilities Pointer·Capability List
 
-Capability는 offset 0x34에서 시작하는 단방향 연결 리스트입니다. 각 항목의 첫 바이트가 Capability ID, 둘째 바이트가 다음 항목의 offset이고, 0이면 끝입니다. e1000e에서 `setpci`로 한 칸씩 따라갔습니다.
+Type 0·Type 1 header에서는 Status의 Capabilities List 비트가 설정됐을 때 offset 0x34의 포인터로 Capability 연결 리스트를 찾습니다. 포인터가 가리킨 위치가 첫 항목이며, 0x34 자체가 첫 Capability header는 아닙니다. CardBus의 Type 2 header는 포인터 위치가 0x14이므로 같은 코드로 읽지 않습니다. 각 항목의 첫 바이트가 Capability ID, 둘째 바이트가 다음 항목의 offset이고, 0이면 끝입니다. e1000e에서 `setpci`로 한 칸씩 따라갔습니다.
 
 ```bash
 p=0x$(setpci -s 02:00.0 CAPABILITIES)
@@ -260,7 +266,7 @@ LTR을 쓰는 L1 PM Substates는 [Ch 6](/blog/embedded/hardware/pcie/chapter06-p
 
 ### "PCIe 장치면 config space가 4 KB다"
 
-Linux는 PCI Express Capability가 있는 function(그리고 host bridge, PCI-X 266/533 장치, VF)만 4096바이트 후보로 보고 0x100을 읽어 확인합니다. 시리즈 VM에서는 PCIe 트리 안에 있는 `edu`와 root bus의 virtio 장치가 256바이트였습니다. 확장 영역을 못 읽었다면 장치가 PCIe Capability를 갖고 있는지부터 봅니다.
+Linux는 일반 function에서는 PCI Express Capability·host bridge·PCI-X 266/533 지원과 bus의 확장 접근 허용 여부를 확인한 뒤 0x100 읽기·alias 검사로 접근 크기를 정합니다. `CONFIG_PCI_IOV`에서 VF는 이 검사를 생략하고 4096을 반환합니다. 시리즈 VM에서는 PCIe 트리 안에 있는 `edu`와 root bus의 virtio 장치가 256바이트였습니다. 확장 영역을 못 읽었다면 장치가 PCIe Capability를 갖고 있는지부터 봅니다.
 
 ### "Vendor ID 0xFFFF면 장치가 없다"
 
@@ -280,9 +286,9 @@ prefetchable window의 `[32-bit]` 표시처럼, `lspci -vv`는 커널이 sysfs�
 
 ## 정리
 
-- config space는 256바이트(PCI)와 4096바이트(PCIe) 두 크기이고, Linux는 PCI Express Capability 유무와 0x100 읽기로 정합니다.
+- config space의 대표 크기는 256바이트와 4096바이트이며, Linux의 접근 크기 판정에는 bus 제한·0x100 읽기·alias 검사와 VF 예외가 있습니다.
 - Header Type 0은 endpoint, 1은 bridge입니다. Type 1의 bus 번호와 window가 아래로의 전달을 정합니다.
-- Capability는 0x34부터, Extended Capability는 0x100부터 연결 리스트이고, 순서는 offset 순서가 아닙니다.
+- Type 0·1의 일반 Capability는 0x34의 포인터를 따라가고, Extended Capability는 0x100에서 시작합니다. 연결 순서는 offset 순서와 다릅니다.
 - Extended Capability header는 ID 16비트, Version 4비트, Next 12비트입니다.
 - DVSEC은 Vendor ID·Revision·Length와 DVSEC ID로 vendor 구조를 식별합니다.
 - ECAM은 bus를 20비트, devfn을 12비트 밀어 4 KiB 창을 만듭니다. 시리즈 VM에서는 0x4010000000부터 256 MiB였습니다.

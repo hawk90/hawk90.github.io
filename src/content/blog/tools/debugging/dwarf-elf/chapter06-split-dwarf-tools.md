@@ -15,7 +15,7 @@ DWARF는 *큽니다*. Debian 13 arm64의 `/usr/bin/ls`는 stripped 상태로 199
 이 시리즈의 마지막 장은 *큰 DWARF를 다루는 도구·기법*을 모았습니다. split-DWARF로 `.dwo` 파일 분리, dwz로 중복 제거, 별도 debuginfo + build-id 매칭, 네트워크 자동 다운로드(`debuginfod`), 그리고 pyelftools로 자체 분석 도구 작성까지입니다. 실행은 Debian 13 arm64 QEMU 게스트(GCC 14.2, clang 19.1.7, binutils 2.44, GDB 16.3, dwz 0.15, elfutils debuginfod)와 macOS의 Homebrew LLVM 23.1.5에서 했습니다.
 
 :::tldr
-DWARF의 크기 문제는 *분리·중복 제거·인덱싱*으로 풉니다. pyelftools가 자체 도구 작성의 표준.
+DWARF의 크기 문제는 *분리·중복 제거·인덱싱*으로 풉니다. pyelftools로 ELF/DWARF 분석 도구를 작성할 수 있습니다.
 :::
 
 ## 크기 측정
@@ -62,7 +62,7 @@ $ readelf -SW foo.dwo | grep debug
 
 ### Skeleton CU
 
-실행 파일에 남는 것은 DWARF 5의 `DW_TAG_skeleton_unit`입니다(§3.1.2 "Skeleton Compilation Unit Entries"). `prog`의 `.debug_info`는 0x35바이트뿐입니다.
+실행 파일에 남는 것은 DWARF 5의 DW_UT_skeleton 유닛이며 최상위 DIE 태그는 `DW_TAG_skeleton_unit`입니다(§3.1.2 "Skeleton Compilation Unit Entries"). `prog`의 `.debug_info`는 0x35바이트뿐입니다.
 
 ```text
 $ readelf --debug-dump=info prog
@@ -149,7 +149,7 @@ The directory where separate debug symbols are searched for is "/usr/lib/debug".
 
 헤더에 정의한 구조체는 그 헤더를 include한 CU마다 같은 DIE로 반복됩니다. dwz는 이 공통 부분을 `DW_TAG_partial_unit`으로 한 번만 두고, 각 CU가 `DW_TAG_imported_unit`으로 가져오게 바꿉니다. DWARF 5 Appendix E.1 "Using Compilation Units"가 설명하는 기법입니다.
 
-게스트에서 같은 헤더 `big.h`(구조체 하나와 inline 함수 하나)를 include한 파일 4개와, 헤더를 include하지 않는 `bigmain.c`를 `-g -O0`로 링크하고 dwz 0.15를 돌렸습니다.
+게스트에서 같은 헤더 `big.h`(구조체 하나와 inline 함수 하나)를 include한 함수 파일 4개와 `bigmain.c`를 `-g -O0`로 링크하고 dwz 0.15를 돌렸습니다.
 
 ```c title="big.h"
 struct big { int a; long b; char name[16]; double d; };
@@ -164,40 +164,52 @@ int u1(const void *v) { const struct big *p = v; return big_sum(p) + 1; }
 `u2.c`~`u4.c`는 함수 이름과 더하는 상수만 다릅니다.
 
 ```c title="bigmain.c"
+#include "big.h"
 int u1(const void *), u2(const void *), u3(const void *), u4(const void *);
-static long buf[8] = {1, 2};
-int main(void) { return (u1(buf) + u2(buf) + u3(buf) + u4(buf)) & 1; }
+static struct big buf = {1, 2, "", 0};
+int main(void) { return (u1(&buf) + u2(&buf) + u3(&buf) + u4(&buf)) & 1; }
 ```
 
 ```text
-$ gcc -g -O0 bigmain.c u1.c u2.c u3.c u4.c -o shared; cp shared shared.orig
+$ gcc -g -O0 bigmain.c u1.c u2.c u3.c u4.c -o shared
+$ cp shared shared.orig
 $ readelf -SW shared.orig | grep -E "debug_(info|abbrev|str) "
-  [27] .debug_info       PROGBITS        0000000000000000 01017f 000511 00      0   0  1
-  [28] .debug_abbrev     PROGBITS        0000000000000000 010690 000417 00      0   0  1
-  [30] .debug_str        PROGBITS        0000000000000000 010ce3 000087 01  MS  0   0  1
+  [27] .debug_info       PROGBITS        0000000000000000 010167 000557 00      0   0  1
+  [28] .debug_abbrev     PROGBITS        0000000000000000 0106be 00044b 00      0   0  1
+  [30] .debug_str        PROGBITS        0000000000000000 010d4a 000087 01  MS  0   0  1
 $ dwz shared
 $ readelf -SW shared | grep -E "debug_(info|abbrev|str) "
-  [27] .debug_info       PROGBITS        0000000000000000 01017f 00033b 00      0   0  1
-  [28] .debug_abbrev     PROGBITS        0000000000000000 0104ba 000180 00      0   0  1
-  [30] .debug_str        PROGBITS        0000000000000000 010876 000087 01  MS  0   0  1
+  [27] .debug_info       PROGBITS        0000000000000000 010167 00032b 00      0   0  1
+  [28] .debug_abbrev     PROGBITS        0000000000000000 010492 000148 00      0   0  1
+  [30] .debug_str        PROGBITS        0000000000000000 01081b 000087 01  MS  0   0  1
 ```
 
-`.debug_info`가 0x511 → 0x33b, `.debug_abbrev`가 0x417 → 0x180바이트로 줄었고, 파일은 74,944 → 73,808바이트가 됐습니다. `DW_TAG_structure_type`은 4개에서 1개로 줄었습니다. 바뀐 구조는 이렇습니다.
+타입이 맞는 `struct big` 객체를 전달하는 위 예제를 2026-12-01에 다시 실행했습니다. `.debug_info`가 0x557 → 0x32b, `.debug_abbrev`가 0x44b → 0x148바이트로 줄었고, 파일은 75,072 → 73,744바이트가 됐습니다. `DW_TAG_structure_type`은 5개에서 1개로 줄었습니다. 바뀐 구조는 이렇습니다.
 
 ```text
 $ readelf --debug-dump=info shared | grep -E "Unit Type|partial_unit|imported_unit|DW_AT_import|compile_unit"
    Unit Type:     DW_UT_partial (3)
- <0><c>: Abbrev Number: 4 (DW_TAG_partial_unit)
- <1><15>: Abbrev Number: 2 (DW_TAG_imported_unit)
-    <16>   DW_AT_import      : <0x7d>	[Abbrev Number: 4 (DW_TAG_partial_unit)]
+ <0><c>: Abbrev Number: 3 (DW_TAG_partial_unit)
    Unit Type:     DW_UT_partial (3)
- <0><7d>: Abbrev Number: 4 (DW_TAG_partial_unit)
+ <0><74>: Abbrev Number: 12 (DW_TAG_partial_unit)
+ <1><7d>: Abbrev Number: 2 (DW_TAG_imported_unit)
+    <7e>   DW_AT_import      : <0xc>	[Abbrev Number: 3 (DW_TAG_partial_unit)]
    Unit Type:     DW_UT_compile (1)
- <0><9b>: Abbrev Number: 15 (DW_TAG_compile_unit)
+ <0><9b>: Abbrev Number: 3 (DW_TAG_compile_unit)
  <1><b6>: Abbrev Number: 2 (DW_TAG_imported_unit)
-    <b7>   DW_AT_import      : <0x7d>	[Abbrev Number: 4 (DW_TAG_partial_unit)]
+    <b7>   DW_AT_import      : <0xc>	[Abbrev Number: 3 (DW_TAG_partial_unit)]
    Unit Type:     DW_UT_compile (1)
- <0><13f>: Abbrev Number: 15 (DW_TAG_compile_unit)
+ <0><12f>: Abbrev Number: 3 (DW_TAG_compile_unit)
+ <1><14a>: Abbrev Number: 2 (DW_TAG_imported_unit)
+    <14b>   DW_AT_import      : <0x74>	[Abbrev Number: 12 (DW_TAG_partial_unit)]
+   Unit Type:     DW_UT_compile (1)
+ <0><1b1>: Abbrev Number: 3 (DW_TAG_compile_unit)
+ <1><1cc>: Abbrev Number: 2 (DW_TAG_imported_unit)
+    <1cd>   DW_AT_import      : <0x74>	[Abbrev Number: 12 (DW_TAG_partial_unit)]
+   Unit Type:     DW_UT_compile (1)
+ <0><233>: Abbrev Number: 3 (DW_TAG_compile_unit)
+ <1><24e>: Abbrev Number: 2 (DW_TAG_imported_unit)
+    <24f>   DW_AT_import      : <0x74>	[Abbrev Number: 12 (DW_TAG_partial_unit)]
 ...
 ```
 
@@ -507,7 +519,7 @@ No errors.
 
 같은 DWARF 데이터를 다른 오브젝트 형식에 담기도 합니다.
 
-- **Mach-O (.dSYM)** — macOS. clang이 `.o`에 `__debug_info` 같은 `__DWARF` 섹션을 만들지만 링크된 실행 파일에는 넣지 않습니다. `tools.c`를 macOS clang 23.1.5로 `-g -O2 -c` 후 링크하자 실행 파일의 debug 섹션은 0개였고, `dsymutil`이 `.o`들을 읽어 `tools-macho.dSYM/Contents/Resources/DWARF/tools-macho`에 `__debug_info`(0xac바이트)·`__debug_line` 등을 모았습니다. 컴파일 직후 `.o`를 지우는 한 줄 빌드(`clang -g tools.c`)에서는 `dsymutil`이 `unable to open object file`로 경고하고 디버그 정보를 모으지 못했습니다.
+- **Mach-O (.dSYM)** — macOS. clang이 `.o`에 `__debug_info` 같은 `__DWARF` 섹션을 만들지만 링크된 실행 파일에는 넣지 않습니다. `tools.c`를 macOS clang 23.1.5로 `-g -O2 -c` 후 링크하자 실행 파일의 debug 섹션은 0개였고, `dsymutil`이 `.o`들을 읽어 `tools-macho.dSYM/Contents/Resources/DWARF/tools-macho`에 `__debug_info`(0xac바이트)·`__debug_line` 등을 모았습니다. 2026-12-01의 Homebrew clang 23.1.6에서는 한 줄 빌드(`clang -g -O2 tools.c -o one-shot`)도 드라이버가 임시 오브젝트를 지우기 전에 `dsymutil`을 자동 호출해 `one-shot.dSYM`을 만들었고, CU·함수 DIE를 확인했습니다. 반면 빌드가 끝난 뒤 `dsymutil`을 다시 호출해 새 번들을 만들면 임시 `.o`가 없어 `unable to open object file`·`no debug symbols` 경고가 났습니다. 자동 생성된 번들의 존재와 나중의 재생성 실패를 구분해야 합니다.
 - **PDB**는 별도의 디버그 형식이며 DWARF를 담는 컨테이너가 아닙니다.
 - **WASM** — `clang --target=wasm32 -g -c`로 만든 오브젝트에 `.debug_info`·`.debug_line` 등이 custom section으로 들어갔습니다(`llvm-objdump -h`).
 
@@ -520,7 +532,7 @@ LLVM 도구는 이 형식들을 모두 읽지만, pyelftools는 ELF 파서라서
 
 ## 표준 진행 상태
 
-2026-11-16에 확인한 [공식 사이트](https://dwarfstd.org/)는 "Version 6 of the standard is currently under development"라고 적고, Version 6 working draft 스냅샷과 검토 중인 이슈 목록을 따로 링크합니다. 현재 발행된 최신판은 이 시리즈가 인용한 DWARF 5(2017-02-13)입니다.
+2026-12-01에 확인한 [공식 사이트](https://dwarfstd.org/)는 "Version 6 of the standard is currently under development"라고 적고, Version 6 working draft 스냅샷과 검토 중인 이슈 목록을 따로 링크합니다. 현재 발행된 최신판은 이 시리즈가 인용한 DWARF 5(2017-02-13)입니다.
 
 ## 운영 권장 셋업
 
@@ -619,7 +631,7 @@ pyelftools 0.32는 압축된 `.debug_info`(`C` 플래그, 0xa9 → 0x84바이트
 
 - DWARF 크기 문제: split-DWARF (분리), dwz (중복 제거), `-gline-tables-only` (line만).
 - Split-DWARF: 링크 입력에서 디버그 본체를 빼고, `.dwo`/`.dwp`를 따로 보관해야 합니다.
-- dwz: 중복 DIE를 partial unit으로 공유합니다. 예제에서 `.debug_info`가 0x511 → 0x33b로 줄었고, Debian 디버그 파일도 dwz 공용 파일을 씁니다.
+- dwz: 중복 DIE를 partial unit으로 공유합니다. 예제에서 `.debug_info`가 0x557 → 0x32b로 줄었고, Debian 디버그 파일도 dwz 공용 파일을 씁니다.
 - Build-id가 *바이너리 정체성* — debuginfo 매칭의 핵심.
 - debuginfod로 *네트워크 자동 다운로드*.
 - ELF 압축 헤더·SHF_COMPRESSED와 옛 GNU .zdebug_* 방식을 구분합니다.

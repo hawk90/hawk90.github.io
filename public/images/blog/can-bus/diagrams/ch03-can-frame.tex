@@ -47,7 +47,7 @@
 \draw[->, draw=edgec, line width=0.4pt] (0, 1) -- (167, 1) node[midway, above, font=\scriptsize] {시간 →};
 
 % Bit count under
-\node[font=\tiny, anchor=north] at (84, -1.6) {Standard Frame — 최소 47 bit + payload (8 byte 시 111 bit, bit stuffing 후 최대 130 bit)};
+\node[font=\tiny, anchor=north] at (84, -1.6) {Standard data: SOF--EOF 44+8N bit / intermission 포함 47+8N bit; stuffing 별도};
 
 \end{tikzpicture}
 \end{document}

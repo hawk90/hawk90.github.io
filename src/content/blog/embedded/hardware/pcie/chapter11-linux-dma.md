@@ -12,7 +12,7 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 주소와 소유권부터 구분하기
 
-CPU가 쓰는 포인터와 장치에 넘기는 DMA 주소는 다른 값입니다. CPU virtual address, host physical address, 장치가 보는 `dma_addr_t`가 따로 있고, IOMMU가 있으면 셋째가 IOVA가 됩니다. 이 장은 [Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)의 `edu` 드라이버로 실제 DMA를 돌려 세 주소가 어떻게 다른지, IOMMU가 무엇을 바꾸고 막는지 시리즈 VM(QEMU 11.1.3 virt + SMMUv3, Debian 13, 커널 6.12.116)에서 확인합니다.
+CPU가 쓰는 포인터와 장치에 넘기는 DMA 주소는 다른 값입니다. CPU virtual address, host physical address, 장치가 보는 `dma_addr_t`가 따로 있고, 변환 domain을 쓰면 셋째가 IOVA가 됩니다. IOMMU가 있어도 identity·bypass 경로를 쓸 수 있고, host bridge의 주소 변환도 있으므로 DMA 주소를 CPU 물리 주소와 같다고 가정하지 않습니다. 이 장은 [Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)의 `edu` 드라이버로 실제 DMA를 돌려 세 주소가 어떻게 다른지, IOMMU가 무엇을 바꾸고 막는지 시리즈 VM(QEMU 11.1.3 virt + SMMUv3, Debian 13, 커널 6.12.116)에서 확인합니다. 아래의 재검증은 같은 topology의 6.12.118 게스트와 전용 `dma_review` 드라이버로 수행했습니다.
 
 API 계약의 기준은 [Linux v6.12 DMA API HOWTO](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/core-api/dma-api-howto.rst)입니다.
 
@@ -33,18 +33,16 @@ QEMU `edu` 장치는 내부에 4 KiB buffer(장치 주소 0x40000)를 두고, DM
 
 ```text
 edu_demo 0000:06:00.0: step 3 dma mask 28 bits ok
-edu_demo 0000:06:00.0: dma src: cpu phys 0x0000000135199000 -> dma addr 0x000000000ffff000
-edu_demo 0000:06:00.0: dma dst: cpu phys 0x0000000135197000 -> dma addr 0x000000000fffe000
 edu_demo 0000:06:00.0: RAM->EDU done, irq status 0x100
 edu_demo 0000:06:00.0: EDU->RAM done, irq status 0x100
 edu_demo 0000:06:00.0: compare: 0 of 4096 bytes differ
 ```
 
-buffer의 물리 주소는 0x135199000, 약 4.8 GiB 위치입니다. 28비트 장치는 이 주소를 낼 수 없습니다. 그런데 장치에 넘긴 DMA 주소는 0xffff000으로 256 MiB 아래이고, 왕복한 4096바이트가 하나도 다르지 않았습니다. SMMUv3가 IOVA 0xffff000을 물리 0x135199000으로 바꿔 준 결과입니다. IOVA가 장치의 28비트 mask 아래에서 나왔습니다. irq status 0x100은 `edu.rst`의 "raise interrupt 0x100 after finishing the DMA" 값입니다.
+장치에 넘긴 DMA 주소는 0xffff000으로 256 MiB 아래였고, 왕복한 4096바이트가 하나도 다르지 않았습니다. 이 VM의 RAM은 1 GiB부터 시작하지만 변환 domain이 장치의 28비트 mask 아래에 IOVA를 배치했습니다. CPU 포인터를 숫자로 변환하는 대신 DMA API의 반환값과 SMMU trace로 주소 경로를 확인합니다. irq status 0x100은 `edu.rst`의 "raise interrupt 0x100 after finishing the DMA" 값입니다.
 
-## IOMMU가 없으면 — 같은 장치가 probe부터 실패
+## Identity domain에서는 같은 장치가 probe부터 실패
 
-같은 장치의 IOMMU group을 identity domain으로 바꾸면 IOVA 변환 없이 물리 주소를 그대로 씁니다. 드라이버를 떼고 sysfs로 group type을 바꾼 뒤 다시 올렸습니다.
+같은 장치의 IOMMU group을 identity domain으로 바꾸면 이 VM에서는 IOVA 재배치 없이 RAM의 높은 주소에 접근해야 합니다. IOMMU 하드웨어를 제거한 실험은 아닙니다. 드라이버를 떼고 sysfs로 group type을 바꾼 뒤 다시 올렸습니다. 아래 group 6은 이 실행의 관측값이며, 재실행할 때는 해당 장치의 `iommu_group` symlink에서 번호를 구합니다.
 
 ```bash
 rmmod edu_demo
@@ -60,20 +58,20 @@ edu_demo 0000:06:00.0: probe with driver edu_demo failed with error -5
 40000000-13c65ffff : System RAM
 ```
 
-probe가 -5(`-EIO`)로 실패했습니다. Linux v6.12 `dma_set_mask()`(`kernel/dma/mapping.c:865-881`)는 `dma_supported()`가 거짓이면 `-EIO`를 돌려줍니다. 이 VM의 RAM은 0x40000000(1 GiB)부터 시작하므로 28비트 mask로는 RAM의 어느 바이트에도 직접 닿을 수 없습니다. IOMMU가 있을 때는 같은 mask가 IOVA 공간의 제약일 뿐이었고, 없을 때는 장치를 쓸 수 없게 만드는 제약이 됐습니다. 실험 뒤 group type을 `DMA`로 되돌리고 드라이버가 다시 붙는 것을 확인했습니다.
+probe가 -5(`-EIO`)로 실패했습니다. Linux v6.12 `dma_set_mask()`(`kernel/dma/mapping.c:865-881`)는 `dma_supported()`가 거짓이면 `-EIO`를 돌려줍니다. 이 VM의 RAM은 0x40000000(1 GiB)부터 시작하므로 28비트 mask로는 RAM의 어느 바이트에도 직접 닿을 수 없습니다. 변환 domain에서는 같은 mask 아래에 IOVA를 배치할 수 있었지만, 이 VM의 identity domain에서는 지원 가능한 DMA 주소 범위를 만들지 못했습니다. 실험 뒤 group type을 `DMA`로 되돌리고 드라이버가 다시 붙는 것을 확인했습니다.
 
-Debian 커널은 `CONFIG_SWIOTLB=y`이지만, 이 경우처럼 mask가 RAM 전체보다 아래를 가리키면 bounce buffer로도 해결되지 않았습니다.
+실험에 사용한 Debian 커널은 `CONFIG_SWIOTLB=y`이지만, 이 경우처럼 mask가 RAM 전체보다 아래를 가리키면 bounce buffer로도 해결되지 않았습니다.
 
 ## IOMMU가 막는 모습 — 매핑하지 않은 IOVA
 
-이번에는 DMA source에 매핑한 적이 없는 IOVA 0x0abc0000을 넣었습니다. 게스트 쪽 결과입니다.
+이번 실행에서 매핑되지 않은 IOVA 0x0abc0000을 DMA source로 넣었습니다. 주소 상수 자체가 미매핑을 보장하지는 않으므로, 해당 주소의 translation fault와 변환 성공 기록 부재를 trace로 확인했습니다. 게스트 쪽 결과입니다.
 
 ```text
 edu_demo 0000:06:00.0: bad DMA: source IOVA 0x0abc0000 was never mapped
 edu_demo 0000:06:00.0: bad DMA finished, irq status 0x0
 ```
 
-장치는 DMA를 끝냈다고 보고했습니다. 무슨 일이 있었는지는 QEMU monitor에서 `trace-event smmuv3_* on`, `trace-event smmu_* on`으로 켠 trace에 남았습니다.
+RUN 비트가 내려간 것만으로 요청한 데이터의 전송 성공을 판단할 수 없습니다. EDU는 DMA 명령의 IRQ 요청 비트가 켜져 있을 때 완료 IRQ를 올리므로, 앞 실험의 status 0x100과 이 실험의 0도 요청 모드와 함께 해석해야 합니다. 무슨 일이 있었는지는 QEMU monitor에서 `trace-event smmuv3_* on`, `trace-event smmu_* on`으로 켠 trace에 남았습니다.
 
 ```text
 smmu_iotlb_lookup_miss IOTLB cache MISS asid=7 vmid=0 addr=0xabc0000 hit=8 miss=2052 hit rate=0
@@ -83,7 +81,7 @@ smmu_ptw_level stage=1 level=2 iova=0xabc0000 subpage_sz=0x200000 baseaddr=0x106
 smmuv3_propagate_event SMMU_EVT_F_TRANSLATION sid=0x600
 ```
 
-SMMU가 stage 1 page table을 level 0→1→2로 내려가다 level 2 entry가 0인 것을 보고 translation fault를 냈습니다. SID 0x600은 BDF 06:00.0입니다. 이 fault가 1024번 반복됐고, 같은 trace에서 0x0abc0000대 주소의 `smmuv3_translate_success`는 한 번도 없었습니다. IOMMU가 매핑하지 않은 주소로의 DMA를 막은 것입니다.
+SMMU가 stage 1 page table을 level 0→1→2로 내려가다 level 2 entry가 0인 것을 보고 translation fault를 냈습니다. 이 VM에서 SID 0x600은 BDF 06:00.0입니다. 최초 6.12.116 실험에서는 이 fault가 1024번 반복됐고, 같은 trace에서 0x0abc0000대 주소의 `smmuv3_translate_success`는 한 번도 없었습니다. IOMMU가 매핑하지 않은 주소로의 DMA를 막은 것입니다.
 
 같은 trace에는 정상 변환의 예도 있습니다. `smmuv3_translate_success ... sid=0x300 iova=0xfffff040 translated=0x8020040`는 igb(03:00.0)의 MSI 쓰기가 IOVA 0xfffff040에서 GICv2m doorbell 0x08020040으로 바뀐 기록입니다. [Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)에서 MSI-X table에 IOVA가 들어 있던 이유가 여기서 직접 보입니다.
 
@@ -113,7 +111,7 @@ Streaming 전송에서 CPU가 data를 준비하고 mapping에 성공하면, driv
 | `dma_map_single()` | `dma_mapping_error()` 검사 (HOWTO 529-542행) | 완료 확인 뒤 같은 크기·방향으로 unmap |
 | `dma_map_sg()` | 반환 count가 0이면 실패 (HOWTO 600-604행) | 아래 SG 규칙 참고 |
 
-coherent 메모리도 장치 protocol의 순서는 지켜야 합니다. descriptor의 주소를 쓴 뒤 valid 비트를 올리고 doorbell을 울리는 순서가 바뀌면 장치는 반쯤 쓴 descriptor를 읽습니다. 실험 드라이버는 `writeq()`로 레지스터를 순서대로 쓰고 START 비트를 마지막에 썼습니다.
+Coherent는 cache 가시성의 계약이며 CPU store 순서까지 보장하지 않습니다. DMA HOWTO의 descriptor 예는 주소 store와 valid store 사이에 `wmb()`를 둡니다. 실제 장치에서는 descriptor 소유권·barrier·MMIO doorbell의 계약을 함께 따라야 합니다. EDU 실험의 `writeq()` 순서와 마지막 START 쓰기는 EDU register protocol을 시험한 것이며, host 메모리의 descriptor ordering을 검증한 것은 아닙니다.
 
 ### Streaming 방향은 장치 기준
 
@@ -130,6 +128,23 @@ streaming DMA의 방향은 장치가 메모리를 읽는지 쓰는지로 정합�
 DMA API HOWTO(600-621행)는 `dma_map_sg()`가 연속된 entry를 합칠 수 있어 반환 count가 `nents`보다 작을 수 있다고 적습니다. 장치에는 count개의 segment를 `sg_dma_address()`·`sg_dma_len()`으로 알리고, unmap에는 처음 넘긴 `nents`를 그대로 넘겨야 합니다. 문서는 이 부분을 "should _NOT_ be the 'count' value"라고 강조합니다. sync 함수도 같은 규칙입니다(657행).
 
 mapping이 성공했다는 것은 DMA가 끝났다는 뜻이 아닙니다. HOWTO도 unmap 앞에 "make sure DMA activity has already finished"를 반복합니다. 장치가 아직 쓰고 있는 메모리를 풀면, 위 bad DMA 실험과 반대로 IOMMU 매핑이 이미 다른 용도로 바뀐 주소에 장치가 쓰게 됩니다.
+
+### EDU의 세 mapping 경로를 다시 실행하기
+
+6.12.118 게스트에서 전용 드라이버를 빌드하고 coherent·streaming은 각각 4096바이트, SG는 8192바이트를 왕복시켜 전체 내용을 비교했습니다. 입력 패턴은 `i % 251`이고, streaming은 map 오류를 검사한 뒤 완료 후 unmap하고 CPU가 비교했습니다. SG 입력은 source·destination 각각 4096바이트 두 항목이었고, 둘 다 반환 segment 하나로 합쳐졌습니다. 장치에는 반환 길이를 따라 두 번 전송하고, unmap에는 원래 `nents=2`를 넘겼습니다.
+
+```text
+PCIE_DMA_PASS mode=0 bytes=4096
+PCIE_DMA_PASS mode=1 bytes=4096
+PCIE_DMA_PASS mode=2 bytes=8192 input_nents=2 src_mapped=1 dst_mapped=1
+PCIE_DMA_UNMAPPED_RUN_DONE address=0abc0000
+PCIE_DMA_PASS mode=3 bytes=4096
+PCIE_DMA_MASK_FAIL rc=-5
+```
+
+로그는 주소 필드를 생략한 발췌입니다. Mode 3은 미매핑 주소를 EDU 내부 buffer로 읽은 뒤 정상 전송을 다시 수행해 데이터를 복원·비교했습니다. QEMU SMMU trace에서 EDU의 SID 0x600 translation fault와 정상 주소의 변환 성공을 따로 확인했습니다. 이 driver는 IRQ를 요청하지 않고 RUN을 polling하므로, 이 결과를 ISR 검증으로 세지 않습니다. Identity 전환 때는 `insmod`가 0이어도 probe가 실패해 driver symlink가 없었고, 원래 domain을 복원한 뒤에는 다시 붙고 전송이 성공했습니다.
+
+이 왕복 시험은 이 장치·domain의 mapping과 데이터 경로를 확인합니다. 다른 장치로부터의 모든 접근 격리나 실제 비일관 cache 환경의 유지보수까지 검증한 것은 아닙니다. `dma_alloc_coherent()`의 CPU 포인터에 임의로 `virt_to_phys()`를 적용하는 방식도 일반적인 DMA 주소 확인법이 아닙니다. 장치에는 API가 돌려준 `dma_addr_t`를 전달합니다.
 
 ### 완료와 data를 함께 확인한 예
 
@@ -154,7 +169,7 @@ group 12 type=DMA devs=0000:03:00.0
 
 root port 아래의 NVMe(group 10)와 igb(group 12)는 혼자 group을 가집니다. QEMU root port에는 ACS Capability가 있습니다([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 `[148 v1] Access Control Services`). 반면 XIO3130 switch의 downstream port에는 ACS가 없어서, 그 아래 장치는 downstream port와 같은 group에 묶였습니다. `edu`를 VFIO로 넘기려면 group 6의 다른 구성원도 함께 처리해야 한다는 뜻입니다. [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)에서 다룹니다.
 
-group type은 `DMA`(IOVA 변환)와 `identity`(변환 없음)가 있고, 위 실험처럼 드라이버가 없을 때 sysfs로 바꿀 수 있습니다.
+Group 번호와 구성은 열거 결과이므로 고정 식별자로 쓰지 않습니다. Linux v6.12의 `iommu_group_store_type()`은 `identity`·`DMA`·`DMA-FQ`·`auto` 요청을 처리합니다. 일반적인 domain 교체는 `CAP_SYS_ADMIN`·`CAP_SYS_RAWIO`와 group 전체의 owner 조건을 검사합니다. 대상 endpoint만 unbind했다고 다른 구성원의 DMA ownership까지 해제된 것은 아닙니다. 이번 group의 pcieport는 `driver_managed_dma` 드라이버였고, EDU를 뗀 상태에서 전환한 뒤 원래 type을 복원했습니다. DMA→DMA-FQ의 특수 처리와도 구분합니다.
 
 ## ATS·PRI·PASID와 SVA
 
@@ -166,20 +181,20 @@ group type은 `DMA`(IOVA 변환)와 `identity`(변환 없음)가 있고, 위 실
 | PRI | 장치가 page를 요청 | 장치 없음 |
 | PASID | 요청마다 address space를 구분 | 장치 없음 |
 
-장치가 process 주소 공간을 그대로 쓰는 SVA는 IOMMU 드라이버 지원이 필요합니다. Debian 13 arm64 커널은 `# CONFIG_ARM_SMMU_V3_SVA is not set`이라서, 이 커널에서는 SMMUv3로 SVA를 쓸 수 없습니다. virtio-net의 ATS가 꺼져 있는 것도 capability가 있다는 사실과 OS가 그 기능을 켰다는 사실이 다르다는 예입니다.
+장치가 process 주소 공간을 그대로 쓰는 SVA는 IOMMU 드라이버 지원이 필요합니다. 사용한 Debian 13 arm64 커널(6.12.118)은 `# CONFIG_ARM_SMMU_V3_SVA is not set`이라서, 이 커널에서는 SMMUv3로 SVA를 쓸 수 없습니다. virtio-net의 ATS가 꺼져 있는 것도 capability가 있다는 사실과 OS가 그 기능을 켰다는 사실이 다르다는 예입니다.
 
 ## IOMMUFD와 userspace
 
-IOMMUFD는 `/dev/iommu`로 I/O 주소 공간(IOAS)과 hardware page table(HWPT) 객체를 userspace에 주는 인터페이스입니다([Linux v6.12 IOMMUFD 문서](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/userspace-api/iommufd.rst)). Debian 13 arm64 커널은 `# CONFIG_IOMMUFD is not set`이고, 실제로 `/dev/iommu`가 없습니다(`ls: cannot access '/dev/iommu'`). VFIO는 group 방식의 `/dev/vfio/vfio`만 있습니다. 이 VM에서 IOMMUFD는 실행하지 않았습니다. 배포판 커널이라도 이 기능이 켜져 있는지부터 확인해야 하는 이유입니다.
+IOMMUFD는 `/dev/iommu`로 I/O 주소 공간(IOAS)과 hardware page table(HWPT) 객체를 userspace에 주는 인터페이스입니다([Linux v6.12 IOMMUFD 문서](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/userspace-api/iommufd.rst)). 사용한 Debian 13 arm64 커널(6.12.118)은 `# CONFIG_IOMMUFD is not set`이고, 실제로 `/dev/iommu`가 없습니다(`ls: cannot access '/dev/iommu'`). VFIO는 group 방식의 `/dev/vfio/vfio`만 있습니다. 이 VM에서 IOMMUFD는 실행하지 않았습니다. 배포판 커널이라도 이 기능이 켜져 있는지부터 확인해야 하는 이유입니다.
 
 ## 정리
 
-- `edu` DMA 왕복에서 CPU 물리 주소 0x135199000이 장치에는 IOVA 0xffff000으로 보였고, 4096바이트가 모두 맞았습니다.
+- 변환 domain에서 EDU의 28비트 DMA 주소로 coherent·streaming 4 KiB와 SG 8 KiB 왕복의 전체 데이터가 일치했습니다.
 - IOMMU를 identity로 바꾸자 28비트 DMA mask가 RAM(0x40000000부터)에 닿지 못해 `dma_set_mask()`가 `-EIO`를 냈습니다.
 - 매핑하지 않은 IOVA로의 DMA는 SMMU translation fault 1024번으로 막혔지만, 이 VM의 게스트 로그에는 SMMU event가 나오지 않았습니다.
 - SG는 장치에 반환 count개, unmap·sync에는 원래 `nents`를 씁니다.
 - ACS가 없는 switch port 아래 장치는 port와 같은 IOMMU group에 묶였습니다.
-- Debian 13 arm64 커널은 SMMUv3 SVA와 IOMMUFD가 꺼져 있습니다.
+- 사용한 6.12.118 커널은 SMMUv3 SVA와 IOMMUFD가 꺼져 있습니다. 배포판 전체의 기본값으로 일반화하지 않습니다.
 
 ## 다음 편
 

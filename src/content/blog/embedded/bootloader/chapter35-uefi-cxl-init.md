@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-CXL 메모리를 쓰려면 펌웨어가 넘기는 *지도*와 OS가 하는 *배선*이 둘 다 필요합니다. 지도는 ACPI CEDT입니다. CHBS가 host bridge 레지스터 위치를, CFMWS가 host physical address window를 알립니다. 배선은 HDM decoder를 host bridge부터 endpoint까지 차례로 프로그래밍하고 commit하는 일입니다. QEMU arm/virt + EDK2 + Debian 13(Linux 6.12)에서 실제로 해 보면 지도는 108바이트로 정확히 도착합니다. 그런데 arm64 커널은 마지막 commit에서 "Failed to synchronize CPU cache state"를 내고 region을 켜지 않습니다.
+CXL 메모리를 쓰려면 펌웨어가 넘기는 *지도*와 OS가 하는 *배선*이 둘 다 필요합니다. 지도는 ACPI CEDT입니다. CHBS가 host bridge 레지스터 위치를, CFMWS가 host physical address window를 알립니다. 배선은 host bridge와 endpoint 사이의 주소 경로를 HDM decoder로 맞추고 commit하는 일입니다. Linux v6.12의 `cxl_region_decode_commit()`은 endpoint에서 상위 port 방향으로 commit을 진행합니다. QEMU arm/virt + EDK2 + Debian 13(Linux 6.12)에서 실제로 해 보면 지도는 108바이트로 정확히 도착합니다. 그런데 arm64 커널은 마지막 commit에서 "Failed to synchronize CPU cache state"를 내고 region을 켜지 않습니다.
 
 [Ch 34](/blog/embedded/bootloader/chapter34-pcie-enumeration)에서는 U-Boot이 같은 CXL 장치를 아예 찾지 못했고, ECAM을 손으로 읽어 256 MiB Range와 64 KiB BAR를 확인했습니다. 이 장은 같은 토폴로지를 UEFI·ACPI 경로로 부팅해 Linux가 무엇을 받고 무엇을 직접 하는지 따라갑니다.
 
@@ -124,7 +124,7 @@ cap_pmem=1
 10000000000-100ffffffff : CXL Window 0
 ```
 
-이 구조에 *없는* 것도 확인해 둘 만합니다. CHBS는 UID·version·레지스터 주소만, CFMWS는 window·interleave·허용 용도·target만 담습니다. endpoint 장치 목록이나 용량, 장치 인증 상태를 담는 필드는 없습니다. 장치가 256 MiB라는 정보는 [Ch 34](/blog/embedded/bootloader/chapter34-pcie-enumeration)에서 본 장치 자신의 DVSEC Range에 있고, 커널은 그것을 `mem0/ram/size=0x10000000`으로 보여 줍니다.
+이 구조에 *없는* 것도 확인해 둘 만합니다. CHBS는 UID·version·레지스터 주소만, CFMWS는 window·interleave·허용 용도·target만 담습니다. endpoint 장치 목록이나 용량, 장치 인증 상태를 담는 필드는 없습니다. 장치의 DVSEC Range에서도 256 MiB를 관찰했지만, **Linux의 `mem0/ram/size`가 그 필드를 그대로 옮긴 값은 아닙니다.** v6.12 `drivers/cxl/pci.c`는 `cxl_dev_state_identify()`로 mailbox Identify 명령을 보내 total·volatile·persistent capacity를 얻습니다. `cxl_mem_create_range_info()`는 partition 지원 여부에 따라 이 값 또는 Get Partition Info의 active 용량으로 DPA·RAM·PMEM 자원을 만들고, `ram_size_show()`는 그 RAM 자원의 크기를 출력합니다. 이 구성에서는 그 결과도 `0x10000000`이지만, 값이 같다는 사실과 정보를 얻은 경로는 구분해야 합니다.
 
 ## 부팅 직후 decoder 상태 — 펌웨어는 배선하지 않았다
 
@@ -161,19 +161,21 @@ Linux의 CXL BIOS/EFI 문서도 "Programming of HDM decoders and switch ports is
 `cxl` CLI 없이 Linux v6.12 `Documentation/ABI/testing/sysfs-bus-cxl`에 적힌 순서대로 sysfs에 직접 썼습니다.
 
 ```bash title="create-ram-region.sh"
+#!/bin/sh
+set -eu
 D=/sys/bus/cxl/devices
-R=$(cat $D/decoder0.0/create_ram_region)      # region0
-echo $R > $D/decoder0.0/create_ram_region
-echo 1 > $D/region0/interleave_ways
-echo 256 > $D/region0/interleave_granularity
-echo 0x10000000 > $D/region0/size             # root decoder window에서 HPA 할당
-echo ram > $D/decoder2.0/mode
-echo 0x10000000 > $D/decoder2.0/dpa_size      # 장치 DPA 할당
-echo decoder2.0 > $D/region0/target0
-echo 1 > $D/region0/commit
+R=$(cat "$D/decoder0.0/create_ram_region")
+echo "$R" > "$D/decoder0.0/create_ram_region"
+echo 1 > "$D/$R/interleave_ways"
+echo 256 > "$D/$R/interleave_granularity"
+echo 0x10000000 > "$D/$R/size"
+echo ram > "$D/decoder2.0/mode"
+echo 0x10000000 > "$D/decoder2.0/dpa_size"
+echo decoder2.0 > "$D/$R/target0"
+echo 1 > "$D/$R/commit"
 ```
 
-마지막 줄 전까지는 모두 성공했습니다(`rc=0`).
+위 decoder 이름은 이 실험의 토폴로지에서 확인한 값입니다. 새 region 이름은 읽어 온 `$R`을 계속 사용하며, 중간 쓰기가 실패하면 `set -e`로 중단합니다. 아래 실행에서는 마지막 줄 전까지 모두 성공했습니다(`rc=0`).
 
 ```text
 R=region0
@@ -246,7 +248,9 @@ CONFIG_DEV_DAX_CXL=m
 CONFIG_DEV_DAX_KMEM=m
 ```
 
-이 결과는 펌웨어 설계 선택으로 이어집니다. Linux 6.12 arm64에서는 OS가 sysfs로 region을 새로 commit하는 경로가 막혀 있습니다. 같은 파일에서 펌웨어가 이미 commit한 decoder를 발견해 region을 조립하는 경로는 다릅니다. target 설정이 성공하면 "in the autodiscovery case then the region is already committed"라는 주석과 함께 상태를 `CXL_CONFIG_COMMIT`으로 바로 바꾸고, `commit_store()`의 cache 무효화 단계를 거치지 않습니다. 그래서 arm64에서는 펌웨어의 사전 commit이 사실상 남은 경로입니다. 이 실험은 사전 commit 펌웨어를 쓰지 않았으므로 그 경로는 소스로만 확인했습니다. 조합(arm64, 6.12)이 바뀌면 결론도 다시 확인해야 합니다.
+이 결과는 펌웨어 설계 선택으로 이어집니다. Linux 6.12 arm64에서는 OS가 sysfs로 region을 새로 commit하는 경로가 막혀 있습니다. 같은 파일에서 펌웨어가 이미 commit한 decoder를 발견해 region을 조립하는 경로는 다릅니다. target 설정이 성공하면 "in the autodiscovery case then the region is already committed"라는 주석과 함께 상태를 `CXL_CONFIG_COMMIT`으로 바로 바꾸고, `commit_store()`의 cache 무효화 단계를 거치지 않습니다. 이는 이미 설정된 region을 발견하는 경로가 수동 commit 경로와 다른 상태 전이를 사용한다는 뜻입니다. 사전 commit만 하면 Linux에서 항상 사용 가능한 RAM이 된다는 보장은 아닙니다. decoder·target·DPA 구성과 뒤이은 region 드라이버 연결도 성립해야 합니다. 이 실험은 사전 commit 펌웨어를 쓰지 않았으므로 그 경로는 소스로만 확인했습니다. 조합(arm64, 6.12)이 바뀌면 결론도 다시 확인해야 합니다.
+
+추가 검증에서는 아직 interleave·크기·target을 설정하지 않은 region에 먼저 commit을 요청했습니다. 이때도 같은 ENXIO였지만 cache 경고는 없었습니다. `commit_store()`가 region 상태가 `CXL_CONFIG_ACTIVE`보다 이르면 cache 검사 전에 같은 오류를 반환하기 때문입니다. 따라서 ENXIO만으로 cache 지원 부재를 판정하지 않고, 설정 완료 여부·커널 설정·`Failed to synchronize CPU cache state` 메시지를 함께 확인해야 합니다. 이번 재검증은 Debian `6.12.118+deb13-arm64`에서 이 두 경로를 모두 구분했습니다.
 
 ## SRAT와 NUMA node
 
@@ -265,14 +269,14 @@ SRAT는 DRAM 4 GiB와 `maxmem`용 hotplug 범위만 기술하고, 1 TiB의 CXL w
 | --- | --- | --- |
 | PCI 장치만 있고 `/sys/bus/cxl` 객체가 없음 | U-Boot 경로(Ch 34) | ACPI0016 host bridge·CEDT 존재, `cxl_acpi` 로드 |
 | `CXL Window`는 있으나 region 없음 | 부팅 직후 상태 | 펌웨어 사전 commit 여부(`decoders_committed`), OS region 생성 |
-| region 생성 중 `commit` ENXIO | arm64 6.12의 cache invalidate 부재 | `ARCH_HAS_CPU_CACHE_INVALIDATE_MEMREGION`, 펌웨어 사전 commit |
+| region 생성 중 `commit` ENXIO | 설정 미완료도 같은 errno, 이 구성은 cache invalidate 부재 | interleave·size·target, cache 경고, `ARCH_HAS_CPU_CACHE_INVALIDATE_MEMREGION` |
 | node는 있는데 MemTotal 0 | node 1 | region commit·dax 장치·kmem online |
 | Restrictions에 모르는 비트 | 0x2f의 bit 5 | 사용하는 커널의 `actbl1.h` 정의 |
 
 ## 정리
 
 - 이 구성의 CEDT는 QEMU가 만들어 EDK2가 설치합니다. CHBS 32바이트와 CFMWS 40바이트에는 host bridge UID·레지스터 위치·HPA window·interleave·용도 비트만 있습니다.
-- 커널은 CFMWS를 root decoder로 옮깁니다(1 TiB, 4 GiB, target 12). 장치 용량은 장치의 DVSEC에서 읽습니다.
+- 커널은 CFMWS를 root decoder로 옮깁니다(1 TiB, 4 GiB, target 12). 장치 RAM·persistent 용량은 mailbox Identify·partition 정보로 구성하며, DVSEC의 관찰값과 구분합니다.
 - 펌웨어는 HDM decoder를 프로그래밍하지 않았습니다. Linux 문서도 그것을 요구하지 않습니다.
 - sysfs로 region을 만드는 데까지는 성공했지만, arm64 Linux 6.12는 CPU cache 무효화 수단이 없어 commit을 ENXIO로 거부했습니다.
 - SRAT가 기술하지 않은 CFMWS에도 커널이 NUMA node를 만들며, commit 전까지 그 node의 메모리는 0입니다.

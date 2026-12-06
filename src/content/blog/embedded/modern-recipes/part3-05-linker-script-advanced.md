@@ -118,7 +118,7 @@ SECTIONS
 ```text
   [ 7] .noinit_buf       NOBITS          20000008 020008 000040 00  WA  0   0  4
 ```
-`NOLOAD` section은 부팅 코드가 `.bss`처럼 0으로 지우지도 않으므로, reset을 거쳐도 남아야 하는 값(backup SRAM, reset 원인 기록)에 씁니다.
+`NOLOAD`는 startup 코드의 동작을 지정하지 않습니다. 위 section을 `.bss`의 초기화 범위 밖에 두고 startup도 이를 건드리지 않아야 내용이 유지됩니다. reset·전원 차단 뒤의 보존 여부는 SRAM의 전원 영역과 칩 reset 동작에 달려 있습니다([GNU ld Output Section Type](https://sourceware.org/binutils/docs/ld/Output-Section-Type.html)).
 
 ### 4) Dual-bank A/B 분할
 
@@ -192,7 +192,7 @@ MEMORY
 
 SECTIONS
 {
-    /* 일반 .text, .data, .bss ... > SRAM1 */
+    /* 일반 .text, .data, .bss ... > SRAM */
     
     .dma_buffer (NOLOAD) :
     {
@@ -222,8 +222,11 @@ extern void (*const vectors[16])(void);   /* the Flash table in .isr_vector */
 
 for (int i = 0; i < 16; i++) _vector_ram[i] = (uint32_t)vectors[i];
 _vector_ram[15] = (uint32_t)ram_systick;   /* SysTick = exception 15 */
-__asm volatile("dsb");
+/* 관련 IRQ를 막은 상태에서 table을 완성한 뒤 전환합니다. */
+__asm volatile("dsb" ::: "memory");
 SCB->VTOR = (uint32_t)_vector_ram;
+__asm volatile("dsb" ::: "memory");
+__asm volatile("isb" ::: "memory");
 ```
 
 ```text
@@ -232,6 +235,12 @@ ticks from RAM SysTick handler = 0x00000001
 ```
 
 VTOR가 512 byte 정렬된 RAM 주소(0x20000200)를 가리키고, SysTick이 RAM table의 handler로 갔습니다.
+
+## 예제 재현
+
+본문의 `.ramfunc` 배치·복사 코드를 사용해 QEMU에서 실행 중 PC가 RAM 범위인지 확인했습니다. `.noinit_buf`는 startup 초기화 범위 밖에 두었을 때만 설정값을 유지했고, overlay 두 section의 VMA 일치·LMA 분리도 ELF로 확인했습니다. 전원 차단 뒤 backup SRAM 보존과 cache가 있는 실제 칩의 동작은 이번 시험 대상이 아닙니다.
+
+실행 방법과 도구 조건은 [3-01의 예제 재현](/blog/embedded/modern-recipes/part3-01-cross-compiler#예제-재현)에 정리했습니다.
 
 ## 측정 / 비교
 
@@ -244,7 +253,7 @@ VTOR가 512 byte 정렬된 RAM 주소(0x20000200)를 가리키고, SysTick이 RA
 
 | 명령/속성 | 의미 |
 | --- | --- |
-| `(NOLOAD)` | section을 `NOBITS`로 — 파일에 내용이 없고 부팅 때 복사·초기화하지 않음 |
+| `(NOLOAD)` | 이 ELF 출력에서는 `NOBITS`로 배치. startup 초기화 범위는 별도 설정 |
 | `KEEP(...)` | gc-sections에서 보호 |
 | `LOADADDR(.x)` | section의 LMA 주소 반환 |
 | `AT(addr)` | 명시적 LMA 지정 |
@@ -284,7 +293,7 @@ overlay group A → B 복사 도중 IRQ가 들어와 A의 함수를 호출하면
 
 - LMA와 VMA 분리로 코드/데이터의 저장 위치와 실행 위치를 따로 정할 수 있습니다.
 - `.ramfunc`로 함수를 RAM에서 실행하려면 startup의 복사가 꼭 필요합니다.
-- `(NOLOAD)` section은 파일에 내용이 없고 0으로 지워지지도 않습니다.
+- 이 ELF 출력의 `(NOLOAD)` section은 파일에 내용이 없습니다. 초기화하지 않으려면 startup의 초기화 범위에서도 제외해야 합니다.
 - OVERLAY는 같은 VMA에 LMA만 다른 section을 만들고, LMA를 떨어뜨리면 binary 이미지가 그만큼 커집니다.
 - A/B slot은 slot별로 따로 빌드하고 경계를 flash sector에 맞춥니다.
 - `--gc-sections`로 미참조 section을 제거할 수 있으며, 절감 폭은 프로젝트별로 측정해야 합니다.

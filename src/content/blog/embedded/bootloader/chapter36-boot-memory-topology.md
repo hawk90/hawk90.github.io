@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-펌웨어는 메모리 토폴로지를 ACPI 테이블 세 개로 넘깁니다. SRAT는 "어느 주소가 어느 proximity domain인가", SLIT는 "domain 사이 상대 거리", HMAT는 "initiator에서 target까지의 latency·bandwidth"입니다. Linux는 이것을 NUMA node, `distance`, memory tier로 바꿉니다. QEMU로 두 node를 만들어 보면, SLIT 거리 40만으로는 두 node가 같은 tier에 남습니다. HMAT에 300 ns·5 GB/s를 넣어야 메모리 전용 node가 tier4에서 tier54로 떨어지고 demotion 대상이 됩니다. zone은 이 테이블과 상관없이 주소로 정해지고, SRAT의 hotplug 범위는 커널에 ACPI memory hotplug 드라이버가 없으면 쓰이지 않습니다.
+이번 NUMA 실험에서 중심이 되는 펌웨어 입력은 ACPI 테이블 세 개입니다. SRAT는 "어느 주소가 어느 proximity domain인가", SLIT는 "domain 사이 상대 거리", HMAT는 "initiator에서 target까지의 latency·bandwidth"입니다. Linux는 이것을 NUMA node, `distance`, memory tier로 바꿉니다. QEMU로 두 node를 만들어 보면, SLIT 거리 40만으로는 두 node가 같은 tier에 남습니다. HMAT에 300 ns·5 GiB/s를 넣어야 메모리 전용 node가 tier4에서 tier54로 떨어지고 demotion 대상이 됩니다. zone은 주소·DMA 도달 범위와 커널 정책으로 정해집니다. 이 게스트의 ACPI DIMM 추가 경로는 memory hotplug 드라이버가 없어 진행되지 않았습니다.
 
 [Ch 34](/blog/embedded/bootloader/chapter34-pcie-enumeration)·[Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)에서는 CXL window가 node 1이 되고도 0 kB로 남는 것까지 봤습니다. 이 장은 CXL을 빼고, 펌웨어 테이블 하나하나가 커널의 어느 결정으로 이어지는지 확인합니다.
 
@@ -23,11 +23,13 @@ topics: ["embedded"]
 | QEMU | 11.1.3, `-M virt,gic-version=3,hmat=on -cpu max -smp 4 -m 4g,maxmem=8g,slots=4` |
 | NUMA | node 0: CPU 0–3 + 2 GiB, node 1: 메모리 전용 2 GiB (`-numa node,...,initiator=0`) |
 | SLIT | `-numa dist,src=0,dst=1,val=40` |
-| HMAT | initiator 0 → node 0: 100 ns, 20 GB/s / → node 1: 300 ns, 5 GB/s (`-numa hmat-lb`) |
+| HMAT | initiator 0 → node 0: 100 ns, 20 GiB/s / → node 1: 300 ns, 5 GiB/s (`-numa hmat-lb`) |
 | 비교 부팅 | 같은 구성에서 `hmat=on`과 `hmat-lb`·`initiator`만 제거 |
 | 펌웨어·게스트 | `edk2-aarch64-code.fd`, Debian 13 arm64, 커널 `6.12.116+deb13-arm64` |
 
 HMAT의 숫자는 측정값이 아니라 QEMU 옵션으로 넣은 값입니다. 실제 플랫폼에서도 사정은 같아서, Linux v6.12 `Documentation/admin-guide/mm/numaperf.rst`는 이 값이 "correspond to the rated latency and bandwidth for the platform"이라고 적습니다. 펌웨어가 정한 정격값이고 애플리케이션의 실측이 아닙니다.
+
+추가 재검증은 Debian `6.12.118+deb13-arm64`에서 수행했습니다. HMAT 유무에 따른 tier4/tier54·SLIT 거리40·zone의 페이지 수를 다시 확인했고, 두 구성 모두 QEMU에 1 GiB DIMM을 추가한 뒤에도 guest memory block 수가 32개로 유지됐습니다. 아래의 `6.12.116` 로그와 새 실행 버전은 구분합니다.
 
 ## 펌웨어가 넘긴 테이블
 
@@ -144,9 +146,9 @@ tier 번호는 Linux v6.12 `mm/memory-tiers.c`의 계산 그대로입니다. 먼
 | 0 (기본 DRAM) | 576 | 576 >> 7 = 4 |
 | 1 | 576 × 600 / 200 × 40960 / 10240 = 6912 | 6912 >> 7 = 54 |
 
-계산 결과가 sysfs의 `memory_tier4`·`memory_tier54`와 같습니다. tier가 둘로 나뉘자 부팅 로그에 "Demotion targets for Node 0: preferred: 1"이 나옵니다. 내려보낼 곳이 정해졌다는 뜻일 뿐, 실제로 reclaim이 page를 옮기지는 않습니다. 이 게스트의 `/sys/kernel/mm/numa/demotion_enabled`는 `false`였습니다. 펌웨어가 HMAT를 넘겨도 demotion을 켜는 것은 운영 정책입니다. tier 번호 4와 54는 계산 결과일 뿐 "DRAM = 0, CXL = 1" 같은 고정 라벨이 아닙니다. 같은 커널에서도 HMAT 값이 달라지면 번호가 바뀝니다.
+계산 결과가 sysfs의 `memory_tier4`·`memory_tier54`와 같습니다. tier가 둘로 나뉘자 부팅 로그에 "Demotion targets for Node 0: preferred: 1"이 나옵니다. 내려보낼 후보가 정해졌다는 뜻이며, 이것만으로 실제 reclaim이 page를 옮겼다는 뜻은 아닙니다. 이 게스트의 `/sys/kernel/mm/numa/demotion_enabled`는 `false`였습니다. 펌웨어가 HMAT를 넘겨도 demotion을 켜는 것은 운영 정책입니다. tier 번호 4와 54는 계산 결과일 뿐 "DRAM = 0, CXL = 1" 같은 고정 라벨이 아닙니다. 같은 커널에서도 HMAT 값이 달라지면 번호가 바뀝니다.
 
-## Zone은 주소로 정해진다
+## Zone은 주소·DMA 범위·커널 정책으로 정해진다
 
 같은 부팅의 zone 범위입니다.
 
@@ -178,7 +180,7 @@ Node 1, zone  Movable
 
 (DMA32·Device zone과 `managed` 줄 생략)
 
-node 1이 느린 tier라는 사실은 zone에 반영되지 않습니다. 펌웨어 테이블에는 zone을 지정하는 필드가 없고, ZONE_MOVABLE도 비어 있습니다. ZONE_MOVABLE은 부팅 인자나 memory online 정책으로 커널이 정합니다.
+node 1이 느린 tier라는 사실은 zone에 반영되지 않습니다. 이 SRAT·SLIT·HMAT가 특정 페이지의 zone 이름을 직접 지정하지는 않으며, 여기서는 ZONE_MOVABLE도 비어 있습니다. 그렇다고 zone이 모든 펌웨어 정보와 무관한 것은 아닙니다. arm64 v6.12 `zone_sizes_init()`은 ACPI IORT와 DT의 DMA 도달 범위를 읽어 DMA 경계를 제한합니다. 이 구성의 4 GiB 경계도 해당 커널 설정과 플랫폼 범위에서 나온 결과입니다. ZONE_MOVABLE은 부팅 인자나 memory online 정책으로 커널이 정합니다.
 
 ## SRAT의 hotplug 범위는 드라이버가 있어야 쓰인다
 
@@ -246,9 +248,9 @@ Linux v6.12 `drivers/acpi/Kconfig`의 도움말은 이 드라이버가 "fields n
 
 - SRAT는 주소와 CPU를 node에 묶습니다. 메모리 전용 node도 생기며, PXM과 node 번호가 같다는 보장은 없습니다.
 - SLIT 거리는 `distance`와 fallback 순서에 쓰입니다. Linux 6.12에서 memory tier를 나누지는 않습니다.
-- HMAT의 정격 latency·bandwidth가 abstract distance가 되고, 그 값을 7비트 민 것이 tier 번호입니다. 300 ns·5 GB/s node는 tier54, demotion 대상이 됐습니다. 실제 demotion은 `demotion_enabled`가 켜져야 일어납니다.
-- zone은 주소로 정해집니다. 느린 node라도 4 GiB 아래면 DMA zone입니다.
-- SRAT의 hotplug 범위와 QEMU DIMM이 있어도 `ACPI_HOTPLUG_MEMORY`가 없는 커널은 그 메모리를 쓰지 않습니다.
+- HMAT의 정격 latency·bandwidth가 abstract distance가 되고, 그 값을 7비트 민 것이 tier 번호입니다. 300 ns·5 GiB/s node는 tier54, demotion 대상이 됐습니다. 실제 demotion은 `demotion_enabled`가 켜져야 일어납니다.
+- zone은 주소·DMA 도달 범위·부팅 및 online 정책으로 정해집니다. 이 게스트에서는 느린 node도 4 GiB 아래 부분은 DMA zone입니다.
+- 이 ACPI DIMM 동적 추가 경로에서는 SRAT 범위와 QEMU 장치가 있어도 `ACPI_HOTPLUG_MEMORY`가 없어 새 메모리가 online되지 않았습니다.
 
 ## 다음 편
 

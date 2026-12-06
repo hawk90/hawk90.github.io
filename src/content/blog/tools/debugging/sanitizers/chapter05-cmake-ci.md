@@ -103,7 +103,7 @@ function(enable_sanitizers target)
 
     if(ENABLE_MSAN)
         if(sanitizers)
-            message(FATAL_ERROR "MSan incompatible with other sanitizers")
+            message(FATAL_ERROR "This example uses MSan as a separate build")
         endif()
         if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             message(FATAL_ERROR "MSan requires upstream Clang")
@@ -119,6 +119,8 @@ function(enable_sanitizers target)
         include(CheckCXXSourceCompiles)
         string(MAKE_C_IDENTIFIER "SAN_${sanitizers_str}" probe)
         set(CMAKE_REQUIRED_FLAGS "-fsanitize=${sanitizers_str}")
+        # 상위 toolchain이 STATIC_LIBRARY를 골라도 런타임 링크를 확인합니다.
+        set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
         check_cxx_source_compiles("int main() { return 0; }" ${probe})
         if(NOT ${probe})
             message(FATAL_ERROR "Sanitizer compile/link probe failed")
@@ -178,7 +180,7 @@ int main() {
 | `-DENABLE_MSAN=ON` | `This MSan example requires Linux` | — | 통과 | `MSan requires upstream Clang` |
 | `-DENABLE_ASAN=ON -DENABLE_TSAN=ON` | `ASan + TSan cannot coexist` | — | — | — |
 
-`release`는 test preset이 없어 구성·빌드까지만 했습니다. `SAN_address_undefined`, `SAN_thread_undefined`, `SAN_memory`라는 이름으로 `check_cxx_source_compiles` probe가 돌고 `Success`가 찍혔습니다. probe는 컴파일과 링크만 확인하므로, 런타임 기동이나 종속 라이브러리 전체의 MSan 계측까지 검증하지 않습니다.
+`release`는 test preset이 없어 구성·빌드까지만 했습니다. `SAN_address_undefined`, `SAN_thread_undefined`, `SAN_memory`라는 이름으로 `check_cxx_source_compiles` probe가 돌고 `Success`가 찍혔습니다. probe는 컴파일과 실행 파일 링크만 확인합니다. 결과는 캐시되므로 toolchain·sysroot·검사 플래그를 바꿀 때 새 빌드 디렉터리에서 다시 확인합니다. 이 probe로는 런타임 기동이나 종속 라이브러리 전체의 MSan 계측까지 검증하지 않습니다.
 
 정적 라이브러리는 자체 링크 단계가 없어서, 필요한 런타임 링크 옵션을 `INTERFACE`로 소비자에게 넘깁니다. 이 부분을 `PRIVATE`로 바꾸고 `core`만 `enable_sanitizers()`한 소비자를 만들자 Homebrew LLVM에서 `Undefined symbols for architecture arm64: "___asan_init"`으로 링크가 실패했습니다. `INTERFACE`로 되돌리면 소비자 실행 파일이 `libclang_rt.asan_osx_dynamic.dylib`에 링크되고 `answer=42`를 출력했습니다.
 
@@ -245,17 +247,20 @@ int main() {
     {
       "name": "asan",
       "configurePreset": "asan",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
     },
     {
       "name": "tsan",
       "configurePreset": "tsan",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
     },
     {
       "name": "asan-macos",
       "configurePreset": "asan-macos",
-      "output": { "outputOnFailure": true }
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
     }
   ]
 }
@@ -531,7 +536,7 @@ env:
 
 ### "TSan이 false positive 너무 많아"
 
-**원인**: 외부 라이브러리 / 사용자 모드 동기화 / lock-free 알고리즘.
+**확인**: lock-free 코드나 외부 라이브러리라는 이유만으로 오탐은 아닙니다. 실제 happens-before와 객체 수명·회수 규칙을 먼저 대조합니다.
 
 **해결**:
 1. *Suppression 파일* 작성 — 외부 라이브러리 무시. `race:` 대신 `race_top:`이나 함수 이름처럼 좁은 규칙을 씁니다. 4장에서 `race:libstdc++.so` 한 줄이 진짜 레이스를 지웠습니다.

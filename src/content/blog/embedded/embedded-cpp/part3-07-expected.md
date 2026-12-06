@@ -69,11 +69,11 @@ if (r) {                    // 또는 r.has_value()
 }
 ```
 
-`std::unexpected<E>`는 명시적 에러 wrapper입니다. `std::expected<T, E>`의 implicit 변환을 막아 T와 E가 같은 타입일 때 모호함을 방지합니다.
+`std::unexpected<E>`는 에러 대안으로 생성하도록 지정하는 wrapper입니다. 값 생성의 암시적 변환을 전부 금지하는 장치는 아닙니다. T와 E가 같아도 `42`는 값, `std::unexpected(42)`는 에러로 구분합니다.
 
 ## sizeof와 layout
 
-`expected<T, E>`는 내부적으로 union과 태그 bit로 구성됩니다.
+`expected<T, E>`는 T 또는 E 중 활성 대안과 보유 상태를 저장합니다. union·태그는 전형적인 구현이며 정확한 레이아웃은 표준이 고정하지 않습니다.
 
 ```cpp
 sizeof(std::expected<int, ErrorEnum>);
@@ -98,7 +98,7 @@ expected 자체는 값을 내부에 보관합니다. 저장 기간은 expected �
 #endif
 ```
 
-미지원 환경에서는 [TartanLlama/expected](https://github.com/TartanLlama/expected)의 C++11/14/17용 구현을 검토할 수 있습니다. release·구성 매크로를 고정하고 std와 API·실패 정책 차이를 확인합니다. 이 장의 실행 예제는 std만 사용하며 tl 라이브러리 성공을 검증했다고 주장하지 않습니다.
+미지원 환경에서는 [TartanLlama/expected](https://github.com/TartanLlama/expected)의 C++11/14/17용 구현을 검토할 수 있습니다. release·구성 매크로를 고정하고 std와 API·실패 정책 차이를 확인합니다. 이 장의 named 예제는 std를 사용합니다. 재검토에서는 tl::expected 1.3.1도 별도 fixture로 빌드해 API 차이를 구분했습니다.
 
 ## Monadic operations (C++23)
 
@@ -133,7 +133,7 @@ auto result = read_register(0x10)
 | `.value_or(default)` | 성공 값 또는 default를 반환합니다 |
 | `.has_value()` | bool로 보유 여부를 반환합니다 |
 
-실패 뒤 and_then·transform의 성공 콜백은 건너뜁니다. or_else·transform_error는 실패 시 호출되며 or_else가 복구하면 뒤의 성공 연산이 다시 실행될 수 있습니다. and_then은 동일 에러 타입, or_else는 동일 값 타입을 유지해야 합니다.
+실패 뒤 and_then·transform의 성공 콜백은 건너뜁니다. or_else·transform_error는 실패 시 호출되며 or_else가 복구하면 뒤의 성공 연산이 다시 실행될 수 있습니다. and_then은 동일 에러 타입, or_else는 동일 값 타입을 유지해야 합니다. `value_or(make_default())`의 인자는 성공 상태여도 함수 호출 전에 평가됩니다. 비싼 fallback을 실패 시에만 계산하려면 상태 분기나 `or_else`를 사용합니다.
 
 ## 임베디드 — Driver chain
 
@@ -347,7 +347,7 @@ Homebrew Clang 23.1.5와 g++-16 모두 `-std=c++23 -fno-exceptions -Wall -Wextra
 
 ## 근거와 검증 범위
 
-2026-11-16에 `expected-check.cpp`와 `sizeof`·`value()`·`==`·nodiscard 시험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·WCET·tl::expected 빌드는 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `expected-check.cpp`와 `sizeof`·`value()`·`==`·nodiscard 시험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·WCET는 검증하지 않았습니다. 재검토에서 tl::expected 1.3.1의 별도 빌드를 확인했습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [expected 값·에러·monadic 계약](https://eel.is/c++draft/expected)
 
