@@ -168,7 +168,16 @@ function parse(path) {
       .replace(/`[^`]*`/g, ' ')
       .replace(/<[^>]+>/g, ' ')
       .replace(/\$[^$\n]+\$/g, ' ');
-    recs.push({ n, kind, text: t, clean });
+    // `plain` drops internal link labels too: such a label repeats another post's
+    // title, so its terms and acronyms are not this post's own wording.
+    const plain = t
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]*)\]\((?:\/|#)[^)]*\)/g, ' ')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/`[^`]*`/g, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\$[^$\n]+\$/g, ' ');
+    recs.push({ n, kind, text: t, clean, plain });
   });
   const headings = recs.filter((r) => r.kind === 'heading').map((r) => {
     const h = r.text.match(/^(#+)\s+(.*?)\s*#*$/);
@@ -294,7 +303,33 @@ function acronymSeen(series, upTo) {
 // Running prose only: a table of contents or a catalog table lists acronyms
 // that the chapter about them explains, so it is not their first use.
 function runningText(post) {
-  return post.recs.filter((r) => r.kind === 'prose' || r.kind === 'quote').map((r) => r.clean).join('\n');
+  return post.recs.filter((r) => (r.kind === 'prose' || r.kind === 'quote') && !inPreview(post, r.n)).map((r) => r.plain).join('\n');
+}
+// A "다음 장/편" section names the next chapter's topic; that chapter explains it.
+function inPreview(post, n) {
+  const s = post.sections.findLast((x) => x.n < n);
+  return !!s && /^다음\s?(장|편|글|단계)|예고/.test(s.title);
+}
+// "Exception Level" spells out EL even without the ACR(Full Name) form.
+function spelledOut(acr, text) {
+  const words = text.match(/[A-Za-z][A-Za-z0-9]*/g) ?? [];
+  for (let i = 0; i + acr.length <= words.length; i++) {
+    const run = words.slice(i, i + acr.length);
+    if (run.every((w, k) => /^[A-Z]/.test(w) && w[0] === acr[k] && w.length > 1)) return true;
+  }
+  return false;
+}
+// Names this post's code defines (macros, enum/task names) are identifiers, not
+// acronyms. Log output in code blocks does not count: it uses real acronyms.
+function codeNames(post) {
+  const out = new Set();
+  const def = /#\s*define\s+([A-Z][A-Z0-9_]+)|\b([A-Z][A-Z0-9_]+)\s*(?:\(|=[^=]|,\s*$|;)/g;
+  for (const b of post.code) {
+    if (/^(text|console|log|output|sh|bash|shell)?$/.test(b.lang) && !b.lines.some((l) => /#\s*define|[;{}]\s*$/.test(l.text))) continue;
+    for (const l of b.lines) for (const m of l.text.matchAll(def)) out.add(m[1] ?? m[2]);
+  }
+  for (const r of post.recs) for (const m of r.text.matchAll(/`([A-Z][A-Z0-9_]+)(?:\(\))?`/g)) out.add(m[1]);
+  return out;
 }
 function acronyms(text) {
   const out = new Set();
@@ -405,7 +440,8 @@ function check(post) {
       let n = 0;
       let first = null;
       for (const r of prose) {
-        const line = r.clean;
+        // Link labels quote another post's title; quoted text quotes a source.
+        const line = r.plain.replace(/"[^"\n]*"|“[^”\n]*”|'[^'\n]*'|‘[^’\n]*’/g, ' ');
         const hl = hangulCount(line);
         const lat = (line.match(/[A-Za-z]+/g) ?? []).join('').length;
         if (f.latin && lat > 3 * Math.max(1, hl)) continue; // an English sentence
@@ -490,9 +526,20 @@ function check(post) {
   if (series) {
     const prof = profileFor(series);
     const seen = acronymSeen(series, post);
+    const names = codeNames(post);
     for (const a of acronyms(runningText(post))) {
-      if (seen.has(a) || prof.known.has(a) || expanded(a, text)) continue;
-      const line = post.recs.filter((r) => r.kind === 'prose' || r.kind === 'quote').find((r) => new RegExp(`(?<![A-Za-z0-9_-])${a}s?(?![A-Za-z0-9_-])`).test(r.clean));
+      if (seen.has(a) || prof.known.has(a) || expanded(a, text) || names.has(a)) continue;
+      const re = new RegExp(`(?<![A-Za-z0-9_-])${a}s?(?![A-Za-z0-9_-])`);
+      const line = post.recs.filter((r) => (r.kind === 'prose' || r.kind === 'quote') && !inPreview(post, r.n)).find((r) => re.test(r.plain));
+      // A table row above the first use whose first cell is the acronym and whose
+      // other cells describe it in Korean already introduced it (a command table).
+      const defRow = (r) => {
+        const cells = r.clean.split('|').slice(1, -1).map((c) => c.trim());
+        return cells.length >= 2 && re.test(cells[0]) && cells[0].length <= a.length + 12 && cells.slice(1).some((c) => hangulCount(c) >= 4);
+      };
+      if (line && post.recs.some((r) => r.n < line.n && r.kind === 'table' && defRow(r))) continue;
+      // Spelled out by its words ("Exception Level" for EL) at or before the first use.
+      if (line && spelledOut(a, post.recs.filter((r) => r.n <= line.n && r.clean).map((r) => r.clean).join('\n'))) continue;
       add('AUD-2', line?.n ?? null, `약어 ${a}가 시리즈에서 처음 나오는데 풀이 없음`, `첫 등장에 풀이 (형식: NOT-3)`);
     }
   }
