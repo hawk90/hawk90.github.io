@@ -1,6 +1,44 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+
+function verifyDma() {
+  const dmaRun = spawnSync(process.execPath, ['scripts/verify-performance-dma.mjs'], {
+    encoding: 'utf8', timeout: 30000, env: process.env
+  });
+  assert.equal(dmaRun.status, 0, dmaRun.stderr || dmaRun.stdout);
+  console.log(dmaRun.stdout.trim());
+  console.log('PASS part3-03 real PL080 functional model and assumed schedule checks; no target timing');
+}
+if (process.argv.includes('--dma-only')) {
+  verifyDma();
+  process.exit(0);
+}
+
+function verifyMmio() {
+  const result = spawnSync(process.execPath, ['scripts/verify-performance-mmio.mjs'], {
+    encoding: 'utf8', timeout: 30000, env: process.env
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  console.log(result.stdout.trim());
+}
+if (process.argv.includes('--mmio-only')) {
+  verifyMmio();
+  process.exit(0);
+}
+
+function verifyPowerChoice() {
+  const result = spawnSync(process.execPath, ['scripts/verify-performance-power-choice.mjs'], {
+    encoding: 'utf8', timeout: 30000, env: process.env
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  console.log(result.stdout.trim());
+}
+if (process.argv.includes('--power-only')) {
+  verifyPowerChoice();
+  process.exit(0);
+}
 
 const base = 'src/content/blog/embedded/performance-engineering';
 const files = [
@@ -35,12 +73,7 @@ assert.match(bus, /19개 bus master와 18개 bus slave/);
 assert.doesNotMatch(bus, /7×6 bus matrix/);
 console.log('PASS part3-02 positive counter-scope and STM32H743 connectivity checks; negative utilization/7x6 claims rejected');
 
-const dma = docs.get(files[2]);
-assert.match(dma, /HAL_DMA_Init\(&hdma\)/);
-assert.doesNotMatch(dma, /HAL_DMA_Init\(&hdma,\s*\./);
-assert.match(dma, /DMA1\/2도 memory bus로 memory-to-memory 전송이 가능/);
-assert.doesNotMatch(dma, /일반 DMA1\/2는 \*peripheral ↔ memory\*만 지원/);
-console.log('PASS part3-03 source-fence API-shape and DMA capability assertions (no MCU build/run)');
+verifyDma();
 
 const dmaVsCpu = docs.get(files[3]);
 const cpuCyclesPerByte = 1 / 3;
@@ -66,15 +99,14 @@ assert.match(storm, /약 16\.7%/);
 assert.doesNotMatch(storm, /1\.95 Mpps|220 Mcycle\/sec|22% ISR/);
 console.log('PASS part3-06 normal Ethernet wire-rate/CPU model; negative 1.95Mpps/22% model rejected');
 
-const mmio = docs.get(files[6]);
-assert.match(mmio, /고정된 배수로 표현하지 않습니다/);
-assert.doesNotMatch(mmio, /bandwidth가 8배/);
-console.log('PASS part3-07 positive platform-dependent WC scope; unsupported 8x assertion rejected');
+verifyMmio();
 
 const clocks = docs.get(files[7]);
 assert.match(clocks, /reset 상태는 MCU별로 다릅니다/);
 assert.match(clocks, /앞선 register write의 완료를 보장; clock 안정화 대기는 아님/);
 console.log('PASS part3-08 reset-value and DSB contract checks');
+
+verifyPowerChoice();
 
 const thermal = docs.get(files[9]);
 assert.match(thermal, /일반 workload 평균을 뜻하지 않음/);
@@ -94,5 +126,5 @@ assert.match(paper, /Sun et al\. \(MICRO 2023\)/);
 assert.match(paper, /논문이 보고한 측정값/);
 console.log('PASS part3-12 citation and rounded-ratio scope checks; no CXL hardware run');
 
-// Positive/negative model tests above validate article arithmetic and scope text.
-// Extracted target code remains static evidence; this verifier does not execute it.
+// DMA/MMIO/power-choice sections delegate to current executable verifiers.
+// Other sections above retain historical static/arithmetic checks; no full series execution is claimed.
