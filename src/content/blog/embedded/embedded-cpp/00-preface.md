@@ -119,7 +119,7 @@ RAII(Resource Acquisition Is Initialization)는 자원의 획득·해제를 객�
 | 번호 | 글 |
 | --- | --- |
 | 4-01 | [Intrusive Containers 분석 — 동적 할당 없는 컨테이너 설계](/blog/embedded/embedded-cpp/part4-01-intrusive-containers) |
-| 4-02 | [ETL 라이브러리 분석 — Embedded Template Library의 STL 대체](/blog/embedded/embedded-cpp/part4-02-etl-library) |
+| 4-02 | [ETL 라이브러리 — 고정 용량 컨테이너와 용량 초과를 잡는 설정](/blog/embedded/embedded-cpp/part4-02-etl-library) |
 | 4-03 | [임베디드 Lock-free 기초 — atomic·memory ordering·CAS](/blog/embedded/embedded-cpp/part4-03-lock-free-basics) |
 | 4-04 | [Lock-free Container 구현 — SPSC Queue·Ring Buffer](/blog/embedded/embedded-cpp/part4-04-lock-free-container) |
 | 4-05 | [Type-safe Flags 패턴 — Enum Class·Strong Typedef·Tag](/blog/embedded/embedded-cpp/part4-05-type-safe-flags) |
