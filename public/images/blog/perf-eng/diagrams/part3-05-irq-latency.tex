@@ -11,40 +11,22 @@
   brace/.style={decorate, decoration={brace, amplitude=4pt, raise=3pt}}
 ]
 
-% IRQ assert marker
+% Worst-case budget: each segment is a term in the sum
+\node[font=\sffamily\bfseries\large] at (6.6, 2.3) {최악 인터럽트 지연 시간 = 네 항의 합};
 \node[font=\sffamily\footnotesize, text=hibord, anchor=east] at (-0.3, 0) {IRQ assert};
-\draw[hibord, line width=0.6pt] (0, -0.3) -- (0, 0.3);
+\draw[line width=1pt, draw=hibord] (0,-0.6) -- (0,0.6);
 
-% Phase 1: Current instruction complete
-\node[phase=nodefill, minimum width=8mm, anchor=west] (p1) at (0.2, 0) {+1};
+\node[phase=neutfill, minimum width=40mm, anchor=west] (m) at (0.1, 0) {가장 긴 마스킹 구간\\[2pt]PRIMASK·BASEPRI};
+\node[phase=impfill, draw=impbord, minimum width=36mm, anchor=west] (h) at (m.east) {더 높은 우선순위 ISR\\[2pt]선점한 만큼};
+\node[phase=absfill, draw=absbord, minimum width=22mm, anchor=west] (e) at (h.east) {진입\\[2pt]12 cycle};
+\node[phase=clifill, draw=clibord, minimum width=26mm, anchor=west] (f) at (e.east) {flash 대기\\[2pt]ART miss 때};
+\draw[line width=1pt, draw=okbord] (f.east) ++(0,-0.6) -- ++(0,1.2);
+\node[font=\sffamily\footnotesize, text=okbord, anchor=west] at ([xshift=3mm]f.east) {ISR 첫 명령};
 
-% Phase 2: Hardware push (8 cycle)
-\node[phase=absfill, draw=absbord, minimum width=32mm, anchor=west] (p2) at (p1.east) {+8 cycle: R0-R3, R12, LR, PC, xPSR push};
-
-% Phase 3: Vector fetch (2 cycle)
-\node[phase=impfill, draw=impbord, minimum width=16mm, anchor=west] (p3) at (p2.east) {+2: vector};
-
-% Phase 4: Pipeline refill (1 cycle)
-\node[phase=clifill, draw=clibord, minimum width=8mm, anchor=west] (p4) at (p3.east) {+1};
-
-% ISR start marker
-\draw[okbord, line width=0.6pt] ([xshift=2mm]p4.east) -- ([xshift=2mm, yshift=-4mm]p4.south east) -- ([xshift=2mm, yshift=4mm]p4.north east);
-\node[font=\sffamily\footnotesize, text=okbord, anchor=west] at ([xshift=4mm]p4.east) {ISR 첫 명령};
-
-% Total brace
-\draw[brace, draw=hibord] (0.2, 0.7) -- ([xshift=2mm]p4.east |- 0, 0.7);
-\node[font=\sffamily\bfseries\footnotesize, text=hibord, anchor=south] at (3.5, 1.1) {12 cycle};
-
-% Labels below
-\node[font=\sffamily\tiny, text=mutec, anchor=north] at (p1.south) {완료};
-\node[font=\sffamily\tiny, text=absbord, anchor=north] at (p2.south) {stack push};
-\node[font=\sffamily\tiny, text=impbord, anchor=north] at (p3.south) {fetch};
-\node[font=\sffamily\tiny, text=clibord, anchor=north] at (p4.south) {refill};
-
-% Caption
-\node[font=\sffamily\footnotesize, text=mutec, align=left, anchor=north west] at (0, -1.5) {%
-Cortex-M3/M4 기준 12 cycle (@ 168 MHz = 71 ns)\\[2pt]
-Tail-chaining 시 6 cycle로 단축};
+\node[font=\sffamily\scriptsize, text=mutec, anchor=north] at ([yshift=-2mm]m.south) {직접 재서 넣음};
+\node[font=\sffamily\scriptsize, text=mutec, anchor=north] at ([yshift=-2mm]h.south) {ISR마다 재서 합};
+\node[font=\sffamily\scriptsize, text=mutec, anchor=north] at ([yshift=-2mm]e.south) {M4 TRM, wait state 0};
+\node[font=\sffamily\scriptsize, text=mutec, anchor=north] at ([yshift=-2mm]f.south) {F407: 칩에서 재서 넣음};
 
 \end{tikzpicture}
 \end{document}

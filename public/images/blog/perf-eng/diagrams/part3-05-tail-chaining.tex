@@ -10,28 +10,26 @@
 
 \node[font=\sffamily\bfseries\large] at (6.5,3.6) {Tail-Chaining — ISR A → ISR B};
 
-% --- Row 1: 회피 (legacy ARM7) ---
-\node[caption, anchor=east] at (-0.2,2.0) {ARM7};
+% --- Row 1: return then re-enter ---
+\node[caption, anchor=east] at (-0.2,2.0) {tail-chaining 없이};
 \node[abs,  minimum width=20mm, minimum height=10mm, anchor=west] (a1) at (0,2.0) {ISR A};
-\node[neut, minimum width=18mm, minimum height=10mm, anchor=west] (p1) at (2.2,2.0) {pop 8 reg};
-\node[hi,   minimum width=14mm, minimum height=10mm, anchor=west] (m1) at (4.4,2.0) {main 1};
-\node[neut, minimum width=18mm, minimum height=10mm, anchor=west] (p2) at (6.0,2.0) {push 8 reg};
-\node[abs,  minimum width=20mm, minimum height=10mm, anchor=west] (b1) at (8.2,2.0) {ISR B};
-\node[caption, anchor=west] at (10.6,2.0) {$\approx$ 30 cycle};
+\node[neut, minimum width=22mm, minimum height=10mm, anchor=west] (p1) at (2.2,2.0) {복귀 10};
+\node[neut, minimum width=22mm, minimum height=10mm, anchor=west] (p2) at (4.6,2.0) {진입 12};
+\node[abs,  minimum width=20mm, minimum height=10mm, anchor=west] (b1) at (7.0,2.0) {ISR B};
+\node[caption, anchor=west] at (9.4,2.0) {22 cycle};
 
-% --- Row 2: Cortex-M Tail-Chaining ---
-\node[caption, anchor=east] at (-0.2,0.4) {Cortex-M};
+% --- Row 2: tail-chaining ---
+\node[caption, anchor=east] at (-0.2,0.4) {tail-chaining};
 \node[abs,  minimum width=20mm, minimum height=10mm, anchor=west] (a2) at (0,0.4) {ISR A};
-\node[caption, anchor=center] at (3.0,0.4) {tail-chain (no pop / push)};
-\node[abs,  minimum width=20mm, minimum height=10mm, anchor=west] (b2) at (5.4,0.4) {ISR B};
-\node[caption, anchor=west] at (7.8,0.4) {$\approx$ 6 cycle};
+\node[hi,   minimum width=12mm, minimum height=10mm, anchor=west] (t2) at (2.2,0.4) {6};
+\node[abs,  minimum width=20mm, minimum height=10mm, anchor=west] (b2) at (3.6,0.4) {ISR B};
+\node[caption, anchor=west] at (6.0,0.4) {6 cycle (stack pop·push 없음)};
 
-% Connecting tail-chain arrow
-\draw[arr, line width=0.8pt] (a2.east) -- (b2.west);
+\node[caption, anchor=west, text=mutec] at (0,-0.5) {Cortex-M4 TRM r0p1 3.9.2, wait state 없는 메모리 기준};
 
 % Time axis
-\draw[arr, line width=0.6pt] (0,-1.0) -- (13.0,-1.0);
-\node[caption, anchor=west] at (13.0,-1.0) {time};
+\draw[arr, line width=0.6pt] (0,-1.2) -- (13.0,-1.2);
+\node[caption, anchor=west] at (13.0,-1.2) {time};
 
 \end{tikzpicture}
 \end{document}
