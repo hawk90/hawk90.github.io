@@ -1,8 +1,8 @@
 ---
-title: "DMA 성능 최적화 — Burst·Scatter-Gather·Chain·Cache 일관성"
+title: "DMA 전송 설계 — 버스트·연결 목록·버퍼 재사용 검증"
 slug: "embedded/performance-engineering/part3-03-dma-performance"
 date: 2026-04-25T09:02:00
-description: "DMA burst·scatter-gather·double buffer·cache 일관성을 AXI 사양, STM32H7 HAL 소스, ARMv7-M MPU 규칙으로 확인하고 흔한 코드 오류를 고칩니다."
+description: "QEMU PL080에서 연결 목록 전송과 완료 상태를 대조하고, 버스트 설정·더블 버퍼 재사용 시한·캐시 소유권을 구분해 DMA 설계를 검증합니다."
 series: "Embedded Performance Engineering"
 seriesOrder: 21
 tags: [dma, burst, scatter-gather, cache, double-buffer]
@@ -10,226 +10,157 @@ draft: false
 topics: ["embedded"]
 ---
 
-## 한 줄 요약
+## DMA를 켠 뒤에도 확인할 것이 남습니다
 
-> **"DMA는 CPU를 우회한 데이터 이동입니다."** burst size와 alignment, cache가 핵심을 결정합니다.
+[3-02 버스 경합](/blog/embedded/performance-engineering/part3-02-bus-contention)에서는 여러 요청 주체가 같은 메모리 경로를 다투는 상황을 봤습니다. DMA(Direct Memory Access)는 CPU 대신 컨트롤러가 데이터를 옮기는 방식이지만, 그 컨트롤러도 메모리와 버스를 사용합니다. CPU 명령이 줄었다고 전송 지연까지 반드시 줄어드는 것은 아닙니다.
 
-이 글의 STM32 코드는 STM32CubeH7 HAL 드라이버 소스(`STMicroelectronics/stm32h7xx-hal-driver`, 커밋 `65e5c7e`)에서 함수·필드 이름을 확인했고, 보드에서 실행하지는 않았습니다. 이 시리즈의 Debian 게스트에는 DMA 컨트롤러가 없어(`/sys/class/dma`가 비어 있고 `dmatest` 모듈도 없음) Linux dmaengine도 실행하지 못했습니다.
+이 글은 **전송 조각이 빠지지 않았는지, 완료 표시가 무엇을 뜻하는지, 버퍼를 언제 다시 넘겨도 되는지**를 확인합니다. 실행 예제는 QEMU 11.1.4의 Versatile/PB·PL080 DMA 모델입니다. STM32H7은 설정을 옮길 때 확인할 비교 사례이며 이 실험의 컨트롤러와 다릅니다. 여기서는 실물 대역폭·버스트 성능 배수·캐시 동작을 측정하지 않습니다.
 
-## DMA Throughput 결정 요소
+## 버스트는 데이터 양과 버스 점유를 함께 바꿉니다
 
-| 요소 | 영향 |
-|---|---|
-| **Burst 길이** | transaction 하나에 담는 beat 수. AXI에서는 Length = AxLEN + 1 (3-01) |
-| **Beat 크기** | 한 번에 옮기는 byte. 버스 폭을 넘을 수 없음(AXI A3.1.1) |
-| **정렬** | transaction은 4 KB 경계를 넘을 수 없어(AXI A3.1.2) 경계 근처에서는 나뉨 |
-| **Outstanding** | DMA controller가 동시에 열어 둘 수 있는 transaction 수 |
-| **Bus contention** | 같은 Subordinate를 쓰는 다른 master의 영향(3-02) |
+버스가 한 번에 전달하는 데이터 단위를 `beat`, 여러 `beat`를 묶는 전송을 버스트(burst)라 합니다. 4 B씩 4 beat를 보내면 데이터 양은 16 B입니다. 한 요청에 데이터를 더 담으면 요청마다 드는 고정 비용의 비중을 줄일 수 있지만, 같은 버스를 쓰는 CPU나 다른 장치의 대기는 늘어날 수 있습니다.
 
-## Burst 설정 — STM32H7 DMA
+길이를 정할 때는 [3-01 버스 구조](/blog/embedded/performance-engineering/part3-01-bus-architecture)의 버스 규칙과 해당 컨트롤러의 제한을 함께 봅니다. 예를 들어 AXI의 4 KB 경계 제한을 PL080의 AHB 전송 설정과 같은 규칙으로 취급하지 않습니다. 버스 폭·메모리 정렬·주변장치 요청·완료 처리까지 고정한 뒤 버스트 길이만 바꾸는 것이 비교의 출발점입니다.
 
-STM32H7 HAL의 DMA stream 설정에서 burst는 `Init.MemBurst`/`Init.PeriphBurst`, 한 beat의 크기는 `Init.MemDataAlignment`/`Init.PeriphDataAlignment`입니다(`Inc/stm32h7xx_hal_dma.h`, 예: `DMA_MBURST_INC4`, `DMA_PDATAALIGN_WORD`).
-
-```c
-/* Instance, Request, Direction, Inc 같은 나머지 필드는 대상 칩과 요청에 맞춰 채운다 */
-hdma.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;   /* 4 byte beat */
-hdma.Init.MemDataAlignment    = DMA_MDATAALIGN_WORD;
-hdma.Init.FIFOMode            = DMA_FIFOMODE_ENABLE;   /* burst는 FIFO 모드에서만 쓰임 */
-hdma.Init.FIFOThreshold       = DMA_FIFO_THRESHOLD_FULL;
-hdma.Init.MemBurst            = DMA_MBURST_INC4;       /* 4 beat burst */
-if (HAL_DMA_Init(&hdma) != HAL_OK) {
-    Error_Handler();
-}
-```
-
-STM32H7 HAL의 `HAL_DMA_Init()`은 FIFO가 꺼져 있으면 burst 설정을 레지스터에 넣지 않습니다(`stm32h7xx_hal_dma.c` 292~296행 "the Memory burst and peripheral burst are not used when the FIFO is disabled"). beat 4개 × 4 byte = 16 byte가 burst 하나입니다. burst를 키우면 transaction마다 붙는 요청·응답 단계가 더 많은 데이터에 나뉘어 붙습니다. 실제 배수는 버스 구조와 상대 장치에 달려 있고, 이 글에서는 재지 않았습니다.
-
-## STM32H7 MDMA - Master DMA
-
-```c
-MDMA_HandleTypeDef hmdma;
-hmdma.Init.Request = MDMA_REQUEST_SW;
-hmdma.Init.TransferTriggerMode = MDMA_BUFFER_TRANSFER;
-hmdma.Init.Priority = MDMA_PRIORITY_HIGH;
-hmdma.Init.Endianness = MDMA_LITTLE_ENDIANNESS_PRESERVE;
-hmdma.Init.SourceInc = MDMA_SRC_INC_WORD;
-hmdma.Init.DestinationInc = MDMA_DEST_INC_WORD;
-hmdma.Init.SourceDataSize = MDMA_SRC_DATASIZE_WORD;
-hmdma.Init.DestDataSize = MDMA_DEST_DATASIZE_WORD;
-hmdma.Init.DataAlignment = MDMA_DATAALIGN_PACKENABLE;
-hmdma.Init.BufferTransferLength = 128;   /* buffer transfer 하나의 byte 수 */
-
-/* Instance, SourceBurst·DestBurst 등 나머지 필드와 HAL_MDMA_Init(&hmdma) 생략 */
-HAL_MDMA_Start(&hmdma, (uint32_t)src, (uint32_t)dst, len, 1);
-```
-
-HAL 헤더 `stm32h7xx_hal_mdma.h` 80~81행은 `BufferTransferLength`를 "한 번의 transfer로 옮길 byte 수(1~128 byte)"로 설명합니다. burst 길이가 아니고, burst는 별도 필드 `SourceBurst`·`DestBurst`가 정합니다. `HAL_MDMA_Start()`의 마지막 두 인자는 `BlockDataLength`와 `BlockCount`입니다(673행).
-
-## Scatter-Gather
-
-흩어진 조각을 하나의 연속 영역으로 모으는 전송입니다. 조각마다 CPU가 다시 설정하는 대신, 조각 정보를 descriptor로 메모리에 두고 DMA controller가 다음 descriptor를 스스로 읽어 이어 갑니다.
-
-```c
-typedef struct dma_desc {
-    uint32_t src;
-    uint32_t dst;
-    uint32_t len;
-    struct dma_desc *next;   /* NULL = 종료 */
-} dma_desc_t;
-
-dma_desc_t descriptors[4] = {
-    { .src = 0x1000, .dst = BASE + 0,   .len = 256, .next = &descriptors[1] },
-    { .src = 0x4500, .dst = BASE + 256, .len = 512, .next = &descriptors[2] },
-    { .src = 0x9100, .dst = BASE + 768, .len = 128, .next = &descriptors[3] },
-    { .src = 0xC200, .dst = BASE + 896, .len = 256, .next = NULL },
-};
-```
-
-이 구조체는 개념을 보이는 예이고, 실제 descriptor 형식은 controller마다 reference manual이 정합니다. STM32H7 MDMA는 HAL에서 `HAL_MDMA_LinkedList_CreateNode()`와 `HAL_MDMA_LinkedList_AddNode()`로 linked list를 만듭니다(`stm32h7xx_hal_mdma.h`). descriptor 자체도 DMA가 메모리에서 읽어 오므로, Cortex-M7에서 descriptor를 cacheable 영역에 두었다면 다 쓴 뒤 clean해야 DMA가 최신 내용을 봅니다(아래 Cache 일관성).
-
-## Double Buffer
-
-```c
-/* STM32H7 DMA — Double Buffer mode (interrupt) */
-hdma.XferCpltCallback   = rx_half0_done;   /* memory 0 완료 */
-hdma.XferM1CpltCallback = rx_half1_done;   /* memory 1 완료 */
-HAL_DMAEx_MultiBufferStart_IT(&hdma, src, dst_a, dst_b, len);
-```
-
-`HAL_DMA_M0CpltCallback()`·`HAL_DMA_M1CpltCallback()` 같은 weak 함수는 STM32H7 HAL에 없습니다. `DMA_HandleTypeDef`의 함수 포인터 `XferCpltCallback`(148행)과 `XferM1CpltCallback`(152행)을 채우고, 인터럽트 모드는 `HAL_DMAEx_MultiBufferStart_IT()`로 시작합니다(`stm32h7xx_hal_dma_ex.h` 237~238행). 같은 드라이버의 `HAL_DMAEx_MultiBufferStart()`는 첫머리에서 "Memory-to-memory transfer not supported in double buffering mode"라며 memory-to-memory 방향을 거부합니다(`stm32h7xx_hal_dma_ex.c` 129행). double buffer는 주변장치 ↔ 메모리 스트림용입니다.
-
-이득은 단순한 식으로 볼 수 있습니다. buffer 하나를 DMA가 채우는 시간을 T_dma, CPU가 처리하는 시간을 T_cpu라 하면, buffer 하나로는 둘이 번갈아 해야 하므로 buffer당 T_dma + T_cpu가 걸리고, 둘로 겹치면 max(T_dma, T_cpu)가 걸립니다. 둘이 같을 때 최대 2배이고, 한쪽이 훨씬 길면 이득이 거의 없습니다.
-
-## Cache 일관성 - Cortex-M7
-
-### CPU가 buffer write → DMA가 send
-
-```c
-fill_data(tx_buf, 256);                  /* CPU가 씀: write-back이면 cache에만 있을 수 있음 */
-SCB_CleanDCache_by_Addr(tx_buf, 256);    /* memory로 내보냄 */
-HAL_UART_Transmit_DMA(&huart1, tx_buf, 256);
-```
-
-### DMA가 buffer fill → CPU가 read
-
-```c
-HAL_UART_Receive_DMA(&huart1, rx_buf, 256);
-/* DMA complete */
-SCB_InvalidateDCache_by_Addr(rx_buf, 256);   /* cache의 옛 line을 버림 */
-process(rx_buf);
-```
-
-### Misalignment 함정
-
-CMSIS `cachel1_armv7.h`의 주석에 따르면 `SCB_InvalidateDCache_by_Addr()`는 32 byte로 정렬된 주소부터 32 byte 단위로 동작합니다. Cortex-M7의 line도 32 byte입니다(2-05).
-
-```c
-SCB_InvalidateDCache_by_Addr(buf, 100);   /* buf가 32 byte 정렬이 아니면 */
-```
-
-`buf`가 정렬되지 않았거나 길이가 32의 배수가 아니면, 처음과 마지막 line에 함께 들어 있는 다른 변수까지 버려집니다. CPU가 그 변수에 쓴 값이 아직 memory에 없었다면 그 값이 사라집니다.
-
-```c
-__attribute__((aligned(32))) uint8_t buf[128];   /* line 정렬, 길이 32의 배수 */
-SCB_InvalidateDCache_by_Addr(buf, 128);           /* 정확히 4 line */
-```
-
-## Non-Cacheable Memory 영역
-
-```c
-/* MPU로 non-cacheable region 설정 (STM32H7 HAL) */
-MPU_Region_InitTypeDef region = {0};
-region.Enable           = MPU_REGION_ENABLE;
-region.Number           = MPU_REGION_NUMBER0;
-region.BaseAddress      = (uint32_t)&__dma_region_start;   /* 링커가 정한 시작 주소 */
-region.Size             = MPU_REGION_SIZE_512KB;
-region.AccessPermission = MPU_REGION_FULL_ACCESS;
-region.TypeExtField     = MPU_TEX_LEVEL1;   /* TEX=001, C=0, B=0: Normal non-cacheable */
-region.IsCacheable      = MPU_ACCESS_NOT_CACHEABLE;
-region.IsBufferable     = MPU_ACCESS_NOT_BUFFERABLE;
-HAL_MPU_ConfigRegion(&region);
-```
-
-`MPU_Region_InitTypeDef`의 첫 두 필드는 `Enable`과 `Number`입니다(`stm32h7xx_hal_cortex.h` 47~52행). `{0}`으로 초기화한 채 두면 region이 꺼진 상태로 남습니다. 또 ARMv7-M ARM 표 B3-13에 따르면 TEX·C·B가 모두 0이면 Strongly-ordered이고, Normal non-cacheable은 TEX = 001, C = 0, B = 0이므로 `TypeExtField`를 `MPU_TEX_LEVEL1`(`stm32h7xx_hal_cortex.h` 174행)로 둡니다. ARMv7-M ARM B3.5.3에 따르면 region 크기는 2^N(5 ≤ N ≤ 32) byte이고 시작 주소는 크기에 맞춰 정렬되어야 하며(RegionBaseAddress[(N−1):0] = 0), region이 겹치면 번호가 큰 region이 이깁니다. 이 영역의 buffer는 cache maintenance가 필요 없는 대신 CPU가 읽고 쓸 때도 cache를 쓰지 못합니다.
-
-## DMA Latency
-
-DMA 시작까지의 비용(설정 레지스터 쓰기, 요청 처리)과 완료 통지 비용(인터럽트 진입 등)은 controller와 드라이버에 따라 다르고, 이 글에서는 재지 않았습니다. Cortex-M4의 인터럽트 진입만 해도 wait state 없는 메모리에서 최대 12 cycle입니다(M4 TRM 3.9.1, 3-05). 작은 전송일수록 이 고정 비용의 비중이 커집니다. 손익분기점은 3-04에서 다룹니다.
-
-## Linux dmaengine API
-
-```c
-dma_cap_mask_t mask;
-dma_cap_zero(mask);
-dma_cap_set(DMA_MEMCPY, mask);
-struct dma_chan *chan = dma_request_chan_by_mask(&mask);   /* memcpy를 지원하는 channel */
-if (IS_ERR(chan))
-    return PTR_ERR(chan);
-struct dma_async_tx_descriptor *tx;
-
-tx = dmaengine_prep_dma_memcpy(chan, dst, src, len, DMA_PREP_INTERRUPT);
-if (!tx)
-    return -EIO;   /* channel이 memcpy를 지원하지 않으면 NULL */
-tx->callback = dma_done_cb;
-dma_cookie_t cookie = dmaengine_submit(tx);
-dma_async_issue_pending(chan);
-
-dma_sync_wait(chan, cookie);
-```
-
-함수 이름은 Linux 6.12 `include/linux/dmaengine.h`에 있습니다(`dmaengine_prep_dma_memcpy` 1079행, `dmaengine_submit` 1244행, `dma_async_issue_pending` 1450행, `dma_sync_wait` 1515행, `dma_request_chan` 1522행). 주변장치 드라이버가 쓰는 slave DMA 절차는 `Documentation/driver-api/dmaengine/client.rst`에 단계별로 있습니다.
-
-## 전송 방식 비교
-
-| 방식 | CPU가 하는 일 | 완료를 아는 단위 |
+| 바꾸는 항목 | 먼저 확인할 것 | 결과에서 볼 것 |
 |---|---|---|
-| **Polling** | 데이터마다 상태 레지스터를 읽고 옮김 | 데이터 하나 |
-| **IRQ per byte** | 데이터마다 인터럽트 진입·복귀 | 데이터 하나 |
-| **DMA + IRQ** | 설정 한 번, 완료 인터럽트 한 번 | buffer 하나 |
-| **DMA chain / double buffer** | buffer가 바뀔 때만 처리 | buffer 하나 |
+| 한 번의 데이터 폭 | 원본·목적지 정렬과 장치가 허용하는 접근 폭 | 데이터·경계 바이트가 보존되는가? |
+| 버스트 길이 | 컨트롤러의 인코딩과 메모리 경로 제한 | 전송 시간과 다른 작업의 대기가 함께 바뀌는가? |
+| 연결 목록 | 조각별 주소·길이·다음 노드 | 모든 조각이 올바른 위치에 도착하는가? |
+| 버퍼 수 | 생산 속도와 처리·통지 지연 | 처리 중인 버퍼가 먼저 재사용되지 않는가? |
 
-## 자주 하는 실수
+다음 실험에서는 PL080의 소스·목적지 폭을 4 B로 고정하고 버스트 설정을 1·4·16 beat로 바꿉니다. [QEMU PL080 구현](https://github.com/qemu/qemu/blob/1774f2209b91274da1b83294a08ae1ab08995cd6/hw/dma/pl080.c)은 데이터를 옮기지만 버스트 요청의 시간 효과를 재현하는 성능 모델은 아닙니다. 설정을 받아 복사하는지와 그 설정이 실물에서 빠른지는 별도 질문입니다.
 
-> ⚠️ DMA buffer를 stack에
+## 연결 목록으로 세 조각을 모으기
 
-```c
-void send_data(void) {
-    uint8_t buf[256];          /* stack */
-    fill(buf);
-    HAL_UART_Transmit_DMA(&huart, buf, 256);
-    return;                    /* DMA가 아직 읽는 중인데 buf의 수명이 끝남 */
+스캐터·개더(scatter-gather)는 흩어진 조각의 주소와 길이를 목록으로 기술해 옮기는 방식입니다. 아래에서는 서로 떨어진 세 배열의 16·32·8개 워드를 연속 목적지에 모읍니다. 워드 하나가 4 B이므로 총 56워드, 224 B입니다. 디스크립터(descriptor)는 컨트롤러가 읽을 전송 정보이고, 형식은 컨트롤러마다 다릅니다.
+
+[PL080 TRM, DDI 0196G](https://documentation-service.arm.com/static/5e8e3c6488295d1e18d3a8c3)의 연결 목록 항목은 소스·목적지·다음 항목·제어값의 네 워드입니다. 첫 전송은 채널 레지스터에 넣고, 뒤의 두 항목을 메모리에서 따라가게 합니다. `next=0`은 목록 끝입니다. 아래 `pl080-chain.c`는 실험용 전체 전송 모듈이며 시작 코드·출력·테스트 드라이버는 저장소의 검증 스크립트가 생성합니다.
+
+```c title="pl080-chain.c"
+#include <stdint.h>
+
+#define DMA_REG(o) (*(volatile uint32_t *)(0x10130000u + (o)))
+typedef struct { uint32_t src, dst, next, control; } dma_node;
+typedef struct {
+    uint32_t bad_words, tc, error, enabled, guards_ok;
+} dma_result;
+_Static_assert(sizeof(dma_node) == 16, "PL080 descriptor layout");
+static uint32_t source[3][32];
+static volatile uint32_t output[58];
+static dma_node nodes[2] __attribute__((aligned(16)));
+
+int run_chain(unsigned burst_code, int skip_middle, int notify,
+              dma_result *result) {
+    if (burst_code != 0 && burst_code != 1 && burst_code != 3) return -2;
+    for (unsigned k = 0; k < 3; ++k)
+        for (unsigned i = 0; i < 32; ++i) source[k][i] = 100 * (k + 1) + i;
+    for (unsigned i = 0; i < 58; ++i) output[i] = 0xdeadbeef;
+    uint32_t dst = (uint32_t)&output[1];
+    uint32_t control = (2u << 18) | (2u << 21) |
+                       (1u << 26) | (1u << 27) |
+                       (burst_code << 12) | (burst_code << 15);
+    nodes[0] = (dma_node){(uint32_t)source[1], dst + 64,
+                         (uint32_t)&nodes[1], control | 32};
+    nodes[1] = (dma_node){(uint32_t)source[2], dst + 192, 0,
+                         control | 8 | (notify ? (1u << 31) : 0)};
+    /* Compiler publication barrier; not cache maintenance or a CPU barrier. */
+    __asm__ volatile("" ::: "memory");
+    DMA_REG(0x30) = 1;
+    DMA_REG(0x08) = 1;
+    DMA_REG(0x10) = 1;
+    DMA_REG(0x100) = (uint32_t)source[0];
+    DMA_REG(0x104) = dst;
+    DMA_REG(0x108) = (uint32_t)&nodes[skip_middle ? 1 : 0];
+    DMA_REG(0x10c) = control | 16;
+    DMA_REG(0x110) = 1u | (1u << 14) | (1u << 15);
+    unsigned remaining = 1000000;
+    while ((DMA_REG(0x1c) & 1u) && --remaining) {}
+    if (!remaining) return -1;
+    result->bad_words = 0;
+    for (unsigned i = 0; i < 56; ++i) {
+        uint32_t expected = i < 16 ? 100 + i :
+                            i < 48 ? 200 + i - 16 : 300 + i - 48;
+        if (output[i + 1] != expected) ++result->bad_words;
+    }
+    result->tc = DMA_REG(0x14) & 1u;
+    result->error = DMA_REG(0x18) & 1u;
+    result->enabled = DMA_REG(0x1c) & 1u;
+    result->guards_ok = output[0] == 0xdeadbeef && output[57] == 0xdeadbeef;
+    return 0;
 }
 ```
 
-함수가 돌아오면 그 stack 영역은 다음 호출이 덮어씁니다. DMA buffer는 전송이 끝날 때까지 살아 있는 static·전역 영역에 둡니다.
+`control`의 폭 인코딩 2는 32비트 접근을, 비트 26·27은 소스·목적지 주소 증가를 지정합니다. 이 PL080에서 버스트 인코딩 0·1·3은 각각 1·4·16회 전송 요청을 지정합니다. 이 값은 AHB의 `HBURST` 신호와 같은 뜻이 아닙니다(TRM 표 3-20). `0x100`부터는 채널 0 레지스터이고, `0x108`이 다음 디스크립터 주소, `0x10c`가 첫 조각의 제어값입니다. 주소는 이 보드 모델의 메모리 맵에 한정합니다([QEMU Versatile/PB 구성](https://github.com/qemu/qemu/blob/1774f2209b91274da1b83294a08ae1ab08995cd6/hw/arm/versatilepb.c)).
 
-> ⚠️ Cache maintenance 누락
+이 프로그램은 MMU(Memory Management Unit)와 데이터 캐시가 꺼진 ARM926EJ-S 환경인지 확인한 뒤 실행합니다. CPU 주소와 DMA가 쓰는 주소가 같은 단순한 실험 조건입니다. `volatile`만으로 일반 메모리의 디스크립터 기록 순서를 보장하지 않으므로 컴파일러 장벽을 둡니다. 이 빈 어셈블리문은 캐시 정리나 CPU의 메모리 장벽을 대신하지 않습니다. 다른 플랫폼에서는 해당 드라이버의 주소 매핑·캐시·장벽 규칙을 적용해야 합니다.
 
-CPU가 쓴 뒤 clean하지 않으면 DMA가 memory의 옛 값을 보내고, DMA가 쓴 뒤 invalidate하지 않으면 CPU가 cache의 옛 값을 읽습니다.
+## 완료 표시와 데이터 검사를 함께 실행하기
 
-> ⚠️ MPU region 정렬
+저장소 루트에서 아래 명령을 실행합니다. Arm GNU 툴체인과 `qemu-system-arm`이 필요하며, 결과·바이너리·실행 인수는 작업 폴더에 남습니다. QEMU는 디스크·네트워크 없이 이 실험 프로그램만 실행합니다.
 
-B3.5.3의 규칙대로 region의 시작 주소는 크기의 배수여야 합니다. 512 KB region을 정렬되지 않은 주소에 두면 의도한 영역과 다른 범위가 덮이므로, 링커 스크립트에서 DMA 영역을 크기에 맞춰 정렬합니다.
+```bash
+DMA_REVIEW_WORK=/tmp/dma-review \
+node scripts/verify-performance-dma.mjs
+```
 
-## 정리
+테스트는 채널이 더 이상 활성 상태가 아닌지 확인한 뒤, 원시 완료 상태인 TC(Terminal Count), 오류 상태, 전체 데이터와 양 끝 보호 워드를 검사합니다. 제한 횟수 안에 채널이 끝나지 않으면 실행을 실패로 종료하며, 버퍼를 재사용하는 경로로 진행하지 않습니다. 여기서는 인터럽트 처리기가 아니라 레지스터 조회로 완료를 확인합니다.
 
-- AXI burst는 AxLEN + 1 beat이고 4 KB 경계를 넘을 수 없습니다.
-- STM32H7 MDMA의 `BufferTransferLength`는 buffer transfer 하나의 byte 수(1~128)이지 burst 길이가 아닙니다.
-- STM32H7 double buffer는 `XferCpltCallback`·`XferM1CpltCallback`과 `HAL_DMAEx_MultiBufferStart_IT()`로 쓰고, memory-to-memory는 지원하지 않습니다.
-- double buffer의 이득은 T_dma + T_cpu에서 max(T_dma, T_cpu)로 줄어드는 만큼이고, 최대 2배입니다.
-- Cortex-M7 DMA buffer는 32 byte 정렬과 clean·invalidate가 필요하고, MPU non-cacheable region은 `Enable`·`Number`를 채우고 크기에 맞춰 정렬해야 합니다.
+Arm GNU 14.2.Rel1과 QEMU 11.1.4에서 얻은 결과입니다. 모든 행에서 오류 상태는 0, 활성 채널은 0이고 양 끝 보호 워드는 보존됐습니다.
 
-다음 편은 **DMA vs CPU 손익 분석**을 다룹니다.
+| 버스트 설정 | 가운데 조각 생략 | 마지막 완료 알림 | 틀린 워드 수 | TC |
+|---:|---|---|---:|---:|
+| 1 beat | 아니오 | 켬 | 0 | 1 |
+| 4 beat | 아니오 | 켬 | 0 | 1 |
+| 16 beat | 아니오 | 켬 | 0 | 1 |
+| 4 beat | 아니오 | 끔 | 0 | 0 |
+| 4 beat | 예 | 켬 | 32 | 1 |
 
-## 관련 항목
+정상 목록의 세 설정은 모두 224 B를 맞게 복사했습니다. 목적지 밖의 두 보호 워드까지 확인했지만, 이 결과가 다른 주소·폭·주변장치 전송까지 보장하지는 않습니다.
 
-- [3-02: Bus Contention](/blog/embedded/performance-engineering/part3-02-bus-contention)
-- [3-04: DMA vs CPU](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu)
+`skip_middle`은 목록의 가운데 조각을 건너뛰도록 주소를 바꾼 시험입니다. 컨트롤러는 주어진 목록을 끝냈으므로 TC가 1이어도 의도한 32워드가 빠집니다. 이 경우는 잘못된 주소 접근 오류가 아니라 소프트웨어가 잘못 구성한 목록이며, 오류 상태가 0인 것과 데이터가 옳은 것은 다릅니다.
 
-## 참고 자료
+반대로 마지막 항목의 완료 알림 비트를 끈 시험에서는 복사는 맞지만 TC가 0입니다. 따라서 TC 하나만 기다리는 코드와, 채널 상태·알림 설정·데이터 검사를 함께 보는 코드는 결과가 다릅니다. 위 함수의 성공 반환은 시험을 끝냈다는 뜻이며, 전송이 옳다는 판정은 `bad_words`·`error`·`guards_ok`까지 보고 내립니다.
 
-- [STM32CubeH7 HAL driver](https://github.com/STMicroelectronics/stm32h7xx-hal-driver) (`stm32h7xx_hal_dma.h`, `_dma_ex.h/.c`, `_mdma.h`, `_cortex.h`)
-- ARMv7-M Architecture Reference Manual (DDI 0403E) B3.5.3
-- AMBA AXI Protocol Specification (ARM IHI 0022, Issue L) A3.1.1, A3.1.2
-- [CMSIS_5 `cachel1_armv7.h`](https://github.com/ARM-software/CMSIS_5/blob/develop/CMSIS/Core/Include/cachel1_armv7.h)
-- Linux v6.12 `include/linux/dmaengine.h`, `Documentation/driver-api/dmaengine/client.rst`
+## 더블 버퍼는 처리 시한을 늘리는 장치가 아닙니다
+
+더블 버퍼는 DMA가 버퍼 A를 채운 뒤 B로 넘어가는 동안 CPU가 A를 처리하게 합니다. 단일 버퍼에서 기다리며 처리할 때보다 작업을 겹칠 수 있지만, 멈출 수 없는 입력이라면 A를 다시 채우기 전까지 CPU가 A를 반환해야 합니다. 버퍼 둘이 있다는 사실만으로 처리 지연이 사라지지는 않습니다.
+
+다음 그림은 DMA가 버퍼 하나를 채우는 데 10 ms가 걸리고, 완료 통지 뒤 CPU 시작까지 2 ms가 걸린다는 **가정 모델**입니다. 위 CPU 행은 7 ms 처리라 재사용 시각 20 ms 전에 끝나고, 아래 행은 9 ms 처리라 그 시각을 넘깁니다. 두 CPU 행은 서로 다른 조건을 비교한 것이며 동시에 실행하는 작업이 아닙니다.
+
+![DMA가 A와 B를 10 ms씩 번갈아 채우며 A를 20 ms에 재사용할 때, 통지 지연 2 ms와 CPU 처리 7 ms는 시한 안에 들고 9 ms는 넘기는 비교](/images/blog/perf-eng/diagrams/part3-03-buffer-reuse.svg)
+
+검증 스크립트는 이 일정도 계산합니다. CPU가 이전 버퍼를 처리 중일 수 있으므로 다음 처리 시작은 ‘통지 도착’과 ‘CPU가 비는 시각’ 중 늦은 쪽입니다. 버퍼 A의 재사용 시각과 CPU 종료 시각이 같으면 여유가 없으므로 이 모델은 안전 판정을 주지 않습니다.
+
+| 가정: DMA 10 ms·통지 지연 2 ms | A의 첫 처리 종료 | A의 재사용 | 양의 여유를 확보했는가? |
+|---|---:|---:|---|
+| CPU 처리 7 ms | 19 ms | 20 ms | 예 |
+| CPU 처리 8 ms | 20 ms | 20 ms | 아니오, 경계에 걸림 |
+| CPU 처리 9 ms | 21 ms | 20 ms | 아니오, 1 ms 초과 |
+
+이 표는 실물 DMA 측정값이 아닙니다. 같은 조건의 버퍼 4개를 단일 버퍼로 직렬 처리하면 `4 × (10 + 2 + 7) = 76 ms`이고, 통지 지연을 포함한 두 버퍼 일정은 마지막 CPU 처리가 49 ms에 끝납니다. 무한히 긴 정상 상태의 처리율 식만 적용하면 시작·종료 비용과 재사용 충돌을 놓칩니다. 실물에서는 가장 긴 통지·처리 지연, 입력 중단 가능 여부, 버스 경합을 함께 측정합니다.
+
+## STM32H7과 캐시가 있는 시스템에 적용하기
+
+PL080 디스크립터를 STM32H7에 그대로 넘기지 않습니다. STM32H7의 HAL(Hardware Abstraction Layer)은 별도 설정과 구조를 사용합니다. 아래는 [HAL DMA 소스](https://github.com/STMicroelectronics/stm32h7xx-hal-driver/blob/23147a4352c313487d327572298f8853bff8d894/Src/stm32h7xx_hal_dma.c)와 [확장 소스](https://github.com/STMicroelectronics/stm32h7xx-hal-driver/blob/23147a4352c313487d327572298f8853bff8d894/Src/stm32h7xx_hal_dma_ex.c)에 근거한 확인 항목이며 이번 PL080 실행 결과에 포함하지 않습니다.
+
+| STM32H7에서 볼 항목 | 구분할 의미 |
+|---|---|
+| `MemDataAlignment`·`PeriphDataAlignment` | 한 번의 데이터 폭 |
+| `MemBurst`·`PeriphBurst`·`FIFOMode` | 버스트 설정과 FIFO(First In, First Out) 사용 조건 |
+| `XferCpltCallback`·`XferM1CpltCallback` | 메모리 0·1의 버퍼 완료 알림 |
+| `HAL_DMAEx_MultiBufferStart_IT()` | 더블 버퍼 시작; memory-to-memory 방향은 거부 |
+
+FIFO가 꺼져 있으면 HAL의 `HAL_DMA_Init()`은 버스트 필드를 설정에 반영하지 않습니다. MDMA(Master DMA)는 별도 컨트롤러이며, [MDMA 헤더](https://github.com/STMicroelectronics/stm32h7xx-hal-driver/blob/23147a4352c313487d327572298f8853bff8d894/Inc/stm32h7xx_hal_mdma.h)의 `BufferTransferLength`는 1~128 B의 버퍼 전송 길이입니다. `SourceBurst`·`DestBurst`는 별도 필드이므로 버스트 길이와 바꿔 읽지 않습니다.
+
+캐시가 있는 시스템에서는 데이터 버퍼뿐 아니라 디스크립터도 DMA에 넘기는 메모리입니다. DMA가 읽는 동안 CPU가 내용을 고치거나, CPU 캐시에만 있는 최신 디스크립터를 넘기지 않도록 소유권과 가시성을 함께 관리합니다. 방향별 clean·invalidate와 캐시 라인 공유 문제는 [2-07 캐시 라인](/blog/embedded/performance-engineering/part2-07-cache-line)에서 이어 확인합니다. MPU(Memory Protection Unit)로 캐시를 쓰지 않는 영역을 만드는 선택도 접근 가능성·영역 정렬·활성화 설정까지 확인해야 하며, 버퍼 수명과 순서 보장까지 대신하지는 않습니다.
+
+Linux에서는 [DMA API 가이드](https://www.kernel.org/doc/html/v6.12/core-api/dma-api-howto.html)의 주소 매핑과 소유권 규칙을 따릅니다. CPU 포인터를 그대로 32비트 정수로 바꾼 위 실험 코드를 일반 Linux 드라이버에 옮기지 않습니다. Linux의 DMA 컨트롤러 API나 STM32H7의 실물 전송을 실행한 결과는 이 글에 포함하지 않습니다.
+
+## 다음 글과 관련 항목
+
+다음은 [3-04 DMA와 CPU 복사의 손익 분석](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu)입니다. 전송 정확성·소유권이 정리된 뒤, 경과 시간과 CPU 점유를 따로 재어 어떤 크기부터 DMA가 유리한지 비교합니다.
+
+- [3-02 버스 경합](/blog/embedded/performance-engineering/part3-02-bus-contention) — DMA를 빠르게 만든 설정이 다른 요청 주체의 대기를 늘리는지 확인합니다.
+- [2-07 캐시 라인](/blog/embedded/performance-engineering/part2-07-cache-line) — DMA 버퍼의 캐시 관리 범위와 다른 변수의 손상 가능성을 확인합니다.
+- [Modern Recipes 4-10 DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics) — 주변장치 전송을 구성할 때의 기본 수명·완료 처리와 연결합니다.

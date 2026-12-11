@@ -237,5 +237,5 @@ $T_J = T_A + R_{\theta JA} \times P$는 흔히 쓰이지만, SPRA953D 1.1절은 
 
 ## 관련 항목
 
-- [3-09: Power vs Performance](/blog/embedded/performance-engineering/part3-09-power-vs-performance)
+- [3-09: 전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance)
 - [3-11: CXL Interconnect 분석](/blog/embedded/performance-engineering/part3-11-cxl-interconnect)

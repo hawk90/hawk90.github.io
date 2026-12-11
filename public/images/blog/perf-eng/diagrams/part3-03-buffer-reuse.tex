@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\node[anchor=east] at (-0.4,0.4) {DMA};
+\node[anchor=east] at (-0.4,-1.4) {CPU: 7 ms};
+\node[anchor=east] at (-0.4,-3.2) {CPU: 9 ms};
+\filldraw[fill=absfill,draw=absbord] (0,0) rectangle (3.5,0.8);
+\filldraw[fill=tealfill,draw=tealbord] (3.5,0) rectangle (7,0.8);
+\filldraw[fill=absfill,draw=absbord] (7,0) rectangle (10.5,0.8);
+\node at (1.75,0.4) {Fill A};
+\node at (5.25,0.4) {Fill B};
+\node at (8.75,0.4) {Reuse A};
+\filldraw[fill=neutfill,draw=neutbord] (3.5,-1.8) rectangle (4.2,-1);
+\filldraw[fill=okfill,draw=okbord] (4.2,-1.8) rectangle (6.65,-1);
+\node at (5.425,-1.4) {Process A};
+\filldraw[fill=neutfill,draw=neutbord] (3.5,-3.6) rectangle (4.2,-2.8);
+\filldraw[fill=warnfill,draw=warnbord] (4.2,-3.6) rectangle (7.35,-2.8);
+\node at (5.775,-3.2) {Process A};
+\draw[dashed,draw=focusc,line width=0.9pt] (7,1.3) -- (7,-4.2);
+\node[anchor=south,text=focusc] at (7,1.4) {A must be returned before 20 ms};
+\draw[arr] (0,-4.6) -- (10.9,-4.6);
+\foreach \x/\t in {0/0,3.5/10,7/20,10.5/30} {
+ \draw[draw=edgec] (\x,-4.5) -- (\x,-4.7);
+ \node[anchor=north] at (\x,-4.9) {\t};
+}
+\node[anchor=west] at (11,-4.6) {ms};
+\node[text=mutec] at (5.25,-6) {Gray = 2 ms notification delay; assumed times, alternative CPU cases};
+\end{tikzpicture}
+\end{document}

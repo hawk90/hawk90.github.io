@@ -123,7 +123,7 @@ topics: ["embedded"]
 | 3-06 | Interrupt Storm | 원인 진단, rate limiting |
 | 3-07 | Memory-Mapped I/O | MMIO 성능, 캐시 정책 |
 | 3-08 | Peripheral Clock | 클럭 설정, 전력-성능 trade-off |
-| 3-09 | Power vs Performance | DVFS, 저전력 모드 영향 |
+| 3-09 | [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance) | 같은 작업의 완료 기한·총 에너지·전환 비용 |
 | 3-10 | Thermal Throttling | 온도 모니터링, 성능 저하 |
 | 3-11 | CXL·Interconnect | CXL 2.0/3.1, Neoverse V2, AI 메모리 대역폭 |
 | 3-12 | CXL 메모리 지연 | 지연 시간 측정과 메모리 계층 |

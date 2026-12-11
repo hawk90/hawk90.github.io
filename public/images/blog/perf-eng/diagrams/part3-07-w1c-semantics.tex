@@ -1,0 +1,21 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\node[anchor=west,text=mutec] at (-1,2) {Pending bits: IRQ1 (left), IRQ0 (right)};
+\node[draw=neutbord,fill=neutfill,minimum width=2.4cm,minimum height=1cm] (a) at (0,0) {Pending 11};
+\node[draw=warnbord,fill=warnfill,minimum width=4.4cm,minimum height=1cm] (b) at (4.6,0) {Read 11; OR 01; write 11};
+\node[draw=warnbord,fill=warnfill,minimum width=2.5cm,minimum height=1cm] (c) at (9.2,0) {Pending 00};
+\draw[arr] (a) -- (b);
+\draw[arr] (b) -- (c);
+\node[anchor=south,text=mutec] at (4.6,0.8) {RMW: clears both};
+\node[draw=neutbord,fill=neutfill,minimum width=2.4cm,minimum height=1cm] (d) at (0,-2.5) {Pending 11};
+\node[draw=okbord,fill=okfill,minimum width=4.4cm,minimum height=1cm] (e) at (4.6,-2.5) {Write mask 01};
+\node[draw=okbord,fill=okfill,minimum width=2.5cm,minimum height=1cm] (f) at (9.2,-2.5) {Pending 10};
+\draw[arr] (d) -- (e);
+\draw[arr] (e) -- (f);
+\node[anchor=north,text=mutec] at (4.6,-3.3) {Direct write: preserves IRQ1};
+\end{tikzpicture}
+\end{document}
