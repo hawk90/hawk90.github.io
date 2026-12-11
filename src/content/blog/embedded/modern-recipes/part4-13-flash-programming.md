@@ -274,7 +274,7 @@ DS8626 Rev 4 Table 41의 endurance `NEND`는 min 10 kcycles(TA −40 ~ +85 °C �
 - **Dual bank**는 F427/429/437/439/469/479 같은 칩에 있고, F407은 sector를 나눠 같은 구조를 만듭니다.
 - **PSIZE는 전압**에 맞추고, **코드가 있는 sector는 erase하지 않으며**, **endurance 10 kcycles**를 기준으로 write 수를 계산합니다.
 
-다음 편부터 Part 5 — **Peripheral 제어**입니다. PWM, motor, display, sensor, CAN, USB, Ethernet, SD card, RTC를 다룹니다.
+다음 편 [4-14: DDR 초기화 실패 진단](/blog/embedded/modern-recipes/part4-14-ddr-init-failure)은 칩 안 메모리를 벗어나, Linux SoC가 외부 DDR을 초기화하다 실패할 때 원인을 좁히는 방법을 다룹니다. 그다음 Part 5에서 PWM, motor, display, sensor 같은 peripheral 제어로 넘어갑니다.
 
 ## 관련 항목
 
