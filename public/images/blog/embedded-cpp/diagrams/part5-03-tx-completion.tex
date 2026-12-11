@@ -1,0 +1,56 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc,decorations.pathreplacing}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  lane/.style={font=\sffamily\bfseries\small, text=inkc, anchor=east},
+  frame/.style={rectangle, draw=clibord, fill=clifill, line width=0.45pt, minimum height=7mm, inner sep=0pt, font=\sffamily\small},
+  ev/.style={circle, fill=focusc, inner sep=1.6pt},
+  evl/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  tick/.style={draw=gridc, line width=0.4pt, dashed}
+]
+
+% lanes
+\node[lane] at (-0.3, 4.0) {코드};
+\node[lane] at (-0.3, 2.4) {TX 핀};
+\node[lane] at (-0.3, 0.8) {DMA 방식};
+\foreach \y in {4.0, 2.4, 0.8} \draw[draw=gridc, line width=0.4pt] (0, \y) -- (13.6, \y);
+
+% bytes on the wire: a, b, c (start bit .. stop bit)
+\node[frame, minimum width=30mm, anchor=west] at (1.0, 2.4) {'a'};
+\node[frame, minimum width=30mm, anchor=west] at (4.0, 2.4) {'b'};
+\node[frame, minimum width=30mm, anchor=west] at (7.0, 2.4) {'c'};
+
+% code events
+\node[ev] (start) at (0.5, 4.0) {};
+\node[evl, above=1mm of start] {start()};
+\node[ev] (ia) at (1.0, 4.0) {};
+\node[ev] (ib) at (1.4, 4.0) {};
+\node[evl, below=1mm of ib, xshift=-2mm] {TXE 인터럽트\\[2pt]'a'·'b'를 DR에};
+\node[ev] (ic) at (4.1, 4.0) {};
+\node[evl, above=1mm of ic] {마지막 바이트 'c'를 DR에\\[2pt]TXEIE 끄고 TCIE 켬};
+\node[ev] (tc) at (10.1, 4.0) {};
+\node[evl, above=1mm of tc] {TC 인터럽트\\[2pt]done() = true};
+
+% DMA lane
+\node[ev, fill=warnbord] (dma) at (4.1, 0.8) {};
+\node[evl, below=1mm of dma] {DMA 전송 완료\\[2pt]버퍼는 다시 써도 됨};
+\node[ev] (utc) at (10.1, 0.8) {};
+\node[evl, below=1mm of utc] {USART TC\\[2pt]클록·전원을 내려도 됨};
+
+% guides
+\draw[tick] (4.1, 0.8) -- (4.1, 4.0);
+\draw[tick] (10.1, 0.8) -- (10.1, 4.0);
+
+% gap brace
+\draw[decorate, decoration={brace, amplitude=5pt, mirror}, draw=focusc, line width=0.6pt]
+  (4.1, 1.75) -- (10.1, 1.75)
+  node[midway, below=2.5mm, font=\sffamily\footnotesize, text=focusc] {아직 'b'·'c'가 핀으로 나가는 중: 클록·전원·RS-485 송신기 유지};
+
+\node[caption, anchor=west] at (0, 5.4) {TXE는 “DR이 비었다”, TC는 “마지막 정지 비트까지 나갔다”};
+\end{tikzpicture}
+\end{document}

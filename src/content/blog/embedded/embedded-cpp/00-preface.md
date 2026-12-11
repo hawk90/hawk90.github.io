@@ -135,7 +135,7 @@ RAII(Resource Acquisition Is Initialization)는 자원의 획득·해제를 객�
 | --- | --- |
 | 5-01 | [MMIO Register 추상화 — 타입 안전한 비트 필드 접근](/blog/embedded/embedded-cpp/part5-01-register-abstraction) |
 | 5-02 | [GPIO 추상화 패턴 — Template·Concept으로 보드 독립성](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) |
-| 5-03 | [Peripheral 추상화 — UART·SPI·I2C 공통 인터페이스 설계](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) |
+| 5-03 | [Peripheral 추상화 — UART·SPI·I2C를 타입과 완료 계약으로 감싸기](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) |
 | 5-04 | [임베디드 HAL 설계 패턴 — Static·Dynamic·Hybrid 비교](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns) |
 
 ## 첫 글로 가져갈 기준
