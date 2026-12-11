@@ -23,7 +23,7 @@ lastVerified: 2026-10-11
 
 전제 지식: [2-03: Cortex-M 레지스터 구조 분석](/blog/embedded/modern-recipes/part2-03-arm-registers)의 MSP/PSP, `EXC_RETURN`, PRIMASK·BASEPRI를 안다고 보고 씁니다.
 
-이 글의 수치와 레지스터 동작은 Cortex-M4 기준입니다. 코어 동작은 [Cortex-M4 TRM r0p0 (ARM DDI 0439B)](https://documentation-service.arm.com/static/5f19da2a20b7cf4bc524d99a)과 [Cortex-M4 Devices Generic User Guide (ARM DUI 0553A)](https://documentation-service.arm.com/static/5f2ac4ab60a93e65927bbdbf)(이하 UG), 예제 장치 값은 STM32F407의 [CMSIS device v2.6.9](https://github.com/STMicroelectronics/cmsis_device_f4/tree/v2.6.9), [CMSIS 5.9.0](https://github.com/ARM-software/CMSIS_5/tree/5.9.0), [STM32F4 HAL v1.8.5](https://github.com/STMicroelectronics/stm32f4xx_hal_driver/tree/v1.8.5)에서 가져왔고, 2026-10-11에 각 문서와 태그를 열어 대조했습니다.
+이 글의 수치와 레지스터 동작은 Cortex-M4 기준입니다. 코어 동작은 [Cortex-M4 TRM r0p0 (ARM DDI 0439B)](https://documentation-service.arm.com/static/5f19da2a20b7cf4bc524d99a)과 [Cortex-M4 Devices Generic User Guide (ARM DUI 0553A)](https://documentation-service.arm.com/static/5f2ac4ab60a93e65927bbdbf)(이하 UG), 예외 진입·복귀 cycle은 STM32F407의 코어 revision인 [Cortex-M4 TRM r0p1 (100166_0001_04_en)](https://developer.arm.com/documentation/100166/0001/)에서, 예제 장치 값은 STM32F407의 [CMSIS device v2.6.9](https://github.com/STMicroelectronics/cmsis_device_f4/tree/v2.6.9), [CMSIS 5.9.0](https://github.com/ARM-software/CMSIS_5/tree/5.9.0), [STM32F4 HAL v1.8.5](https://github.com/STMicroelectronics/stm32f4xx_hal_driver/tree/v1.8.5)에서 가져왔고, 2026-10-11에 각 문서와 태그를 열어 대조했습니다.
 
 ## 핵심 개념
 
@@ -66,7 +66,7 @@ floating-point 연산을 쓰는 중이면 S0~S15·FPSCR 자리를 더한 frame�
 
 ### 3) Tail-chaining과 late-arrival
 
-handler가 끝날 때 진입 조건을 만족하는 pending 예외가 있으면 stack pop을 건너뛰고 바로 다음 handler로 갑니다(tail-chaining, UG 2.3.7). Cortex-M4 TRM 3.9.1은 메모리에 wait state가 없을 때 진입(IRQ assert → ISR 첫 명령)이 최대 12 cycle이고, 복귀도 마찬가지로 12 cycle, tail-chaining은 zero wait state 메모리에서 6 cycle이라고 적습니다. 복귀한 뒤 다시 진입하는 경로는 이 값으로 최대 24 cycle이고 tail-chaining은 6 cycle이므로, 줄어드는 양은 최대 18 cycle입니다. TRM이 진입을 최댓값으로만 주기 때문에 이 계산에서 고정된 절감량은 나오지 않습니다.
+handler가 끝날 때 진입 조건을 만족하는 pending 예외가 있으면 stack pop을 건너뛰고 바로 다음 handler로 갑니다(tail-chaining, UG 2.3.7). Cortex-M4 TRM r0p1 3.9.2는 메모리에 wait state가 없을 때 진입(IRQ assert → ISR 첫 명령)이 최대 12 cycle이고, 복귀는 10 cycle, tail-chaining은 zero wait state 메모리에서 6 cycle이라고 적습니다. 복귀한 뒤 다시 진입하는 경로는 이 값으로 최대 22 cycle이고 tail-chaining은 6 cycle이므로, 줄어드는 양은 최대 16 cycle입니다. TRM이 진입을 최댓값으로만 주기 때문에 이 계산에서 고정된 절감량은 나오지 않습니다.
 
 STM32F407의 flash는 HCLK와 전원 전압에 맞춰 wait state(`FLASH_ACR` LATENCY)를 설정하고 읽습니다([stm32f4xx_hal_rcc.c v1.8.5 L605-L607](https://github.com/STMicroelectronics/stm32f4xx_hal_driver/blob/v1.8.5/Src/stm32f4xx_hal_rcc.c#L605-L607)). LATENCY를 0이 아닌 값으로 두고 flash에서 vector와 handler를 읽는 구성은 TRM의 zero wait state 조건을 벗어나고, 그때의 cycle 수는 TRM에 없습니다. 그래서 아래 예제 표에는 cycle 수를 적지 않았습니다.
 
@@ -256,8 +256,6 @@ HAL의 `NVIC_PRIORITYGROUP_0`은 PRIGROUP = 7이라 group priority bit가 없습
 - 연속으로 pending되는 IRQ는 tail-chaining으로 이어집니다. cycle 비교는 "Tail-chaining과 late-arrival" 절의 메모리 조건과 함께 읽습니다.
 - `NVIC_SetPriority` 값의 의미는 `__NVIC_PRIO_BITS`에 달려 있습니다. 칩을 바꾸면 구현 bit 수부터 읽어 봅니다.
 - application으로 넘길 때는 IRQ를 끄고 pending을 지운 뒤 VTOR를 512 byte 경계의 새 table로 바꾸고, application의 `SystemInit()`이 그 값을 덮어쓰지 않는지 봅니다.
-
-수정 이력: 2026-10-11 — tail-chaining 절감량 "5~6 cycle" → TRM 3.9.1의 진입 최대 12·복귀 12·tail-chaining 6 cycle(zero wait state 조건)에서 계산한 최대 18 cycle. 우선순위 표 "0~3 = Reset·NMI·HardFault·MemManage" → Reset −3·NMI −2·HardFault −1 고정, MemManage 설정 가능(UG Table 2-16). 출처를 확인하지 못한 Cortex-M7 cycle 수와 late-arrival 6 cycle은 뺐습니다.
 
 다음 편에서는 **ARM 메모리 맵**을 다룹니다. Normal·Device·Strongly-Ordered region을 구분합니다.
 
