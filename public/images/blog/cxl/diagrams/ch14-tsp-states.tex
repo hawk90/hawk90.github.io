@@ -1,0 +1,16 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\node[font=\sffamily\bfseries] at (5,1.2) {CXL 3.1 TSP: selected error path};
+\node[prp,minimum width=4cm] (u) at (0,0) {CONFIG\_UNLOCKED};
+\node[ok,minimum width=4cm] (l) at (9.5,0) {CONFIG\_LOCKED};
+\node[warn,minimum width=4cm] (e) at (9.5,-3.3) {ERROR};
+\draw[arr] (u) -- node[above] {Lock succeeds} (l);
+\draw[arr] (l) -- node[right,align=left] {Transport security failure\\or CXL Reset} (e);
+\draw[arr] (e) -| node[pos=0.2,below,align=center] {Stop TEE transactions; terminate sessions;\\clear session keys; protect data} (u);
+\node[text=mutec,align=center] at (4.75,-5.2) {Selected transitions only; no TSP execution in the QEMU inventory};
+\end{tikzpicture}
+\end{document}

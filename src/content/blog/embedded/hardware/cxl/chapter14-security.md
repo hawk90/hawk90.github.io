@@ -1,194 +1,163 @@
 ---
-title: "Ch 14: Security — IDE·SPDM·TSP·CXL TEE"
+title: "Ch 14: CXL 3.1 보안 — 지원 정보와 보호 상태 구분"
 slug: "embedded/hardware/cxl/chapter14-security"
 date: 2026-05-16T09:14:00
-description: "SPDM·CXL IDE·CXL_IDE_KM·TSP가 각각 무엇을 지키고 어떻게 맞물리는지."
+description: "CXL.io와 CXL.cachemem의 IDE 지원 정보를 따로 읽고, SPDM 인증·키 설정·TSP 상태와 구별하며 QEMU 포트의 읽기 전용 관측으로 확인합니다."
 series: "CXL 4.0 Internals"
 seriesOrder: 14
-tags: [cxl-security, ide, spdm, tsp, tdisp]
+tags: [cxl, ide, spdm, tsp, tdisp]
 draft: false
 topics: ["embedded", "embedded/hardware"]
 ---
 
-## 한 줄 요약
+## 메모리 경로의 어느 구간을 믿는가
 
-> **"CXL 보안은 *SPDM 인증*, *CXL IDE 링크 보호*, *TSP(TEE Security Protocol)*가 맡고, PCIe 쪽 *TDISP*와 함께 쓸 수 있습니다."** — SPDM(DMTF DSP0274)으로 디바이스를 인증하고 secure session을 열고, 그 session으로 보호된 *CXL_IDE_KM* 메시지로 IDE 키를 넣습니다. TSP(CXL 3.1)는 *직접 연결된 Type 3 메모리*를 TVM 신뢰 경계 안에 넣는 프로토콜입니다. 이 장은 CXL 3.1 spec §11 기준입니다.
+[Ch 13의 스위치와 패브릭](/blog/embedded/hardware/cxl/chapter13-switching-fabric)은 프로세서 밖의 메모리를 여러 호스트에 연결합니다. 데이터가 물리 링크를 지나면, 그 링크의 보호와 연결된 장치의 신뢰 여부를 각각 확인해야 합니다. 이 장은 **어디의 지원 정보를 읽었고, 어느 보호 상태를 아직 확인하지 않았는지**를 구분하는 방법을 다룹니다.
 
-[Ch 13](/blog/embedded/hardware/cxl/chapter13-switching-fabric)에서 *Fabric Manager의 control plane*을 봤습니다. 이 장은 *링크와 디바이스의 보안*입니다.
+기준은 [CXL 3.1, Revision 3.1 Version 1.0](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf)의 §8.1.9·§8.2.4와 §11입니다. 시리즈 이름과 별개로 아래 TSP 범위는 3.1 기준입니다. [CXL 3.2 공식 발표](https://computeexpresslink.org/wp-content/uploads/2024/12/CXL_3.2-Spec-Announcement_FINAL-1.pdf)는 TSP 확장을 명시하므로, 3.1의 제외 항목을 후속 버전 전체의 제약으로 옮겨 읽지 않습니다.
 
-기준 문서는 [CXL 3.1 §11](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf)입니다. 은행 금고에 비유하면 SPDM은 직원 신분 확인, IDE는 현금 수송차의 잠금, TSP는 금고 안 개인 대여함입니다. 셋은 지키는 대상이 다릅니다.
+## 인증·키 전달·링크 보호는 다른 증거입니다
 
-이 장의 보안 흐름은 실행하지 않았습니다. 이 시리즈의 환경에는 이를 시험할 대상이 없었습니다. QEMU 11.1.3 Type 3 endpoint의 `lspci -vvv`에는 MSI-X, PCIe, Device Serial Number, CXL DVSEC 네 개, DOE, AER만 있고 IDE extended capability가 없습니다. Linux v6.12 `drivers/cxl/` 전체에서 `ide`·`spdm`·`tsp`·`tdisp`를 단어 단위로(`grep -iw`) 찾으면 나오는 것은 `core/trace.h:47-48`의 RAS 오류 이름 `"IDE Tx Error"`·`"IDE Rx Error"` 두 줄뿐입니다. 그래서 아래 내용은 모두 규격 본문의 절·표로 설명합니다.
+IDE(Integrity and Data Encryption)는 링크 트래픽을 보호합니다. 반면 SPDM(Security Protocol and Data Model)은 장치 신원·측정값을 확인하고 보안 세션을 수립하는 메시지 규격입니다. 이 둘은 장치 내부 메모리의 소유권이나 실행 환경까지 같은 방식으로 보호하지 않습니다.
 
-## IDE가 막는 위협
+| 확인할 대상 | 관련 요소 | 확보할 증거 |
+|---|---|---|
+| 상대 장치의 신원·측정값 | SPDM | 인증서·측정 정책과 실제 검증 결과 |
+| IDE 키 전달 | CXL_IDE_KM | 보호된 SPDM 세션에서의 키 관리 교환 |
+| 포트 사이 트래픽 | IDE | 해당 링크 양 끝의 구성·상태와 운용 기록 |
+| 신뢰 가상 머신의 메모리 경계 | TSP | 대상 메모리의 설정·잠금·오류 상태 |
 
-CXL 3.1 §11.1의 IDE 보안 모델이 범위로 잡는 것:
+CXL 3.1 §11.4의 CXL_IDE_KM은 SPDM 보안 세션으로 보호되는 별도 키 관리 메시지입니다. **SPDM 세션 키를 그대로 IDE 데이터 키로 읽지 않습니다.** 호스트의 키 관리 주체가 포트별로 키를 설정하며, Root Port는 호스트 고유 경로로 키를 설정할 수도 있습니다. SPDM 메시지 전체 순서는 [Embedded Security의 SPDM 인증 흐름](/blog/embedded/embedded-security/chapter12-spdm-cma)에서 이어 읽을 수 있습니다.
 
-| 구분 | 내용 |
-|------|---------|
-| 보호 대상 | 물리 링크 양 끝 사이를 오가는 트랜잭션(데이터 + 메타데이터) |
-| 위협 | 실험 장비·interposer·악성 Extension Device로 링크 데이터를 들여다보기, 데이터·프로토콜 메타데이터 변조, 기록 후 재전송, flit 재배열·삭제, 트랜잭션 주입 |
-| 위협 | 신뢰하는 디바이스를 다른 디바이스로 바꾸거나, 떼어 내 공격자 시스템에 붙이기 |
-| 범위 밖 | 디바이스 내부 구현의 취약점, 호스트·디바이스 안의 키 보호, DoS |
+CXL.cachemem IDE는 인접 포트 사이의 점대점 보호입니다(§11.1). 스위치를 통과하면 각 물리 링크와 스위치 자체를 함께 봅니다. TCB(Trusted Computing Base)는 보호가 성립하려면 신뢰해야 하는 구성 요소 집합이고, 이 경로의 스위치도 그 안에 들어갑니다. 한 포트의 표시를 경로 전체의 상태로 확대하지 않습니다.
 
-CXL.cachemem IDE는 *point-to-point* 보호라, 경로 위 switch도 이 spec을 지원해야 하고 TCB에 들어갑니다.
+## IDE를 찾는 두 레지스터 영역
 
-## 구성 요소 한눈에
+CXL.io는 PCIe IDE 정의를 따르고, CXL.cache와 CXL.mem은 CXL.cachemem IDE로 구분합니다(§11.1·§11.2). 둘을 같은 레지스터 목록 하나에서 찾으면 잘못된 결론을 내릴 수 있습니다.
 
-| 구성 요소 | 정의 주체 | 역할 |
-|-------|------|------|
-| **SPDM** | DMTF DSP0274 | 디바이스 인증·측정, secure session |
-| **CXL IDE** | CXL (CXL.io는 PCIe IDE 따름) | 링크 트래픽의 기밀성·무결성·재전송 방지 |
-| **CXL_IDE_KM** | CXL §11.4 | SPDM session 위에서 CXL.cachemem IDE 키·IV 설정 |
-| **TSP** | CXL §11.5 (3.1에서 추가) | 직접 연결 Type 3 메모리를 TVM 신뢰 경계에 포함 |
-| **TDISP** | PCI-SIG | PCIe 디바이스를 TVM 신뢰 경계에 포함. TSP는 이를 보완 |
+| 영역 | 찾는 항목 | 이 장에서 읽는 값 |
+|---|---|---|
+| PCI 설정 공간의 확장 기능 목록 | PCIe IDE, DOE | 기능 식별자가 목록에 있는가? |
+| CXL 구성요소의 capability 배열 | CXL IDE capability 헤더 | 식별자 `0007h`가 있는가? |
 
-## SPDM — 디바이스 인증
+DOE(Data Object Exchange)는 PCI 설정 공간에서 메시지를 주고받는 수단입니다. DOE 항목이 있다는 사실만으로 SPDM 인증이 성공했다고 판단하지 않습니다. PCIe IDE의 확장 기능 식별자 `0030h`와 CXL IDE 헤더 식별자 `0007h`도 서로 다른 번호 공간입니다. PCIe의 IDE·DOE 식별자 값은 [pciutils 3.14.0의 헤더 정의](https://github.com/pciutils/pciutils/blob/v3.14.0/lib/header.h)에서도 확인할 수 있습니다. PCIe 쪽 레지스터와 스트림 상태를 자세히 읽는 법은 [PCIe·CXL IDE 분석](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)으로 이어집니다.
 
-*SPDM (Security Protocol and Data Model)*은 DMTF DSP0274입니다. 메시지 시퀀스 자체는 CXL 고유가 아닙니다. 버전 협상, 알고리즘 합의, 인증서 확보, challenge, 측정, session 키 확립까지의 흐름은 [Embedded Security Ch 12: SPDM과 CMA 인증 흐름](/blog/embedded/embedded-security/chapter12-spdm-cma)에 정리돼 있습니다.
+CXL 구성요소의 위치는 Register Locator DVSEC(Designated Vendor-Specific Extended Capability)가 알려 줍니다(§8.1.9). 여기서 Component Registers 블록과 BAR(Base Address Register)를 찾고, 그 블록의 `1000h` 위치에 있는 CXL.cachemem 기본 capability 배열을 읽습니다(§8.2.3·§8.2.4). `0007h` 헤더는 §8.2.4.7에 정의돼 있습니다. 이 경로를 건너뛰고 PCIe 목록만 읽으면 CXL.cachemem 쪽 확인이 빠집니다.
 
-CXL에서 SPDM 메시지는 *PCIe DOE*나 *MCTP*로 오갑니다(§11.4). DOE는 [Ch 6](/blog/embedded/hardware/cxl/chapter06-cxl-io)에서 본 config space mailbox입니다. TSP는 SPDM 1.2 이상을 요구합니다(§11.5.2).
+아래 그림은 같은 포트에서 두 영역을 따로 확인하는 관계입니다. 인증이나 실제 트래픽 보호의 성공 여부는 이 두 목록의 존재만으로 결정되지 않습니다.
 
-## CXL IDE — 링크 보호
+![한 포트의 PCI 설정 공간에서 PCIe IDE와 DOE를 읽는 경로와 CXL 구성요소 배열에서 CXL IDE 헤더를 읽는 별도 경로](/images/blog/cxl/diagrams/ch14-capability-domains.svg)
 
-*CXL IDE*는 CXL.io·CXL.cache·CXL.mem 트래픽을 모두 가리키는 말이고, *CXL.cachemem IDE*는 그중 CXL.cache·CXL.mem 쪽입니다(§11.1).
+### 0을 읽었다면 먼저 헤더를 검증합니다
 
-### CXL.io IDE
+메모리 매핑 입출력인 MMIO(Memory-Mapped Input/Output)는 레지스터가 지원하는 접근 폭을 사용해야 합니다. 아래 QEMU 예제는 CXL 구성요소 헤더를 32비트 읽기로 수집합니다. 헤더가 모두 0이거나 길이가 부족하면 ‘IDE 없음’으로 바꾸지 않고 읽기 실패로 거절합니다.
 
-PCIe IDE 정의를 따르고, 차이만 spec에 적혀 있습니다(§11.2).
+다음 `inventory.mjs`는 이미 수집한 두 영역을 분류하는 전체 파일입니다. Node.js에서 실행하며 두 인수는 바이트 배열인 `Buffer`입니다. `pci`는 PCI 설정 공간의 4,096 B 스냅샷, `component`는 CXL.cachemem 헤더와 뒤따르는 배열입니다. [Buffer의 `readUInt32LE(offset)`](https://nodejs.org/docs/latest-v24.x/api/buffer.html#bufreaduint32leoffset)는 지정 위치의 4바이트를 리틀엔디언 부호 없는 정수로 읽고, `readUInt16LE`는 2바이트를 읽습니다. 이 함수는 인증·키 교환·보호 활성화를 수행하지 않습니다.
 
-| PCIe IDE 항목 | CXL.io에서 |
-|------|-----|
-| Link IDE stream | 지원. CXL.cachemem IDE는 Link IDE stream에 묶인 키만 씀 |
-| Selective IDE stream | 지원. CXL.io에만 적용 |
-| Switch | CXL switch는 Link IDE stream을 지원해야 함 |
+```js title="inventory.mjs"
+export function inventory(pci, component) {
+    if (pci.length !== 4096 || [0, 0xffff].includes(pci.readUInt16LE(0))) {
+        throw new Error('invalid PCI snapshot');
+    }
+    const pciIds = [];
+    const seen = new Set();
+    for (let off = 0x100; off !== 0;) {
+        if ((off & 3) || off < 0x100 || off + 4 > pci.length || seen.has(off)) {
+            throw new Error('invalid PCI capability chain');
+        }
+        seen.add(off);
+        const header = pci.readUInt32LE(off);
+        if (header === 0) break;
+        if (header === 0xffffffff) throw new Error('unreadable PCI capability');
+        pciIds.push(header & 0xffff);
+        off = header >>> 20;
+    }
+    if (component.length < 4) throw new Error('short CXL header');
+    const header = component.readUInt32LE(0);
+    const count = header >>> 24;
+    if ((header & 0xffff) !== 1 || ((header >>> 16) & 15) !== 1 ||
+        4 * (count + 1) > component.length) {
+        throw new Error('invalid CXL capability array');
+    }
+    const cxlIds = [];
+    for (let i = 1; i <= count; ++i) cxlIds.push(component.readUInt32LE(i * 4) & 0xffff);
+    return {
+        pcieIdeHeader: pciIds.includes(0x30),
+        doeHeader: pciIds.includes(0x2e),
+        cxlIdeHeader: cxlIds.includes(7),
+        protection: 'not_observed',
+        pciIds, cxlIds
+    };
+}
+```
 
-### CXL.cachemem IDE
+포인터 순환·정렬 오류·범위 밖 읽기는 검사 실패로 남깁니다. CXL 배열은 기본 헤더 식별자와 버전, 선언된 길이를 검증한 뒤 해석합니다. `protection`을 `not_observed`로 두는 이유는 목록을 읽었다는 증거와 링크가 보호 중이라는 증거를 분리하기 위해서입니다.
 
-| 항목 | 내용 (§11.3) |
-|------|-----|
-| 알고리즘 | AES-GCM (NIST SP 800-38D), 256-bit 키 |
-| 단위 | flit 단위. 프로토콜 계층에서 retry 대상인 flit은 모두 암호화·무결성 보호 |
-| 보호 안 되는 것 | 68B: link layer control flit·CRC. 256B: link layer control 정보·flit header·CRC/FEC |
-| 순서 | Link CRC는 암호화된 flit으로 계산. CRC 통과한 flit만 복호화 후 무결성 검사 |
-| 무결성 실패 시 | 이후 모든 보안 트래픽을 버림 |
-| PCRC | 암호 엔진 내부 오류 대비. CXL.cachemem IDE에서 필수, 기본 활성 |
-| 키 갱신 | 데이터 손실 없이 지원해야 함. 자주 일어나지 않을 것으로 보고 지연·대역폭 손해는 허용 |
+## 디스크 없는 QEMU 모델에서 읽기
 
-무결성 값을 얼마나 자주 보내느냐로 두 모드가 있습니다(§11.3.5).
+다음 명령은 QEMU 11.1.4의 `q35,cxl=on` 모델에 Root Port 하나와 직접 연결된 Type 3 장치 하나를 만듭니다. 운영체제 디스크 없이 펌웨어가 PCI 장치를 열거한 뒤 가상 CPU를 멈추고, QMP(QEMU Machine Protocol)와 QTest로 읽습니다. 설정 파일과 바이너리 덤프, 명령 기록은 작업 폴더에 저장합니다.
 
-| 모드 | 동작 | Aggregation Flit Count |
-|------|------|------|
-| Containment | 무결성 검사를 통과한 뒤에만 데이터를 넘김. 여러 flit을 버퍼링해야 해서 지연·대역폭 모두 손해 | 68B 5, 256B 2 |
-| Skid | 검사 전에 데이터를 넘겨 검사 완료 대기를 줄임. 변조 데이터가 먼저 소비될 수 있고 나중에 검사에서 잡힘 | 68B 128, 256B 32 |
+```bash
+CXL_SECURITY_WORK=/tmp/cxl-security \
+node scripts/verify-cxl-security-inventory.mjs --capture
+```
 
-§11.3.5는 Skid 모드를 쓰려면 그 짧은 시간 창 안의 공격을 소프트웨어·애플리케이션 스택이 견딜 수 있어야 하고, 그렇지 않으면 결과가 정의되지 않는다고 씁니다. §11.3.4의 각주는 x16·32 GT/s 링크에서 64-bit IV가 한 바퀴 도는 데 1000년이 넘게 걸린다고 적습니다. §11.3.5.1은 모든 장치가 Containment 모드를 지원해야 한다고 정합니다.
+수집기는 QEMU가 배정한 BAR와 Register Locator를 대조하고, PCI 설정 공간과 CXL 헤더 배열을 별도로 읽습니다. 실제 장치의 설정 공간이나 호스트 메모리에 접근하지 않으며, IDE 키 설정과 보호 트래픽 교환도 하지 않습니다. 로컬 실행 환경에서 QMP·QTest 소켓을 만들 권한이 필요합니다.
 
-자세한 내용은 [Embedded Security Ch 11 PCIe·CXL IDE 분석](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide).
+이 구성의 출력은 다음과 같습니다. `false`는 검증된 목록에서 해당 헤더를 찾지 못했다는 뜻입니다.
 
-## CXL_IDE_KM — 키 넣기
+| 포트 | PCI 주소 | PCIe IDE 헤더 | DOE 헤더 | CXL IDE 헤더 | 보호 상태 |
+|---|---|---|---|---|---|
+| Root Port `rp0` | `0c:00.0` | `false` | `false` | `false` | `not_observed` |
+| Type 3 `mem0` | `0d:00.0` | `false` | `true` | `false` | `not_observed` |
 
-CXL.cachemem IDE 키를 설정하는 쪽을 spec은 *CIKMA*(CXL.cachemem IDE Key Management Agent)라 부릅니다. 절차는 세 단계입니다(§11.4).
+CXL 기본 헤더는 각각 `07110001h`와 `03110001h`입니다. 상위 바이트의 배열 개수는 7개와 3개이며, 두 배열 모두 `0007h`를 포함하지 않습니다. 헤더가 0이라서 기능을 없다고 처리한 결과와 구별할 수 있습니다. PCI 주소와 BAR 배치는 펌웨어·구성에 따라 달라지므로 수집기가 찾은 값을 사용합니다.
 
-| 단계 | 동작 |
-|------|------|
-| 1 | 링크 양 끝의 CXL IDE capability 레지스터를 읽고 제어 레지스터 설정 |
-| 2 | 양 끝 포트와 각각 *SPDM secure session* 수립 (PCIe DOE 또는 MCTP) |
-| 3 | *CXL_IDE_KM* 메시지로 capability 조회, 필요하면 포트가 만든 키·IV 받기, Rx/Tx 키·IV 설정, IDE 활성화. 이 메시지는 2단계 session 키로 보호됨 |
+이 모델에서 endpoint의 DOE는 보였지만, 두 포트 모두 PCIe IDE 항목과 CXL IDE 헤더는 보이지 않았습니다. 이는 **이 QEMU 버전·장치 구성의 관측**입니다. 실제 장치나 다른 QEMU 버전의 지원 목록으로 일반화하지 않습니다. 이 결과로 SPDM 인증·IDE 키 설정·TSP 잠금에 성공했다고 보고할 수도 없습니다.
 
-CXL_IDE_KM 메시지는 SPDM vendor-defined 요청·응답으로 만들어집니다. Root Port는 host 고유 방식으로 키를 넣을 수 있고, 그 경우 Root Port와의 SPDM session은 없어도 됩니다.
+### 실패 자료도 같은 분류기로 읽습니다
 
-정리하면 SPDM session 키가 곧 IDE 키는 아닙니다. session은 *IDE 키를 안전하게 나르는 통로*입니다.
+검사 스크립트는 별도로 만든 작은 합성 입력도 실행합니다. PCIe IDE만 있는 경우, CXL IDE 헤더만 있는 경우, DOE만 있는 경우를 분리해 두 번호 공간을 섞지 않는지 확인합니다. 두 IDE 헤더가 모두 있는 합성 입력에서도 결과는 `protection=not_observed`입니다.
 
-## TSP — TEE Security Protocol
+짧은 PCI 자료, capability 포인터 순환·정렬 오류, 읽지 못한 값, 잘못된 CXL 헤더·버전·길이는 모두 거절합니다. 이 시험은 분류기의 경계 처리 확인이며, 합성 입력을 실제 장치의 지원이나 활성 상태로 제시하지 않습니다.
 
-이 장에서 쓰는 이름은 CXL 3.1 §11.5의 *CXL Trusted Execution Environments Security Protocol*입니다.
+## 활성 상태를 확인하려면 증거를 더 모읍니다
 
-목적은 *직접 연결된 CXL 메모리 디바이스*를 TVM 신뢰 경계 안에 넣는 것입니다. PCI-SIG TDISP가 PCIe 디바이스에 대해 하는 일을 CXL 메모리 쪽에서 *보완*합니다(§11.5.1). IDE·TDISP와 함께 쓸 수 있지만 둘 중 어느 것에도 의존하지 않습니다(3.1 개정 이력).
+다음 표는 제품을 점검할 때의 관측 질문입니다. 이 장의 수집 결과로 채워지는 것은 기능 목록뿐입니다. 상태가 확인되지 않은 칸을 임의로 성공이나 미지원으로 바꾸지 않습니다.
 
-CXL 3.1 TSP의 범위(§11.5.2):
+| 단계 | 확인할 내용 | 위 수집기의 결과만으로 판정 가능한가? |
+|---|---|---|
+| 지원 정보 | 정확한 영역에서 읽은 capability와 지원 비트 | 헤더 목록만 확인; 나머지는 별도 읽기 |
+| 장치 인증 | 신뢰 정책에 맞는 신원·측정값 검증 | 불가 |
+| 키 설정 | 각 포트의 키 관리 교환과 구성 결과 | 불가 |
+| 링크 보호 | 필요한 방향·스트림의 상태와 오류 처리 | 불가 |
+| 가상 머신 메모리 경계 | 대상 메모리 설정과 TSP 상태 | 불가 |
 
-| 포함 | 제외 |
-|------|------|
-| host Root Port에 *직접* 연결된 Type 3 (LD, SLD, MH-SLD) | CXL switch, switch 뒤 디바이스(MLD 포함) |
-| Dynamic Capacity 디바이스 | Direct P2P (UIO, CXL.mem, CXL.io) |
-| HDM-H 메모리 | HDM-D·HDM-DB, Type 1·2의 Type 3 HDM 접근 |
-| 256B flit | PBR, 68B flit |
-| pooling (같은 물리 메모리를 공유하지 않는 여러 initiator) | sharing (동시 공유) |
+장치에 capability가 있다는 사실, 제어 비트를 설정했다는 사실, 상대 포트와 보호 상태가 맞는다는 사실은 다른 관측입니다. 적용한 스트림과 데이터 경로가 일치하는지, 링크 양 끝을 같은 시점·구성으로 기록했는지도 함께 봅니다. IDE의 암호 방식과 무결성 검사 모드의 세부 규칙은 [IDE 분석 장](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)에 맡깁니다.
 
-즉 3.1의 TSP는 *fabric 보안*이 아니라 *직접 연결 메모리의 confidential computing*입니다.
+## TSP는 메모리의 신뢰 경계를 다룹니다
 
-### Target 보안 상태
+TEE(Trusted Execution Environment)는 외부 소프트웨어와 분리해 데이터를 보호하는 신뢰 실행 환경이고, TVM(Trusted Virtual Machine)은 그 경계에서 실행하는 신뢰 가상 머신입니다. 데이터가 CXL 메모리에 있으면 장치의 메모리 접근 제어와 상태도 그 경계에 포함해야 합니다.
 
-TSP target의 상태(§11.5.4.8, Figure 11-30):
+TSP(TEE Security Protocol)는 CXL 메모리의 이 문제를 다룹니다. PCI-SIG의 TDISP(TEE Device Interface Security Protocol)가 PCIe 장치 인터페이스를 다루는 것과 보완 관계이며, CXL 3.1 §11.5는 TSP를 IDE·TDISP와 함께 쓸 수 있는 별도 프로토콜로 설명합니다.
 
-| 상태 | 의미 | 전이 |
-|------|------|----------|
-| CONFIG_UNLOCKED | Conventional Reset 뒤 기본. 보안 설정을 하는 상태. TEE opcode 트랜잭션 불가 | 잠금 성공 → CONFIG_LOCKED |
-| CONFIG_LOCKED | 레지스터·CCI 접근 제한, TE State 저장·검사. TEE 트랜잭션 허용 | Transport Security 실패(IDE가 안전하지 않게 됨 등)·CXL Reset → ERROR. Conventional Reset → CONFIG_UNLOCKED |
-| ERROR | TVM 데이터는 계속 보호, 새 TEE 트랜잭션 거부 | 세션·데이터 정리 후 자동으로, 또는 Conventional Reset → CONFIG_UNLOCKED |
+이 절의 범위는 **3.1의 직접 연결 Type 3 메모리**입니다. §11.5.2의 범위에는 HDM-H(Host-managed Device Memory, 호스트 관리 장치 메모리)와 256 B flit이 들어가고, 스위치 뒤 장치·68 B flit·동시 메모리 공유는 제외됩니다. 후속 버전의 제품은 해당 버전과 장치의 지원 범위를 다시 확인합니다.
 
-설정과 잠금은 host가 *PrimarySession*으로 합니다. host가 모든 설정 정책을 갖는 단일 권한 모델입니다.
+상태는 ‘기능을 지원한다’는 한 비트보다 구체적입니다. §11.5.4.8의 `CONFIG_UNLOCKED`는 설정 단계이고, `CONFIG_LOCKED`에서 TEE 트랜잭션을 허용합니다. §11.5.4.8.3.2는 전송 보안 실패나 CXL Reset 때 `ERROR`로 전이하도록 요구합니다. 이후 TEE 메모리 트랜잭션 수락을 중단하고, 보안 세션 종료·세션 키 제거·평문 유출 방지 등의 정리를 거쳐 `CONFIG_UNLOCKED`로 돌아갑니다. 아래 그림은 이 오류 경로를 추린 것이며 전체 상태 전이 표는 아닙니다.
 
-## 지원 기능과 활성 상태를 구분하기
+![TSP 대상이 설정 해제 상태에서 잠금 상태로 이동하고 전송 보안 실패나 CXL Reset으로 오류 상태가 되며 정리 후 설정 단계로 돌아가는 흐름](/images/blog/cxl/diagrams/ch14-tsp-states.svg)
 
-TDISP는 PCI-SIG의 TEE Device Interface Security Protocol입니다. §11.5.1은 TSP가 TDISP를 보완한다고 쓰고, 3.1 개정 이력은 TSP가 IDE·TDISP와 함께 쓸 수 있지만 둘 중 어느 것에도 의존하지 않는다고 적습니다. 그래서 한쪽이 켜졌다는 사실로 다른 쪽의 상태를 알 수 없습니다.
+위 상태는 이번 QEMU 관측에서 실행하지 않았습니다. Linux PCI TSM의 연결 이름 관측과 실제 운용 상태를 구분하는 법은 [CXL TEE 확장](/blog/embedded/embedded-security/chapter13-cxl-tee)에서 이어 읽을 수 있습니다. IDE 링크 보호의 존재만으로 장치 내부 데이터와 TVM의 메모리 소유권까지 확인됐다고 판단하지 않습니다.
 
-규격이 단계마다 요구하는 것을 모으면 다음과 같습니다.
+## 다음 편과 관련 항목
 
-| 단계 | 규격이 정한 것 | 출처 |
-|------|------|------|
-| 디바이스 신원·측정 | SPDM 메시지 교환(버전 협상부터 측정·session까지). TSP는 SPDM 1.2 이상 | DSP0274 1.2.3 §7, CXL 3.1 §11.5.2 |
-| SPDM session | session은 CXL_IDE_KM 메시지를 보호하고, IDE 키·IV는 그 메시지로 따로 설정 | §11.4 |
-| CXL.cachemem IDE | 무결성 검사가 한 번 실패하면 이후 모든 보안 트래픽을 버림 (68B·256B 공통) | §11.3 |
-| IDE 모드 | 모든 장치가 Containment 모드 지원 | §11.3.5.1 |
-| TSP 잠금 | CONFIG_LOCKED에서만 TEE 트랜잭션 허용, Transport Security 실패·CXL Reset이면 ERROR | §11.5.4.8, Figure 11-30 |
-| TSP 범위 | root port에 직접 연결된 Type 3, HDM-H, 256B flit만 | §11.5.2 |
+다음은 [Ch 15 RAS·성능·적합성](/blog/embedded/hardware/cxl/chapter15-ras-performance)입니다. 기능·활성 상태를 나눠 보는 관점을 바탕으로 오류 보고와 운용·검증 자료를 읽습니다.
 
-자세한 내용은 [Embedded Security Ch 13 CXL TEE 확장](/blog/embedded/embedded-security/chapter13-cxl-tee).
-
-## 자주 하는 실수
-
-### "IDE만 켜면 디바이스 안의 데이터도 안전"
-
-IDE의 보호 대상은 *링크 위 트랜잭션*입니다. 디바이스 내부 데이터 보호는 구현 몫이고 spec 범위 밖입니다(§11.1). 메모리 내용을 TVM 단위로 지키려면 TSP의 메모리 암호화·접근 제어가 필요합니다.
-
-### "SPDM session 키로 IDE를 암호화한다"
-
-session은 CXL_IDE_KM 메시지를 보호하고, 그 메시지로 IDE 키·IV를 따로 설정합니다(§11.4).
-
-### "TSP는 multi-host fabric 보안"
-
-CXL 3.1 TSP는 switch·PBR·memory sharing을 *범위에서 뺍니다*. 직접 연결된 Type 3 메모리용입니다(§11.5.2).
-
-### "TDISP는 CXL 표준이다"
-
-TDISP는 PCI-SIG 표준입니다. CXL 쪽 대응물이 TSP이고, 둘은 보완 관계입니다.
-
-### "Skid 모드면 보호가 없다"
-
-무결성 검사는 그대로 하고, 데이터를 *검사 전에* 넘길 뿐입니다. 변조는 나중에 검출되지만, 그 사이 소비된 데이터를 소프트웨어가 감당해야 합니다(§11.3.5).
-
-## 정리
-
-- *SPDM*(DSP0274)이 인증과 secure session을, *CXL_IDE_KM*이 그 session 위에서 IDE 키 설정을 맡습니다.
-- *CXL.io IDE*는 PCIe IDE를 따르고, *CXL.cachemem IDE*는 flit 단위 AES-GCM 256, PCRC 필수, Containment/Skid 모드.
-- *TSP*(CXL 3.1)는 직접 연결 Type 3 메모리를 TVM 신뢰 경계에 넣습니다. switch·PBR·sharing은 3.1 범위 밖.
-- TSP target 상태는 CONFIG_UNLOCKED → CONFIG_LOCKED → (ERROR).
-- *TDISP*는 PCI-SIG 표준이고, TSP는 이를 보완하되 의존하지 않습니다.
-- QEMU 11.1.3 Type 3에는 IDE capability가 없고, Linux v6.12 `drivers/cxl/`에는 IDE 관련 코드가 RAS 오류 이름 두 줄뿐이라 이 장의 흐름은 실행하지 않았습니다.
-
-## 다음 편
-
-[Ch 15: RAS·Performance·Compliance — 운용·검증의 마지막 단계](/blog/embedded/hardware/cxl/chapter15-ras-performance)에서 *Reliability·Availability·Serviceability*, *Performance Considerations*, *Compliance Testing*을 분해하고 *시리즈 마무리*합니다.
-
-## 관련 항목
-
-- [Ch 13: Switching·Fabric Manager](/blog/embedded/hardware/cxl/chapter13-switching-fabric)
-- [Embedded Security Ch 11: PCIe·CXL IDE 분석](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)
-- [Embedded Security Ch 12: SPDM과 CMA 인증 흐름](/blog/embedded/embedded-security/chapter12-spdm-cma)
-- [Embedded Security Ch 13: CXL TEE 확장](/blog/embedded/embedded-security/chapter13-cxl-tee)
+- [Ch 13 스위칭과 패브릭 관리](/blog/embedded/hardware/cxl/chapter13-switching-fabric) — 데이터 경로에 들어오는 링크와 신뢰할 스위치를 찾습니다.
+- [SPDM 인증 흐름](/blog/embedded/embedded-security/chapter12-spdm-cma) — 인증과 측정 메시지를 실제 정책에 연결하는 순서를 읽습니다.
+- [PCIe·CXL IDE 분석](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide) — IDE 스트림·키 전달·무결성 검사 모드를 자세히 비교합니다.
+- [CXL TEE 확장](/blog/embedded/embedded-security/chapter13-cxl-tee) — Linux PCI TSM의 connect·bound 읽기와 부재·오류 분류를 재현합니다.
 
 ## 시리즈 자료 출처 안내
 
-이 글은 위 CXL 3.1 §11과 DMTF DSP0274 v1.2.3을 대조했습니다. §11.3.5의 모드별 수치, §11.5.2·§11.5.3.2의 SPDM 1.2 이상 조건, §11.5.4.8의 ERROR 후 정리를 각각 확인했습니다. QEMU 11.1.3 게스트의 `lspci -vvv`와 Linux v6.12 `drivers/cxl/` grep 결과로 실행 환경에 해당 기능이 없음을 확인했습니다. 4.0 백서의 제목에 'Security'가 들어 있지만 본문은 보안 변경을 설명하지 않아, 4.0의 보안 변경은 다루지 않습니다. 시리즈 전체의 자료 정책은 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내)에 있습니다.
+이 장의 프로토콜 범위는 CXL 3.1 §8·§11이고, CXL 3.2의 변경 존재는 공식 발표문을 근거로 표시합니다. QEMU 관측은 지원 정보의 읽기 예제이며 실제 보안 프로토콜 실행과 구별합니다. 시리즈 전체의 자료 정책은 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내)에 있습니다.

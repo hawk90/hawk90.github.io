@@ -176,7 +176,7 @@ bind는 vPPB를 물리 포트·LD에 연결하는 것이고, host는 이를 hot-
 
 ## 다음 편
 
-[Ch 14: Security — IDE·SPDM·TSP·CXL TEE](/blog/embedded/hardware/cxl/chapter14-security)에서 *SPDM·IDE·TSP*가 각각 무엇을 지키는지, 직접 연결 메모리의 confidential computing까지 봅니다.
+[Ch 14: CXL 3.1 보안 — 지원 정보와 보호 상태 구분](/blog/embedded/hardware/cxl/chapter14-security)에서 PCIe·CXL의 지원 정보를 따로 읽고, 인증·링크 보호·메모리 잠금 상태와 구별합니다.
 
 ## 관련 항목
 

@@ -1,0 +1,21 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\node[draw=neutbord,fill=neutfill,minimum width=2.7cm,minimum height=1cm] (locked) at (0,2.2) {LOCKED};
+\node[draw=absbord,fill=absfill,minimum width=2.7cm,minimum height=1cm] (run) at (0,0) {RUN};
+\node[draw=warnbord,fill=warnfill,minimum width=2.7cm,minimum height=1cm] (error) at (0,-2.2) {ERROR};
+\node[draw=tealbord,fill=tealfill,minimum width=3cm,minimum height=1.2cm,align=center] (name) at (5,0) {bound name:\\[2pt] tsm0};
+\node[draw=neutbord,fill=neutfill,text width=3cm,minimum height=1.2cm,align=center] (unknown) at (10,0) {State not determined};
+\draw[arr] (locked.east) -- (name.north west);
+\draw[arr] (run.east) -- (name.west);
+\draw[arr] (error.east) -- (name.south west);
+\draw[arr] (name.east) -- (unknown.west);
+\node at (0,3.2) {Possible TDISP states};
+\node at (5,3.2) {Same file value};
+\node at (10,3.2) {Reader result};
+\node[text=mutec] at (5,-3.5) {Observation mapping, not state transitions; tsm0 is an example name};
+\end{tikzpicture}
+\end{document}
