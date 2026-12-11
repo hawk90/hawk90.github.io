@@ -200,7 +200,7 @@ variant는 가장 큰 alternative의 저장 공간과 discriminator·정렬을 �
 
 ## 단계 3 — etl::fsm
 
-[Part 4-02](/blog/embedded/embedded-cpp/part4-02-etl-library)에서 본 ETL FSM은 대규모 FSM을 형식화할 때 적합합니다.
+ETL(Embedded Template Library)의 `etl::fsm`은 대규모 FSM을 형식화할 때 적합합니다. ETL 컨테이너와 오류 처리 설정은 [Part 4-02](/blog/embedded/embedded-cpp/part4-02-etl-library)에서 다룹니다.
 
 ```cpp title="etl-media.cpp"
 #include <etl/fsm.h>
