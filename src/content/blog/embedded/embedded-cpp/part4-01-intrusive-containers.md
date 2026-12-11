@@ -444,4 +444,4 @@ Homebrew Clang 23.1.5와 g++-16에서 C++17·AddressSanitizer·UBSan으로 실�
 
 ## 다음 글
 
-[Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library) — 임베디드 STL 대체. heap 없는 vector, map, queue, fsm.
+[Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library)는 원소를 객체 안에 직접 담는 고정 용량 컨테이너를 다룹니다. 용량을 넘는 `push_back`이 ETL 설정마다 어떻게 되는지 실행해 봅니다.

@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  blk/.style={cls, align=center, font=\footnotesize, minimum width=26mm, minimum height=13mm},
+  chip/.style={cls, align=center, font=\footnotesize, minimum width=18mm, minimum height=12mm, draw=okbord, fill=okfill!40},
+  lab/.style={font=\scriptsize, text=mutec},
+  arr/.style={-{Stealth[length=2mm]}, draw=mutec},
+  fly/.style={-{Stealth[length=2mm]}, draw=warnbord, thick},
+  dqs/.style={{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, draw=conbord}
+]
+\node[blk, draw=neutbord, fill=white] (cpu) at (0, 0) {CPU};
+\node[blk, draw=impbord, fill=impfill] (ctl) at (3.6, 0) {Memory\\[2pt]Controller};
+\node[blk, draw=prpbord, fill=prpfill!50, minimum height=17mm] (phy) at (7.2, 0) {DDR PHY\\[3pt]\scriptsize DRAM init·ZQ\\[1pt]\scriptsize leveling·training};
+\draw[arr] (cpu) -- node[lab, above] {AXI} (ctl);
+\draw[arr] (ctl) -- (phy);
+\node[lab, align=center, below=1mm of ctl] {timing 레지스터\\[1pt]refresh·scheduling};
+
+\foreach \i/\x in {0/10.6, 1/12.8, 2/15.0, 3/17.2} {
+  \node[chip] (c\i) at (\x, 0) {DRAM\\[2pt]chip \i};
+}
+% fly-by: one CK/command/address bus passes the chips in turn
+\draw[draw=warnbord, thick] (phy.north) -- ++(0, 0.8) coordinate (t0) -- (c3.north |- t0);
+\foreach \i in {0,1,2,3} { \draw[fly] (c\i.north |- t0) -- (c\i.north); }
+\node[lab, text=warnbord, anchor=south] at (13.9, 1.65) {CK·command·address: 한 선이 칩을 차례로 지나감(fly-by), 칩마다 도착 시점이 다름};
+% DQ/DQS: one lane per chip, point to point
+\foreach \i/\d in {0/0.7, 1/1.05, 2/1.4, 3/1.75} {
+  \draw[dqs, draw=tealbord] ($(phy.south)+(0.45*\i-0.675,0)$) |- ($(c\i.south)+(0,-\d)$) -- (c\i.south);
+}
+\node[lab, text=tealbord, anchor=north] at (13.9, -2.65) {DQ·DQS: 칩마다 따로 연결(byte lane)};
+\end{tikzpicture}
+\end{document}

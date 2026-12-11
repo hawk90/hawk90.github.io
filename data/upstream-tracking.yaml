@@ -20,6 +20,18 @@
 # 그 외에는 *audit이 stale을 detect*하는 게 정상.
 
 trackings:
+  # Part12-03 reads the official PyPI Vela5.2.0 source distribution and its
+  # installed Arm/vela.ini (content hashes retained in the execution report).
+  # This is an archive source baseline, not an audited local Git clone:
+  # https://pypi.org/project/ethos-u-vela/5.2.0/
+  # https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/tree/5.2.0
+  # Selected files: ethosu/vela/architecture_features.py,
+  # ethosu/config_files/Arm/vela.ini, ethosu/regor/regor.cpp,
+  # ethosu/regor/compiler/network_performance.{cpp,hpp}, PERFORMANCE.md.
+  # Model source: tensorflow/tflite-micro at
+  # aeac6f39e5c7475cea20c54e86d41e3a38312546,
+  # tensorflow/lite/micro/models/person_detect.tflite.
+  # SHA256:808cfdfc0cf3a6fa6f6fa26bfa379ea97c16d5db7334637766e39c3408502e9d
   - id: modern_recipes_freertos
     title: "Modern Embedded Recipes (Part6 FreeRTOS)"
     series_dir: src/content/blog/embedded/modern-recipes
@@ -36,19 +48,49 @@ trackings:
         - queue.c
         - timers.c
         - include/task.h
+        - include/stack_macros.h
         - include/FreeRTOS.h
         - include/queue.h
+        - include/semphr.h
+        - include/stream_buffer.h
+        - stream_buffer.c
         - portable/GCC/ARM_CM3/
         - portable/MemMang/heap_4.c
     file_patterns:
       - '\b(?:xTask|vTask|uxTask|xQueue|vPort|xPort)[A-Za-z0-9_]+'
+      - '\b(?:xSemaphore|uxSemaphore|ulTaskNotify|xStreamBuffer|vStreamBuffer)[A-Za-z0-9_]+'
 
-  # Part3 compiler/ELF/linker references also use the GCC and GNU ld manuals,
+  # Part3 compiler/ELF/linker and Part8-10 size references use the GCC and GNU ld manuals,
   # System V gABI, and Arm semihosting specification; these are document sources,
   # not clones verified by audit-cited-symbols.py.
   # https://gcc.gnu.org/onlinedocs/gcc/Overall-Options.html
   # https://sourceware.org/binutils/docs/ld/Output-Section-Type.html
   # https://sourceware.org/binutils/docs/ld/Input-Section-Wildcards.html
+  # https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html
+  # https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Common-Variable-Attributes.html
+  # Part8-09 stack probes: GCC 14.2 PDF p.321 (PDF337), plus existing
+  # V11.2.0 task.h/tasks.c/stack_macros.h source baseline above.
+  # https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc.pdf#page=337
+  # https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Instrumentation-Options.html
+  # https://sourceware.org/binutils/docs/ld/Input-Section-Keep.html
+  # https://sourceware.org/binutils/docs/binutils/size.html
+  # https://sourceware.org/binutils/docs/binutils/objcopy.html
+  # Part8-11 uses CMSIS WFI/PRIMASK/barrier semantics and QEMU mps2-an385 docs.
+  # https://arm-software.github.io/CMSIS_6/latest/Core/group__intrinsic__CPU__gr.html
+  # https://arm-software.github.io/CMSIS_6/latest/Core/group__Core__Register__gr.html
+  # https://www.qemu.org/docs/master/system/arm/mps2.html
+  # Its energy budget inputs are assumptions, not measured current or a cloned power model.
+  # Part8-12 WCET preparation also cites CMSIS 6.1.0 SysTick definitions,
+  # QEMU icount documentation and Wilhelm et al. (2008); document sources.
+  # https://github.com/ARM-software/CMSIS_6/blob/v6.1.0/CMSIS/Core/Include/core_cm3.h
+  # https://www.qemu.org/docs/master/devel/tcg-icount.html
+  # https://www.es.mdu.se/pdf_publications/1258.pdf
+  # Part11-14 project preparation cites versioned Quartus document sources:
+  # https://resources.altera.com/quartushelp/17.0/reference/glossary/def_qsf.htm
+  # https://resources.altera.com/quartushelp/17.1/tafs/tafs/tcl_pkg_project_ver_1.0_cmd_project_new.htm
+  # https://resources.altera.com/quartushelp/17.1/tafs/tafs/tcl_pkg_project_ver_1.0_cmd_export_assignments.htm
+  # https://resources.altera.com/quartushelp/17.0/tafs/tafs/tcl_pkg_sdc_ver_1.5_cmd_create_clock.htm
+  # https://docs.altera.com/r/docs/683432/25.3/quartus-prime-pro-edition-user-guide-scripting/compilation-with-quartus_sh-flow
   # https://gabi.xinuos.com/elf/07-pheader.html
   # https://github.com/ARM-software/abi-aa/blob/main/semihosting/semihosting.rst
   - id: modern_recipes_cmake
@@ -120,6 +162,129 @@ trackings:
     cited_symbol_whitelist:
       # LTS 버전 inline namespace 예시 (mangled-name 설명용, 특정 릴리스 태그)
       - 'absl::lts_20240722'
+
+  # SPI source contracts are distinct from installed QEMU binary observations.
+  - id: modern_spi_hal_f4
+    title: "Modern SPI STM32F4 HAL access/end ordering"
+    series_dir: src/content/blog/embedded/modern-recipes
+    upstream:
+      repo_url: https://github.com/STMicroelectronics/stm32f4xx-hal-driver
+      local_path: ~/Workspaces/code-review-sources/stm32f4xx-hal-driver
+      branch: master
+      baseline_commit: c2e1406d7ea4b73aa42b98ddeb75a8670b1a5a16
+      baseline_date: 2026-12-09
+      subsystem_paths:
+        - Src/stm32f4xx_hal_spi.c
+    file_patterns:
+      - 'SPI_EndRxTxTransaction'
+      - 'stm32f4xx_hal_spi\.c'
+  - id: modern_spi_cmsis_f4
+    title: "Modern SPI F407 register declarations"
+    series_dir: src/content/blog/embedded/modern-recipes
+    upstream:
+      repo_url: https://github.com/STMicroelectronics/cmsis-device-f4
+      local_path: ~/Workspaces/code-review-sources/cmsis-device-f4
+      branch: master
+      baseline_commit: 5f41fb29d22773896c780052bf61e47fc924d524
+      baseline_date: 2026-12-09
+      subsystem_paths:
+        - Include/stm32f407xx.h
+    file_patterns:
+      - 'stm32f407xx\.h'
+  - id: modern_spi_qemu
+    title: "Modern SPI QEMU flash/source context"
+    series_dir: src/content/blog/embedded/modern-recipes
+    upstream:
+      repo_url: https://github.com/qemu/qemu
+      local_path: ~/Workspaces/code-review-sources/qemu
+      branch: master
+      baseline_commit: 1774f2209b91274da1b83294a08ae1ab08995cd6
+      baseline_date: 2026-12-04
+      subsystem_paths:
+        - hw/ssi/stm32f2xx_spi.c
+        - hw/block/m25p80.c
+    file_patterns:
+      - 'm25p80\.c'
+      - 'stm32f2xx_spi\.c'
+
+  # Performance DMA functional checks use source snapshots; no clone PASS is implied.
+  - id: performance_dma_hal
+    title: "Performance Engineering DMA (STM32H7 HAL source comparison)"
+    series_dir: src/content/blog/embedded/performance-engineering
+    upstream:
+      repo_url: https://github.com/STMicroelectronics/stm32h7xx-hal-driver
+      local_path: ~/Workspaces/code-review-sources/stm32h7xx-hal-driver
+      branch: master
+      baseline_commit: 23147a4352c313487d327572298f8853bff8d894
+      baseline_date: 2026-11-26
+      subsystem_paths:
+        - Inc/stm32h7xx_hal_dma.h
+        - Inc/stm32h7xx_hal_mdma.h
+        - Src/stm32h7xx_hal_dma.c
+        - Src/stm32h7xx_hal_dma_ex.c
+    file_patterns:
+      - '\bHAL_(?:DMA|MDMA)[A-Za-z0-9_]*'
+
+  # PL080 TRM: https://developer.arm.com/documentation/ddi0196/g
+  # Linux DMA address/ownership context: https://www.kernel.org/doc/html/v6.12/core-api/dma-api-howto.html
+  - id: performance_dma_qemu
+    title: "Performance Engineering DMA/MMIO (QEMU device source context)"
+    series_dir: src/content/blog/embedded/performance-engineering
+    upstream:
+      repo_url: https://github.com/qemu/qemu
+      local_path: ~/Workspaces/code-review-sources/qemu
+      branch: master
+      baseline_commit: 1774f2209b91274da1b83294a08ae1ab08995cd6
+      baseline_date: 2026-12-04
+      subsystem_paths:
+        - hw/dma/pl080.c
+        - hw/arm/versatilepb.c
+        - hw/timer/armv7m_systick.c
+    file_patterns:
+      - 'hw/dma/pl080\.c'
+      - 'hw/arm/versatilepb\.c'
+      - 'hw/timer/armv7m_systick\.c'
+
+  # MMIO W1S/W1C source: CMSIS_6 v6.1.0, Core/Include/core_cm3.h.
+  # https://github.com/ARM-software/CMSIS_6/blob/v6.1.0/CMSIS/Core/Include/core_cm3.h
+  # Compiler access contract: GCC14.2 Volatiles; Linux mapping: device-io.html v6.12.
+  - id: performance_mmio_cmsis
+    title: "Performance Engineering MMIO (CMSIS6 Cortex-M3 declarations)"
+    series_dir: src/content/blog/embedded/performance-engineering
+    upstream:
+      repo_url: https://github.com/ARM-software/CMSIS_6
+      local_path: ~/Workspaces/code-review-sources/CMSIS_6
+      branch: main
+      baseline_commit: b0bbb0423b278ca632cfe1474eb227961d835fd2
+      baseline_date: 2026-12-09
+      subsystem_paths:
+        - CMSIS/Core/Include/core_cm3.h
+    file_patterns:
+      - '\bNVIC_(?:Set|Clear)PendingIRQ\b'
+
+  # Modern Part11-15 also uses CXL3.1 sections1/2/8.2.1.3 and QEMU11.1.4 port snapshots.
+  # Chapter 14 security register layout and TSP scope: CXL 3.1 sections 8/11.
+  # https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf
+  # PCIe IDE/DOE IDs: pciutils v3.14.0 lib/header.h; diskless QEMU 11.1.4 inventory only.
+  # These document/model checks do not change the Linux subsystem baseline below.
+  # PCI TSM observation chapter: fixed Linux v7.0 ABI/source, not target execution.
+  - id: security_pci_tsm
+    title: "Embedded Security PCI TSM observation ABI"
+    series_dir: src/content/blog/embedded/embedded-security
+    upstream:
+      repo_url: https://github.com/torvalds/linux
+      local_path: ~/Workspaces/code-review-sources/linux
+      branch: master
+      baseline_commit: 028ef9c96e96197026887c0f092424679298aae8
+      baseline_date: 2026-12-11
+      subsystem_paths:
+        - Documentation/ABI/testing/sysfs-bus-pci
+        - Documentation/ABI/testing/sysfs-class-tsm
+        - drivers/pci/tsm.c
+    file_patterns:
+      - 'sysfs-bus-pci'
+      - 'sysfs-class-tsm'
+      - 'drivers/pci/tsm\.c'
 
   - id: cxl_internals
     title: "CXL 4.0 Internals (Linux drivers/cxl)"

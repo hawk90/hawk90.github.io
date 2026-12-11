@@ -182,12 +182,12 @@ Stop에서 꺼지는 clock과 남는 clock은 reference manual의 low-power mode
 - Linux OPP는 올릴 때 전압 → 주파수, 내릴 때 주파수 → 전압 순서로 바꿉니다.
 - 저전력 모드의 전류와 wakeup 시간, PLL lock 시간은 datasheet 값을 씁니다.
 
-다음 편은 **Power vs Performance**를 다룹니다.
+다음 [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance)에서는 같은 작업의 완료 기한과 주기 내 총 에너지를 비교합니다.
 
 ## 관련 항목
 
 - [3-07: MMIO](/blog/embedded/performance-engineering/part3-07-mmio)
-- [3-09: Power vs Performance](/blog/embedded/performance-engineering/part3-09-power-vs-performance)
+- [3-09: 전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance)
 
 ## 참고 자료
 

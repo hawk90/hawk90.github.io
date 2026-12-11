@@ -121,7 +121,7 @@ static void w25q_read_id(uint8_t id[3]) {
 }
 ```
 
-`OSPEEDR` = `10`은 DS8626 Table 55가 SPI 타이밍을 정한 조건과 같은 값입니다(RM0090 8.4.3에서 `10` = High speed). `SPI_CR1`은 RM0090 28.3.3 절차의 설정 비트(`BR`·`CPOL`/`CPHA`·`DFF`·`LSBFIRST`·`SSM`/`SSI`)와 `MSTR`을 먼저 쓰고, 절차의 마지막 단계인 `SPE`는 따로 켭니다. `SSM`·`SSI`를 켜야 NSS 핀 대신 내부 high가 들어가 `MSTR`·`SPE`가 유지됩니다. interrupt·DMA 버전과 multi-slave CS 관리는 [4-08: SPI 드라이버 구현](/blog/embedded/modern-recipes/part4-08-spi-driver)에 있습니다.
+`OSPEEDR` = `10`은 DS8626 Table 55가 SPI 타이밍을 정한 조건과 같은 값입니다(RM0090 8.4.3에서 `10` = High speed). `SPI_CR1`은 RM0090 28.3.3 절차의 설정 비트(`BR`·`CPOL`/`CPHA`·`DFF`·`LSBFIRST`·`SSM`/`SSI`)와 `MSTR`을 먼저 쓰고, 절차의 마지막 단계인 `SPE`는 따로 켭니다. `SSM`·`SSI`를 켜야 NSS 핀 대신 내부 high가 들어가 `MSTR`·`SPE`가 유지됩니다. 한 CS 구간과 제한된 폴링 대기·실패 처리는 [4-08: SPI 드라이버 구현](/blog/embedded/modern-recipes/part4-08-spi-driver)에서 이어집니다.
 
 데이터시트 8.1절의 ID 표 기준으로 기대값은 다음과 같습니다.
 
@@ -143,7 +143,7 @@ m25p80_command_decoded new command:0x0
 JEDEC ID: 16 00 00
 ```
 
-flash 모델은 `0x9F`를 Read JEDEC ID로 해석했지만 결과는 `EF 40 16`이 아닙니다. QEMU 11.1의 `stm32f2xx_spi_read()`는 `DR`을 읽을 때도 `stm32f2xx_spi_transfer()`를 불러 바이트를 한 번 더 내보내므로(같은 파일의 DR read case), `spi_xfer()` 한 번이 버스에서는 전송 두 번이 되어 응답이 밀립니다. 실제 STM32F407에서는 `DR` 읽기가 전송을 일으키지 않으므로(RM0090 28.3.5의 full-duplex 설명대로 전송은 `DR` 쓰기가 시작), 이 결과는 QEMU 모델의 특성입니다. 수정한 CS 대기·출력 타입 설정을 포함한 QEMU 11.1.4 재검증에서도 `16 00 00`과 `0x9F` trace가 같았습니다. 이 실행은 실제 SPI1 주소·GPIO CS 연결·정상 JEDEC 응답의 검증이 아닙니다. 호스트 계약 모델에서는 올바른 DR read/write 동작을 가정해 두 ID 변형·한 CS 구간·BSY 해제 뒤 CS 종료를 확인했습니다.
+플래시 모델은 `0x9F`를 Read JEDEC ID로 해석했지만 출력은 `EF 40 16`과 다릅니다. QEMU 11.1.4에서 [4-08의 전송·진단 코드](/blog/embedded/modern-recipes/part4-08-spi-driver)를 실행하면, 데이터 레지스터를 네 번 쓰고 네 번 읽을 때 플래시 전송 trace가 8번이며 식별자는 `16 00 00`입니다. 네 번 쓰기만 하는 진단의 trace는 4번입니다. 실제 STM32F407에서는 데이터 레지스터 읽기가 새 전송을 시작하지 않는 계약을 따르므로, 이 관측을 정상 플래시 통신으로 보지 않습니다. SPI1 주소·GPIO CS 연결·실물 타이밍은 이 QEMU 실행에서 검증하지 않았습니다. 호스트 계약 모델의 정상 응답과 QEMU 모델의 관측 불일치는 서로 다른 판정입니다.
 
 ## 전송 시간 하한
 
@@ -187,5 +187,5 @@ W25Q32JV는 전원 투입·차단 동안 /CS가 VCC 레벨을 따라가야 하�
 
 - [1-04: UART 하드웨어 동작 분석](/blog/embedded/modern-recipes/part1-04-uart-hardware)
 - [1-06: I2C 하드웨어 분석](/blog/embedded/modern-recipes/part1-06-i2c-hardware)
-- [4-08: SPI 드라이버 구현 — Master·Slave·CRC·DMA](/blog/embedded/modern-recipes/part4-08-spi-driver)
+- [4-08: SPI 드라이버 구현 — 바이트 교환·CS 경계·실패 처리](/blog/embedded/modern-recipes/part4-08-spi-driver)
 - 더 깊이 — [Embedded Performance Engineering: DMA 성능 최적화](/blog/embedded/performance-engineering/part3-03-dma-performance)

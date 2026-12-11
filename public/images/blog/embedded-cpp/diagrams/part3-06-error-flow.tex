@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, node distance=6mm and 10mm,
+  box/.style={cls, minimum width=34mm, minimum height=11mm, align=center, text width=32mm},
+  lbl/.style={font=\sffamily\footnotesize, text=mutec}]
+
+\node[cli, box] (drv) {드라이버\\[2pt]\texttt{Result<T>} 반환};
+\node[prp, box, right=of drv] (pol) {\texttt{policy\_of(e).retry}?};
+\node[con, box, right=of pol] (rty) {정해진 횟수 안에서\\[2pt]다시 읽기};
+\node[tealn, box, below=of pol] (ctx) {모듈 경계\\[2pt]\texttt{ErrorContext}로 감싸기};
+
+\node[ok,   box, below=14mm of ctx, xshift=-44mm] (rec) {Recoverable\\[2pt]기본값·마지막 값};
+\node[neut, box, below=14mm of ctx] (deg) {Degraded\\[2pt]그 기능만 끔};
+\node[warn, box, below=14mm of ctx, xshift=44mm] (fat) {Fatal\\[2pt]\texttt{fatal\_error()}};
+
+\node[warn, box, below=of fat] (crash) {\texttt{CrashInfo} 기록\\[2pt]→ reset};
+\node[cli,  box, left=of crash] (boot) {다음 부팅\\[2pt]\texttt{crash\_valid()}면 보고};
+
+\draw[arr] (drv) -- node[lbl, above] {실패} (pol);
+\draw[arr] (pol) -- node[lbl, above] {예} (rty);
+\draw[arr] (rty.south) |- node[lbl, right, pos=0.25] {다 실패} (ctx.east);
+\draw[arr] (pol) -- node[lbl, right] {아니오} (ctx);
+\draw[arr] (ctx.south) -- ++(0,-6mm) -| (rec.north);
+\draw[arr] (ctx.south) -- (deg.north);
+\draw[arr] (ctx.south) -- ++(0,-6mm) -| node[lbl, above, pos=0.25] {\texttt{policy\_of(code).severity}} (fat.north);
+\draw[arr] (fat) -- (crash);
+\draw[arr] (crash) -- (boot);
+\end{tikzpicture}
+\end{document}

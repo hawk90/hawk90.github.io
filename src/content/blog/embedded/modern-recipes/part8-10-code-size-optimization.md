@@ -1,249 +1,202 @@
 ---
-title: "임베디드 코드 크기 최적화 — -Os·LTO·Section Garbage Collection"
+title: "펌웨어 용량 줄이기 — 컴파일 옵션과 불필요한 코드 제거"
 slug: "embedded/modern-recipes/part8-10-code-size-optimization"
 date: 2026-04-17T09:09:00
-description: "-Os, LTO, function-sections, --gc-sections, strip, newlib-nano, printf-tiny까지 펌웨어 binary 크기를 줄이는 단계별 기법을 정리합니다."
+description: "Arm 펌웨어를 같은 소스로 빌드해 -Os·섹션 GC·LTO의 용량 차이를 비교하고, map·nm으로 원인을 찾으며 ELF와 플래시 이미지 크기를 구별합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 98
 tags: [recipes, performance, code-size]
 topics: ["embedded"]
 ---
 
-## 한 줄 요약
+## 어떤 용량을 줄이는가
 
-> Flash 사용량을 먼저 측정하고, 빌드 옵션·미사용 section·라이브러리 의존성을 하나씩 바꿔 비교합니다. `-Os`, LTO, section GC는 후보이지 모든 프로젝트에 통하는 처방은 아닙니다.
+64 KB 플래시를 가진 MCU(Microcontroller Unit)에 70 KB 펌웨어를 넣으려 하면 링크 단계에서 메모리 영역을 초과했다는 오류가 납니다. 이 글에서 줄일 대상은 **기기에 저장하는 실행 이미지의 바이트 수**입니다. 소스 파일을 여러 개로 나누거나 주석을 지워도 이 용량이 곧바로 줄지는 않습니다.
 
-## 어떤 상황에서 쓰나
+먼저 무엇이 큰지 보고, 미사용 함수와 데이터를 제거한 뒤 크기 최적화와 링크 시 최적화를 비교합니다. 컴파일 옵션의 기본 동작은 [3-09 컴파일러 최적화](/blog/embedded/modern-recipes/part3-09-compiler-optimization)에서 다뤘습니다. 여기서는 같은 프로그램을 빌드한 결과에서 **줄어든 바이트의 원인을 찾는 과정**에 집중합니다.
 
-64 KB MCU에 기능을 자꾸 추가하다 보면 link error로 flash 영역이 넘을 수 있습니다. 새 MCU로 옮기기 전에 컴파일·link 옵션과 libc 선택을 검토할 수 있지만 절감 폭은 코드와 toolchain에 따라 측정해야 합니다.
+### ELF 파일과 플래시 사용량
 
-또 한 가지 흔한 상황은 secure boot의 image 크기 제한입니다. signed image의 *max size*가 정해진 환경에서는 코드 줄이기가 필수입니다.
+빌드 결과인 ELF(Executable and Linkable Format) 파일에는 실행 코드 외에도 주소·심벌·디버깅 정보가 들어갑니다. 반면 `objcopy -O binary`로 만든 `.bin`은 기기에 적재할 내용을 담습니다. 파일 크기를 비교할 때는 둘 중 어느 것을 보고 있는지 먼저 정합니다.
 
-## 핵심 개념
+| 항목 | 담는 내용 | 이 예제에서 차지하는 공간 |
+|---|---|---|
+| `.text`와 `.rodata` | 명령어와 읽기 전용 데이터 | 플래시 |
+| `.data` | 초기값이 있는 변경 가능한 전역 데이터 | 초기값은 플래시, 실행 중 값은 RAM |
+| `.bss` | 0으로 시작하는 전역 데이터 | RAM; 시작 코드가 0으로 채움 |
+| 디버깅 정보 | 소스 줄·타입 등 디버거용 정보 | ELF 파일; 아래 `.bin`에는 포함되지 않음 |
 
-| 1. -Os | 크기 최적화 |
-|---|---|
-| 2. -ffunction-sections + --gc-sections | 사용 안 된 함수 제거 |
-| 3. -flto | 링크 시 전역 최적화 |
-| 4. strip --strip-debug / --strip-unneeded | ELF symbol/debug 정보 정리 |
-| 5. newlib-nano | 작은 libc |
-| 6. printf-tiny / iprintf | printf 단순화 |
-| 7. dead code 분석 | nm, size, bloaty |
+이 예제의 플래시에는 벡터 테이블(리셋과 인터럽트 때 CPU가 읽는 처리 함수 주소 표, [3-06 시작 코드](/blog/embedded/modern-recipes/part3-06-startup-code) 참고)과 별도 보정 데이터 섹션도 들어갑니다. 섹션(section)은 링커가 배치하는 코드·데이터 묶음입니다. [GNU size의 기본 출력](https://sourceware.org/binutils/docs-2.43/binutils/size.html)에서 `text` 열은 `.text` 하나만 가리키지 않고 읽기 전용 섹션들을 합산합니다. 따라서 `text` 열과 `.text` 섹션을 구별합니다.
 
-각 단계는 서로 상호작용할 수 있어 절감량이 단순 합산되지는 않습니다. 같은 toolchain·linker script·입력으로 한 항목씩 비교합니다.
+여기서는 `.data`의 초기값을 플래시에 이어 배치하고 `.bin`을 만듭니다. 일반 프로젝트에서는 섹션 사이의 빈 주소 구간이나 이미지 헤더·서명·패딩이 파일을 더 크게 만들 수 있습니다. 실제 슬롯에 넣을 최종 파일과 링커의 메모리 배치를 함께 봅니다. 배치를 읽는 법은 [3-10 링커 map 파일](/blog/embedded/modern-recipes/part3-10-map-file-analysis)에 있습니다.
 
-효과 (참고):
+## 작은 프로그램으로 비교하기
 
-| Step | 효과 |
-|------|------|
-| `-Os` vs `-O2` | 대상 빌드에서 측정 |
-| + LTO | 대상 빌드에서 측정 |
-| + section gc | 대상 빌드에서 측정 |
-| + newlib-nano | libc 사용 경로별 측정 |
-| + printf-tiny | printf 사용량·기능별 측정 |
+불필요한 진단 함수와 256 B 테이블을 남겨 둔 프로그램을 사용합니다. 실행 경로는 `app()` → `encode()` → `finish()`이며 입력 7을 22로 변환합니다. `finish()`와 시작 코드, 링커 스크립트는 아래 실행 스크립트가 생성합니다.
 
-## 코드 / 실제 사용 예
+다음을 `main.c`로 저장합니다. 입력을 `volatile`로 두어 컴파일러가 입력 7만으로 결과 전체를 상수로 치환하지 못하게 합니다. `calibration`은 하드웨어가 읽는 보정 데이터를 흉내 낸 것으로, C 코드에서는 참조하지 않습니다.
 
-### `-Os` (크기 최적화)
+```c title="main.c"
+#include <stdint.h>
 
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -c main.c -o main.o
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os main.o -T linker.ld -o firmware.elf
-# -O0 디버깅용
-# -O1 가벼운 최적화
-# -O2 일반 성능
-# -Os 크기 우선
-# -O3 더 많은 throughput 최적화 후보 (크기 변화는 측정)
-```
+extern uint32_t encode(uint32_t value);
+extern void finish(uint32_t result);
+volatile uint32_t input = 7;
+volatile uint32_t result;
+__attribute__((used, section(".calibration")))
+const uint32_t calibration[4] = {11, 22, 33, 44};
 
-GCC의 `-Os`는 `-O2` 최적화 대부분을 사용하면서 코드 크기를 늘리는 경향이 있는 몇 가지 최적화를 끄고, 크기 기준으로 조정합니다. 성능·크기 trade-off는 target과 workload에서 비교하고, `-O2`가 더 작거나 더 빠를 수도 있습니다. `-Oz`는 toolchain이 지원할 때 더 공격적으로 크기를 우선합니다. [GCC 최적화 옵션](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)을 확인합니다.
-
-### Function/data sections + GC
-
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os \
-    -ffunction-sections -fdata-sections -c main.c -o main.o
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os main.o \
-    -Wl,--gc-sections -T linker.ld -o firmware.elf
-```
-
-`-ffunction-sections`와 `-fdata-sections`는 함수와 데이터를 개별 input section에 두고, `--gc-sections`는 linker가 root로 삼은 section에서 도달할 수 없는 section을 제거합니다. linker script의 `KEEP`, vector table, 생성자, 간접 참조나 외부에서 쓰는 symbol은 root·참조 관계에 따라 남을 수 있습니다. `used`는 컴파일러가 항목을 버리지 않게 할 뿐, linker의 section GC까지 항상 막는 표식은 아닙니다. 필요하면 linker script의 `KEEP()` 또는 toolchain이 지원하는 retain 기능을 사용하고 map 파일로 확인합니다.
-
-### LTO (Link-Time Optimization)
-
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -flto \
-    -ffunction-sections -fdata-sections -c file1.c -o file1.o
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -flto \
-    -ffunction-sections -fdata-sections -c file2.c -o file2.o
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -flto \
-    file1.o file2.o -Wl,--gc-sections -T linker.ld -o firmware.elf
-```
-
-LTO는 link 시 LTO intermediate representation이 있는 object 간 최적화를 수행할 수 있습니다. GCC driver로 최종 link하고 compile과 link에 맞는 옵션을 전달해야 합니다. 일반 object나 archive의 최적화 범위는 구성에 따라 다르며, assembly·외부에서 참조되는 symbol·ABI 경계는 link 결과와 map으로 확인합니다. 크기뿐 아니라 실행시간, RAM, 빌드 재현성도 비교합니다. [GCC LTO 설명](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)을 참고합니다.
-
-### strip
-
-```bash
-arm-none-eabi-objcopy -O binary firmware.elf firmware.bin
-# 배포용 ELF가 필요하면 원본 debug ELF를 보존한 뒤 별도 복사본만 strip
-cp firmware.elf firmware-stripped.elf
-arm-none-eabi-strip --strip-debug firmware-stripped.elf
-```
-
-debug 정보는 보통 raw `.bin`에 포함되지 않으므로 ELF에서 debug symbol을 strip해도 이미 생성된 firmware image의 loadable section 크기가 줄지는 않습니다. 배포 ELF 전송 크기는 작아질 수 있습니다. Flash 사용량은 `.text`뿐 아니라 vector table, `.rodata`, 초기값이 있는 `.data` load image와 linker 배치로 확인합니다. 원본 ELF와 map은 디버깅·현장 분석용으로 보존합니다.
-
-### Newlib-nano
-
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os --specs=nano.specs \
-    main.c -T linker.ld -o firmware.elf
-```
-
-`nano.specs`는 설치된 GNU Arm toolchain의 newlib-nano 구성을 선택합니다. 사용할 syscall stub, locale, wide-character, floating-point formatting 지원은 toolchain 구성과 link 옵션을 확인해야 합니다. 최소 기능이라고 가정하지 말고 map과 실제 포맷 테스트로 확인합니다.
-
-```text
-대표 절약 (ARM Cortex-M4)
-newlib              측정 필요
-newlib-nano         측정 필요
-```
-
-### printf 대안
-
-```c title="printf-call.c"
-#include <stdio.h>
-
-void report_count(unsigned count) {
-    printf("count=%u\n", count);
+void app(void) {
+    result = encode(input);
+    finish(result);
 }
 ```
 
-newlib-nano에서 floating-point `printf` 포맷이 필요하다면 최종 link에 `-u _printf_float`가 필요한 toolchain 구성이 있습니다. tinyprintf 계열은 API와 지원 포맷이 구현마다 다르므로 선택한 구현의 header/API에 맞게 교체하고 `%`, 폭·정밀도, 오류 출력 동작까지 확인합니다.
+다음 `codec.c`에는 사용하는 함수와 사용하지 않는 함수를 함께 둡니다. 기본 빌드에서 둘이 같은 코드 섹션에 들어가면 링커가 미사용 함수만 떼어 버리기 어렵습니다.
 
-### Compiler 옵션 추가 정리
+```c title="codec.c"
+#include <stdint.h>
+
+const uint8_t unused_lookup[256] = {1, 2, 3, 4};
+
+uint32_t encode(uint32_t value) {
+    return value * 3u + 1u;
+}
+
+uint32_t unused_diagnostic(uint32_t index) {
+    return unused_lookup[index & 255u];
+}
+```
+
+### 실행 명령과 환경
+
+이 블로그의 [GitHub 저장소](https://github.com/hawk90/hawk90.github.io)를 받은 뒤 루트에서 아래 명령을 실행하면, 스크립트가 본문의 두 C 파일을 그대로 추출합니다. 시작 코드와 링커 스크립트는 [`scripts/verify-modern-recipes-code-size.mjs`](https://github.com/hawk90/hawk90.github.io/blob/main/scripts/verify-modern-recipes-code-size.mjs)에 들어 있습니다. 각 빌드를 별도 파일로 만들고 `.map`, 심벌 목록, 전체 명령 로그를 작업 폴더에 남깁니다. 기존 펌웨어 파일을 덮어쓰지 않습니다.
 
 ```bash
-# 예시: compile과 최종 link에 target/optimization/LTO 설정 전달
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -flto \
-    -ffunction-sections -fdata-sections -c main.c -o main.o
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -Os -flto --specs=nano.specs \
-    main.o -T linker.ld -Wl,--gc-sections,--print-memory-usage \
-    -o firmware.elf
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+CODE_SIZE_WORK=/tmp/modern-code-size \
+node scripts/verify-modern-recipes-code-size.mjs
 ```
 
-옵션을 무조건 한 묶음으로 복사하지 않습니다. 예를 들어 `-fno-builtin`은 library 호출 대체를 막아 크기·성능을 악화시킬 수 있고, unwind table 제거도 예외·unwind·진단 기능에 영향을 줍니다. 실제 toolchain이 지원하는 옵션과 제품 요구를 확인한 뒤 하나씩 비교합니다.
+아래 결과는 Arm GNU Toolchain 14.2.Rel1의 GCC 14.2.1과 GNU ld 2.43.1, Cortex-M3용 `-mcpu=cortex-m3 -mthumb` 설정으로 얻었습니다. 표준 라이브러리는 연결하지 않습니다(`-nostdlib`). 모든 C 파일에는 `-g -ffreestanding`을 주고, 디버깅 정보에 남는 작업 경로는 `-fdebug-prefix-map`으로 `/example`에 맞췄습니다. QEMU 11.1.4의 `mps2-an385`에서 각 ELF를 실행해 `result=22`와 정상 종료를 확인합니다. 이 실행은 예제 입력의 결과 확인이며, 실물 보드의 속도나 모든 입력에 대한 동등성을 뜻하지 않습니다.
 
-### Size 분석 도구
+| 구성 | 읽기 전용 `text`(B) | `data`(B) | `bss`(B) | `.bin`(B) |
+|---|---:|---:|---:|---:|
+| 기준 `-O2` | 448 | 4 | 4 | 452 |
+| `-Os` | 447 | 4 | 4 | 452 |
+| `-Os` + 거친 섹션 GC | 431 | 4 | 4 | 435 |
+| `-Os` + 개별 섹션 GC | 163 | 4 | 4 | 167 |
+| 개별 섹션 GC + LTO | 151 | 4 | 4 | 155 |
+| 개별 섹션 GC + 보정 데이터 유지 | 179 | 4 | 4 | 184 |
+
+`-O2`에서 `-Os`로 바꾸면 `text`가 1 B 줄지만 `.bin`은 452 B로 같습니다. 끝의 정렬 여백이 차이를 흡수하기 때문입니다. 또 보정 데이터를 유지하면 `text`는 16 B, `.bin`은 정렬 여백까지 17 B 늘어납니다. 이런 차이 때문에 기본 `size` 합계와 최종 파일을 둘 다 봅니다.
+
+보정 데이터 유지 구성은 최적화 단계에 이어 붙인 것이 아니라, 섹션 GC 구성의 링커 스크립트에서 보정 섹션을 지우지 말라고 표시한 비교입니다(아래 `KEEP` 절). 표의 값에는 시작 코드와 시험 종료 코드도 포함됩니다. 예제의 사용하지 않는 테이블을 의도적으로 크게 두었으므로 절감률을 제품 전체에 적용하지 않습니다.
+
+## 무엇이 사라졌는지 확인하기
+
+표에서 파일 크기가 줄었다면 같은 작업 폴더의 심벌 목록과 map으로 이유를 좁힙니다. 다음 명령은 스크립트가 만든 산출물에 실행합니다.
 
 ```bash
-arm-none-eabi-size firmware.elf
-
-arm-none-eabi-nm --size-sort firmware.elf | tail -20
-# 가장 큰 symbol 20개
-
-# bloaty (Google) — 가장 직관적
-bloaty firmware.elf
+cd /tmp/modern-code-size
+arm-none-eabi-size gc.elf
+arm-none-eabi-nm -S --size-sort os.elf
+arm-none-eabi-nm -S --size-sort gc.elf
+arm-none-eabi-objdump -d lto.elf
 ```
 
-`size`와 linker map은 section별 합계를 보여주고, `nm --size-sort`는 symbol 크기를 정렬합니다. Bloaty는 지원 포맷과 symbol/debug 정보가 있는 ELF에서 파일·compile unit·symbol 관점으로 분해할 수 있지만 결과는 binary와 디버그 정보 구성에 좌우됩니다. 수치가 Flash image 크기와 같은지 확인합니다.
+`nm`의 `-S`는 심벌 크기를, `--size-sort`는 크기순 정렬을 요청합니다. 주소와 크기는 기본적으로 16진수로 표시됩니다. `os.elf`에 대한 `nm` 출력에서 `unused_lookup` 크기는 `00000100`, 즉 256 B입니다. `gc.elf`에 대한 출력에서는 이 테이블과 `unused_diagnostic`이 사라집니다(스크립트가 남긴 `os.nm`·`gc.nm`에도 같은 결과가 있습니다).
 
-### Section을 직접 정리
+링커가 무엇을 버렸는지는 map 파일에서 바로 확인할 수 있습니다. 다음은 `gc.map`의 `Discarded input sections` 목록에서 크기가 0이 아닌 줄만 옮긴 것입니다.
 
-```c
-/* 실행 위치 변경 예시. linker script/startup의 load·run 주소 처리 필요 */
-__attribute__((section(".ramfunc")))
-void hot_function(void) { ... }
-
-/* section 이름만으로 초기화 코드가 실행 후 flash에서 제거되지는 않음 */
-__attribute__((section(".init_text")))
-void board_init(void) { ... }
+```text
+ .calibration   0x00000000       0x10 gc-main.o
+ .text.unused_diagnostic
+                0x00000000        0xc gc-codec.o
+ .rodata.unused_lookup
+                0x00000000      0x100 gc-codec.o
 ```
 
-linker script와 startup copy table이 section 배치를 결정합니다. `.ramfunc`는 실행 중 RAM 점유를 늘리고 초기값을 flash에서 복사한다면 flash image에도 load copy가 필요합니다. section을 `.init_text`로 이름 붙였다고 초기화 후 flash에서 제거되지는 않습니다. section 이름만으로 flash 공간이 회수되지 않습니다.
+진단 함수(0xc = 12 B)와 테이블(0x100 = 256 B)이 버려졌고, 참조가 없는 보정 데이터(0x10 = 16 B)도 함께 버려졌습니다. 보정 데이터가 사라진 것은 의도한 결과가 아니며, 아래 `KEEP` 절에서 이 문제를 다룹니다.
 
-### Inline 정책
+### 함수별 섹션과 섹션 GC
 
-```c
-/* 작은 함수는 inline */
-static inline int max(int a, int b) { return a > b ? a : b; }
+GC(Garbage Collection)는 여기서 사용하지 않는 입력 섹션을 링크 결과에서 제거하는 기능입니다. 시작점(root)인 진입 함수와 명시적으로 유지한 섹션에서 참조를 따라가며 남길 대상을 찾습니다. 이 예제에서는 `Reset_Handler`가 `app()`을 참조하고, `app()`이 `encode()`를 참조합니다.
 
-/* 큰 함수는 inline 금지 (`-Os`는 보통 자동 처리) */
-__attribute__((noinline)) void big_func(void) { ... }
-```
+아래 그림의 위쪽 연결은 실제 실행에 쓰이는 참조입니다. `unused_diagnostic()`이 테이블을 참조해도 시작점에서 그 함수에 도달하지 않으면 두 섹션 모두 제거할 수 있습니다. 맨 아래의 보정 데이터는 코드가 참조하지 않으므로, 링커 스크립트에서 따로 유지하도록 표시해야 남습니다.
 
-`inline`과 `noinline`은 크기·실행속도에 영향을 주지만 결과는 최적화·호출 지점·LTO에 따라 달라집니다. hot은 inline, cold는 noinline으로 일괄 지정하지 말고 map·disassembly와 workload로 비교합니다.
+![시작 함수에서 app과 encode로 이어지는 참조는 유지되고, 연결되지 않은 진단 함수와 테이블은 제거되며 보정 데이터는 KEEP으로 유지하는 관계](/images/blog/modern-recipes/diagrams/part8-10-section-gc.svg)
 
-## 측정 / 성능 비교
+`-ffunction-sections`는 함수를 각각의 입력 섹션에, `-fdata-sections`는 데이터를 각각의 입력 섹션에 둡니다([3-10](/blog/embedded/modern-recipes/part3-10-map-file-analysis)에서 이 옵션으로 섹션 이름이 바뀌는 것을 봤습니다). 최종 링크의 `--gc-sections`와 함께 사용해야 개별 함수·데이터를 제거할 수 있습니다. 표의 ‘거친 섹션 GC’ 구성은 분리 옵션 없이 GC만 켠 결과로, 살아 있는 `encode()`와 같은 `.text`에 묶인 진단 함수가 테이블까지 붙잡습니다. 이 구성에서 줄어든 16 B는 자기 섹션에 따로 있던 `calibration` 배열이고, 아래 `KEEP` 절에서 이 데이터를 되살립니다.
 
-| 비교 단계 | 결과 |
-|---|---|
-| baseline `-O2` | 대상 빌드에서 측정 |
-| `-Os` | 대상 빌드에서 측정 |
-| `-Os -ffunction-sections -Wl,--gc-sections` | 대상 빌드에서 측정 |
-| 위 설정 + `-flto` | 대상 빌드에서 측정 |
-| 위 설정 + newlib-nano | 해당 toolchain/link 경로에서 측정 |
-| 위 설정 + 선택한 작은 printf 구현 | 필요한 format 기능을 포함해 측정 |
-
-다섯 옵션의 합성 효과는 코드·toolchain·linker script별로 측정해야 합니다.
-
-빌드 시간은 반대로 늘어날 수 있습니다. `-flto`의 link 비용은 project 규모와 toolchain에서 측정합니다.
-
-LTO는 link 시간과 메모리 사용을 늘릴 수 있고 실행속도도 바뀔 수 있습니다. 최종 firmware에서 크기와 runtime 영향을 모두 비교합니다.
-
-## 자주 보는 함정
-
-> `-O0` 디버깅 빌드로 양산
+다음은 예제의 개별 섹션 GC 빌드에 사용하는 명령입니다. 시작 코드는 별도로 어셈블하며, 여기서 `linker.ld`는 스크립트가 생성한 파일입니다.
 
 ```bash
-gcc -O0 main.c       # 크기·성능 변화는 빌드별 측정
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -Os -g -fdebug-prefix-map="$PWD"=/example -ffreestanding \
+    -ffunction-sections -fdata-sections -c main.c -o gc-main.o
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -Os -g -fdebug-prefix-map="$PWD"=/example -ffreestanding \
+    -ffunction-sections -fdata-sections -c codec.c -o gc-codec.o
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -Os -nostdlib \
+    -Tlinker.ld startup.o gc-main.o gc-codec.o \
+    -Wl,--gc-sections,--print-gc-sections,-Map=gc.map,--build-id=none \
+    -o gc.elf
 ```
 
-디버깅 빌드를 양산에 올리는 사고는 가끔 발생합니다. 빌드 system에서 `-O0`을 차단합니다.
+### 외부에서 읽는 데이터는 `KEEP`으로 유지하기
 
-> `-ffunction-sections` 없이 section GC granularity가 거친 경우
+`calibration`에는 GCC의 `used` 속성이 있습니다. [GCC의 `used` 속성](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Common-Variable-Attributes.html#index-used-variable-attribute)은 컴파일러에 데이터를 생성하도록 요구하지만, 링커가 참조 없는 섹션을 제거하는 것까지 막아 주지는 않습니다. 실제로 섹션 GC 구성에서는 이 데이터가 사라집니다.
+
+보정 데이터를 하드웨어나 부트로더가 읽는다면 링커도 그 계약을 알아야 합니다. 예제의 `linker.ld`에서 다음처럼 보정 섹션의 입력 패턴을 `KEEP()`으로 감싸면 16 B가 유지됩니다. [GNU ld의 KEEP 설명](https://sourceware.org/binutils/docs-2.43/ld/Input-Section-Keep.html)이 이 사용법을 정의합니다.
+
+```ld
+.calibration : { KEEP(*(.calibration)) } > FLASH
+```
+
+예제 스크립트는 이 변형을 `keep.ld`로 생성합니다. 실제 벡터 테이블·인터럽트 처리 경로·외부에서 읽는 메타데이터도 프로젝트의 링커 스크립트와 시작 코드가 정한 방식으로 보존해야 합니다. 빌드에 성공했다는 사실만으로 이런 외부 계약이 유지됐다고 판단할 수는 없습니다.
+
+### LTO로 파일 경계를 넘는 최적화
+
+LTO(Link-Time Optimization)는 여러 소스 파일의 중간 표현을 링크 시점에 함께 최적화합니다. 이 예제에서는 `encode()`가 다른 C 파일에 있어 일반 빌드에는 별도 함수로 남습니다. LTO 구성에서는 그 호출을 합쳐 별도 `encode` 심벌이 사라집니다. `lto.elf`의 역어셈블에서 입력을 읽고 계산하는 명령은 계속 확인할 수 있습니다.
+
+실행 스크립트는 **두 C 파일의 컴파일과 최종 GCC 링크 모두에 `-flto`와 같은 최적화 옵션**을 전달합니다. GCC 14.2의 [LTO 사용법](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html#index-flto)이 권하는 방식입니다. `-Os`의 크기 우선 최적화와 LTO의 파일 간 최적화는 역할이 다르며, 이 예제에서 각각 바뀐 바이트 수는 표의 인접 구성을 비교해 읽습니다.
+
+## ELF를 줄여도 플래시 이미지는 그대로인 경우
+
+디버깅 정보를 제거하는 `strip --strip-debug`를 섹션 GC 결과의 복사본에 적용합니다. 원본 ELF는 소스 줄과 주소를 연결하는 디버깅에 필요하므로 보관합니다.
 
 ```bash
-arm-none-eabi-gcc -Os -ffunction-sections -c main.c -o main.o
-arm-none-eabi-gcc main.o -T linker.ld -o firmware.elf
+arm-none-eabi-strip --strip-debug -o gc-stripped.elf gc.elf
+arm-none-eabi-objcopy -O binary gc.elf gc.bin
+arm-none-eabi-objcopy -O binary gc-stripped.elf gc-stripped.bin
+cmp gc.bin gc-stripped.bin
 ```
 
-`--gc-sections`가 켜져도 각 object가 하나의 큰 `.text` section으로 묶여 있으면, 그 안의 미사용 함수만 개별적으로 제거하기 어렵습니다. function/data section을 나누고 GC를 켠 뒤 map 파일에서 제거 범위를 확인합니다.
+ELF는 11,984 B에서 9,380 B로 줄었지만, 두 `.bin`은 모두 167 B이고 내용도 같았습니다.
 
-> LTO와 호환 안 되는 코드
+`cmp`가 출력 없이 성공하면 두 파일의 모든 바이트가 같습니다. 이번에는 ELF 전송·보관 용량만 줄었고 플래시 이미지에는 변화가 없습니다. [GNU objcopy 설명](https://sourceware.org/binutils/docs-2.43/binutils/objcopy.html)은 raw binary 변환에서 심벌과 재배치 정보를 버리고 적재 주소에 따라 내용을 출력한다고 설명합니다.
 
-inline assembly는 operand, clobber와 side effect를 compiler에 정확히 선언해야 합니다. 외부에서 참조하는 weak/assembly symbol은 linker가 볼 수 있는 참조와 script root를 확인합니다. `used`는 compiler 단계와 linker GC를 모두 해결하는 일반 해법이 아닙니다.
+## 제품에 적용할 때의 순서
 
-> Newlib-nano의 float 제거 무시
+먼저 실제 제품의 릴리스 빌드 설정으로 기준 ELF·map·최종 이미지를 보관합니다. `size`와 큰 심벌 목록에서 함수·테이블·라이브러리 중 무엇이 지배적인지 찾고, 한 설정씩 바꾼 이미지와 비교합니다. 디버깅용 `-O0` 결과는 별도 기준으로 둡니다.
 
-```c
-printf("%.2f\n", 3.14);    /* 선택한 libc 설정에서 지원 여부를 link/test */
-```
+미사용 함수·데이터가 크면 개별 섹션과 GC를 적용합니다. 외부 참조가 유지되는지 확인한 뒤 `-O2`와 `-Os`, 이어 LTO를 비교합니다. 크기가 줄었으면 제품의 기능 시험과 시간 제약을 다시 확인합니다. LTO를 쓰는 프로젝트는 컴파일뿐 아니라 최종 링크에도 같은 설정이 전달되는지 빌드 로그를 점검합니다.
 
-newlib-nano의 float formatter는 toolchain에 따라 별도 link option이 필요할 수 있습니다. 지원되지 않을 때 동작을 추측하지 말고 link 결과와 target test를 확인합니다.
+`printf` 같은 라이브러리 경로가 크기를 지배한다면 map에서 연결 원인을 먼저 찾습니다. newlib-nano는 GNU Arm 도구 모음이 제공하는 작은 C 라이브러리 구성입니다. 이 글의 예제는 표준 라이브러리를 연결하지 않으므로 newlib-nano나 다른 `printf` 구현의 절감량을 이 표에서 읽을 수 없습니다. 교체할 때는 정수·실수 서식과 오류 출력 등 제품이 쓰는 기능을 시험합니다.
 
-> Inline 남용
+### 줄어든 크기만 보고 승인하지 않기
 
-```c
-inline void log_line(const char *s) { /* 50 줄 */ }
-```
+함수를 RAM에서 실행하도록 별도 섹션(프로젝트마다 `.ramfunc` 같은 이름을 씁니다)에 넣는 설정은 실행 주소를 바꿉니다. 시작 코드가 플래시에서 명령어를 복사하는 구조라면 플래시에도 원본이 필요하므로 용량 절감으로 계산하지 않습니다. 초기값이 있던 데이터를 `.bss`로 옮겨 이미지를 줄였다면, 그 값을 실행 중에 다시 채우는 코드가 있는지 확인합니다.
 
-큰 함수를 inline하면 호출 site별 코드 복제로 크기가 증가할 수 있습니다. 최종 disassembly와 section 크기를 보고 결정합니다.
+또 `-Os`는 코드 크기를 우선하는 최적화이며 실행시간 개선과는 별개입니다. LTO 빌드에서 `encode` 심벌이 사라져도 계산은 남았듯이, 심벌 개수나 소스 줄 수로는 크기와 동작을 판단할 수 없습니다. 최종 이미지와 실행 결과로 판단합니다.
 
 ## 정리
 
-- `-Os`, `-ffunction-sections + --gc-sections`, `-flto`는 1차로 검토할 수 있는 옵션입니다.
-- newlib-nano의 크기·기능 차이는 toolchain과 사용 API로 확인합니다.
-- printf의 float 지원 제거 효과는 대상 빌드에서 측정합니다.
-- map, `nm`, `size`와 지원되는 경우 `bloaty`로 큰 section·symbol의 원인을 좁힙니다.
-- inline 정책은 hot/cold 경로와 code size를 측정해 정합니다.
-- LTO는 build cost와 최종 크기·실행시간을 함께 비교합니다.
-- 디버깅 빌드(-O0)는 양산 차단합니다.
+플래시 용량을 줄일 때는 **얼마나 줄었는지와 왜 줄었는지를 함께 확인**합니다. 예제에서는 개별 섹션 GC로 진단 함수·테이블을 제거했고, LTO로 파일 사이의 호출을 합쳤습니다. `KEEP`은 외부에서 읽는 데이터를 보존했고, 디버깅 정보 제거는 ELF 크기만 바꿨습니다.
 
-다음 편은 **전력 최적화**입니다. Sleep, peripheral clock gating, DVFS를 다룹니다.
+다음 글은 [전력 최적화](/blog/embedded/modern-recipes/part8-11-power-optimization)입니다. 여기서 줄인 저장 공간과 별개로, 대기 진입의 경합과 절전 전환 비용을 검증합니다.
 
 ## 관련 항목
 
-- [8-09: 스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis)
-- [8-11: 전력 최적화](/blog/embedded/modern-recipes/part8-11-power-optimization)
-- [ECPP 1-04: Code Size Analysis](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)
-- [ECPP 2-07: Templates Cost](/blog/embedded/embedded-cpp/part2-07-templates-cost)
+- [8-09 스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis) — 플래시와 별개인 실행 중 스택 예산을 확인합니다.
+- [3-09 컴파일러 최적화](/blog/embedded/modern-recipes/part3-09-compiler-optimization) — 최적화 옵션과 생성 명령어를 비교하는 기초를 읽습니다.
+- [C++ 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) — map·nm 분석을 넘어 컴파일 단위와 심벌별 증감을 좁히는 방법을 읽습니다.

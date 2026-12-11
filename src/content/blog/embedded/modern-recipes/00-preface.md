@@ -127,7 +127,7 @@ CMSIS 헤더만 들고 driver를 작성합니다. GPIO·clock·NVIC·SysTick·UA
 | 4-05 | 인터럽트 핸들링 | NVIC·ISR·priority |
 | 4-06 | SysTick 타이머 | 1ms tick·delay·jiffies |
 | 4-07 | UART 드라이버 | polling·interrupt·DMA |
-| 4-08 | SPI 드라이버 | master/slave·CPOL/CPHA·DMA |
+| 4-08 | [SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver) | 8비트 폴링·CS 경계·대기 한도·실패 처리 |
 | 4-09 | I2C 드라이버 | repeated start·NACK·timeout |
 | 4-10 | DMA 기초 | channel·trigger·HT/TC·circular |
 | 4-11 | 저전력 모드 | Sleep/Stop/Standby·wake-up |
@@ -210,10 +210,10 @@ Super-loop를 넘어 RTOS로 갑니다. Task·scheduler·semaphore·mutex·queue
 | 8-06 | NUMA Memory Topology | numactl·libnuma·HBM·CXL |
 | 8-07 | SIMD 활용 | intrinsics·auto-vectorization·OpenMP SIMD |
 | 8-08 | ARM NEON 심화 | matmul·FFT·image filter·MVE |
-| 8-09 | 스택 분석 | high-water·canary·MPU guard |
-| 8-10 | 코드 크기 최적화 | -Os·LTO·section gc |
-| 8-11 | 전력 최적화 | sleep·clock gating·DVFS·tickless |
-| 8-12 | WCET 분석 | measurement vs static·cache 영향 |
+| 8-09 | Cortex-M3 스택 분석 | 패턴 잔여량·SP·함수별 프레임 |
+| 8-10 | 펌웨어 용량 줄이기 | -Os·LTO·section gc |
+| 8-11 | 전력 최적화 | WFI 경합·절전 전환 비용·전하 예산 |
+| 8-12 | WCET 분석 준비 | 입력 상한·오류 경로·실행시간 기록 |
 
 ### Part 9 — Concurrency 응용 (10편)
 
@@ -270,8 +270,8 @@ FPGA 기초·Vivado/Quartus·AXI·PCIe·Zynq PS-PL·mailbox·CQ/SQ·DMA·HLS·Vi
 | 11-11 | HLS 최적화 | array partition·resource trade-off |
 | 11-12 | Vitis AI | DPU·xmodel·VART·throughput vs latency |
 | 11-13 | OpenCL on FPGA | kernel·channel·burst memory |
-| 11-14 | Intel Quartus 사용법 | Platform Designer·Nios II·partial reconfig |
-| 11-15 | PCIe → CXL 진화 | 같은 PHY 위 CXL.io·CXL.cache·CXL.mem |
+| 11-14 | Quartus 프로젝트 준비 | 리셋 시험·QSF·SDC 연결 |
+| 11-15 | PCIe에서 CXL로 | 같은 PHY 위 CXL.io·CXL.cache·CXL.mem |
 | 11-16 | QEMU CXL Type 3 에뮬레이션 | 노트북에서 CXL 개발 환경 |
 | 11-17 | Linux CXL 드라이버 | cxl_pci·cxl_core·region·DAX |
 
@@ -283,7 +283,7 @@ Edge inference·NPU·quantization·TensorRT·TFLite Micro·ONNX·thermal·Jetson
 |---|--------|------|
 | 12-01 | Edge Inference 개요 | cloud vs edge·latency·privacy |
 | 12-02 | Edge 추론 Pipeline 측정 | stage latency·mailbox·buffer 수 |
-| 12-03 | NPU 아키텍처 | Ethos·Hexagon·systolic·MAC array |
+| 12-03 | NPU 구성 비교 | Vela MAC 구성·메모리 설정 민감도·CSV 검산 |
 | 12-04 | Quantization | PTQ·QAT·INT8·INT4·calibration |
 | 12-05 | TensorRT | ONNX→engine·FP16·INT8·DLA |
 | 12-06 | TFLite Micro | op resolver·tensor arena·MCU |

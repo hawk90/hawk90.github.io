@@ -1,38 +1,44 @@
 ---
-title: "임베디드 스택 분석 — high-water·overflow 탐지"
+title: "Cortex-M3 스택 분석 — 패턴 잔여량과 호출 경로 비교"
 slug: "embedded/modern-recipes/part8-09-stack-analysis"
 date: 2026-04-17T09:08:00
-description: "Stack high-water의 한계, FreeRTOS word 단위, GCC 정적 사용량, 보호 기법의 검출 범위를 설명합니다."
+description: "Cortex-M3에서 패턴 잔여량과 실제 스택 포인터 이동을 비교하고, GCC 함수별 .su 보고서를 호출 경로와 연결하며 FreeRTOS의 반환 단위를 구별합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 97
 tags: [recipes, memory, stack]
 topics: ["embedded"]
 ---
 
-## 한 줄 요약
+## 스택 크기를 정하기 전에 숫자의 뜻을 나눕니다
 
-Stack은 실행 중 함수 호출·지역 변수·예외 상태를 저장하는 메모리입니다. 패턴 기반 high-water는 관측된 최소 여유량이고, 정적 분석·guard·stack protector는 서로 다른 결함을 다른 시점에 잡으므로 하나의 숫자로 안전성을 보장하지 않습니다.
+스택은 함수 호출과 지역 변수 등을 위해 실행 중 사용하는 메모리입니다. 큰 지역 배열을 가진 함수가 가끔 호출되거나 오류 경로에서 호출이 깊어지면 평소와 다른 크기가 필요합니다. 먼저 **패턴이 얼마나 남았는지, 스택 포인터가 어디까지 내려갔는지, 어떤 함수들이 동시에 호출돼 있는지**를 나눠 봅니다.
 
-깊은 호출 경로, 가변 길이 배열, 큰 지역 buffer, interrupt nesting은 드문 입력이나 특정 시점에 stack을 더 사용할 수 있습니다. 따라서 task별 설정값을 추측만으로 정하지 말고 compiler report와 실제 workload를 결합합니다. 검사법마다 놓치는 경로와 보드·ABI·RTOS port 조건도 기록합니다.
+이 글은 운영체제 없이 동작하는 Cortex-M3의 main 스택을 사용합니다. MSP(Main Stack Pointer)가 높은 주소에서 낮은 주소로 내려가는 구성이고, 스택 시작과 크기는 링커가 정합니다. 두 스택 포인터의 용도는 [2-03 ARM 레지스터](/blog/embedded/modern-recipes/part2-03-arm-registers), C 초기화 전후의 순서는 [3-06 시작 코드](/blog/embedded/modern-recipes/part3-06-startup-code)에서 이어 읽을 수 있습니다.
 
-## 측정값과 보장 범위
+| 기록 | 단위·뜻 | 이 예제에서 확인하는 방법 |
+|---|---|---|
+| 패턴 잔여량 | 낮은 경계부터 연속해서 채움 값이 남은 바이트 수 | 초기 패턴을 스캔 |
+| 덮인 범위 | 전체 크기에서 패턴 잔여량을 뺀 값 | 실제 사용량과 혼동하지 않도록 별도 표기 |
+| SP 최저 지점 | 실행 중 직접 읽은 스택 포인터의 낮은 주소 | 시험 함수의 가장 깊은 지점에서 기록 |
+| 함수별 프레임 | 선택한 바이너리에서 각 함수가 쓰는 스택 공간 | GCC의 `.su` 보고서 |
 
-패턴을 채우는 방식은 사용되지 않은 stack 영역을 훑어 가장 많이 덮인 경계를 추정합니다. 주행 중 관측한 high-water는 그때까지 실행한 경로에 대한 관측이며, 실행하지 않은 오류·interrupt 조합의 최대 사용량은 아닙니다. stack 내용이 우연히 패턴과 같아지거나 startup·MPU 설정이 잘못되면 결과가 왜곡될 수 있습니다.
+아래 그림에서 패턴이 남은 구간의 길이가 스캔 결과입니다. SP가 내려가도 해당 메모리에 쓰지 않았다면 패턴은 그대로일 수 있습니다. 따라서 이 방법은 주소를 예약한 깊이와 실제로 덮어쓴 경계를 구별해야 합니다.
 
-벽에 표시한 물 높이 자국은 지금까지 물이 도달한 지점을 남기지만, 아직 열지 않은 수도꼭지의 최대 유량까지 알려주지는 않습니다. High-water도 실행한 경로의 기록이며 모든 미래 경로의 보증은 아닙니다.
+![높은 주소에서 낮은 주소로 자라는 main 스택에서 덮인 영역과 패턴 잔여 영역을 나누며, 데이터를 쓰지 않고 SP만 내리면 패턴 경계가 따라오지 않는 관계](/images/blog/modern-recipes/diagrams/part8-09-stack-pattern.svg)
 
-기법마다 잡는 사건도 다릅니다. Static compiler report는 일부 함수 frame을 알려주고, FreeRTOS check는 port가 지정한 지점에 stack pointer 또는 경계 패턴을 검사합니다. MPU guard는 접근을 차단해 fault를 만들 수 있으며 compiler stack protector는 함수 반환 시 stack canary 변경을 확인합니다. 이들은 서로 대체재가 아닙니다.
+## C 진입 전에 예약 영역을 채웁니다
 
-## Bare-metal main stack watermark
+실행 중인 C 함수에서 자기 스택 전체를 패턴으로 덮으면 복귀 주소와 지역 변수도 손상됩니다. 예제는 리셋 진입 직후, 스택을 쓰는 C 함수로 넘어가기 전에 채웁니다. [CMSIS 시작 파일의 벡터 배치](https://arm-software.github.io/CMSIS_6/main/Core/startup_c_pg.html)처럼 코어는 첫 값에서 초기 MSP를 읽고, 다음 어셈블리는 레지스터만 사용해 예약된 스택 영역을 초기화합니다.
 
-일반 C 함수에서 현재 실행 중인 main stack 전체를 패턴으로 다시 채우면 함수 자신의 frame과 return address까지 덮어쓸 수 있습니다. 초기 stack을 채우려면 C runtime에 진입하기 전에 startup assembly가 임시로 stack을 사용하지 않는 구간에서 초기화해야 합니다. 아래 Cortex-M 예제는 linker가 정의한 전용 stack 범위를 채운 뒤 MSP를 설정하고 C 초기화로 분기하는 핵심 순서만 보여줍니다.
+다음 `main-stack-fill.S`가 초기 채움 단계입니다. `Reset_C`는 뒤의 실행 스크립트가 생성하는 데이터 복사·0 초기화와 예제 실행 진입점입니다.
 
 ```asm title="main-stack-fill.S"
 .syntax unified
-.cpu cortex-m4
+.cpu cortex-m3
 .thumb
+.section .text.Reset_Handler,"ax",%progbits
 .global Reset_Handler
-.type Reset_Handler, %function
+.thumb_func
 Reset_Handler:
     cpsid i
     ldr r0, =_stack_limit
@@ -44,154 +50,164 @@ Reset_Handler:
     str r2, [r0], #4
     b 1b
 2:
-    ldr sp, =_stack_top
     b Reset_C
 ```
 
-이 조각은 vector table, `.data` 복사, `.bss` 초기화, FPU 설정, `SystemInit`을 포함한 완전한 startup이 아닙니다. 실제 startup 순서에 합칠 때 해당 단계가 stack을 쓰는 시점과 interrupt enable 시점을 확인해야 합니다. linker는 `_stack_limit`과 `_stack_top`을 RAM 안의 정렬된 예약 구간으로 정의하고 다른 section과 겹치지 않는지 assertion해야 합니다.
+스크립트의 링커 설정은 64 KB RAM의 맨 위 2 KB를 main 스택으로 예약합니다. 2 KB는 이 시험의 입력값입니다. 아래 두 assertion은 경계의 8바이트 정렬과 일반 데이터 영역의 침범을 링크 단계에서 확인합니다. 전체 링커 파일은 작업 폴더의 `linker.ld`로 생성됩니다.
 
-```ld title="main-stack-region.ld"
-MEMORY {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 512K
-  RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
-}
+```ld title="stack-region-fragment"
 _stack_top = ORIGIN(RAM) + LENGTH(RAM);
 _stack_limit = _stack_top - 2048;
-
-SECTIONS {
-  .text : { *(.isr_vector) *(.text*) *(.rodata*) } > FLASH
-  .data : { *(.data*) } > RAM AT > FLASH
-  .bss (NOLOAD) : { *(.bss*) *(COMMON) } > RAM
-  _ebss = ADDR(.bss) + SIZEOF(.bss);
-}
-ASSERT((_stack_limit & 3) == 0, "stack alignment")
+ASSERT((_stack_top & 7) == 0 && (_stack_limit & 7) == 0, "stack alignment")
 ASSERT(_ebss <= _stack_limit, "RAM sections overlap main stack")
 ```
 
-`_stack_limit`과 stack 크기는 이 예제의 linker 입력에서 정의한 값입니다. 양산 linker script에서는 RAM bank, vector table, heap, retained memory, alignment와 실제 startup symbol을 사용해 다시 작성합니다. 2 KiB는 검증된 권장 크기가 아닙니다.
+이 예제에서는 일반 인터럽트를 차단한 상태로 실행하고, 다른 태스크·DMA(Direct Memory Access)는 사용하지 않습니다. 제품의 메모리 배치에서는 힙, 보존 데이터, 다른 스택까지 함께 예약해야 합니다. 링커의 영역 분리와 실행 중 접근을 막는 보호 기능은 역할이 다릅니다.
 
-Stack이 아래 주소로 자라는 Cortex-M에서 아래 scanner는 시작 경계부터 연속된 marker word 수를 세어 남은 공간을 bytes로 환산합니다. scanner 자신이 쓰는 stack도 high-water에 포함될 수 있습니다. 범위가 같은 linker-defined array이며 word 정렬됐다는 조건에서만 사용합니다.
+### 스캔 함수는 잔여 바이트만 반환합니다
 
-```c title="main-stack-high-water.c"
+다음 파일은 낮은 경계부터 연속된 패턴 워드 수를 세고 바이트로 바꿉니다. 호출자는 `base`가 `words`개 워드를 읽을 수 있는 영역을 가리키도록 전달합니다. `words`가 0이면 NULL 포인터도 허용합니다.
+
+```c title="watermark.c"
 #include <stddef.h>
 #include <stdint.h>
 
-extern uint32_t _stack_limit, _stack_top;
-
-size_t main_stack_high_water_bytes(void) {
-    uintptr_t p = (uintptr_t)&_stack_limit;
-    const uintptr_t top = (uintptr_t)&_stack_top;
-    if (top <= p || (top - p) % sizeof(uint32_t) != 0) return 0;
-    const size_t words = (size_t)((top - p) / sizeof(uint32_t));
+size_t stack_untouched_bytes(const volatile uint32_t *base, size_t words) {
     size_t untouched = 0;
-    while (p < top && *(const volatile uint32_t *)p == UINT32_C(0xA5A5A5A5)) {
-        p += sizeof(uint32_t);
+    while (untouched < words && base[untouched] == UINT32_C(0xA5A5A5A5)) {
         ++untouched;
     }
-    return (words - untouched) * sizeof(uint32_t);
+    return untouched * sizeof(uint32_t);
 }
 ```
 
-이 방식은 최악 경로 증명이 아닙니다. 호출 전에 초기화가 끝나야 하고, DMA·다른 core·다른 stack 영역과 충돌하지 않아야 합니다. interrupt가 MSP를 공유하거나 FPU/exception frame을 쌓는 ABI라면 해당 사용도 workload에서 관측하거나 별도 경계로 분석합니다.
+스택 2,048 B에서 이 함수가 뒤의 시험에서 얻는 1,480 B를 반환하면 패턴 잔여량은 1,480 B, 덮인 범위는 568 B입니다. 스캐너 자신의 호출과 시작 코드가 쓰는 스택도 같은 예약 영역의 관측에 들어갑니다.
 
-## FreeRTOS task별 high-water와 검사 hook
+## SP만 내리기와 실제로 쓰기를 비교합니다
 
-FreeRTOS의 `uxTaskGetStackHighWaterMark()`와 `uxTaskGetStackHighWaterMark2()`는 지금까지 남은 최소 stack을 `StackType_t` 단위로 반환합니다. 따라서 byte 환산에는 `sizeof(StackType_t)`를 곱해야 하며, 4-byte word를 상수로 가정하지 않습니다. 두 함수는 반환형이 달라 큰 값에서 overflow 특성도 다르므로 사용하는 kernel version과 `FreeRTOSConfig.h`의 `INCLUDE_...` 설정을 봅니다. [FreeRTOS stack 검사 문서](https://www.freertos.org/Documentation/02-Kernel/02-Kernel-features/09-Memory-management/02-Stack-usage-and-stack-overflow-checking)와 [V11.2.0 `task.h`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/task.h)를 함께 확인합니다.
+두 시험 함수는 똑같이 512 B를 예약했다가 복구합니다. 첫 함수는 그 메모리를 쓰지 않고, 두 번째는 128워드를 `0x3c3c3c3c`로 채웁니다. 반환값은 예약한 구간의 낮은 주소입니다. 512는 스택 정렬을 유지하는 시험 크기이며, 어느 함수도 2 KB 예약 영역을 넘어가도록 호출하지 않습니다.
 
-```c title="freertos-task-watermark.c"
-#include "FreeRTOS.h"
-#include "task.h"
-#include <stddef.h>
+```asm title="stack-probes.S"
+.syntax unified
+.cpu cortex-m3
+.thumb
+.text
+.global reserve_only
+.thumb_func
+reserve_only:
+    sub sp, sp, #512
+    mov r0, sp
+    add sp, sp, #512
+    bx lr
 
-size_t current_task_stack_free_bytes(void) {
-    const configSTACK_DEPTH_TYPE free_words =
-        uxTaskGetStackHighWaterMark2(NULL);
-    return (size_t)free_words * sizeof(StackType_t);
+.global reserve_and_touch
+.thumb_func
+reserve_and_touch:
+    sub sp, sp, #512
+    mov r0, sp
+    movs r1, #128
+    ldr r2, =0x3c3c3c3c
+1:
+    str r2, [r0], #4
+    subs r1, r1, #1
+    bne 1b
+    mov r0, sp
+    add sp, sp, #512
+    bx lr
+```
+
+스캔은 시작 코드 진입 뒤, `reserve_only()` 뒤, `reserve_and_touch()` 뒤에 수행합니다. 출력 함수가 관측을 바꾸지 않도록 세 결과를 모두 저장한 다음 출력합니다. 실제로 얻은 결과는 아래 실행 절에서 봅니다.
+
+## 함수별 보고서는 호출 경로에 맞춰 읽습니다
+
+GCC의 `-fstack-usage`는 함수별 이름·바이트 수·분류를 `.su` 파일에 기록합니다. [GCC 14.2 매뉴얼](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc.pdf#page=337)의 `-fstack-usage` 설명에서 `static`은 고정된 프레임, `dynamic`은 함수 안에서도 스택이 움직이는 경우입니다. `dynamic,bounded`라면 보고된 값은 그 함수의 사용 상한이고, `dynamic`만 있으면 추가 동적 사용량까지 고정 상한으로 읽을 수 없습니다.
+
+다음 `frames.c`는 `outer()`의 지역 배열을 유지한 채 `leaf()`를 호출합니다. `noinline`과 `noclone`은 이 시험의 두 함수를 별도로 남기고, `volatile` 배열은 실제 메모리 접근을 남기기 위한 설정입니다. 최적화된 제품의 호출 구조와 같다는 뜻은 아닙니다.
+
+```c title="frames.c"
+#include <stdint.h>
+
+volatile uintptr_t leaf_sp;
+
+__attribute__((noinline, noclone))
+uint32_t leaf(uint32_t seed) {
+    volatile uint8_t frame[96];
+    for (unsigned i = 0; i < sizeof(frame); ++i) frame[i] = (uint8_t)(seed + i);
+    uintptr_t sp;
+    __asm__ volatile("mov %0, sp" : "=r"(sp));
+    leaf_sp = sp;
+    return (uint32_t)frame[0] + frame[95];
+}
+
+__attribute__((noinline, noclone))
+uint32_t outer(uint32_t seed) {
+    volatile uint8_t frame[32];
+    frame[0] = (uint8_t)seed;
+    frame[31] = (uint8_t)(seed + 1u);
+    uint32_t result = leaf(seed);
+    return result + frame[0] + frame[31];
 }
 ```
 
-이 예제는 `INCLUDE_uxTaskGetStackHighWaterMark2 == 1`과 해당 타입을 제공하는 kernel configuration을 전제로 합니다. 다른 버전이나 설정에서는 사용 가능한 API와 반환형을 header에서 확인합니다. 측정 시점에 실행되지 않은 코드 경로와 아직 발생하지 않은 interrupt nesting은 high-water가 반영하지 않습니다.
+`outer()`가 호출된 상태에서 `leaf()`도 실행되므로 두 프레임은 동시에 존재합니다. 이 경로는 두 함수의 보고값을 합쳐 읽습니다. 반면 서로 호출하지 않고 차례로 끝나는 함수들의 프레임을 모두 더하면 실제보다 큰 값이 됩니다. 어셈블리 함수와 라이브러리, 인터럽트 진입 시 저장되는 상태는 해당 C 함수의 `.su` 행만으로 채워지지 않습니다.
 
-`configCHECK_FOR_STACK_OVERFLOW`의 값 1·2는 FreeRTOS가 검사하는 방법을 선택하지만 실제 확인 지점과 검출 범위는 port 구현에 달려 있습니다. 이 옵션을 켜면 application이 `vApplicationStackOverflowHook`를 제공해야 하는 설정이 있습니다. Hook은 모든 stack write를 매 명령마다 감시하거나 모든 overflow를 즉시 검출하는 장치가 아닙니다.
+## 예제 실행과 관측 결과
 
-```c title="freertos-stack-overflow-hook.c"
-#include "FreeRTOS.h"
-#include "task.h"
+저장소 루트에서 다음을 실행합니다. 스크립트는 본문의 네 파일을 추출하고 벡터 테이블·링커 설정·실행용 C 코드를 작업 폴더에 생성합니다. 이 예제는 Arm GNU Toolchain 14.2.Rel1의 GCC 14.2.1, Cortex-M3용 `-mcpu=cortex-m3 -mthumb -O2 -ffreestanding -fno-builtin`, QEMU 11.1.4 `mps2-an385` 구성입니다. 표준 라이브러리와 RTOS(Real-Time Operating System)는 연결하지 않습니다.
 
-void vApplicationStackOverflowHook(TaskHandle_t task, char *task_name) {
-    (void)task;
-    (void)task_name;
-    taskDISABLE_INTERRUPTS();
-    for (;;) {
-        /* 손상됐을 수 있는 task stack에서 printf/logging을 호출하지 않습니다. */
-    }
-}
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+STACK_WORK=/tmp/modern-stack \
+node scripts/verify-modern-recipes-stack.mjs
 ```
 
-이 hook은 의도적으로 fail-stop만 수행합니다. 실제 제품은 port가 hook을 호출하는 문맥, 사용할 수 있는 emergency stack, watchdog/reset 및 crash record 수단을 확인해 구현합니다. stack이 이미 손상된 뒤에는 task 이름을 문자열로 기록하거나 복잡한 logging 함수를 호출하는 것이 안전하다고 가정하지 않습니다.
+다음은 QEMU의 실제 출력입니다. `free`는 패턴 잔여량, `touched_span`은 전체에서 그 값을 뺀 범위, `sp_drop`은 호출자에서 시험 함수의 낮은 SP까지의 거리입니다. 단위는 모두 바이트입니다.
 
-## Compiler의 함수별 stack report
-
-GCC의 `-fstack-usage`는 함수별 stack usage를 `.su` 파일로 출력합니다. 이 수치는 선택한 compiler 옵션과 target ABI에서의 함수 frame 보고이지 전체 task의 worst-case call chain 값이 아닙니다. `static`, `dynamic`, `bounded` 분류의 의미는 GCC 문서를 확인하고, 동적 할당이 있는 함수와 재귀는 별도 상한을 정해야 합니다. [GCC `-fstack-usage` 문서](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html#Developer-Options).
-
-함수별 frame은 서로 안에 들어가는 상자와 같습니다. 호출이 깊어질수록 여러 상자가 겹치므로, 가장 큰 함수 하나의 숫자만으로 전체 경로를 계산할 수 없습니다.
-
-```bash title="gcc-stack-usage"
-arm-none-eabi-gcc -O2 -fstack-usage -Wstack-usage=512 -c parser.c
-arm-none-eabi-gcc -O2 -fstack-usage -Wstack-usage=512 -c transport.c
-cat parser.su transport.su
+```text
+baseline free=1988 touched_span=60
+reserve_only free=1988 touched_span=60 sp_drop=512
+touch512 free=1480 touched_span=568 sp_drop=512
+outer+leaf sp_drop=136 result=124
 ```
 
-`-Wstack-usage`는 지정한 함수 사용량 threshold를 진단하며 모든 caller 경로의 합을 자동 보증하지 않습니다. 최대 경로를 계산하려면 호출 graph, recursion, indirect call, library/runtime 경로, compiler-generated prologue, exception/interrupt stack을 함께 분석합니다. linker map의 RAM 사용량만으로 runtime stack peak를 알 수도 없습니다.
+처음 60 B에는 `Reset_C`의 8 B, 실행용 `app`의 48 B, 스캐너의 4 B가 들어갑니다. 두 어셈블리 함수의 호출자 프레임은 56 B이므로 512 B를 실제로 쓰면 전체에서 568 B가 덮입니다. 처음 60 B에서 늘어난 양은 508 B입니다. 스캔 결과의 차이를 곧바로 한 함수의 프레임 크기로 읽으면 이 차이를 놓칩니다.
 
-## Stack protector와 MPU guard
+작업 폴더에서 `cat frames.su`로 읽는 보고서는 다음과 같습니다.
 
-GCC `-fstack-protector-strong`은 보호 대상으로 선택한 함수의 canary를 검사하는 compiler 기능입니다. 손상이 함수 반환 검사까지 드러나지 않을 수 있고, 모든 local write나 인접 메모리 손상을 방지하지는 않습니다. `__stack_chk_fail`은 runtime과 link되어야 하며, handler 안에서 손상 가능성이 있는 stack에 의존하는 logging을 피합니다.
-
-MPU guard는 stack 경계의 별도 region에 접근 금지 권한을 주어 해당 경계를 넘는 접근에서 fault를 발생시키는 방식입니다. region base·크기 정렬, stack 성장 방향, region 우선순위·subregion 지원과 exception 처리 문맥을 실제 MCU MPU 문서에서 확인합니다. guard가 stack이 아닌 다른 RAM을 막거나 사용 가능한 RAM을 과도하게 줄이지 않는지 linker와 함께 검증합니다.
-
-Guard는 stack 끝에 세운 물리적 울타리와 같습니다. 울타리 밖으로 나간 접근은 막을 수 있지만, 울타리에 닿기 전의 과도한 사용량이나 다른 RAM 주소로 잘못 쓰는 문제까지 잡아주지는 않습니다.
-
-```c title="stack-protector-failure.c"
-__attribute__((noreturn, no_stack_protector))
-void __stack_chk_fail(void) {
-    /* 제품별 emergency 경로: 손상된 현재 stack의 printf는 호출하지 않습니다. */
-    for (;;) {
-    }
-}
+```text
+frames.c:6:10:leaf  96  static
+frames.c:16:10:outer  40  static
 ```
 
-이 handler는 toolchain/runtime과 board emergency 정책에 맞춰 연결해야 하는 최소 형태입니다. Cortex-M의 MemManage fault에서 바로 C logging을 호출할 수도 있다고 가정하지 않습니다. fault가 난 stack 자체를 사용할 수 없다면 assembly entry에서 별도 emergency stack으로 전환하는 설계가 필요합니다.
+실제 파일의 필드는 탭으로 구분됩니다. 앞은 위치와 함수 이름, 가운데는 바이트 수, 끝은 분류입니다. 가장 큰 함수 하나만 고르면 96 B이지만 이 호출 경로는 **40 + 96 = 136 B**이며, `leaf()` 안에서 기록한 SP 차이도 136 B입니다. 시작 코드와 호출자인 `app()`의 프레임은 이 두 함수의 합에 포함하지 않았습니다.
 
-## 검증 계획
+`reserve_only()`는 SP를 512 B 내렸는데도 스캔 결과를 바꾸지 않았습니다. 패턴이 그대로 남았기 때문입니다. `reserve_and_touch()`는 같은 깊이에 실제로 써서 덮인 경계가 내려갔습니다. 패턴 잔여량을 전체에서 뺀 값은 **관측한 덮인 범위**로 기록하고, 예약 깊이의 최댓값으로 이름 붙이지 않습니다. 쓴 데이터가 우연히 패턴과 같은 경우에도 같은 문제가 생깁니다.
 
-작은 host fixture에서는 marker scanner의 모든 미사용·일부 사용·경계 사용 경우를 확인하고 AddressSanitizer/UndefinedBehaviorSanitizer로 범위 오류를 찾을 수 있습니다. Cross compile에서는 startup assembly·linker ASSERT·`.su` output·stack protector symbol을 검사합니다. 이러한 검사는 실제 reset startup, task scheduler, interrupt nesting이나 MPU fault를 실행한 결과와 구분해 기록합니다.
+스크립트는 `.su` 보고서와 `leaf_sp`를 대조하고, 주소·정의되지 않은 동작 검사기를 켠 호스트 시험에서 스캐너의 빈 범위·전체 패턴·일부 변경·첫 워드 변경을 확인합니다. 또 일반 데이터가 스택 영역을 침범하는 링커 입력은 `RAM sections overlap main stack` 오류로 거절되는지 확인합니다.
 
-제품 검증은 task별 정상·오류·재시도 경로, 최대 interrupt nesting, FPU context 저장, logging/error path, 재귀·가변 길이 입력을 포함해야 합니다. High-water 결과에는 실행한 workload와 환경을 남기고, 측정 여유분이나 guard 크기를 정할 때는 안전 요구사항과 분석 방법을 함께 사용합니다.
+### FreeRTOS의 반환값도 단위를 먼저 봅니다
 
-## 자주 보는 함정
+FreeRTOS V11.2.0의 [`uxTaskGetStackHighWaterMark2()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/task.h)는 `configSTACK_DEPTH_TYPE`으로 최소 잔여 워드 수를 반환합니다. 바이트로 바꾸려면 `(size_t)free_words * sizeof(StackType_t)`를 사용합니다. 비슷한 이름의 `uxTaskGetStackHighWaterMark()`는 반환형이 `UBaseType_t`입니다. 사용할 API의 `INCLUDE_...` 설정도 함께 켭니다. [`tasks.c`의 스캔 구현](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L6364-L6377)도 연속된 채움 바이트 수를 `sizeof(StackType_t)`로 나누므로, 단위와 패턴 방식의 관측 범위를 함께 읽습니다.
 
-**C 코드에서 현재 stack을 다시 초기화**하면 함수가 사용 중인 return address나 local state를 덮을 수 있습니다. Bare-metal 초기 pattern 작업은 C 진입 전 assembly에서 stack을 사용하지 않는 순서로 두고, RTOS task stack은 kernel의 초기화 및 측정 API를 우선 확인합니다.
+이것은 이 글의 main 스택 스캐너를 FreeRTOS 내부에 그대로 넣으라는 뜻이 아닙니다. 태스크 스택은 커널 API로 확인합니다. V11.2.0에서 MPU(Memory Protection Unit, 메모리 보호 장치)를 사용하지 않는 `ARM_CM3` 구성에서 overflow 검사는 [`vTaskSwitchContext()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c) 안의 `taskCHECK_FOR_STACK_OVERFLOW()`가 수행하고, 설정한 검사 매크로가 오류를 발견하면 애플리케이션의 훅을 호출합니다. 검사 방식 1·2의 실제 검출 사례와 훅 문맥은 [PRTOS 스택 오버플로](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow)에서 별도로 다룹니다.
 
-**FreeRTOS watermark를 byte라고 단정**하면 stack 크기를 잘못 계산할 수 있습니다. 실제 API는 `StackType_t` word 수를 반환하므로 `sizeof(StackType_t)`와 API 반환 폭을 함께 사용합니다.
+## 관측에서 제품의 스택 예산으로 넘어가기
 
-**Hook이나 canary를 완전한 overflow 방지로 설명**하면 검출 시점과 miss 범위를 감춥니다. port의 검사 지점, function return 시점, guard fault 경계는 서로 다릅니다.
+제품에서는 태스크별 정상·오류·재시도 경로와 실제 호출 관계를 묶고, 인터럽트 중첩·부동소수점 문맥·라이브러리 호출에 필요한 공간을 더 분석합니다. 이 시험은 main 스택 하나와 지정한 세 호출만 실행했고, 예외·인터럽트·RTOS 스케줄러 경로는 실행하지 않았습니다.
 
-**high-water를 worst-case proof로 사용**하면 아직 실행하지 않은 경로가 빠집니다. 정적 report, call graph와 실행 관측을 함께 쓰고 각각의 한계를 남깁니다.
+| 확인 수단 | 확인하는 사건 | 별도로 필요한 근거 |
+|---|---|---|
+| 패턴 스캔 | 낮은 경계부터 남은 채움 값 | 미실행 경로, 쓰지 않은 예약 공간 |
+| `.su`와 호출 관계 | 함수 프레임이 동시에 존재하는 경로 | 어셈블리·동적 크기·재귀·간접 호출 |
+| 컴파일러 스택 보호 | 함수의 확인용 값인 카나리(canary) 변경 | 해당 함수의 계측 여부와 검사 시점 |
+| MPU 보호 영역 | 접근 금지 영역에 대한 접근 | 실제 칩의 영역 정렬·권한·예외 처리 |
 
-## 정리
+컴파일러 스택 보호와 MPU는 이 시험에서 실행하지 않았습니다. 컴파일러 스택 보호의 동작은 [GCC 14.2 계측 옵션](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Instrumentation-Options.html), MPU 영역 설정은 [2-07 ARM MPU](/blog/embedded/modern-recipes/part2-07-arm-mpu)와 해당 칩 문서에서 이어 확인합니다. 스택 크기는 실행 기록, 호출 경로와 이런 별도 비용을 합쳐 정하고, 컴파일 옵션이나 오류 처리 코드를 바꾸면 같은 조건으로 다시 확인합니다.
 
-- Watermark는 관측한 최대 사용량의 단서이지 모든 실행의 상한이 아닙니다.
-- 초기 main stack pattern은 C 함수가 실행 stack을 덮지 않도록 startup 단계에서 처리합니다.
-- FreeRTOS watermark 단위는 `StackType_t` word이며 API 설정과 반환 폭을 확인합니다.
-- GCC `.su`, FreeRTOS hook, stack protector, MPU guard는 서로 다른 범위를 검사합니다.
-- worst-case 분석에는 call chain, recursion, ISR·exception·FPU 경로와 제품 workload가 필요합니다.
-
-다음 편에서는 NEON/SIMD 코드의 대상별 compile과 측정 결과를 binary 크기 관점에서 살펴봅니다.
+다음은 [펌웨어 용량 줄이기](/blog/embedded/modern-recipes/part8-10-code-size-optimization)입니다. 여기서 다룬 실행 중 RAM 사용량과 별개로, 플래시에 저장할 이미지에서 불필요한 코드와 데이터를 제거합니다.
 
 ## 관련 항목
 
-- [8-08: ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon)
-- [8-10: 코드 크기 최적화](/blog/embedded/modern-recipes/part8-10-code-size-optimization)
-- [Practical RTOS Internals: Stack Overflow](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow)
-- [8-01: 동적 메모리](/blog/embedded/modern-recipes/part8-01-dynamic-memory)
+- [8-08 ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon) — 대상과 컴파일 옵션에 따라 바뀌는 생성 코드를 비교합니다.
+- [PRTOS 스택 오버플로](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) — 태스크별 워드 단위와 overflow 훅·카나리·MPU의 검출 사례를 읽습니다.
+- [8-01 동적 메모리](/blog/embedded/modern-recipes/part8-01-dynamic-memory) — 스택과 별도로 확보할 힙 영역과 할당 방식을 확인합니다.

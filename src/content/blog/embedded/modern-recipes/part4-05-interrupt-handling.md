@@ -92,7 +92,7 @@ NVIC_SetPriorityGrouping(0);   // 4-bit 구현에서는 네 bit 모두 pre-empt
 
 ### Tail-Chaining과 Late Arrival
 
-Cortex-M4 TRM(DDI 0439B) 3.9절은 late-arrival과 tail-chaining을 "as defined by the ARMv7-M architecture"로 구현한다고 하고, zero wait state 메모리 기준으로 세 값을 적습니다. 인터럽트 assert부터 ISR 첫 명령까지 최대 12 cycle, 복귀도 12 cycle, tail-chaining은 "6 cycles"이고 이때는 "No stack pushes or pops are performed"입니다.
+STM32F4 계열이 쓰는 Cortex-M4 r0p1의 TRM([100166_0001_04_en](https://developer.arm.com/documentation/100166/0001/)) 3.9.2절은 late-arrival과 tail-chaining을 "as defined by the Armv7-M architecture"로 구현한다고 하고, zero wait state 메모리 기준으로 세 값을 적습니다. 인터럽트 assert부터 ISR 첫 명령까지 최대 12 cycle, 복귀는 10 cycle, tail-chaining은 "six cycles"이고 이때는 "No stack pushes or pops are performed"입니다.
 
 ## 코드 예제
 
@@ -314,7 +314,7 @@ __NVIC_PRIO_BITS = 0x00000004
 | `ISPR[1] = 0x00000100` | disable 상태에서 pending만 섰습니다. IRQ 40은 `ISPR[1]`의 bit 8입니다 |
 | `after enable: E` | enable하는 순간 pending이던 IRQ가 바로 처리됐습니다 |
 | prio 4·9 → `[0]` | TIM2(10)보다 값이 작으면 TIM2 ISR 중간에 선점합니다 |
-| prio 10·12 → `[]0` | 같거나 낮으면 TIM2 ISR이 끝난 뒤 처리됩니다(실보드에서는 이 전환이 TRM 3.9.1의 tail-chaining) |
+| prio 10·12 → `[]0` | 같거나 낮으면 TIM2 ISR이 끝난 뒤 처리됩니다(실보드에서는 이 전환이 TRM 3.9.2의 tail-chaining) |
 | PRIGROUP 6, prio 9 → `[]0` | group이 bit[7]뿐이면 9(`0x90`)와 10(`0xA0`)은 같은 group이라 선점하지 못합니다 |
 
 TIM2를 쓴 WFE loop는 `__SEV()`가 있든 없든 세 번 모두 깨어났습니다. QEMU에서 WFE가 실제로 잠드는지는 이 실험으로 알 수 없으므로, `__SEV()`가 필요 없다는 근거는 위의 Event Register 정의입니다. 또 QEMU의 TIM2 모델은 `clock-frequency`를 1 GHz로 받으므로(`stm32f405_soc.c`), `PSC = 83`, `ARR = 999`가 QEMU 안에서 1 kHz가 되지는 않습니다. 주기는 보드에서 확인합니다.

@@ -190,7 +190,7 @@ old fw, correctly signed           false
 - DICE profile의 attestation·sealing 입력과 SPDM credential provisioning을 구분합니다.
 - 서명·freshness·reference 정책·session·실제 IDE traffic에는 각각 다른 증거가 필요합니다.
 
-다음 편은 **Ch 13: CXL TEE 확장** — *SPDM 위에서 디바이스가 인증*되면 *그 디바이스를 TVM (Trusted Virtual Machine)에 안전하게 attach*하는 PCI-SIG *TDISP*, CXL *TSP*, Linux PCI TSM 프레임워크를 분해합니다.
+다음 [CXL TEE 확장 편](/blog/embedded/embedded-security/chapter13-cxl-tee)에서는 Linux PCI TSM의 연결 이름을 읽고, 그 관측으로 알 수 있는 것과 별도 보안 상태 증거가 필요한 것을 구분합니다.
 
 ## 관련 항목
 

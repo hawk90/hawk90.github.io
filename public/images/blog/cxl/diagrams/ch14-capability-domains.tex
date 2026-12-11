@@ -1,0 +1,17 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\node[font=\sffamily\bfseries] at (5,1.3) {Two register domains on one port};
+\node[abs,text width=4.1cm,minimum height=1.4cm] (pci) at (0,0) {PCI configuration space\\[3pt]Extended capability chain};
+\node[abs,text width=4.1cm,minimum height=1.4cm] (ids) at (0,-3.3) {PCIe IDE: 0030h\\[3pt]DOE: 002Eh};
+\node[tealn,text width=4.8cm,minimum height=1.4cm] (loc) at (9.7,0) {Register Locator DVSEC\\[3pt]BAR + block offset};
+\node[tealn,text width=4.8cm,minimum height=1.4cm] (cxl) at (9.7,-3.3) {CXL.cachemem array\\[3pt]CXL IDE header: 0007h};
+\draw[arr] (pci) -- (ids);
+\draw[arr] (pci) -- node[above] {CXL locator} (loc);
+\draw[arr] (loc) -- node[right,align=left] {+1000h\\32-bit reads} (cxl);
+\node[neut,text width=10.7cm] at (4.85,-5.5) {Header presence does not establish authentication, keys or protected traffic};
+\end{tikzpicture}
+\end{document}

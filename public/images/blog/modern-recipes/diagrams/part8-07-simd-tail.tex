@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  el/.style={draw=nodebord, minimum width=9mm, minimum height=8mm, font=\footnotesize, inner sep=0pt},
+  vec/.style={el, fill=tealfill!50, draw=tealbord},
+  sca/.style={el, fill=warnfill!40, draw=warnbord},
+  off/.style={el, fill=white, draw=neutbord, dashed, text=mutec},
+  grp/.style={decorate, draw=mutec},
+  ttl/.style={font=\small\bfseries, anchor=west},
+  lab/.style={font=\scriptsize, text=mutec}
+]
+% Row 1: vector loop + scalar tail (NEON, 4 lanes, n = 10)
+\node[ttl] at (-0.45, 1.05) {vector loop + scalar tail (NEON, lane 4개, n = 10)};
+\foreach \i in {0,...,7} { \node[vec] at (\i*0.95, 0) {\i}; }
+\foreach \i in {8,9} { \node[sca] at (\i*0.95, 0) {\i}; }
+\draw[draw=tealbord, thick] (-0.45,-0.55) -- (3.35,-0.55); \node[lab] at (1.45,-0.85) {vector 1회};
+\draw[draw=tealbord, thick] (3.35,-0.55) -- (7.15,-0.55); \node[lab] at (5.25,-0.85) {vector 1회};
+\node[lab, text=warnbord] at (8.07,-0.85) {scalar 2회};
+
+% Row 2: predicated tail (MVE/SVE)
+\node[ttl] at (-0.45, -1.75) {predicate tail (MVE·SVE, 비교하려고 같은 lane 4개로 그림)};
+\foreach \i in {0,...,9} { \node[vec] at (\i*0.95, -2.8) {\i}; }
+\foreach \i in {10,11} { \node[off] at (\i*0.95, -2.8) {\i}; }
+\draw[draw=tealbord, thick] (-0.45,-3.35) -- (3.35,-3.35); \node[lab] at (1.45,-3.65) {vector 1회};
+\draw[draw=tealbord, thick] (3.35,-3.35) -- (7.15,-3.35); \node[lab] at (5.25,-3.65) {vector 1회};
+\draw[draw=tealbord, thick] (7.15,-3.35) -- (10.95,-3.35); \node[lab] at (9.05,-3.65) {vector 1회, lane 2개만 켬};
+\node[lab, align=left, anchor=west] at (11.3,-2.8) {점선 lane은\\[1pt]읽지도 쓰지도 않음};
+\foreach \x in {-0.45,3.35,7.15} { \draw[draw=tealbord, thick] (\x,-0.45) -- (\x,-0.65); }
+\foreach \x in {-0.45,3.35,7.15,10.95} { \draw[draw=tealbord, thick] (\x,-3.25) -- (\x,-3.45); }
+\end{tikzpicture}
+\end{document}

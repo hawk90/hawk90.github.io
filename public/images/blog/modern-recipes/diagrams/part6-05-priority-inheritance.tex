@@ -1,0 +1,23 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ box/.style={draw=nodebord,rounded corners,minimum width=3.5cm,minimum height=1.1cm,align=center}]
+\node[anchor=west,font=\bfseries] at (-1.75,1.1) {Mutex: Low can inherit High's priority};
+\node[box,fill=absfill] (ma) at (0,0) {Low owns lock\\[2pt]priority 1};
+\node[box,fill=clifill] (mb) at (4.7,0) {High waits\\[2pt]Low inherits priority 5};
+\node[box,fill=impfill] (mc) at (9.4,0) {Low releases\\[2pt]High gets lock};
+\draw[-{Stealth},draw=edgec] (ma.east) -- (mb.west);
+\draw[-{Stealth},draw=edgec] (mb.east) -- (mc.west);
+\node[anchor=north,text=inkc] at (4.7,-0.85) {Ready Med (priority 3) cannot preempt boosted Low};
+\node[anchor=west,font=\bfseries] at (-1.75,-2.0) {Binary semaphore: no priority inheritance};
+\node[box,fill=absfill] (ba) at (0,-3.1) {Low takes token\\[2pt]priority 1};
+\node[box,fill=warnfill] (bb) at (4.7,-3.1) {High waits\\[2pt]Med preempts Low};
+\node[box,fill=impfill] (bc) at (9.4,-3.1) {Low eventually gives\\[2pt]High gets token};
+\draw[-{Stealth},draw=edgec] (ba.east) -- (bb.west);
+\draw[-{Stealth},draw=edgec] (bb.east) -- (bc.west);
+\node[anchor=north,text=mutec] at (4.7,-4.0) {Qualitative order only: widths do not represent measured time};
+\end{tikzpicture}
+\end{document}

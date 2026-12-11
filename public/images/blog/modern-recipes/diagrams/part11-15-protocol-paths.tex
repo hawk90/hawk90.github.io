@@ -1,0 +1,22 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\node[abs,minimum width=3.7cm] (io) at (0,0) {CXL.io transactions};
+\node[tealn,minimum width=3.7cm] (cache) at (6.1,0) {CXL.cache transactions};
+\node[tealn,minimum width=3.7cm] (mem) at (11.2,0) {CXL.mem transactions};
+\node[abs,minimum width=3.7cm] (iol) at (0,-2) {CXL.io link layer};
+\node[tealn,minimum width=7.8cm] (cml) at (8.65,-2) {CXL.cache + CXL.mem link layer};
+\node[prp,minimum width=5cm] (arb) at (5.4,-4.2) {ARB/MUX};
+\node[neut,minimum width=5cm] (phy) at (5.4,-6) {Flex Bus physical layer};
+\draw[arr] (io) -- (iol);
+\draw[arr] (cache) -- (cache |- cml.north);
+\draw[arr] (mem) -- (mem |- cml.north);
+\draw[arr] (iol.south) -- (iol.south |- arb.west) -- (arb.west);
+\draw[arr] (cml.south) -- (cml.south |- arb.east) -- (arb.east);
+\draw[arr] (arb) -- (phy);
+\node[text=mutec] at (5.4,-7.1) {Two link-layer flows share the physical connection};
+\end{tikzpicture}
+\end{document}

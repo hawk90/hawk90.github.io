@@ -285,7 +285,7 @@ nENBL을 high로 올리면 datasheet대로 "disable device outputs and indexer o
 - **Micro-step**은 MODE 핀으로 1/2 ~ 1/32를 고르고, full step은 71 % 전류로 구동됩니다.
 - **전류 한계**는 ICHOP = VREF / (5 × RISENSE)입니다.
 
-다음 편은 **서보 모터**입니다. 50 Hz PWM과 1-2 ms duty로 각도 제어를 다룹니다.
+다음 편 [5-04: 서보 모터](/blog/embedded/modern-recipes/part5-04-servo-motor)는 50 Hz PWM의 pulse 폭으로 각도를 정하고, servo마다 다른 끝점을 calibration 표로 맞추는 방법을 다룹니다.
 
 ## 관련 항목
 

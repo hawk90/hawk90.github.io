@@ -1,0 +1,17 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,box/.style={draw=nodebord,rounded corners,minimum width=2.8cm,minimum height=1cm,align=center}]
+\node[box,fill=absfill] (free) at (0,0) {Free queue\\[2pt]\texttt{free\_q}};
+\node[box,fill=clifill] (sender) at (4.5,0) {Sender owns\\[2pt]payload buffer};
+\node[box,fill=impfill] (ready) at (9,0) {Data queue\\[2pt]\texttt{pkt\_q}};
+\node[box,fill=clifill] (reader) at (9,-3.2) {Consumer owns\\[2pt]payload buffer};
+\draw[-{Stealth},draw=edgec] (free.east) -- node[above,yshift=20pt]{allocate} (sender.west);
+\draw[-{Stealth},draw=edgec] (sender.east) -- node[above,yshift=20pt]{send succeeds} (ready.west);
+\draw[-{Stealth},draw=edgec] (ready.south) -- node[right]{receive} (reader.north);
+\draw[-{Stealth},draw=edgec] (reader.west) -- node[above]{return once after processing} (0,-3.2) -- (free.south);
+\draw[-{Stealth},draw=warnbord] (sender.south) -- (4.5,-1.5) -- node[above]{send fails: sender returns} (0,-1.5);
+\end{tikzpicture}
+\end{document}

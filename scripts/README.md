@@ -110,6 +110,81 @@ commands, output, article/kernel hashes and results as JSON. QEMU counts do
 not establish physical WCET, jitter or power consumption.
 Also checks that the cited-symbol index includes both file and directory scopes.
 
+### Modern Embedded Recipes RTOS IPC examples
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+FREERTOS_KERNEL_DIR=/path/to/FreeRTOS-Kernel-11.2.0 \
+MODERN_IPC_WORK=/tmp/modern-ipc \
+node scripts/verify-modern-recipes-rtos-ipc.mjs
+```
+
+Uses official FreeRTOS V11.2.0, Arm GNU 14.2.Rel1 and QEMU ARM. Extracts
+Part6-04 through 06 examples and generates platform glue in the work folder.
+Checks event coalescing/counting, counting saturation versus notification wrap,
+mutex inheritance and SPI timeout/success/I/O-error contracts, owner assertions,
+recursive depth, noncopyable C++ guard ownership, pointer pool exhaustion and
+failed-send ownership counts, queue sets, overwrite and stream short writes. Size/tick observations depend on this harness; physical STM32 ADC,
+EXTI, DMA and board timing are outside the runtime checks. Writes command logs,
+source hashes and results to JSON without editing repository content.
+
+### Modern Embedded Recipes firmware size example
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+CODE_SIZE_WORK=/tmp/modern-code-size \
+node scripts/verify-modern-recipes-code-size.mjs
+```
+
+Extracts Part8-10's two C files and generates Cortex-M3 startup/linker support
+under the work folder. Builds six configurations, checks retained/removed symbols,
+runs each in QEMU, and compares raw binaries before and after stripping debug
+information. The report records tool versions, source hash, sizes and commands.
+This measures a small freestanding fixture, not a product's size or board timing.
+
+### Modern Embedded Recipes WCET preparation example
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+WCET_WORK=/tmp/modern-wcet \
+node scripts/verify-modern-recipes-wcet.mjs
+```
+
+Extracts Part8-12's bounded decoder. Checks input partitions and generated
+escape round trips under Clang ASan/UBSan, then builds Arm O0/O2 fixtures and
+records virtual SysTick counts in QEMU. A separate short-period timer fixture
+must reject wrap with an error exit. Generated source, ELF hashes and command
+logs stay in the work folder. Counts are not physical cycles or WCET bounds.
+
+### Modern Embedded Recipes Quartus project preparation
+
+```bash
+QUARTUS_WORK=/tmp/modern-quartus \
+node scripts/verify-modern-recipes-quartus.mjs
+```
+
+Extracts Part11-14's RTL, self-checking testbench, SDC and project Tcl.
+Runs Icarus simulations and Verilator lint for divisors 1/3/100/257, then
+checks that a terminal-count mutation fails the testbench. Tcl doubles exercise
+project setup and missing-file/device/clock failures. These are local contract
+checks, not Quartus synthesis, device support or timing validation. Command
+logs and results stay in the work folder.
+
+### Modern Embedded Recipes stack pattern and frame example
+
+```bash
+ARM_TOOLCHAIN_BIN=/path/to/arm-gnu-toolchain/bin \
+STACK_WORK=/tmp/modern-stack \
+node scripts/verify-modern-recipes-stack.mjs
+```
+
+Extracts Part8-09's pre-C fill, stack probes, scanner and nested C functions.
+Runs the scanner under Clang ASan/UBSan, executes the actual Cortex-M3 MSP
+probes in QEMU, compares the observed nested-call SP delta with GCC `.su`
+frames, and requires overlapping data/stack placement to fail at link time.
+This does not execute RTOS stack checks, exceptions, MPU or stack-protector
+fault paths. Generated artifacts and command logs stay in the work folder.
+
 ### Write safety
 
 Scripts that rewrite content now preview by default. Pass `--apply` only after
@@ -250,3 +325,161 @@ npm run review:semantic-merges -- --input archives/chatgpt-<id>/llm-antipatterns
 ```
 
 This creates a conservative same-category candidate queue and an LLM review prompt without changing the corpus.
+
+### CXL security capability inventory
+
+```bash
+node scripts/verify-cxl-security-inventory.mjs
+CXL_SECURITY_WORK=/tmp/cxl-security node scripts/verify-cxl-security-inventory.mjs --capture
+```
+
+Extracts the complete decoder from CXL Chapter 14 and checks 13 synthetic inputs,
+including separate PCIe/CXL IDE headers and malformed snapshots. Optional capture
+requires `qemu-system-x86_64` with q35 CXL and local Unix socket permission. It boots
+a disposable diskless, networkless model, stops its CPUs after firmware enumeration,
+then records PCI snapshots and 32-bit CXL component-header reads through QMP/QTest.
+`report.json` includes raw-data hashes, assigned locations and model version.
+This reads capability headers only: it does not execute DOE discovery, SPDM,
+key programming, protected traffic or TSP transitions. No host PCI resources open.
+
+### PCIe-to-CXL protocol and port-state recipe
+
+```bash
+node scripts/verify-modern-recipes-pcie-cxl.mjs
+MODERN_CXL_WORK=/tmp/modern-cxl node scripts/verify-modern-recipes-pcie-cxl.mjs --capture
+```
+
+Extracts Part11-15's complete Flex Bus decoder and runs 13 synthetic cases,
+including Type1/2/3 protocol masks, distinct control/status, malformed DVSECs and
+PCI chain failures. Optional capture delegates to the existing diskless QEMU
+collector (`verify-cxl-security-inventory.mjs`), verifies snapshot hashes and
+reads Revision2 Flex Bus DVSECs for the root port and Type3 endpoint. Requires
+QEMU q35 CXL and local Unix sockets. It does not boot Linux, configure regions,
+read device memory, emulate physical training or test cache coherence/performance.
+
+### DMA linked-list and buffer-reuse checks
+
+```bash
+DMA_REVIEW_WORK=/tmp/dma-review node scripts/verify-performance-dma.mjs
+```
+
+Extracts Performance Engineering Part3-03's complete PL080 C module, builds it
+for ARM926EJ-S, and boots a diskless/networkless QEMU Versatile/PB model. Requires
+`arm-none-eabi-gcc`, binutils and `qemu-system-arm`; optional `ARM_TOOLCHAIN_BIN`
+selects the compiler directory. Checks payload and guard words for burst1/4/16,
+notification disabled, skipped middle descriptor and a setting outside the example's
+selected burst encodings (hardware encoding7 is valid but not selected here).
+The generated driver verifies MMU/data-cache disabled, bounds completion polling
+and exits nonzero on mismatches. Also checks an explicit double-buffer schedule
+(safe/equal-deadline/late, finite batch and CPU backlog). Schedule times are assumed
+inputs; no burst throughput, physical timing, cache behavior or STM32H7 execution.
+
+### WFI boundary and sleep energy budget
+
+```bash
+POWER_REVIEW_WORK=/tmp/power-review node scripts/verify-modern-recipes-power.mjs
+```
+
+Extracts Part8-11's complete Cortex-M3 idle module and Node budget module. Builds
+an ordinary object without the injection hook, then runs guarded and deliberately
+unprotected variants in QEMU mps2-an385. Requires Arm GNU/binutils/QEMU; optional
+`ARM_TOOLCHAIN_BIN` selects the compiler directory. Records IRQ/SysTick counts,
+already-ready work, a timer-only wake and a preserved entry PRIMASK. The QEMU
+virtual clock is instruction-driven; no current, power or physical latency is measured.
+Budget checks use assumed phase durations/current/voltage at one boundary, including
+transition time, per-phase energy, crossover and malformed inputs. No Stop/Standby,
+clock gating, DVFS or FreeRTOS tickless execution is claimed.
+
+The combined `verify-modern-recipes-code-size-power-wcet.mjs` entry now delegates
+to the three current executable verifiers and writes each report in its own work
+subdirectory. Set `ARM_TOOLCHAIN_BIN` for the pinned size/WCET toolchain; use
+`--power-only` to run just the wake/budget checks. Historical prose-pattern and
+unchanged-title assertions are no longer used as execution evidence.
+
+### MMIO access width and register side effects
+
+```bash
+MMIO_REVIEW_WORK=/tmp/mmio-review node scripts/verify-performance-mmio.mjs
+```
+
+Extracts Performance Part3-07's exact C source and builds Cortex-M3 O0/O2 objects
+with GCC 14.2.1 (set `ARM_TOOLCHAIN_BIN` if needed). Checks seven O2 disassembly
+functions and runs QEMU mps2-an385 three times: normal O0/O2 and an expected
+halfword-access fault. The HardFault handler must report the precise fault address
+and status; an arbitrary QEMU failure does not pass. Uses real SysTick read-clear
+and NVIC W1S/W1C model semantics, including zero/full clear masks, without an ISR
+race. Records source/article hashes, generated harnesses, ELF, assembly and commands.
+No hardware latency, cache/bus ordering, Linux mapping or PCI completion is tested.
+The Part3 aggregate entry supports `--mmio-only`; its full legacy path still encounters
+unrelated static assertions in other unchanged chapters and is not claimed to pass.
+
+### Per-job power/performance choice
+
+```bash
+POWER_CHOICE_WORK=/tmp/power-choice node scripts/verify-performance-power-choice.mjs
+```
+
+Extracts Performance Part3-09's two exact Node modules and executes the public
+example. Checks equal-work energy comparisons, transition time replacing idle,
+break-even power on both sides, completion deadline boundaries, window overflow,
+work/units mismatch and invalid/overflowing numeric inputs. Stores extracted source,
+article/source hashes, demo output and results in `report.json`. All power and time
+inputs are assumed; no power sensor, board timing, governor change, OPP transition
+or CPU placement is exercised. Caller work labels/counts do not prove output equality.
+The Part3 aggregate supports `--power-only` for this calculation verifier. As with
+its other selected entries, this does not repair unrelated legacy full-series checks.
+
+### SPI transaction boundary and failure contract
+
+```bash
+SPI_DRIVER_WORK=/tmp/spi-driver node scripts/verify-modern-recipes-spi-driver.mjs
+```
+
+Extracts Modern4-08's four C files. Requires host Clang/ASan/UBSan, GCC14.2.1
+and Arm binutils (optional ARM_TOOLCHAIN_BIN) plus QEMU11.1.4. Runs15 host
+contract cases and an early-CS negative build, cross-compiles the F407 port and
+checks STRB/LDRB data accesses. Two diskless/netless netduinoplus2 runs record
+the installed model's mismatched JEDEC reply and8 versus4 flash transfers when
+DR reads are included/omitted. These are observations, not successful flash
+communication. GPIO CS is not wired to the flash model; physical timing and
+controller/slave recovery are untested. A changed QEMU behavior requires
+reviewing the raw trace and updating the article. All commands/source hashes,
+assembly and traces remain in the work directory.
+
+### PCI TSM names and observation limits
+
+```bash
+PCI_TSM_WORK=/tmp/pci-tsm node scripts/verify-security-pci-tsm.mjs
+node scripts/verify-security-pci-tsm.mjs --capture 0000:5e:00.0
+```
+
+Extracts Embedded Security Ch13's two exact Node modules and exercises real
+temporary directories/files. Covers identical names with three synthetic hidden
+state labels, blank/missing attributes, absent directories/managers, inconsistent
+names, malformed text, directory-as-file and EACCES (skipped explicitly as root).
+Invalid PCI addresses and malformed observations are rejected. Requires Node and
+a POSIX filesystem for the permission fixture. `--capture` reads only the selected
+/sys function's TSM attributes and the class listing; it performs no connect,
+disconnect, bind or PCI writes. Reports retain source hashes, per-fixture raw
+observations, time window and non-atomic scope. No TDISP/CXL TSP/IDE/TVM security
+operation is verified; a collection exit0 is not a security-success result.
+
+### NPU compiler estimates and controlled sensitivity
+
+```bash
+VELA=/tmp/npu-venv/bin/vela NPU_PYTHON=/tmp/npu-venv/bin/python \
+NPU_MODEL=/tmp/person_detect.tflite NPU_REVIEW_WORK=/tmp/npu-review \
+node scripts/verify-modern-recipes-npu.mjs
+```
+
+Requires Vela5.2.0 and its Python dependencies in a separate environment, the
+hash-pinned TFLite Micro person model, Node, and a fresh work directory. The post
+contains pinned installation/download commands. No network download happens in
+the verifier. It extracts the exact Python CSV checker and sensitivity INI from
+Part12-03, compiles three U55 MAC configurations and two flash-clock variants,
+and checks each per-layer maximum and every cycle column against the summary.
+A separate renamed-system run exposes Vela5.2.0's system-name-dependent bus
+width selection. Two actual compiler failures and eight damaged CSV cases must
+be rejected. Logs, environments, configurations, model/source hashes and
+compiled artifacts are retained. These are compiler estimates, with no model
+inference, accuracy, physical timing, contention or power measurements.

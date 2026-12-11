@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 CXL 디바이스가 안 올라올 때 가장 곤란한 점은 *에러가 안 난다*는 것입니다. `lspci`에는 보이는데 `/sys/bus/cxl/devices/`가 비어 있거나, memdev는 있는데 `numactl --hardware`에 노드가 안 생기거나, region은 만들어졌는데 commit이 거부됩니다. 각 경우가 서로 다른 층에서 끊긴 것인데 증상만 보면 구분이 안 갑니다.
 
-이 글은 그 층을 아래에서 위로 하나씩 짚어 *어디서 끊겼는지* 좁히는 절차입니다. 아래 출력은 [Ch 150](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation)의 QEMU 11.1.3 Type 3 장치를 붙인 Debian 13 x86_64 guest(kernel 6.12.116, `cxl` 81)에서 얻었습니다. 각 층의 커널 코드가 실제로 무엇을 하는지는 [CXL 4.0 Internals Ch 11: Linux drivers/cxl/ 분석](/blog/embedded/hardware/cxl/chapter11-linux-driver)에서 `cxl_pci_probe`부터 `cxl_region_attach`까지 따라갑니다.
+이 글은 그 층을 아래에서 위로 하나씩 짚어 *어디서 끊겼는지* 좁히는 절차입니다. 아래 출력은 [11-16 QEMU CXL 에뮬레이션](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation)의 QEMU 11.1.3 Type 3 장치를 붙인 Debian 13 x86_64 guest(kernel 6.12.116, `cxl` 81)에서 얻었습니다. 각 층의 커널 코드가 실제로 무엇을 하는지는 [CXL 4.0 Internals Ch 11: Linux drivers/cxl/ 분석](/blog/embedded/hardware/cxl/chapter11-linux-driver)에서 `cxl_pci_probe`부터 `cxl_region_attach`까지 따라갑니다.
 
 ## 층 구분
 
@@ -150,7 +150,7 @@ $ echo region0    > /sys/bus/cxl/drivers/cxl_region/bind
 
 **commit은 되돌릴 수 있습니다.** `commit`에 0을 쓰면 decoder reset이 예약되고 region이 내려갑니다. 플랫폼이 잠근(locked) region만 `-EPERM`으로 거부합니다(`drivers/cxl/core/region.c`의 `commit_store`).
 
-가상 machine guest에서는 commit이 `No such device or address`(`-ENXIO`)로 거부될 수 있습니다. dmesg의 `Failed to synchronize CPU cache state`가 그 표시이고, guest가 CPU cache를 무효화할 수 없을 때 `cxl_region_invalidate_memregion()`이 돌려주는 값입니다(x86은 hypervisor CPUID bit가 있으면 불가). 해결은 [Ch 150](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation)에 있습니다.
+가상 machine guest에서는 commit이 `No such device or address`(`-ENXIO`)로 거부될 수 있습니다. dmesg의 `Failed to synchronize CPU cache state`가 그 표시이고, guest가 CPU cache를 무효화할 수 없을 때 `cxl_region_invalidate_memregion()`이 돌려주는 값입니다(x86은 hypervisor CPUID bit가 있으면 불가). 해결은 [11-16 QEMU CXL 에뮬레이션](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation)에 있습니다.
 
 commit이 `-EBUSY`로 거부되면 decoder를 spec이 정한 순서(마지막으로 commit된 decoder id + 1)대로 commit하지 않았거나, 그 memdev에서 sanitize가 진행 중입니다(`drivers/cxl/core/hdm.c`의 `cxl_decoder_commit`). 이미 enable된 decoder는 `-EBUSY`가 아니라 그대로 성공 처리됩니다.
 
@@ -217,8 +217,8 @@ cxl region: destroy_region: region0 active. Disable it or use --force
 
 ## 관련 항목
 
-- [Ch 149: PCIe → CXL 진화](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
-- [Ch 150: QEMU CXL Type 3 디바이스 에뮬레이션](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation)
+- [11-15 PCIe에서 CXL로](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
+- [11-16 QEMU CXL Type 3 에뮬레이션](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation)
 - [CXL 4.0 Internals Ch 11: Linux drivers/cxl/ 분석](/blog/embedded/hardware/cxl/chapter11-linux-driver) — 각 층의 커널 코드가 실제로 하는 일
 - [Kernel Debugging Ch 8: CXL 커널 드라이버 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)
 - [Kernel Debugging Ch 9: drivers/cxl 코드 분석](/blog/tools/debugging/kernel/chapter09-drivers-cxl-walkthrough)

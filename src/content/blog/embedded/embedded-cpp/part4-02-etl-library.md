@@ -1,390 +1,228 @@
 ---
-title: "ETL 라이브러리 분석 — Embedded Template Library의 STL 대체"
+title: "ETL 라이브러리 — 고정 용량 컨테이너와 용량 초과를 잡는 설정"
 slug: "embedded/embedded-cpp/part4-02-etl-library"
 date: 2026-05-01T09:30:00
-description: "Embedded Template Library — heap 없는 STL 대체, fsm, message router 포함."
+description: "ETL(Embedded Template Library) 20.49.0의 고정 용량 컨테이너가 저장소를 어디에 두는지, 그리고 아무 설정 없이 쓰면 용량을 넘는 push_back이 검사 없이 저장소 밖에 쓴다는 점을 설정 일곱 가지로 실행해 보이고, 예외 없는 펌웨어에서 고를 설정을 정합니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 30
-tags: [cpp, embedded, etl, library, stl-alternative, fsm]
+tags: [cpp, embedded, etl, stl-alternative, error-handling]
 type: tech
 topics: ["embedded"]
 ---
 
 ## 한 줄 요약
 
-> **"ETL은 STL의 임베디드 친화 대체입니다."** 고정 capacity 컨테이너를 제공하며 container 자체의 node/buffer를 heap에서 확보하지 않습니다. 저장하는 T의 생성자·callback은 별도이며, FSM과 message router와 factory도 함께 제공합니다.
+> **ETL 컨테이너는 용량을 템플릿 인자로 받아 저장소를 객체 안에 둡니다.** 다만 ETL 20.49.0을 아무 설정 없이 쓰면 용량을 넘는 `push_back`을 검사하지 않으므로, 검사 매크로와 오류 처리 방식을 프로젝트에서 직접 골라야 합니다.
 
 ## 어떤 문제를 푸는가
 
-`std::array`와 C++26 `std::inplace_vector`를 제외한 표준 시퀀스·연관 컨테이너는 기본 allocator로 저장소를 동적 확보합니다([Part 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc)). heap을 쓰지 않기로 한 프로젝트에서는 이 컨테이너들을 쓸 수 없습니다. ETL은 STL과 비슷한 인터페이스를 fixed-size + zero heap으로 제공합니다.
+[Part 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc)에서 본 것처럼 `std::vector`·`std::map` 같은 표준 컨테이너는 기본 allocator로 heap에서 저장소를 얻습니다. heap을 쓰지 않기로 한 펌웨어에서는 이 컨테이너를 쓸 수 없고, 고정 크기 배열을 직접 관리하면 개수·경계 검사 코드가 곳곳에 흩어집니다. [Part 4-01](/blog/embedded/embedded-cpp/part4-01-intrusive-containers)의 intrusive 컨테이너는 객체가 이미 다른 곳에 있을 때 쓰는 방법이고, 이 글의 ETL(Embedded Template Library)은 컨테이너가 원소를 *직접 담되* 용량을 컴파일 시간에 정하는 방법입니다.
 
-```cpp
-#include <etl/vector.h>
+ETL은 MIT 라이선스의 header-only 라이브러리(헤더만 include하면 되고 따로 빌드·링크할 파일이 없음)이고, 이 글은 [20.49.0](https://github.com/ETLCPP/etl/releases/tag/20.49.0)의 헤더로 확인했습니다. 예제는 Homebrew Clang 23.1.7과 GCC 16.2.0에서 ASan(AddressSanitizer)·UBSan(UndefinedBehaviorSanitizer)을 켜고 host(macOS arm64)에서 실행했습니다. ASan은 배열 밖 메모리를 읽거나 쓰는 순간 프로그램을 멈추고 위치를 알려 주는 컴파일러 검사라, 보드에서는 조용히 지나갈 초과가 host에서는 보입니다. Cortex-M 보드에서는 실행하지 않았고 코드 크기와 RAM도 재지 않았습니다. 그래서 이 글의 크기 값 가운데 포인터가 들어간 것은 64-bit host 값입니다.
 
-etl::vector<int, 32> v;   // 최대 32개
-v.push_back(1);
-if (v.full()) { /* */ }
-```
+## 저장소는 객체 안에 있다
 
-추가로 다음을 제공합니다.
+ETL 컨테이너는 용량 N을 템플릿 인자로 받고, 그만큼의 저장소를 객체 안에 둡니다. 그래서 컨테이너를 전역으로 두면 정적 메모리에, 함수 안에 두면 stack에 저장소가 놓입니다. 용량이 다른 컨테이너를 한 함수로 다루려면 용량이 빠진 기반 클래스(`etl::ivector<T>` 등)를 참조로 받습니다.
 
-- Fixed-size FSM
-- Fixed-size message router
-- `etl::delegate` (std::function 대체)
-- `etl::observer` (Observer 패턴)
-- `etl::string` (fixed-size)
+아래 예제는 세 가지를 확인합니다. 용량 4와 16인 vector를 한 함수로 채우고, 크기 차이가 원소 12개 분량인지 봅니다. 8글자 string에 더 긴 문자열을 넣어 잘림을 확인하고, `etl::delegate`로 멤버 함수를 부릅니다.
 
-홈은 [etlcpp.com](https://www.etlcpp.com/)이며 MIT 라이선스의 header-only 라이브러리입니다. 이 글의 확인은 2026-09-08에 공개된 고정한 20.49.0 release의 헤더로 했습니다.
-
-## 기본 컨테이너
-
-### `etl::vector<T, N>`
-
-```cpp
-#include <etl/vector.h>
-
-etl::vector<int, 32> v;
-
-v.push_back(1);
-v.push_back(2);
-
-for (auto x : v) { /* */ }
-
-if (v.full()) { /* 32 도달 */ }
-if (v.empty()) { /* */ }
-
-v.erase(v.begin());
-v.clear();
-```
-
-내부에 capacity N에 맞는 정렬 저장 공간을 확보하고 원소 수명을 관리합니다. T 생성자가 별도로 메모리를 할당할 수 있으므로 container 저장 공간과 T의 동작을 구분합니다.
-
-### `etl::string<N>`
-
-```cpp
-#include <etl/string.h>
-
-etl::string<64> s = "hello";
-s += " world";
-
-if (s.is_truncated()) { /* 잘린 문자열 처리 */ }
-
-const char* cstr = s.c_str();
-```
-
-문자 capacity는 N이며 종료 null을 위한 공간도 확보합니다. capacity를 넘는 입력은 truncation 상태로 확인하며, 해당 판의 string truncation 검사 설정에 따라 오류 처리도 달라집니다. size가 capacity보다 커지는 것을 기다리면 truncation을 잡지 못합니다.
-
-### `etl::list<T, N>`
-
-```cpp
-#include <etl/list.h>
-
-etl::list<Order, 16> orders;
-
-orders.push_back(o);
-orders.pop_front();
-
-for (auto& o : orders) { /* */ }
-```
-
-doubly linked list이며 고정 크기 pool을 내부에 두므로 heap을 쓰지 않습니다.
-
-### `etl::map<K, V, N>`
-
-```cpp
-#include <etl/map.h>
-
-etl::map<int, Order, 16> m;
-m.insert({1, Order{}});
-m[5] = Order{};
-
-auto it = m.find(1);
-if (it != m.end()) { /* */ }
-```
-
-정렬 associative container이며 노드 pool은 고정 capacity입니다. 실제 tree 구현·삽입 비용은 고정한 ETL 판의 map.h를 확인합니다.
-
-### `etl::queue<T, N>`
-
-```cpp
-#include <etl/queue.h>
-
-etl::queue<int, 8> q;
-q.push(1);
-int v = q.front();
-q.pop();
-```
-
-ring buffer 기반입니다.
-
-## etl::delegate — std::function 대체
-
-`std::function`은 내부에서 heap을 쓸 수 있지만, `etl::delegate`는 fixed-size입니다.
-
-```cpp
+```cpp title="storage.cpp"
 #include <etl/delegate.h>
-
-class Handler {
-public:
-    void on_event(int e) { /* */ }
-};
-
-Handler h;
-
-etl::delegate<void(int)> d;
-d = etl::delegate<void(int)>::create<Handler, &Handler::on_event>(h);
-
-d(42);   // h.on_event(42) 호출
-```
-
-delegate 자체는 호출 대상과 stub을 저장하며 동적으로 호출 wrapper를 할당하지 않습니다. 정확한 sizeof와 대상 객체의 수명은 ABI·판에 따라 확인합니다.
-
-자유 함수와 정적 멤버 함수도 받을 수 있습니다. 이 delegate는 대상 객체를 소유하지 않으므로 상태 있는 callable·lambda는 해당 판의 생성 API와 대상 수명을 확인합니다.
-
-```cpp
-auto d1 = etl::delegate<int(int, int)>::create<add_function>();
-auto d2 = etl::delegate<void()>::create<&Class::static_method>();
-```
-
-## etl::observer — Observer 패턴
-
-```cpp
-#include <etl/observer.h>
-
-struct TempEvent { float celsius; };
-
-class TempObserver : public etl::observer<TempEvent> {
-public:
-    void notification(TempEvent e) override {
-        if (e.celsius > 80) alarm();
-    }
-};
-
-class TempSensor : public etl::observable<TempObserver, 4> {   // 최대 4 observer
-public:
-    void update() {
-        notify_observers(TempEvent{read_temperature()});
-    }
-};
-
-TempSensor sensor;
-TempObserver obs;
-sensor.add_observer(obs);
-
-sensor.update();   // obs.notification 호출
-```
-
-heap 없는 pub/sub이며 최대 observer 수가 고정되어 있습니다.
-
-## etl::fsm — Finite State Machine
-
-ETL의 대표 기능으로 fixed-size FSM을 제공합니다.
-
-```cpp title="etl-fsm-check.cpp"
-#include <etl/fsm.h>
-#include <cassert>
-#include <iostream>
-struct Start : etl::message<1> {};
-struct Stop : etl::message<2> {};
-struct Unknown : etl::message<3> {};
-struct Machine : etl::fsm { Machine() : etl::fsm(0) {} };
-struct Idle : etl::fsm_state<Machine, Idle, 0, Start> {
-    etl::fsm_state_id_t on_event(const Start&) { return 1; }
-    etl::fsm_state_id_t on_event_unknown(const etl::imessage&) { return STATE_ID; }
-};
-struct Running : etl::fsm_state<Machine, Running, 1, Stop> {
-    etl::fsm_state_id_t on_event(const Stop&) { return 0; }
-    etl::fsm_state_id_t on_event_unknown(const etl::imessage&) { return STATE_ID; }
-};
-int main() {
-    Idle idle; Running running;
-    etl::ifsm_state* states[] = {&idle, &running};
-    Machine machine;
-    machine.set_states(states, 2); machine.start();
-    assert(machine.get_state_id() == 0);
-    machine.receive(Start{}); assert(machine.get_state_id() == 1);
-    machine.receive(Unknown{}); assert(machine.get_state_id() == 1);
-    machine.receive(Stop{}); assert(machine.get_state_id() == 0);
-    std::cout << "etl fsm start/unknown/stop passed\n";
-}
-```
-
-이 완성 예시는 ETL 20.49.0에서 상태 ID와 states 배열 인덱스를 맞춥니다. 모든 상태의 unknown-event 처리까지 정의하며 states와 state 객체는 machine의 사용 기간 동안 살아 있어야 합니다.
-
-
-heap을 쓰지 않고, type-safe event dispatch가 가능하며, 상태 전이가 명확합니다.
-
-자세한 FSM 패턴은 [Part 4-06](/blog/embedded/embedded-cpp/part4-06-state-machine)에서 다룹니다.
-
-## etl::message_router — Type-safe routing
-
-```cpp
-#include <etl/message_router.h>
-
-struct TempMessage : public etl::message<1> {
-    float celsius;
-    explicit TempMessage(float value) : celsius(value) {}
-};
-struct PressureMessage : public etl::message<2> {
-    float kpa;
-    explicit PressureMessage(float value) : kpa(value) {}
-};
-
-class SensorRouter : public etl::message_router<SensorRouter,
-                                                  TempMessage,
-                                                  PressureMessage> {
-public:
-    void on_receive(const TempMessage& m) {
-        log_temp(m.celsius);
-    }
-
-    void on_receive(const PressureMessage& m) {
-        log_pressure(m.kpa);
-    }
-
-    void on_receive_unknown(const etl::imessage&) {
-        // 무시
-    }
-};
-
-SensorRouter router;
-router.receive(TempMessage{25.0f});
-router.receive(PressureMessage{101.3f});
-```
-
-수신 가능한 메시지 집합과 핸들러가 템플릿으로 정해지며 RTTI는 쓰지 않습니다. 실제 `receive`는 런타임 message ID를 보고 해당 핸들러로 분기합니다.
-
-## etl::array vs std::array
-
-ETL은 `etl::array`도 제공합니다. 차이는 `at()`의 범위 검사에서 드러납니다.
-
-```cpp
-etl::array<int, 8> a = {1, 2, 3};
-// std::array와 거의 동일 API
-```
-
-20.49.0의 `etl::array::at()`은 `ETL_ASSERT(i < SIZE, ETL_ERROR(array_out_of_range))`로 검사합니다. 그런데 `error_handler.h`를 보면 `ETL_THROW_EXCEPTIONS`·`ETL_LOG_ERRORS`·`ETL_USE_ASSERT_FUNCTION`·`ETL_DEBUG`(`DEBUG`나 `_DEBUG`를 정의하면 `platform.h`가 자동으로 켬) 중 아무것도 정의하지 않은 기본 구성에서 `ETL_ASSERT`는 `static_cast<void>(sizeof(b))`, 즉 아무 일도 하지 않습니다. `std::array::at()`은 `-fno-exceptions`에서도 라이브러리가 던져 `terminate`로 끝나지만([Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#주의--stl-함수가-던지는-예외)), `etl::array::at()`은 설정하지 않으면 범위 밖 접근을 그대로 합니다. `at()`을 쓰지 않는 코드라면 `std::array`로 충분합니다.
-
-## etl::optional
-
-```cpp
-#include <etl/optional.h>
-
-etl::optional<int> x;
-if (x) { /* */ }
-x = 42;
-*x = 10;
-```
-
-C++17 이전 환경에서 std::optional의 대체로 쓰며, C++17 이상에서는 표준을 사용합니다.
-
-## 판과 오류 정책을 고정하고 재현하기
-
-아래 예시는 **ETL 20.49.0**의 vector.h·basic_string.h·error_handler.h를 확인한 결과입니다. ETL_THROW_EXCEPTIONS로 예외 경로를 선택하고 ETL_CHECK_PUSH_POP으로 vector의 경계 검사를 켭니다. compiler에 예외가 켜졌다는 이유만으로 ETL이 기본적으로 throw한다고 가정하지 않습니다.
-
-```cpp title="etl-capacity-check.cpp"
-#include <etl/vector.h>
 #include <etl/string.h>
-#include <etl/delegate.h>
+#include <etl/vector.h>
 #include <etl/version.h>
-#include <cassert>
-#include <iostream>
-struct Handler { int last = 0; void event(int value) { last = value; } };
+#include <cstdio>
+
+static_assert(ETL_VERSION_MAJOR == 20 && ETL_VERSION_MINOR == 49);
+
+// Takes a vector of any capacity: ivector is the capacity-free base.
+void fill_with_index(etl::ivector<int>& v) {
+    while (!v.full()) v.push_back(static_cast<int>(v.size()));
+}
+
+struct Display {
+    int shown = 0;
+    void show(int value) { shown = value; }
+};
+
 int main() {
-    static_assert(ETL_VERSION_MAJOR == 20 && ETL_VERSION_MINOR == 49 && ETL_VERSION_PATCH == 0);
-    etl::vector<int, 4> values;
-    for (int i = 0; i < 4; ++i) values.push_back(i);
-    assert(values.full());
-    bool full_error = false;
-    try { values.push_back(4); } catch (const etl::vector_full&) { full_error = true; }
-    assert(full_error && values.size() == 4);
-    etl::string<4> text = "abcdef";
-    assert(text.size() == 4 && text.is_truncated());
-    Handler handler;
-    auto callback = etl::delegate<void(int)>::create<Handler, &Handler::event>(handler);
-    callback(42); assert(handler.last == 42);
-    std::cout << "etl=" << ETL_VERSION << " full=detected string=truncated delegate=42\n";
+    etl::vector<int, 4> small;
+    etl::vector<int, 16> large;
+    fill_with_index(small);
+    fill_with_index(large);
+    std::printf("small %zu/%zu, large %zu/%zu, sizeof difference %zu\n",
+                small.size(), small.capacity(), large.size(), large.capacity(),
+                sizeof large - sizeof small);
+
+    etl::string<8> label = "temperature";
+    std::printf("label \"%s\" size %zu truncated %d\n", label.c_str(), label.size(),
+                label.is_truncated());
+
+    Display display;
+    auto on_value = etl::delegate<void(int)>::create<Display, &Display::show>(display);
+    on_value(42);
+    std::printf("display %d, sizeof delegate %zu\n", display.shown, sizeof on_value);
 }
 ```
+
+```text
+small 4/4, large 16/16, sizeof difference 48
+label "temperat" size 8 truncated 1
+display 42, sizeof delegate 16
+```
+
+두 vector의 `sizeof` 차이 48바이트는 `int`(4바이트) 12개, 곧 용량 차이만큼의 저장소입니다. 이 값은 heap이 아니라 객체 안에 있습니다. `fill_with_index()`는 `etl::ivector<int>&`를 받으므로 용량마다 함수를 따로 만들지 않습니다.
+
+`etl::string<8>`은 8글자까지만 담고, 넘친 입력은 잘라 낸 뒤 `is_truncated()`로 알려 줍니다. 이 검사는 `ETL_DISABLE_STRING_TRUNCATION_CHECKS`를 정의하지 않는 한 켜져 있습니다(`platform.h`). 잘림은 오류로 멈추지 않으므로, 잘리면 안 되는 문자열(파일 경로, 명령)은 넣은 뒤 `is_truncated()`를 확인합니다.
+
+`etl::delegate`는 `std::function` 대신 쓰는 호출 객체로, 대상 객체 포인터(자유 함수면 그 함수 포인터)와 그 대상을 실제로 불러 주는 작은 중계 함수(stub)의 포인터 두 개만 담습니다(`private/delegate_cpp11.h`의 `invocation_element`). 위 출력의 16바이트는 64-bit host에서 포인터 두 개 크기입니다. delegate는 대상 객체를 소유하지 않으므로, `display`가 사라진 뒤 `on_value`를 부르면 사라진 객체를 가리킵니다.
+
+ETL에는 이 밖에도 `etl::list`·`etl::map`·`etl::queue` 같은 고정 용량 컨테이너와, 등록할 수 있는 observer 수를 템플릿 인자로 받는 `etl::observable`(`observer.h`), message ID로 처리 함수를 고르는 `etl::message_router`(`message_router.h`)가 있습니다. 상태 머신을 만드는 `etl::fsm`은 [Part 4-06](/blog/embedded/embedded-cpp/part4-06-state-machine)에서 enum·`std::variant` 방식과 함께 비교합니다.
+
+## 용량을 넘으면 — 설정 일곱 가지로 실행
+
+`std::vector`는 용량이 차면 heap에서 더 얻으면 되지만, 고정 용량 컨테이너는 넘칠 때 무엇을 할지 정해야 합니다. ETL 20.49.0의 `push_back`은 이렇게 시작합니다(`vector.h` 456행).
+
+```cpp
+ETL_ASSERT_CHECK_PUSH_POP_OR_RETURN(size() != CAPACITY, ETL_ERROR(vector_full));
+```
+
+이 한 줄이 무엇이 되는지는 매크로 두 단계로 정해집니다. 먼저 `ETL_CHECK_PUSH_POP`을 정의하지 않으면 이 매크로는 빈 매크로이고, 검사 자체가 사라집니다(`error_handler.h` 537–543행). 정의하면 `ETL_ASSERT_OR_RETURN`이 되고, 그 동작은 다시 오류 처리 매크로에 따라 갈립니다.
+
+용량 4인 vector에 다섯 번 `push_back`하는 프로그램을 설정만 바꿔 실행해 보았습니다.
+
+```cpp title="overflow.cpp"
+#include <etl/vector.h>
+#include <cstdio>
+
+#if defined(ETL_LOG_ERRORS)
+void on_etl_error(const etl::exception& e) {
+    std::printf("etl error: %s (%s:%d)\n", e.what(), e.file_name(), e.line_number());
+}
+#endif
+
+int main() {
+#if defined(ETL_LOG_ERRORS)
+    etl::error_handler::set_callback<on_etl_error>();
+#endif
+    etl::vector<int, 4> v;
+    for (int i = 0; i < 5; ++i) {
+#if defined(ETL_THROW_EXCEPTIONS)
+        try { v.push_back(i); } catch (const etl::vector_full& e) {
+            std::printf("caught: %s\n", e.what());
+        }
+#else
+        v.push_back(i);
+#endif
+    }
+    std::printf("size %zu\n", v.size());
+}
+```
+
+표의 설정 열은 아래 명령의 `-D` 자리에 들어갑니다. 설정마다 따로 빌드해 실행했습니다.
 
 ```bash
-clang++ -std=c++17 -I /path/to/etl-20.49.0/include -DETL_THROW_EXCEPTIONS -DETL_CHECK_PUSH_POP etl-capacity-check.cpp -o etl-capacity-check
-./etl-capacity-check
-clang++ -std=c++17 -I /path/to/etl-20.49.0/include etl-fsm-check.cpp -o etl-fsm-check
-./etl-fsm-check
+clang++ -std=c++17 -g -fsanitize=address,undefined -I<etl-20.49.0>/include \
+    -DETL_CHECK_PUSH_POP -DETL_LOG_ERRORS overflow.cpp -o overflow && ./overflow
 ```
 
-두 파일은 ETL 20.49.0 release tarball의 `include/`를 `ETL_INCLUDE`로 준 저장소 검증 스크립트 `scripts/verify-embedded-cpp-part4-examples.mjs 02`로 Homebrew Clang 23.1.5·ASan·UBSan에서 실행했고, 각각 `etl=20.49.0 full=detected string=truncated delegate=42`와 `etl fsm start/unknown/stop passed`를 출력했습니다. no-exception 제품에서는 ETL_LOG_ERRORS, ETL_USE_ASSERT_FUNCTION, ETL_NO_CHECKS 및 NDEBUG 등 error_handler.h의 분기를 검토하고 반환 여부를 포함한 실패 정책을 정해야 합니다. logging callback이 돌아온 뒤에도 모든 API가 안전하게 작업을 중단한다고 가정하지 않습니다. 정상 경로에서는 full()/empty()를 먼저 검사합니다.
+| 설정(`-D…`) | 다섯 번째 `push_back`에서 일어난 일 | 출력 |
+|---|---|---|
+| 없음 | 검사 없이 저장소 밖에 씀. ASan이 중단(exit 134) | `ERROR: AddressSanitizer: stack-buffer-overflow` … `WRITE of size 4` |
+| `ETL_CHECK_PUSH_POP` | 아무 알림 없이 반환 | `size 4` |
+| `ETL_CHECK_PUSH_POP` `ETL_LOG_ERRORS` | callback 호출 뒤 반환 | `etl error: 17A (:-1)` |
+| 위 + `ETL_VERBOSE_ERRORS` | callback에 오류 이름·파일·줄 전달 | `etl error: vector:full (…/etl/vector.h:456)` |
+| `ETL_CHECK_PUSH_POP` `ETL_THROW_EXCEPTIONS` | `etl::vector_full` 예외 | `caught: 17A` |
+| `ETL_CHECK_PUSH_POP` `DEBUG` | `assert` 실패로 중단(exit 134) | `Assertion failed: (false), function push_back, file vector.h, line 456.` |
+| `ETL_CHECK_PUSH_POP` `DEBUG` `NDEBUG` | `assert`가 사라져 아무 알림 없이 반환 | `size 4` |
 
-ETL_ASSERT를 애플리케이션에서 임의로 재정의하는 대신 이 판의 공식 설정과 handler API를 사용합니다. capacity N의 RAM은 저장 기간에 따라 stack·static 영역 등에 놓이며 항상 .bss인 것은 아닙니다. .text·RAM·worst-case 동작은 실제 target 산출물과 workload로 비교해야 하며 이 host 검증은 STM32 코드 크기 개선 측정이 아닙니다.
+첫 줄이 이 글에서 가장 중요한 결과입니다. 아무 매크로도 정의하지 않으면 용량 검사가 컴파일되지 않고, 다섯 번째 원소가 vector 객체 바로 뒤의 메모리를 덮어씁니다. host에서는 ASan이 잡았지만, 보드에서는 옆에 있던 변수가 조용히 바뀝니다.
 
-2026-11-19에는 ETL 20.49.0의 observer 등록·알림·해제, message_router의 두 메시지 전달, 예외 비활성 vector의 full 사전 검사와 hfsm 타입도 실제 헤더로 확인했습니다. no-check 모드의 계약 위반을 실행해도 안전하다고 주장하는 검사는 아닙니다.
+나머지 줄은 `error_handler.h`의 분기를 그대로 보여 줍니다. 오류 처리 매크로를 고르지 않으면 `ETL_DEBUG`가 있을 때만 `assert`를 쓰고, 없으면 검사에 걸려도 그냥 반환합니다. `platform.h`는 `DEBUG`나 `_DEBUG`가 정의되면 `ETL_DEBUG`를 켜므로(75–84행), IDE의 Debug 빌드 설정이 ETL의 동작까지 바꿉니다.
+
+출력의 `17A`는 파일 ID 17(`vector`)과 오류 순번 A를 붙인 짧은 코드입니다. `vector_full`은 `ETL_ERROR_TEXT`로 긴 이름과 짧은 코드를 함께 갖고(`private/vector_base.h` 70행), 기본은 짧은 코드를 고릅니다. `ETL_VERBOSE_ERRORS`를 정의해야 긴 이름과 파일·줄이 들어가고(`error_handler.h` 568–586행), 대신 파일 이름 문자열이 flash에 들어갑니다. 아래 `array_out_of_range`처럼 처음부터 긴 이름만 가진 오류도 있습니다.
+
+## 로그만 켜면 안전한가 — `at()`의 경우
+
+`push_back`은 검사에 걸리면 *반환*하는 매크로(`ETL_ASSERT_OR_RETURN`)를 씁니다. 그런데 모든 함수가 그렇지는 않습니다. `etl::array::at()`은 그냥 `ETL_ASSERT`를 쓰고, 다음 줄에서 원소를 돌려줍니다(`array.h` 117–122행).
+
+```cpp
+ETL_NODISCARD ETL_CONSTEXPR14 reference at(size_t i)
+{
+  ETL_ASSERT(i < SIZE, ETL_ERROR(array_out_of_range));
+
+  return _buffer[i];
+}
+```
+
+`ETL_LOG_ERRORS`에서 `ETL_ASSERT`는 callback을 부르고 끝납니다. callback이 돌아오면 `return _buffer[i]`가 그대로 실행됩니다. 로그를 켠 설정에서 범위 밖 `at()`을 불러 보았습니다.
+
+```cpp title="at.cpp"
+#include <etl/array.h>
+#include <cstdio>
+
+void on_etl_error(const etl::exception& e) {
+    std::fprintf(stderr, "etl error: %s\n", e.what());
+}
+
+int main() {
+    etl::error_handler::set_callback<on_etl_error>();
+    etl::array<int, 4> a{1, 2, 3, 4};
+    std::size_t i = 4;                         // one past the end
+    std::printf("a.at(4) = %d\n", a.at(i));
+}
+```
+
+```text
+etl error: array:range
+==7611==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x00016b126090 ...
+READ of size 4 at 0x00016b126090 thread T0
+    #0 0x000104cd8bb4 in main at.cpp:12
+```
+
+로그는 남았지만 범위 밖 읽기도 일어났습니다. 그러니 `ETL_LOG_ERRORS`를 쓸 때 callback이 돌아와도 되는지는 함수마다 다릅니다. `push_back`처럼 반환하는 함수는 안전하게 멈추고, `at()`처럼 계속 진행하는 함수는 그렇지 않습니다. `std::array::at()`은 범위 밖이면 예외를 던지고, [Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#주의--stl-함수가-던지는-예외)에서 본 것처럼 `-fno-exceptions` 빌드에서는 프로그램이 중단됩니다. libstdc++는 `std::terminate`를 거치고 libc++는 바로 abort합니다. 반면 `etl::array::at()`은 설정에 따라 그냥 읽습니다.
+
+`operator[]`의 범위 검사는 `ETL_CHECK_INDEX_OPERATOR`를 정의해야 켜지고(`error_handler.h` 546–554행), 켜도 `at()`과 같은 `ETL_ASSERT` 계열이라 같은 문제가 있습니다.
+
+## 예외 없는 펌웨어에서 고르는 설정
+
+위 결과로 정리하면, `-fno-exceptions` 펌웨어에서는 다음 조합을 씁니다. 범위 초과를 놓치지 않고, 멈추는 지점은 프로젝트가 정합니다.
+
+1. `ETL_CHECK_PUSH_POP`을 켭니다. 이것이 없으면 `push_back`·`pop` 계열은 검사 자체가 없습니다. 인덱스로 접근하는 코드가 많다면 `ETL_CHECK_INDEX_OPERATOR`도 켭니다.
+2. `ETL_LOG_ERRORS`로 callback을 등록하고, callback 안에서 *돌아오지 않는* 처리를 합니다. 범위 초과는 이미 계약이 깨진 상태이므로, [Part 3-06](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns)의 `fatal_error()`처럼 기록을 남기고 reset하는 쪽이 `at()` 같은 함수에서도 안전합니다.
+3. 이 매크로들은 모든 번역 단위에 같은 값으로 들어가야 합니다. 파일마다 다르면 같은 멤버 함수가 번역 단위마다 다른 정의를 갖게 되어 ODR(One Definition Rule) 위반, 곧 미정의 동작이 됩니다([basic.def.odr]). 검사를 켠 파일과 끈 파일을 Clang으로 함께 링크해 보면 링크 순서에 따라 한쪽 정의만 남아, 검사를 켠 파일에서도 용량 초과가 그대로 일어났습니다. 빌드 시스템의 전역 정의나 ETL이 읽는 `etl_profile.h` 한 곳에 둡니다.
+
+정상 경로에서는 `full()`·`empty()`를 먼저 확인하는 코드가 여전히 필요합니다. `push_back`은 값을 돌려주지 않으므로, 검사를 켜도 호출자는 실패를 반환값으로 알 수 없습니다. 위 `fill_with_index()`처럼 `full()`을 보고 멈추는 것이 계약이고, ETL 검사는 그 계약이 깨졌을 때를 잡는 안전망입니다.
+
+## 자주 보는 함정
+
+- **ETL 컨테이너를 STL 컨테이너에 담습니다.** `std::vector<etl::string<32>>`는 바깥 `std::vector`가 heap을 쓰므로 heap을 피하려던 목적이 사라집니다.
+- **큰 용량을 태스크 지역 변수로 둡니다.** 저장소가 객체 안에 있으므로 `etl::vector<Sample, 1000>`을 태스크 함수 안에 두면 그 태스크 stack을 원소 1000개 분량만큼 씁니다. 큰 컨테이너는 정적 저장 기간으로 두고 링커 map에서 크기를 확인합니다.
+- **Debug 빌드에서 잡히던 초과가 Release에서 사라집니다.** `DEBUG`가 정의된 빌드에서는 `assert`가 잡고, Release에서는 `NDEBUG`로 `assert`가 사라지거나 `ETL_DEBUG`가 꺼져 조용히 반환합니다. 위 표의 마지막 두 줄이 그 경우입니다. 오류 처리 매크로를 명시하면 빌드 종류와 상관없이 같은 동작을 합니다.
+
+## 정리
+
+- ETL 컨테이너는 용량을 템플릿 인자로 받아 저장소를 객체 안에 두고, `etl::ivector<T>` 같은 기반 클래스로 용량이 다른 컨테이너를 한 함수에서 다룹니다.
+- ETL 20.49.0을 아무 설정 없이 쓰면 `push_back`의 용량 검사가 컴파일되지 않아, 넘친 원소가 객체 밖 메모리를 덮어씁니다.
+- `ETL_CHECK_PUSH_POP`으로 검사를 켜고, 오류 처리는 `ETL_LOG_ERRORS`나 `ETL_THROW_EXCEPTIONS`로 명시해 Debug·Release가 같은 동작을 하게 합니다.
+- 로그 callback이 돌아오면 `at()`처럼 계속 진행하는 함수는 범위 밖에 접근하므로, 예외 없는 펌웨어에서는 callback이 돌아오지 않게 합니다.
 
 ## 1차 자료
 
 - [ETL 20.49.0 release](https://github.com/ETLCPP/etl/releases/tag/20.49.0)
-- [vector.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/vector.h), [basic_string.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/basic_string.h), [error_handler.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/error_handler.h), [fsm.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/fsm.h) — 이 글에서 확인한 판의 구현
-
-## 자주 보는 함정과 안티패턴
-
-### 1. fixed-size 초과
-```cpp
-etl::vector<int, 4> v;
-for (int i = 0; i < 10; ++i) v.push_back(i);   // 기본 구성: 5번째부터 검사 없음
-```
-
-20.49.0의 `push_back`은 `ETL_ASSERT_CHECK_PUSH_POP_OR_RETURN(size() != CAPACITY, ETL_ERROR(vector_full))`로 시작합니다. 이 매크로는 `ETL_CHECK_PUSH_POP`을 정의했을 때만 검사로 바뀌고, 정의하지 않으면 빈 매크로입니다(`error_handler.h`). 그래서 기본 구성에서는 5번째 `push_back`이 실패하지 않고 capacity를 넘어 씁니다. 위 `etl-capacity-check.cpp`가 `-DETL_CHECK_PUSH_POP`을 주는 이유입니다. 다만 `ETL_CHECK_PUSH_POP`만 켜고 오류 처리 매크로를 고르지 않으면, 5번째 `push_back`은 아무 알림 없이 반환합니다. `full()`을 먼저 체크하거나, 검사 매크로와 오류 처리 정책을 함께 켭니다.
-
-### 2. STL과 혼용
-```cpp
-std::vector<etl::string<32>> v;   // STL vector는 heap
-```
-
-완전히 ETL을 쓰거나, STL이 허용되는 환경에서만 섞습니다.
-
-### 3. exception 가정
-ETL 20.49.0은 compiler의 예외 설정을 보지 않습니다. `platform.h`는 `ETL_THROW_EXCEPTIONS`를 정의했을 때만 `ETL_USING_EXCEPTIONS`를 1로 두고, 그 밖에는 위의 `ETL_ASSERT` 분기(로그 callback, 사용자 assert 함수, `ETL_DEBUG`면 `assert`, 아니면 아무것도 안 함)를 탑니다. 기본값은 마지막 경우라, 아무 설정 없이 쓰면 오류를 알리지 않습니다.
-
-### 4. 큰 N으로 .bss 폭증
-```cpp
-etl::vector<HugeStruct, 1000> v;
-```
-
-지역 automatic 객체라면 stack 등 automatic 저장 공간을 사용합니다. static 저장 기간 객체도 초기화 내용과 linker 배치에 따라 .bss/.data 등이 달라집니다. 측정 후 적정 N을 선택합니다.
-
-### 5. Boost.Intrusive와 비교하지 않음
-ETL은 Boost 의존성이 없는 header-only이고, Boost.Intrusive는 hook 모드·검증 hook 같은 선택지가 더 많습니다. 이 글에서는 두 라이브러리의 코드 크기를 비교하지 않았습니다.
-
-### 6. Header-only 의존
-header-only 라이브러리는 include하는 모든 TU가 헤더를 다시 파싱합니다. 이 글에서는 ETL의 컴파일 시간을 재지 않았습니다. 늘어난다면 PCH를 검토합니다([Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost#precompiled-headers-pch)).
-
-## ETL의 장점 vs 단점
-
-| 장점 | 단점 |
-| --- | --- |
-| Heap 0 | API가 STL과 일부 다름 |
-| 동적 할당 없는 저장 정책을 선택하기 쉬움 | 지침 준수·인증은 프로젝트 근거가 별도 필요 |
-| Header-only | 컴파일 시간 |
-| Fixed-size 명시 | 동적 크기 불가 |
-| FSM, router 포함 | 학습 곡선 |
-| 검증 판 20.49.0 (2026-09-08) | 기본 구성에서 오류 검사 꺼짐 |
-
-## 정리
-
-- ETL은 고정 capacity 컨테이너와 임베디드 유틸리티를 제공합니다. 원소와 callback의 할당·수명은 별도 계약입니다.
-- 기본 컨테이너로 `etl::vector`, `etl::string`, `etl::list`, `etl::map`, `etl::queue`를 제공합니다.
-- 특수 도구로 `etl::delegate`(std::function 대체), `etl::observer`, `etl::fsm`, `etl::message_router`가 있습니다.
-- 20.49.0 기본 구성은 `push_back` 경계 검사와 `ETL_ASSERT`가 꺼져 있습니다. `ETL_CHECK_PUSH_POP`과 오류 처리 매크로를 명시적으로 고릅니다.
-- 측정 가능한 fixed-size이므로 `.bss` 영향을 추적할 수 있습니다.
-- MIT 라이선스이며 header-only로 배포됩니다.
+- [error_handler.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/error_handler.h): `ETL_ASSERT` 분기(305–534행), push/pop 검사(537–543행), 인덱스 검사(546–554행), 오류 문자열(568–586행)
+- [platform.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/platform.h): `ETL_DEBUG`(75–84행), string 잘림 검사(229–235행)
+- [vector.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/vector.h) 454–458행, [array.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/array.h) 117–122행, [private/vector_base.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/private/vector_base.h) 70행, [private/delegate_cpp11.h](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/private/delegate_cpp11.h)
+- [C++17 N4659 [basic.def.odr]](https://timsong-cpp.github.io/cppwp/n4659/basic.def.odr) — 번역 단위마다 다른 템플릿 정의
 
 ## 관련 항목
 
-- [Part 3-01: 동적 할당 없이](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc)
-- [Part 4-01: Intrusive Containers](/blog/embedded/embedded-cpp/part4-01-intrusive-containers)
-- [Part 4-06: State Machine](/blog/embedded/embedded-cpp/part4-06-state-machine) — etl::fsm
-- [ETL website](https://www.etlcpp.com/)
+- [Part 3-01: 동적 할당 없이](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — 표준 컨테이너가 heap을 쓰는 이유와 대안
+- [Part 4-01: Intrusive Containers](/blog/embedded/embedded-cpp/part4-01-intrusive-containers) — 원소를 담지 않고 이미 있는 객체를 엮는 방식
+- [Part 3-06: 에러 처리 정책](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) — ETL 오류 callback에서 부를 `fatal_error()`와 crash 기록
+- [Part 4-06: State Machine](/blog/embedded/embedded-cpp/part4-06-state-machine) — `etl::fsm`을 enum·`std::variant`와 비교
+- [Practical RTOS Internals 4-13: RTOS에서 C++](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) — RTOS 쪽에서 본 ETL 오류 처리 설정과 타입 안전한 정적 queue
 
 ## 다음 글
 
-[Part 4-03: Lock-free 기초](/blog/embedded/embedded-cpp/part4-03-lock-free-basics) — mutex 없이 동시성. atomic, CAS, memory order.
+[Part 4-03: Lock-free 기초](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)는 ETL 컨테이너처럼 고정된 저장소를 여러 실행 흐름이 함께 쓸 때, mutex 없이 atomic과 CAS(compare-and-swap)로 접근하는 방법을 다룹니다.

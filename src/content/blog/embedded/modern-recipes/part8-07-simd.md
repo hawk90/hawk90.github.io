@@ -1,8 +1,8 @@
 ---
-title: "SIMD 활용 분석 — Intrinsics·Auto-Vectorization·OpenMP SIMD"
+title: "SIMD 적용 점검 — Vectorizer 보고·Tail 처리·OpenMP SIMD"
 slug: "embedded/modern-recipes/part8-07-simd"
 date: 2026-04-17T09:06:00
-description: "자동 벡터화·아키텍처 intrinsic·OpenMP SIMD의 적용 조건과 컴파일 결과 확인법을 정리합니다."
+description: "GCC 16·Clang 23의 vectorizer 보고와 생성 assembly로 자동 벡터화가 실제로 무엇을 했는지 확인하고, NEON scalar tail과 MVE predicate tail, OpenMP SIMD reduction의 계약을 실행·컴파일 결과와 함께 정리합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 95
 tags: [recipes, simd, vectorization, intrinsics, openmp]
@@ -11,41 +11,117 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> SIMD는 같은 연산을 여러 원소에 적용하는 방법입니다. 벡터 폭만으로 실제 처리량이나 가속 배수를 알 수는 없습니다.
+> **SIMD를 적용할 때는 "vectorize됐다"는 보고가 아니라 생성된 명령, 남은 원소(tail) 처리, 호출자가 지킬 계약을 확인합니다.** vector 폭만으로 실제 처리량이나 가속 배수를 알 수는 없습니다.
 
-오디오 샘플 변환, 픽셀 처리, 센서 배열처럼 원소별 계산이 독립적인 작업은 SIMD 후보입니다. 다만 계산보다 메모리 이동이나 분기 비용이 크면 벡터 명령을 써도 전체 실행 시간은 거의 줄지 않을 수 있습니다. 먼저 결과와 메모리 접근을 정의하고, 컴파일러가 만든 코드를 확인한 다음 실제 입력에서 측정합니다.
+## 어떤 상황에서 쓰나
 
-같은 도장을 여러 장의 서류에 한 번씩 찍는 작업과 비슷합니다. 서류 사이에 이전 장의 결과를 기다려야 한다면 여러 도장을 동시에 움직일 수 없듯, 데이터 의존성이 있는 loop는 lane 병렬 실행을 그대로 적용할 수 없습니다.
+SIMD(Single Instruction, Multiple Data)는 명령 하나로 여러 원소에 같은 연산을 하는 방식입니다. Arm의 NEON은 128-bit register 하나에 `float` 넷을 담아 한 번에 더하고, 이 칸 하나하나를 lane이라고 부릅니다. 오디오 샘플 변환, 픽셀 처리, 센서 배열처럼 원소마다 계산이 독립적인 작업이 SIMD 후보입니다.
+
+- 원소별 계산 loop가 profile에서 병목으로 나왔을 때
+- 같은 loop를 Cortex-A(NEON)와 Cortex-M(MVE)용으로 함께 빌드해야 할 때
+- 최적화 옵션을 바꿨더니 결과 숫자가 미세하게 달라졌을 때
+
+NEON intrinsic(C 함수 모양으로 SIMD 명령 하나를 직접 부르는 컴파일러 내장 함수)의 기본과 dot product 측정, SVE(Arm의 가변 길이 vector 확장)의 컴파일 결과는 [Embedded Performance Engineering 2-09](/blog/embedded/performance-engineering/part2-09-simd-neon)가 다룹니다. 이 글은 그 위에서 *적용할 때 확인할 것*을 정리합니다. 예제는 macOS arm64 host에서 Homebrew GCC 16.2.0과 Clang 23.1.7로 컴파일했고(아래 `clang`은 Homebrew LLVM의 `$(brew --prefix llvm)/bin/clang`입니다. macOS 기본 `clang`인 Apple clang은 register 번호가 다른 assembly를 냅니다), Cortex-M55용 MVE 예제는 arm-none-eabi-gcc 16.2.0과 Clang 23.1.7로 컴파일만 했습니다. 실행 시간은 재지 않았습니다. host는 대상 보드가 아니기 때문입니다.
 
 ## 세 가지 적용 방법
 
-스칼라 C 코드는 여러 플랫폼에서 읽기 쉽고 유지하기 좋습니다. 컴파일러 자동 벡터화는 이 코드를 그대로 두고 대상 ISA에 맞는 vector loop와 tail을 생성하려고 시도합니다. Intrinsic은 명령 선택을 더 직접 제어하지만 ISA와 데이터 폭에 묶이고, OpenMP SIMD는 반복을 SIMD lane에서 실행할 수 있다고 표시하면서 reduction·정렬 등의 계약을 지정합니다.
-
-세 방법은 순차적으로 시험할 선택지입니다. 자동 벡터화가 충분한 코드를 만들면 그 결과를 유지하고, 병목이 확인된 loop에 한해 intrinsic이나 더 나은 데이터 배치를 검토합니다. OpenMP `aligned` 절은 정렬을 보장하는 선언이 아니라 프로그래머가 제공하는 전제이므로 포인터가 실제로 그 경계에 맞지 않으면 잘못된 코드가 됩니다.
-
 | 방법 | 코드의 역할 | 확인할 점 |
 |---|---|---|
-| 자동 벡터화 | 일반 loop와 유효한 alias 계약을 제공 | vectorizer 진단, 생성된 assembly, scalar fallback |
-| Intrinsic | 특정 ISA 연산을 명시 | ISA 지원, tail, 정렬, saturation과 overflow 의미 |
-| OpenMP SIMD | loop를 SIMD 실행 대상으로 표시 | loop-carried dependency 의미, reduction, `aligned` 전제, compiler 지원 |
+| 자동 벡터화 | 일반 C loop와 올바른 alias 계약을 제공 | vectorizer 보고, 생성된 assembly, scalar로 남은 경로 |
+| Intrinsic | 특정 ISA(명령어 집합) 연산을 직접 지정 | 대상 ISA 지원, tail, 정렬, overflow 때 값이 감기는지 최댓값에 멈추는지(saturation) |
+| OpenMP SIMD | loop를 SIMD로 실행해도 된다고 표시 | 반복 사이 의존성, reduction(여러 값을 합 하나로 모으는 연산), `aligned` 전제, 컴파일러 지원 |
 
-## 컴파일러가 실제로 한 일을 확인하기
+세 방법은 순서대로 시험합니다. 먼저 일반 loop를 컴파일러에 맡기고, 그 결과가 부족하다는 것이 측정으로 확인된 loop에만 intrinsic이나 데이터 배치 변경을 검토합니다. intrinsic은 ISA에 묶여 대상 코어가 바뀌면 다시 써야 하기 때문입니다.
 
-`-O3`를 붙였다는 사실만으로 loop가 vectorize됐다고 결론낼 수 없습니다. GCC는 현재 `-O2`에서도 loop와 SLP vectorization을 기본 활성화하며, 대상·비용 모델·alias 분석에 따라 scalar 코드를 택할 수 있습니다. GCC의 vectorization 진단과 최종 assembly를 함께 보고, Clang에서는 optimization remark를 확인합니다. [GCC 최적화 옵션](https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html)과 [GCC 개발 진단 옵션](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html)을 참고합니다.
+## 컴파일러가 실제로 한 일 확인하기
 
-컴파일러 이름은 toolchain에 맞춰 지정해야 합니다. `gcc-aarch64`는 보편적인 실행 파일 이름이 아니므로 배포판의 `aarch64-linux-gnu-gcc`처럼 실제 cross compiler를 사용합니다. 옵션은 target과 compiler 버전에 맞춰 조정합니다.
+`-O3`를 붙였다고 loop가 vectorize됐다고 볼 수는 없습니다. 아래 네 loop를 GCC와 Clang에 넣고 vectorizer 보고를 받아 보았습니다.
 
-```bash title="simd-vectorization-diagnostics"
-gcc -O3 -fopt-info-vec-optimized -fopt-info-vec-missed -c source.c
-clang -O3 -Rpass=loop-vectorize -Rpass-missed=loop-vectorize -c source.c
-aarch64-linux-gnu-gcc -O3 -mcpu=cortex-a72 -c source.c
+```c title="loops.c"
+#include <stddef.h>
+
+void add_arrays(const float *a, const float *b, float *out, size_t n) {
+    for (size_t i = 0; i < n; ++i) out[i] = a[i] + b[i];
+}
+
+void add_arrays_restrict(const float *restrict a, const float *restrict b,
+                         float *restrict out, size_t n) {
+    for (size_t i = 0; i < n; ++i) out[i] = a[i] + b[i];
+}
+
+void prefix_sum_in_place(float *values, size_t n) {
+    for (size_t i = 1; i < n; ++i) values[i] += values[i - 1];
+}
+
+float sum_array(const float *values, size_t n) {
+    float sum = 0.0f;
+    for (size_t i = 0; i < n; ++i) sum += values[i];
+    return sum;
+}
 ```
 
-이 명령은 진단을 요청할 뿐 특정 loop의 vectorization을 보장하지 않습니다. 출력이 없거나 기대와 다르면 전처리된 코드, target flags, aliasing, loop-carried dependency와 vectorizer 보고를 차례로 확인합니다. cross compiler에서 `-mcpu=native`를 쓸 수 없는 경우에는 실제 CPU 모델에 맞는 compiler 옵션을 선택합니다.
+```bash
+gcc-16 -O3 -fopt-info-vec-optimized -fopt-info-vec-missed -c loops.c
+```
 
-## 임의 길이에서 안전한 벡터 loop
+```text
+loops.c:4:26: optimized: loop vectorized using 16 byte vectors and unroll factor 4
+loops.c:4:26: optimized:  loop versioned for vectorization because of possible aliasing
+loops.c:9:26: optimized: loop vectorized using 16 byte vectors and unroll factor 4
+loops.c:13:26: missed: couldn't vectorize loop
+loops.c:13:55: missed: not vectorized, possible dependence between data-refs *_5 and *_2
+loops.c:18:26: missed: couldn't vectorize loop
+loops.c:18:26: missed: Loop costings may not be worthwhile.
+```
 
-다음 NEON 예제는 입력 두 배열을 더해 별도 출력 배열에 기록합니다. 포인터가 가리키는 범위는 서로 겹치지 않아야 하고, `count`개 원소를 모두 읽고 쓸 수 있어야 합니다. 남은 원소는 scalar loop가 처리하므로 길이가 vector lane 수의 배수일 필요가 없습니다.
+줄 번호별로 읽으면 이렇습니다.
+
+- **4행 `add_arrays`**: vectorize됐지만 "loop versioned … because of possible aliasing"이 붙었습니다. 세 pointer가 겹칠지 모르므로, 컴파일러가 실행 중에 겹침을 검사해 vector 경로와 scalar 경로 중 하나를 고르는 코드를 만든 것입니다.
+- **9행 `add_arrays_restrict`**: `restrict`로 겹치지 않는다고 약속하자 검사 없이 vectorize됐습니다.
+- **13행 `prefix_sum_in_place`**: `values[i]`가 바로 앞 반복이 쓴 `values[i - 1]`을 읽으므로 vectorize하지 않았습니다. 반복 사이 의존성은 lane으로 나눌 수 없습니다.
+- **18행 `sum_array`**: `float` 합은 vectorize하지 않았습니다. lane마다 부분합을 만들면 덧셈 순서가 바뀌는데, 부동소수점은 결합법칙이 성립하지 않아 GCC는 그렇게 바꿀 수 없습니다. 그래서 순서를 그대로 지키는 합(in-order reduction)만 검토했고, 그 방식은 이득이 없다고 비용 모델이 판단했습니다. 보고의 "Loop costings may not be worthwhile"이 그 뜻입니다. `-ffast-math`로 순서 변경을 허락하면 같은 GCC가 "loop vectorized using 16 byte vectors"를 냅니다.
+
+같은 파일을 `-O2`로 빌드하면 GCC 16.2.0은 네 loop 모두 "couldn't vectorize loop"를 냅니다. `-O2`도 `-ftree-loop-vectorize`를 켜지만 비용 모델이 `-fvect-cost-model=very-cheap`입니다(`gcc-16 -O2 -Q --help=optimizers`로 확인). GCC 문서에 따르면 이 모델은 실행 중 의존성·정렬 검사가 필요한 loop를 vectorize하지 않으므로, 4행은 "would need a runtime alias check"로 빠집니다. 9행은 검사가 필요 없는데도 "Loop costings not worthwhile"로 빠졌습니다. very-cheap은 vector loop 한 번이 같은 수의 scalar 반복보다 싸야 한다는 조건을 더 두는데, 덧셈 하나짜리 본문은 이를 넘지 못합니다. 13행은 `-O3`와 같은 의존성, 18행은 같은 비용 판단 때문입니다. 그래서 같은 코드도 `-O2`와 `-O3`에서 생성 결과가 다릅니다.
+
+Clang은 보고 방식이 다릅니다.
+
+```bash
+clang -O3 -Rpass=loop-vectorize -Rpass-missed=loop-vectorize -c loops.c
+```
+
+```text
+loops.c:4:5: remark: vectorized loop (vectorization width: 4, interleaved count: 4) [-Rpass=loop-vectorize]
+loops.c:9:5: remark: vectorized loop (vectorization width: 4, interleaved count: 4) [-Rpass=loop-vectorize]
+loops.c:13:5: remark: loop not vectorized [-Rpass-missed=loop-vectorize]
+loops.c:18:5: remark: vectorized loop (vectorization width: 4, interleaved count: 4) [-Rpass=loop-vectorize]
+```
+
+vectorization width 4는 한 번에 lane 4개를 처리한다는 뜻이고, interleaved count 4는 그런 vector 연산 4묶음을 한 반복에 펼쳐 넣었다는 뜻입니다. GCC의 "unroll factor"도 비슷하게 한 vector 반복이 원래 반복 몇 개를 처리하는지를 말합니다.
+
+Clang은 18행 `sum_array`를 "vectorized loop"라고 보고합니다. 그런데 `clang -O3 -S loops.c`로 assembly를 뽑아 `sum_array`의 loop 본문을 보면 덧셈은 여전히 하나씩입니다.
+
+```text
+ldp	q1, q2, [x10, #-32]
+mov	s3, v1[3]
+mov	s4, v1[2]
+mov	s5, v1[1]
+...
+fadd	s0, s0, s1
+fadd	s0, s0, s5
+fadd	s0, s0, s4
+```
+
+`q1`·`q2`는 128-bit vector register이고, `v1[3]`은 `q1`의 네 번째 lane, `s0`·`s1`은 32-bit scalar `float` register입니다. load는 vector register로 한 번에 하지만, 꺼낸 원소를 `s0`에 원래 순서대로 하나씩 더합니다. 덧셈 순서를 지키느라 합산 자체는 병렬로 하지 않은 것입니다. vectorizer 보고만으로 빨라졌다고 판단하지 말고 생성된 명령을 함께 봐야 하는 이유입니다. GCC와 Clang 진단 옵션은 [GCC Developer Options](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html)와 [Clang 사용자 매뉴얼의 optimization remark](https://clang.llvm.org/docs/UsersManual.html#options-to-emit-optimization-reports)에 있습니다.
+
+## 임의 길이에서 안전한 vector loop
+
+vector loop는 lane 수만큼씩 처리하므로, 길이가 그 배수가 아니면 마지막에 원소가 남습니다. 이 남은 부분을 tail이라고 부르고, 처리하는 방법은 두 가지입니다.
+
+![위쪽은 원소 10개를 NEON lane 4개로 처리할 때 vector 두 번과 scalar 두 번으로 나누는 방식, 아래쪽은 MVE·SVE에서 세 번째 vector 명령이 predicate로 lane 두 개만 켜서 처리하고 나머지 두 lane은 읽지도 쓰지도 않는 방식](/images/blog/modern-recipes/diagrams/part8-07-simd-tail.svg)
+
+위쪽은 vector로 처리할 수 있는 만큼 처리한 뒤 남은 원소를 scalar loop로 처리합니다. 아래쪽은 predicate(lane마다 켜고 끄는 mask)로 마지막 vector 명령의 일부 lane만 켜서, 남은 원소까지 vector 명령으로 처리합니다. 꺼진 lane은 메모리를 읽지도 쓰지도 않으므로 배열 끝을 넘지 않습니다.
+
+NEON은 위쪽 방식을 씁니다. 다음 함수는 입력 두 배열을 더해 별도 출력 배열에 씁니다. 세 pointer가 가리키는 범위는 겹치지 않아야 하고, `count`개 원소를 모두 읽고 쓸 수 있어야 합니다.
 
 ```c title="simd-add-neon.c"
 #include <arm_neon.h>
@@ -66,58 +142,43 @@ void add_f32_neon(const float * restrict a, const float * restrict b,
 }
 ```
 
-`restrict`는 겹치는 버퍼도 처리한다는 표지가 아닙니다. 호출자가 겹치지 않는다는 계약을 지키지 않으면 C의 alias 규칙을 위반할 수 있습니다. 제자리 연산이나 부분 overlap이 필요한 API라면 `restrict`를 빼고 그 메모리 관계에 맞는 알고리즘을 작성합니다.
+tail 처리가 맞는지는 lane 수 근처의 길이에서 확인합니다. 아래 검사는 길이 0부터 17까지 scalar 결과와 비교하고, 출력 배열의 `n`번째 칸(쓰면 안 되는 칸)이 그대로인지도 봅니다.
 
-## 의존성과 reduction
+```c title="neon_test.c"
+/* Compare add_f32_neon with a scalar loop for every length 0..17. */
+#include <stdio.h>
+#include <string.h>
+#include "simd-add-neon.c"
 
-조건문이 있거나 반복 횟수를 컴파일 시 모른다는 이유만으로 vectorization이 불가능하지는 않습니다. 컴파일러는 predicate, runtime alias check, scalar prologue/tail 또는 여러 loop version을 만들 수 있지만, 비용 모델이 이 변환을 거절할 수도 있습니다. 반대로 누적값을 다음 반복이 읽는 recurrence는 lane 실행에서도 그 의존성을 보존해야 합니다. OpenMP `simd`가 dependence를 무시하도록 허용하는 것은 아니며, compiler가 자동 prefix-scan 알고리즘을 만들어 준다고 가정하지 않습니다.
-
-실수 reduction은 lane마다 부분합을 만든 뒤 합치면서 덧셈 순서가 달라질 수 있습니다. 부동소수점은 결합법칙이 성립하지 않으므로 bitwise 동일성이 필요한 계산은 자동 reduction이나 fast-math 옵션을 켜기 전에 허용 오차와 반올림 계약을 정합니다. 정수 reduction도 overflow가 정의된 연산인지 확인합니다.
-
-```c title="simd-independent-and-recurrence.c"
-#include <stddef.h>
-
-void add_arrays(const float *a, const float *b, float *out, size_t n) {
-    for (size_t i = 0; i < n; ++i) out[i] = a[i] + b[i];
-}
-
-void prefix_sum_in_place(float *values, size_t n) {
-    for (size_t i = 1; i < n; ++i) values[i] += values[i - 1];
-}
-```
-
-첫 loop의 각 출력은 같은 인덱스의 입력만 읽습니다. 두 번째 loop는 앞 원소의 새 값에 의존하므로 변환 시 그 순서를 보존해야 합니다. 이 차이는 vectorizer 진단과 작은 입력을 이용한 scalar/SIMD 결과 비교로 확인합니다.
-
-누적 합은 매출 장부의 앞 줄 잔액을 다음 줄이 이어받는 것과 같습니다. 컴파일러가 그 순서를 지키면서 코드를 바꿀 수는 있지만, 단순히 여러 줄을 동시에 계산해도 같은 결과가 되는 것은 아닙니다.
-
-## ISA별 벡터 길이와 tail
-
-NEON Advanced SIMD는 고정 폭 벡터를 사용하고, SVE는 구현별 벡터 길이를 실행 시 질의하는 vector-length-agnostic 모델입니다. SVE 코드는 현재 남은 원소에 predicate를 만들고 그 predicate로 load/store를 제한합니다. MVE(Helium)는 Cortex-M 계열의 별도 ISA이며 NEON과 intrinsic/API가 같지 않습니다. 각 API는 [Arm ACLE 문서](https://developer.arm.com/documentation/101028/latest/)와 대상 compiler의 header에서 확인합니다.
-
-아래 SVE loop는 float 배열의 길이가 임의일 때 마지막 부분도 predicate로 제한합니다. `svcntw()`는 32-bit lane 수를 반환하므로 네 원소씩 고정 증가시키는 코드와 달리 구현의 vector 길이에 맞춰 다음 구간으로 이동합니다.
-
-Predicate는 마지막 묶음에서 유효 원소만 통과시키는 출입문처럼 동작합니다. 그래도 pointer와 남은 길이는 호출자가 올바르게 관리해야 합니다.
-
-```c title="simd-add-sve.c"
-#include <arm_sve.h>
-#include <stddef.h>
-
-void add_f32_sve(const float * restrict a, const float * restrict b,
-                 float * restrict out, size_t count) {
-    size_t i = 0;
-    while (i < count) {
-        const svbool_t pg = svwhilelt_b32(i, count);
-        const svfloat32_t va = svld1_f32(pg, a + i);
-        const svfloat32_t vb = svld1_f32(pg, b + i);
-        svst1_f32(pg, out + i, svadd_f32_x(pg, va, vb));
-        i += svcntw();
+int main(void) {
+    float a[17], b[17], out[18], ref[18];
+    for (int i = 0; i < 17; ++i) { a[i] = (float)i * 0.5f; b[i] = (float)(17 - i); }
+    int bad = 0;
+    for (size_t n = 0; n <= 17; ++n) {
+        memset(out, 0x7f, sizeof out);       /* poison, including one past n */
+        memcpy(ref, out, sizeof ref);
+        for (size_t i = 0; i < n; ++i) ref[i] = a[i] + b[i];
+        add_f32_neon(a, b, out, n);
+        if (memcmp(out, ref, sizeof out) != 0) { printf("mismatch at n=%zu\n", n); bad = 1; }
     }
+    printf("%s\n", bad ? "FAIL" : "lengths 0..17 match scalar, element n untouched");
+    return bad;
 }
 ```
 
-SVE 지원은 CPU와 운영체제 실행 환경에서 확인해야 하며, SVE의 존재만으로 모든 구현의 vector 길이나 처리량이 같다고 가정하지 않습니다. MVE도 tail predicate로 유효 lane만 접근할 수 있지만 NEON 코드와 섞어 쓸 수 없으므로 Cortex-M용 compiler와 헤더로 따로 빌드합니다.
+```bash
+clang -O2 -Wall -Wextra -fsanitize=address,undefined neon_test.c -o neon_test && ./neon_test
+```
 
-아래 MVE 예제는 signed 16-bit 두 배열을 더합니다. 호출자는 모든 lane의 합이 `int16_t` 범위 안에 든다는 조건을 지켜야 합니다. 마지막 1~7개 원소도 vector 명령으로 처리하며, predicate가 유효한 lane만 load/store하도록 제한합니다.
+```text
+lengths 0..17 match scalar, element n untouched
+```
+
+`restrict`는 "겹쳐도 처리한다"는 표지가 아니라 호출자가 지킬 약속입니다. 겹치는 버퍼를 넘기면 C의 alias 규칙을 어긴 것이 되고, 컴파일러는 겹치지 않는다고 가정한 코드를 그대로 실행합니다. 제자리 연산이나 부분 겹침이 필요한 API라면 이 intrinsic 함수를 쓰지 않습니다. intrinsic 코드에서 `restrict`만 빼도 겹침 검사가 생기지는 않습니다. 컴파일러가 실행 중 검사를 넣는 것은 위 `add_arrays`처럼 자동 vectorize하는 C loop뿐입니다.
+
+## Cortex-M의 MVE — predicate tail
+
+MVE(M-profile Vector Extension, 상품명 Helium)는 Cortex-M55·M85 같은 Cortex-M용 SIMD입니다. NEON과 이름이 비슷한 intrinsic이 있지만 별도 ISA이고 header도 `arm_mve.h`로 따로입니다. MVE는 그림 아래쪽의 predicate tail을 쓸 수 있습니다. 아래 함수는 signed 16-bit 두 배열을 더하고, 마지막 1~7개 원소도 vector 명령으로 처리합니다. 호출자는 모든 합이 `int16_t` 범위 안에 든다는 조건을 지켜야 합니다.
 
 ```c title="simd-add-mve.c"
 #include <arm_mve.h>
@@ -138,21 +199,38 @@ void add_i16_mve(const int16_t * restrict a, const int16_t * restrict b,
 }
 ```
 
-마지막 조각 이후 pointer는 유효 범위의 one-past까지만 이동합니다. 이 intrinsic 조합은 compiler header로 확인하며, 다른 ACLE/compiler version에서 이름이나 target flags를 다시 점검합니다.
+`vctp16q(lanes)`는 앞쪽 `lanes`개 lane만 켠 predicate를 만들고, `_z`가 붙은 load는 꺼진 lane을 0으로 채우고, `_p`가 붙은 store는 꺼진 lane을 메모리에 쓰지 않으며, `_x`가 붙은 연산은 꺼진 lane의 결과 값을 정하지 않습니다(Arm ACLE의 predication suffix 정의). 이 예제에서는 꺼진 lane의 값이 store에서 버려지므로 `_x`로 충분합니다. GCC로 컴파일한 결과에서 loop 본문을 보면 이렇습니다.
 
-## OpenMP SIMD와 정렬 계약
+```bash
+arm-none-eabi-gcc -ffreestanding -mcpu=cortex-m55 -mfloat-abi=hard -O2 -c simd-add-mve.c
+arm-none-eabi-objdump -d --no-show-raw-insn simd-add-mve.o
+```
 
-OpenMP `simd`는 반복을 SIMD lane으로 분배할 수 있다는 계약을 표시합니다. `aligned(a:64)`는 컴파일러에게 `a`가 64-byte 경계에 정렬돼 있다고 알려 주므로, allocator와 offset이 실제로 그 보장을 유지할 때만 적습니다. 정렬되지 않은 pointer에 선언만 붙이면 잘못된 최적화가 발생할 수 있습니다. [OpenMP SIMD 지시문](https://www.openmp.org/spec-html/5.2/openmpse60.html)에서 loop와 aligned 조건을 확인합니다.
+```text
+  1c:	vctp.16	lr
+  20:	vpst
+  24:	vldrht.u16	q2, [r0, #0]
+  28:	vpst
+  2c:	vldrht.u16	q1, [r1, #0]
+  30:	vpst
+  34:	vaddt.i16	q3, q2, q1
+  ...
+  3c:	vpst
+  40:	vstrht.16	q3, [r2, #0]
+```
 
-```c title="simd-openmp.c"
+`vctp.16`이 predicate를 만들고, `vpst` 다음의 `t`가 붙은 명령(`vldrht`, `vaddt`, `vstrht`)이 켜진 lane에만 동작합니다. scalar tail loop는 없습니다. Clang 23.1.7(`--target=arm-none-eabi`)도 같은 `vctp.16`·`vldrht.u16`·`vaddt.i16`·`vstrht.16`을 내고, loop 끝을 low-overhead loop 명령 `le`로 닫습니다. 이 결과는 컴파일만 한 것이고 Cortex-M55 보드나 QEMU에서 실행하지는 않았습니다. `-ffreestanding`은 이 toolchain에 C 라이브러리 header가 없어 `stdint.h`를 GCC 자체 header로 쓰기 위해 붙였습니다.
+
+Cortex-A의 SVE도 같은 predicate 방식(`svwhilelt_b32`)을 쓰며, 예제와 생성 명령은 [Performance Engineering 2-09의 SVE 절](/blog/embedded/performance-engineering/part2-09-simd-neon)에 있습니다.
+
+## OpenMP SIMD와 계약
+
+OpenMP `simd` 지시문은 "이 loop는 SIMD lane으로 나눠 실행해도 된다"고 컴파일러에 알려 줍니다. thread를 만드는 `parallel for`와는 다른 지시문입니다. 위 `sum_array`처럼 덧셈 순서를 지켜야 해서 lane별 부분합을 쓸 수 없던 loop에, `reduction(+:sum)`으로 lane별 부분합을 허락할 수 있습니다.
+
+```c title="omp.c"
 #include <stddef.h>
 
-void multiply_arrays(const float *a, const float *b, float *out, size_t n) {
-    #pragma omp simd
-    for (size_t i = 0; i < n; ++i) out[i] = a[i] * b[i];
-}
-
-float sum_array(const float *values, size_t n) {
+float sum_array_omp(const float *values, size_t n) {
     float sum = 0.0f;
     #pragma omp simd reduction(+:sum)
     for (size_t i = 0; i < n; ++i) sum += values[i];
@@ -160,35 +238,53 @@ float sum_array(const float *values, size_t n) {
 }
 ```
 
-OpenMP SIMD pragma는 여러 compiler가 구현하지만 진단과 생성 결과는 compiler·version·target에 따라 다릅니다. 이 예제의 `sum_array`는 합산 순서가 바뀔 수 있으므로 허용 오차를 정한 뒤 사용합니다. 병렬 thread 생성을 뜻하는 `parallel for`와 SIMD lane 분할인 `simd`도 구분합니다.
+```bash
+gcc-16 -O3 -fopenmp-simd -fopt-info-vec-optimized -c omp.c
+```
+
+```text
+omp.c:6:49: optimized: loop vectorized using 16 byte vectors and unroll factor 4
+```
+
+`-fopenmp-simd`는 thread runtime 없이 `simd`·`declare simd` 같은 SIMD 관련 지시문만 처리하고 나머지 OpenMP 지시문은 무시하는 GCC 옵션입니다. `-ffast-math`를 파일 전체에 거는 대신 이 loop에만 순서 변경을 허락한 셈이므로, 결과가 scalar 합과 마지막 자리에서 다를 수 있다는 점을 받아들일 때만 씁니다.
+
+`#pragma omp simd aligned(values:64)`처럼 쓰는 `aligned` 절도 같은 성격입니다. 컴파일러에게 `values`가 64-byte 경계에 있다고 *약속*하는 것이지, 정렬을 만들어 주지 않습니다. allocator와 offset이 실제로 그 정렬을 보장할 때만 적습니다. 정렬을 만드는 방법은 [8-02: 메모리 정렬과 패딩](/blog/embedded/modern-recipes/part8-02-memory-alignment)에 있습니다. 지시문의 정확한 조건은 [OpenMP 5.2 `simd` construct](https://www.openmp.org/spec-html/5.2/openmpse60.html)에서 확인합니다.
 
 ## 측정 순서
 
-벡터 폭은 한 명령에 담기는 데이터 수이지 프로그램 전체의 가속 배수가 아닙니다. 메모리 대역폭, cache miss, 정렬, tail 비율, 호출 비용, compiler의 instruction 선택이 결과를 바꿉니다. scalar baseline과 최적화된 결과를 같은 입력·compiler·target 조건에서 비교하고, 실행 시간과 함께 출력 검증을 남깁니다.
+vector 폭은 명령 하나에 담기는 원소 수이지 프로그램 전체의 가속 배수가 아닙니다. 메모리 대역폭, cache miss, tail 비율, 호출 비용이 결과를 바꿉니다. 그래서 측정은 다음 순서로 합니다.
 
-최적화 전후에는 작은 길이 0·1·vector 폭 바로 아래·같음·위, 비배수 길이, 큰 입력, 허용된 alias 관계를 검사합니다. 유한 범위의 샘플만 통과했다고 모든 수치 입력의 동등성이 입증되는 것은 아니며, saturation·rounding·NaN 같은 의미도 따로 확인합니다.
+1. scalar 기준 코드와 바꾼 코드를 같은 입력·컴파일러·target으로 빌드합니다.
+2. 길이 0, 1, lane 수 바로 아래·같음·위, 큰 입력에서 결과를 비교합니다. `float`라면 허용 오차를, 정수라면 overflow·saturation 의미를 먼저 정합니다.
+3. 대상 보드에서 실행 시간을 반복 측정합니다. host나 다른 코어에서 잰 값은 대상의 성능을 대신하지 않습니다.
 
 ## 자주 보는 함정
 
-**tail 누락**은 길이가 벡터 폭의 배수일 때만 우연히 드러나지 않습니다. vector loop 다음에 scalar tail을 두거나 predicate load/store를 사용하고, 포인터 연산 자체가 범위를 넘지 않는지 확인합니다.
-
-**alias를 단정**하면 compiler가 runtime check를 만들거나 loop를 scalar로 남길 수 있습니다. `restrict`는 성능 힌트이면서 호출자의 언어 계약이므로, 실제 버퍼 관계와 함께 결정합니다.
-
-**intrinsic 수를 세어 성능을 예측**하면 load/store, shuffle, register spill과 메모리 병목을 놓칩니다. 생성 assembly는 구현 확인 수단이고, 성능 결론은 대상 workload에서 반복 측정해야 합니다.
+- **tail을 빠뜨립니다.** 테스트 입력 길이가 우연히 lane 수의 배수면 통과하고, 실제 데이터에서만 배열 끝을 넘습니다. 위 `neon_test.c`처럼 lane 수 근처의 길이를 모두 넣습니다.
+- **`restrict`를 겹칠 수 있는 버퍼에 붙입니다.** 컴파일러는 실행 중 겹침 검사를 빼고 vectorize하므로, 겹치는 버퍼가 들어오면 결과가 틀립니다. 겹칠 수 있다면 `restrict`를 빼고 4행 loop처럼 컴파일러의 검사 코드에 맡깁니다.
+- **"vectorized" 보고를 가속으로 읽습니다.** 위 Clang `sum_array`처럼 보고는 vectorized인데 핵심 연산은 scalar로 남을 수 있습니다. assembly와 대상 보드 측정으로 확인합니다.
 
 ## 정리
 
-- 일반 C loop로 시작해 compiler 진단과 assembly를 확인합니다.
-- alias, 반복 간 의존성, 정수·실수 overflow와 재정렬 허용 범위를 정합니다.
-- vector tail을 처리하고 `restrict`·OpenMP `aligned` 전제를 실제 호출자가 지키게 합니다.
-- NEON, MVE, SVE는 별도 ISA와 API로 다룹니다.
-- vector 폭을 speedup으로 바꾸어 말하지 말고 대상 입력에서 측정합니다.
+- 일반 C loop로 시작하고, GCC `-fopt-info-vec-*`나 Clang `-Rpass*`로 보고를 받은 뒤 assembly까지 확인합니다.
+- `restrict`가 없으면 GCC는 실행 중 겹침 검사를 넣고, 반복 사이 의존성이 있는 loop는 vectorize하지 않습니다.
+- `float` 합은 덧셈 순서를 바꾸지 않는 한 lane별 부분합으로 나눌 수 없으며, `-ffast-math`나 OpenMP `reduction`으로 순서 변경을 허락해야 합니다. 보고가 "vectorized"여도 assembly에서 확인합니다.
+- GCC `-O2`는 very-cheap 비용 모델이라 실행 중 alias 검사가 필요한 loop는 vectorize하지 않고, 나머지 loop도 `-O3`보다 엄격한 이득 기준을 넘어야 합니다.
+- tail은 NEON에서는 scalar loop로, MVE·SVE에서는 predicate로 처리하고, lane 수 근처의 길이로 검사합니다.
 
-다음 편에서는 행렬·픽셀·FFT 예제를 NEON과 CMSIS-DSP의 계약에 맞춰 살펴봅니다.
+다음 편 [8-08: ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon)는 행렬 곱·FFT·이미지 필터를 NEON과 CMSIS-DSP로 구현하면서 이 글의 확인 절차를 실제 알고리즘에 적용합니다.
 
 ## 관련 항목
 
-- [8-06: NUMA](/blog/embedded/modern-recipes/part8-06-numa)
-- [8-08: ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon)
-- [PE 2-09: SIMD NEON](/blog/embedded/performance-engineering/part2-09-simd-neon)
-- [8-03: Cache Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment)
+- [Embedded Performance Engineering 2-09: SIMD·NEON 활용](/blog/embedded/performance-engineering/part2-09-simd-neon) — NEON intrinsic 기초, dot product 측정, SVE 예제
+- [8-08: ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon) — 행렬 곱·FFT·이미지 필터에 NEON 적용
+- [8-02: 메모리 정렬과 패딩](/blog/embedded/modern-recipes/part8-02-memory-alignment) — OpenMP `aligned`가 전제하는 정렬을 실제로 만드는 방법
+- [8-03: Cache Line Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment) — SoA 배치로 SIMD가 연속 메모리를 읽게 만드는 방법
+- [8-06: NUMA Memory Topology](/blog/embedded/modern-recipes/part8-06-numa) — 이전 편. 여러 core가 메모리를 나눠 쓸 때 데이터를 어느 node에 둘지
+
+## 1차 자료
+
+- [GCC 16 `-fvect-cost-model`](https://gcc.gnu.org/onlinedocs/gcc-16.2.0/gcc/Optimize-Options.html): `dynamic`·`cheap`·`very-cheap` 비용 모델의 정의입니다.
+- [GCC Developer Options](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html), [Clang optimization remark](https://clang.llvm.org/docs/UsersManual.html#options-to-emit-optimization-reports): `-fopt-info`·`-Rpass` 보고 옵션입니다.
+- [Arm ACLE](https://github.com/ARM-software/acle): MVE intrinsic의 `_z`·`_p`·`_x` suffix와 `vctp16q`의 정의입니다.
+- [OpenMP 5.2 `simd` construct](https://www.openmp.org/spec-html/5.2/openmpse60.html), [`aligned` clause](https://www.openmp.org/spec-html/5.2/openmpse33.html): `reduction`·`aligned`의 계약입니다.

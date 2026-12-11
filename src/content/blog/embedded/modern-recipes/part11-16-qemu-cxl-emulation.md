@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 왜 에뮬레이션이 필요한가
 
-[Ch 149](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)에서 CXL의 PHY·프로토콜을 봤습니다. 그런데 드라이버 prototype이나 BIOS의 CXL 초기화 코드를 손보려면 *디바이스가 실제로 있어야* 합니다. 실 Type 3 카드와 그것을 꽂을 CXL 지원 보드가 모두 필요합니다. 개발자 한 명이 책상 위에서 시작하기엔 문턱이 높습니다.
+[11-15 PCIe에서 CXL로](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)에서 CXL의 PHY·프로토콜을 봤습니다. 그런데 드라이버 prototype이나 BIOS의 CXL 초기화 코드를 손보려면 *디바이스가 실제로 있어야* 합니다. 실 Type 3 카드와 그것을 꽂을 CXL 지원 보드가 모두 필요합니다. 개발자 한 명이 책상 위에서 시작하기엔 문턱이 높습니다.
 
 QEMU는 그 문턱을 없애 줍니다. Linux guest 입장에서는 `lspci`에도 잡히고 `/sys/bus/cxl/devices/`에도 등록되는 CXL 디바이스가 생깁니다. 대여한 장비를 반납할 걱정 없이 커널 모듈을 몇 번이고 다시 올렸다 내렸다 할 수 있는 셈입니다.
 
@@ -193,12 +193,12 @@ QEMU가 흉내 내지 못하는 영역이 있습니다. 아래에 해당하는 �
 - 자주 걸리는 지점은 q35 미사용, `memdev=` 사용, FMW 크기, guest 커널 6.3 미만입니다.
 - mock 토폴로지는 `tools/testing/cxl/`의 `cxl_test`로, `modprobe cxl_test`로 QEMU 없이 올립니다.
 
-다음 편은 **Ch 151: Linux CXL 드라이버 분석** — `drivers/cxl/` 디렉터리의 코드를 진입점부터 sysfs까지 분해합니다.
+다음 편은 [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) — `drivers/cxl/` 디렉터리의 코드를 진입점부터 sysfs까지 분해합니다.
 
 ## 관련 항목
 
-- [Ch 149: PCIe → CXL 진화](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
-- [Ch 151: Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) (다음 편)
+- [11-15 PCIe에서 CXL로](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
+- [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) (다음 편)
 - [CXL 4.0 Internals Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation) — 지원 범위·CEDT 구조·4.0 기능 현황
 - [Bootloader Internals Ch 35: EFI·UEFI에서 CXL 초기화](/blog/embedded/bootloader/chapter35-uefi-cxl-init) — CEDT 생성
 - [Kernel Debugging Ch 8: CXL 커널 드라이버 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)

@@ -73,7 +73,7 @@ $$T_{\text{cpu}}(N) = \frac{N}{BW_{\text{cpu}}}, \qquad T_{\text{dma}}(N) = T_{\
 
 $$\text{CPU 점유}_{\text{cpu}} = \frac{N}{BW_{\text{cpu}}}, \qquad \text{CPU 점유}_{\text{dma}} = T_{\text{setup}} + T_{\text{done}}$$
 
-따라서 손익분기점은 N / BW_cpu = T_setup + T_done이 되는 N이고, 그보다 큰 복사는 DMA로 넘기면 CPU 시간을 아낍니다. 단, CPU가 그동안 할 다른 일이 없다면 아낀 CPU 시간은 쓸모가 없고 경과 시간만 남습니다. T_done의 하한으로 Cortex-M4의 인터럽트 진입(최대 12 cycle)과 복귀(12 cycle, TRM 3.9.1)를 쓸 수 있지만, 드라이버와 RTOS가 더하는 시간은 대상에서 재야 합니다.
+따라서 손익분기점은 N / BW_cpu = T_setup + T_done이 되는 N이고, 그보다 큰 복사는 DMA로 넘기면 CPU 시간을 아낍니다. 단, CPU가 그동안 할 다른 일이 없다면 아낀 CPU 시간은 쓸모가 없고 경과 시간만 남습니다. T_done의 하한으로 Cortex-M4의 인터럽트 진입(최대 12 cycle)과 복귀(10 cycle, Cortex-M4 TRM r0p1 3.9.2)를 쓸 수 있지만, 드라이버와 RTOS가 더하는 시간은 대상에서 재야 합니다.
 
 ## 측정 절차
 
@@ -176,5 +176,5 @@ HAL_DMA_Start(&hdma, (uint32_t)&val, (uint32_t)&reg, 1);
 
 ## 참고 자료
 
-- Cortex-M4 Technical Reference Manual (DDI 0439B) 표 3-1, 3.3.2, 3.9.1
+- Cortex-M4 Technical Reference Manual (DDI 0439B) 표 3-1, 3.3.2; [Cortex-M4 TRM r0p1 (100166_0001_04_en)](https://developer.arm.com/documentation/100166/0001/) 3.9.2
 - [STM32CubeH7 HAL driver](https://github.com/STMicroelectronics/stm32h7xx-hal-driver) (`stm32h7xx_hal_dma.h`, `stm32h7xx_hal_dcmi.h`, `stm32h7xx_hal_uart.h`)

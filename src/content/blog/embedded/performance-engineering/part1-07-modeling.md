@@ -127,8 +127,8 @@ $$C(N) = \frac{N}{1 + \alpha(N-1) + \beta N(N-1)}$$
 
 | 구성 요소 | cycle | 근거 |
 |---|---:|---|
-| 인터럽트 진입 | 12 | Cortex-M4 TRM(DDI 0439B) 3.9.1, wait state 없는 메모리 기준 최대값 |
-| 인터럽트 복귀 | 12 | 같은 절 |
+| 인터럽트 진입 | 12 | Cortex-M4 TRM r0p1 3.9.2, wait state 없는 메모리 기준 최대값 |
+| 인터럽트 복귀 | 10 | 같은 절 |
 | 센서 읽기 | TBD | 버스 클럭과 주변장치 데이터시트, 또는 DWT 측정 |
 | 제어 계산 | TBD | static 분석 상한, 또는 DWT 측정 최대(보장 아님) |
 | 출력 | TBD | 주변장치 데이터시트 |
@@ -191,4 +191,4 @@ Amdahl 법칙에서 작은 serial 부분이 한계를 결정합니다. *측정 �
 - S. Williams, A. Waterman, D. Patterson, [Roofline: An Insightful Visual Performance Model for Floating-Point Programs and Multicore Architectures](https://www2.eecs.berkeley.edu/Pubs/TechRpts/2008/EECS-2008-134.html), UCB/EECS-2008-134
 - John L. Gustafson, [Reevaluating Amdahl's Law](http://www.johngustafson.net/pubs/pub13/amdahl.htm)
 - Neil J. Gunther, [Universal Scalability Law](http://www.perfdynamics.com/Manifesto/USLscalability.html)
-- Cortex-M4 Technical Reference Manual (DDI 0439B) 3.9.1
+- [Cortex-M4 TRM r0p1 (100166_0001_04_en)](https://developer.arm.com/documentation/100166/0001/) 3.9.2 Interrupt latency

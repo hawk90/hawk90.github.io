@@ -197,7 +197,7 @@ activation 범위는 calibration 입력에서 정해집니다. 실제 deploy 분
 
 > ⚠️ 양자화 식의 부호
 
-`(q - zero_point) × scale`의 부호를 바꿔 쓰면 전처리가 틀립니다. 모델 input tensor의 scale·zero_point를 읽어 그대로 씁니다([12-03](/blog/embedded/modern-recipes/part12-03-npu-architecture)).
+`(q - zero_point) × scale`의 부호를 바꿔 쓰면 전처리가 틀립니다. 모델 input tensor의 scale·zero_point를 읽어 그대로 씁니다.
 
 > ⚠️ INT8 가속기에 float 입력
 

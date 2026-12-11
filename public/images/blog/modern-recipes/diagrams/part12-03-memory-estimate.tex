@@ -1,0 +1,16 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ box/.style={draw=nodebord,rounded corners,minimum width=3.5cm,minimum height=1.4cm,align=center}]
+\node[box,fill=absfill] (flash) at (0,0) {Off-chip Flash\\[2pt]constants / Axi1};
+\node[box,fill=clifill] (sram) at (5,0) {Shared SRAM / Axi0\\[2pt]activations and buffers};
+\node[box,fill=impfill] (npu) at (10,0) {NPU operations\\[2pt]consume and produce};
+\draw[-{Stealth},draw=edgec] (flash.east) -- (sram.west);
+\draw[{Stealth}-{Stealth},draw=edgec] (sram.east) -- (npu.west);
+\node[align=center] at (5,1.7) {Selected Shared\_Sram allocation view};
+\node[align=center] at (5,-1.7) {Conceptual data supply; not a chip layout or systolic array};
+\end{tikzpicture}
+\end{document}

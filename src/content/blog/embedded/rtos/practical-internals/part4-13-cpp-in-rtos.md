@@ -213,7 +213,7 @@ pointer는 trivially copyable이라 통과하지만, 가리키는 객체의 수�
 
 ## ETL — Embedded Template Library
 
-ETL(Embedded Template Library)의 `etl::vector<T, N>` 같은 container는 용량을 template 인자로 정해 객체 안에 저장소를 둡니다. 용량을 넘으면 어떻게 되는지는 설정에 달려 있습니다. ETL 문서의 "Error handler" 페이지는 `ETL_THROW_EXCEPTIONS`(예외), `ETL_USE_ASSERT_FUNCTION`(사용자 assert handler), `ETL_LOG_ERRORS`(사용자 error callback), `ETL_NO_CHECKS`(검사 없음)를 들고, 아무것도 정의하지 않으면 `assert`를 쓴다고 적습니다. `assert`는 `NDEBUG`가 정의된 release build에서 사라지므로, 기본 설정의 release build에서는 용량 초과가 조용히 지나갑니다. 같은 페이지는 push/pop 검사(`ETL_CHECK_PUSH_POP`)가 기본으로 꺼져 있고 호출 쪽이 full/empty를 확인한다는 전제라고 적습니다. ETL은 이 글에서 빌드하지 않았습니다. [Embedded C++ ETL](/blog/embedded/embedded-cpp/part4-02-etl-library)에서 구체적인 사용을 이어갑니다.
+ETL(Embedded Template Library)의 `etl::vector<T, N>` 같은 container는 용량을 template 인자로 정해 객체 안에 저장소를 둡니다. 용량을 넘으면 어떻게 되는지는 설정에 달려 있습니다. ETL 20.49.0의 `error_handler.h`는 `ETL_THROW_EXCEPTIONS`(예외), `ETL_USE_ASSERT_FUNCTION`(사용자 assert handler), `ETL_LOG_ERRORS`(사용자 error callback), `ETL_NO_CHECKS`(검사 없음) 가운데 하나를 고르게 하고, 아무것도 정의하지 않았을 때는 `ETL_DEBUG`(또는 `DEBUG`·`_DEBUG`)가 있으면 `assert`를, 없으면 아무 일도 하지 않습니다. 게다가 `push_back`의 용량 검사는 `ETL_CHECK_PUSH_POP`을 정의해야 켜지므로, 아무 설정 없이 쓰면 용량을 넘는 `push_back`이 그대로 저장소 밖에 씁니다. 설정마다 용량 초과가 어떻게 드러나는지 실행해 본 결과는 [Embedded C++ 4-02: ETL](/blog/embedded/embedded-cpp/part4-02-etl-library)에 있습니다.
 
 ## 컴파일러 플래그 — RTTI와 Exception
 
