@@ -182,7 +182,7 @@ IRQ8 priority 0x80 -> ASSERT failed: portable/GCC/ARM_CM3/port.c line 803
 
 ISR이 trigger 되고 *실제 ISR 코드 첫 줄이 실행될 때*까지의 시간을 말합니다.
 
-Cortex-M4 TRM(ARM DDI 0439B) 3.9.1은 하드웨어 부분을 이렇게 적습니다. wait state가 없는 메모리에서 인터럽트 assert부터 ISR 첫 명령까지 최대 **12 cycle**이고(첫 명령 fetch는 stack push와 병렬), 복귀도 12 cycle, 연속 인터럽트의 tail-chaining은 **6 cycle**입니다. 나눗셈 명령은 버리고 다시 시작하며, LDM/STM은 중단 후 이어서 실행합니다.
+STM32F4 계열이 쓰는 Cortex-M4 r0p1의 TRM(Arm 100166_0001_04_en) 3.9.2는 하드웨어 부분을 이렇게 적습니다. wait state가 없는 메모리에서 인터럽트 assert부터 ISR 첫 명령까지 최대 **12 cycle**이고(첫 명령 fetch는 stack push와 병렬), 복귀는 10 cycle, 연속 인터럽트의 tail-chaining은 **6 cycle**입니다. 나눗셈 명령은 버리고 다시 시작하며, LDM/STM은 중단 후 이어서 실행합니다.
 
 이 숫자는 조건이 붙은 하드웨어 상한입니다. 다음은 그 위에 더해집니다.
 
@@ -274,7 +274,7 @@ ARMv7-M에서 single-copy atomic이 보장되는 것은 byte 접근, halfword �
 - **Top-Half (ISR) + Bottom-Half (task)** 패턴에서 ISR이 연달아 들어오면 task가 굶고 queue가 넘칩니다(QEMU UART 실험: 10바이트 중 6바이트 drop).
 - FreeRTOS의 **FromISR API**, `xHigherPriorityTaskWoken`, `portYIELD_FROM_ISR()` 3종 세트를 사용합니다.
 - Cortex-M priority는 *값이 작을수록 높습니다*. `configMAX_SYSCALL_INTERRUPT_PRIORITY` 경계에 주의해야 합니다.
-- Cortex-M4의 하드웨어 진입 지연은 zero wait state에서 최대 12 cycle(TRM 3.9.1)이고, 그 위에 critical section과 상위 ISR 시간이 더해집니다.
+- Cortex-M4의 하드웨어 진입 지연은 zero wait state에서 최대 12 cycle(TRM r0p1 3.9.2)이고, 그 위에 critical section과 상위 ISR 시간이 더해집니다.
 - 정렬된 32비트 load/store는 atomic이지만 `counter++`는 세 명령입니다.
 
 다음 편에서는 **동기화 기초**를 다룹니다. Critical Section과 Mutual Exclusion을 살펴봅니다.
@@ -284,7 +284,7 @@ ARMv7-M에서 single-copy atomic이 보장되는 것은 byte 접근, halfword �
 - [FreeRTOS V11.2.0 queue.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/queue.h)와 [semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/semphr.h): FromISR 반환값·제약
 - [ARM_CM3 port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c): `vPortValidateInterruptPriority`(L803)
 - [event_groups.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/event_groups.c): `xEventGroupSetBitsFromISR`의 daemon 위임(L826)
-- ARM DDI 0439B (Cortex-M4 TRM) 3.9.1, ARM DDI 0403E.b A3.5.3·B1.5.4·B1.5.6
+- [Arm 100166_0001_04_en (Cortex-M4 TRM r0p1)](https://developer.arm.com/documentation/100166/0001/) 3.9.2, ARM DDI 0403E.b A3.5.3·B1.5.4·B1.5.6
 - Linux v6.12 `Documentation/networking/napi.rst`
 
 QEMU 실험은 FreeRTOS V11.2.0 `ARM_CM3` + `heap_4`, arm-none-eabi-gcc 16.2.0 `-O2`, QEMU 11.1.3 `mps2-an385 -icount shift=5`입니다. 순서와 개수는 커널·주변 장치 모델에서 나오지만, QEMU UART에는 baud rate 지연이 없다는 점이 실제 보드와 다릅니다.
