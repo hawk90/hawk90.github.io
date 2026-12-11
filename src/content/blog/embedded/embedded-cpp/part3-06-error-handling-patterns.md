@@ -25,7 +25,7 @@ topics: ["embedded"]
 3. 실패 맥락은 모듈 경계에서 한 번만 붙입니다.
 4. fatal이면 다음 부팅에서 검증할 수 있는 기록을 남기고 reset합니다.
 
-![에러가 흘러가는 길: 드라이버가 Result로 실패를 돌려주면 policy_of(e).retry가 예일 때만 정해진 횟수 안에서 다시 읽고, 다 실패하거나 재시도 대상이 아니면 모듈 경계에서 ErrorContext로 감쌉니다. 호출자는 policy_of(code).severity에 따라 Recoverable이면 기본값이나 마지막 값을 쓰고, Degraded면 그 기능만 끄고, Fatal이면 fatal_error()가 CrashInfo를 기록하고 reset하며, 다음 부팅에서 crash_valid()가 참이면 보고합니다](/images/blog/embedded-cpp/diagrams/part3-06-error-flow.svg)
+![에러가 흘러가는 길: 드라이버가 Result로 실패를 돌려주면 정책 표가 허락할 때만 정해진 횟수 안에서 재시도하고, 모듈 경계에서 ErrorContext로 감쌉니다. 호출자는 심각도에 따라 기본값을 쓰거나 그 기능만 끄고, Fatal이면 CrashInfo를 기록해 reset한 뒤 다음 부팅에서 보고합니다](/images/blog/embedded-cpp/diagrams/part3-06-error-flow.svg)
 
 그림의 위 줄이 결정 1·2, 가운데가 결정 3, 아래 오른쪽이 결정 4입니다. 예제는 `std::expected`(C++23)와 `std::source_location`(C++20)을 쓰고, 그 기준으로만 빌드했습니다. C++23 이전 환경에서 쓸 수 있는 대안은 Part 3-05의 `tl::expected`입니다. 센서는 실패 횟수를 정할 수 있는 가짜 장치로 바꿔 host에서 실행했고, fatal 경로만 Cortex-M4용으로 컴파일했습니다. 보드에서는 돌리지 않았습니다.
 
