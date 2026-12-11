@@ -128,7 +128,7 @@ FreeRTOS에서 configUSE_PREEMPTION은 자동 선점 정책을 선택합니다. 
 
 ## 비용 — 얼마나 걸리는가
 
-비용의 하드웨어 부분은 Cortex-M4 TRM(DDI 0439B 3.9.1)이 줍니다. zero wait state에서 예외 진입 12 cycle, 복귀 12 cycle, tail-chaining 6 cycle입니다. 그 위에 PendSV 코드가 저장·복원하는 레지스터 수가 더해지는데, 위 실험처럼 FP를 쓴 task는 소프트웨어 저장만 16 word가 많습니다. 이 장에서는 실제 보드의 cycle을 재지 않았고, QEMU는 cycle을 모델링하지 않으며 DWT CYCCNT도 0으로 읽힙니다(1-10).
+비용의 하드웨어 부분은 Cortex-M4 TRM r0p1(100166_0001_04_en 3.9.2)이 줍니다. zero wait state에서 예외 진입 최대 12 cycle, 복귀 10 cycle, tail-chaining 6 cycle입니다. 그 위에 PendSV 코드가 저장·복원하는 레지스터 수가 더해지는데, 위 실험처럼 FP를 쓴 task는 소프트웨어 저장만 16 word가 많습니다. 이 장에서는 실제 보드의 cycle을 재지 않았고, QEMU는 cycle을 모델링하지 않으며 DWT CYCCNT도 0으로 읽힙니다(1-10).
 
 측정할 때는 yield 요청부터 다음 태스크 실행까지인지, PendSV handler만인지 먼저 정합니다. 2-03의 `traceTASK_SWITCHED_IN()` 위치에서 DWT를 읽으면 "선택 직후"까지가 되고, 다음 task의 첫 명령에서 읽으면 레지스터 복원까지 들어갑니다. 반복 표본의 최대 관찰값은 WCET 보장값이 아닙니다.
 
@@ -183,7 +183,7 @@ MMU가 있는 시스템에서는 주소 공간도 context의 일부입니다. �
 ## 근거 자료
 
 - [FreeRTOS V11.2.0 ARM_CM4F port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c): 초기 프레임(L213-L226)·PendSV(L516-L540)·SVC.
-- ARM DDI 0403E.b B1.5.6·B1.5.7(예외 frame, FP frame), ARM DDI 0439B 3.9.1(진입·복귀 cycle).
+- ARM DDI 0403E.b B1.5.6·B1.5.7(예외 frame, FP frame), Arm 100166_0001_04_en(Cortex-M4 TRM r0p1) 3.9.2(진입·복귀 cycle).
 - QEMU 실험: `frames.c`, FreeRTOS V11.2.0 `ARM_CM4F` + `heap_4`, arm-none-eabi-gcc 16.2.0, QEMU 11.1.3 `mps2-an386 -icount shift=5`.
 - [Arm AAPCS32 2025Q1](https://github.com/ARM-software/abi-aa/blob/2025Q1/aapcs32/aapcs32.rst): 함수 호출의 레지스터 보존 계약.
 - [RISC-V Machine-Level ISA 1.13](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html): trap 진입과 CSR.
