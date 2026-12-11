@@ -382,7 +382,7 @@ ISR과 main이 동시에 receive하면 race가 발생합니다. ISR에서는 mut
 
 ## 관련 항목
 
-- [Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library) — etl::fsm
+- [Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library) — `etl::fsm`과 함께 쓸 ETL 고정 용량 컨테이너와 오류 처리 설정
 - [Part 4-07: Compile-time FSM](/blog/embedded/embedded-cpp/part4-07-compile-time-fsm)
 - [Part 3-08: No-RTTI 설계](/blog/embedded/embedded-cpp/part3-08-no-rtti-design) — std::variant
 - [C++ variant 계약](https://eel.is/c++draft/variant) — 단일 활성 상태 표현의 조건
