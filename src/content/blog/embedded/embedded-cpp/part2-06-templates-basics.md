@@ -81,7 +81,7 @@ double c = add<double>(1.0, 2);   // 명시: T = double, 2가 double로 변환
    4:	bx	lr
 ```
 
-두 인스턴스는 각자의 섹션(`.text._Z3addIiET_S0_S0_` 등)에 따로 생기고, 같은 소스가 타입에 맞는 명령 하나가 됐습니다. float 쪽이 FPU 명령인 것은 hard-float 옵션 덕분이며, soft-float였다면 `__aeabi_fadd` 호출이 됩니다([Part 0](/blog/embedded/embedded-cpp/00-preface#컴파일러-플래그-가이드)).
+두 인스턴스는 각자의 섹션(`.text._Z3addIiET_S0_S0_` 등)에 따로 생기고, 같은 소스가 타입에 맞는 명령 하나가 됐습니다. float 쪽이 FPU 명령인 것은 hard-float 옵션 덕분이며, soft-float였다면 `__aeabi_fadd` 호출이 됩니다([ARM 특화 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags#arm-특화-플래그)).
 
 ## 클래스 템플릿
 

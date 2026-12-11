@@ -2,7 +2,7 @@
 title: "Embedded C++ for Real Systems — 임베디드 모던 C++ 시리즈 소개"
 slug: "embedded/embedded-cpp/00-preface"
 date: 2026-04-28T09:00:00
-description: "어디까지 C++를 써도 되는가? RAII, constexpr, no-exception 설계부터 lock-free 패턴까지. 임베디드에서 안전하게 C++를 쓰는 법."
+description: "C++ 도입·자원 정리·메모리 제약·하드웨어 추상화 문제별로 시작점을 고르고, 실제 비용 비교의 범위와 40편의 읽기 순서를 안내합니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 0
 tags: [cpp, embedded, raii, constexpr, no-exception, modern-cpp, arm, templates]
@@ -11,261 +11,135 @@ featured: true
 topics: ["embedded"]
 ---
 
-## 이 시리즈를 쓰는 이유
+C로 작성한 센서 보드 펌웨어에 C++를 넣으려면, 먼저 바꾸려는 문제를 골라야 합니다. 잠금을 푸는 경로를 자꾸 빠뜨리는 문제와 최종 펌웨어 크기가 커지는 문제는 확인할 근거가 다릅니다. 전자는 자원 수명과 오류 경로를, 후자는 최종 링크 결과와 들어온 라이브러리를 살펴봐야 합니다.
 
-"임베디드에서 C++를 쓰면 안 됩니다."
+이 시리즈는 **기능 하나의 이점과 비용을 함께 확인하고, 기존 C 코드에 적용할 범위를 정하는 방법**을 다룹니다. 이 소개 글에서는 현재 문제에 맞는 시작점과 읽은 뒤 남길 판단을 고릅니다. 각 구현의 코드와 재현 절차는 아래에 연결한 본문 40편에서 살펴봅니다.
 
-이런 말을 들어본 적 있으신가요? 이 말에는 다음 이유가 따라붙습니다.
+## 읽기 전에 정할 범위
 
-- "C++는 무겁다"
-- "예외 처리가 예측 불가능하다"
-- "동적 할당이 위험하다"
-- "런타임 오버헤드가 있다"
+C의 포인터·구조체·비트 연산과 컴파일·링크 과정을 알고, C++의 클래스·생성자·소멸자 문법을 읽을 수 있는 독자를 대상으로 합니다. C++ 문법을 처음 배우는 과정은 별도로 필요합니다. 생성자는 객체를 초기화하고 소멸자는 수명이 끝나는 객체의 정리 작업을 수행하는 함수라는 점부터 익히면 자원 관리 절을 따라가기 쉽습니다.
 
-**일부는 맞고, 일부는 틀립니다.**
+실험 환경은 글마다 다릅니다. 호스트에서 실행한 결과, Arm 대상으로 컴파일한 결과, 가상 보드 실행을 같은 근거로 합치지 않습니다. 사용할 언어 표준과 라이브러리, 예외 정책, 동적 할당 허용 범위도 각 글의 전제에 맞춰 읽어야 합니다. 시리즈 전체에 복사할 단일 빌드 플래그 묶음은 두지 않습니다.
 
-C++의 설계 원칙인 **zero-overhead principle**은 두 문장입니다. [cppreference](https://en.cppreference.com/w/cpp/language/Zero-overhead_principle)의 표현으로는 "쓰지 않는 것에는 비용을 내지 않는다"와 "쓰는 것은 손으로 합리적으로 짤 수 있는 코드만큼 효율적이다"입니다. 같은 페이지는 이 원칙을 따르지 않는 언어 기능으로 **RTTI와 예외** 두 가지를 꼽고, 그래서 대부분의 컴파일러가 이 둘을 끄는 스위치를 둔다고 적습니다. 원칙은 비용이 0이라는 약속이 아니라 *손으로 짠 코드보다 비싸지 않다*는 약속입니다. 이 시리즈는 임베디드에서 C++를 **안전하고 효율적으로** 사용하는 방법을 다룹니다.
+예를 들어 ABI(Application Binary Interface)는 인자 전달과 심벌 같은 바이너리 사이의 약속입니다. 보드용 라이브러리와 호출 규약을 맞추는 문제는 C++ 문법 선택만으로 해결되지 않습니다. [컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags)와 [ABI 호환성](/blog/embedded/embedded-cpp/part1-05-abi-compatibility)에서 프로젝트의 빌드 조건을 먼저 확인합니다. RTTI(Run-Time Type Information)는 실행 중 타입을 확인하는 기능이며, 이를 쓸지 여부도 [타입 판별 설계](/blog/embedded/embedded-cpp/part3-08-no-rtti-design)와 함께 고릅니다.
 
-## 대상 독자
+## 비용이 없다는 말에서 확인할 것
 
-1. **C에서 C++로 전환하려는 임베디드 개발자**
-   - "C++를 써도 될까?" 고민 중인 분
-   - 팀에 C++ 도입을 설득해야 하는 분
+Stroustrup의 [「Abstraction and the C++ machine model」 5쪽](https://www.stroustrup.com/abstraction-and-machine.pdf)은 사용하지 않는 기능의 비용을 내지 않고, 사용하는 추상화는 합리적인 수동 구현만큼 효율적으로 구현한다는 zero-overhead 원칙을 설명합니다. 이는 작업 자체의 실행 시간이나 저장 공간이 0이라는 뜻이 아닙니다. 어떤 타깃과 옵션에서 무엇을 비교했는지를 확인해야 프로젝트에 적용할 근거가 됩니다.
 
-2. **C++를 쓰고 있지만 확신이 없는 분**
-   - "이렇게 해도 되나?" 싶은 코드가 있는 분
-   - Best practice를 알고 싶은 분
+시리즈 첫 글의 작은 비교가 그 경계를 보여 줍니다. 같은 동작의 C 함수와 C++ 클래스·템플릿 함수를 Cortex-M4 대상으로 컴파일하고, 실행 명령을 담는 `.text` 섹션을 비교합니다. Homebrew Clang 23.1.7에서 `-O2 -ffreestanding`과 C11/C++17을 사용해 본문의 검증 스크립트를 실행한 결과입니다.
 
-3. **Modern C++ 기능을 임베디드에 적용하고 싶은 분**
-   - C++11/14/17/20/23 기능 중 뭘 써도 되는지
-   - 어떤 기능은 피해야 하는지
+| 확인한 대상 | 결과와 읽는 방법 |
+| --- | --- |
+| 정수에 1을 더하는 함수와 GPIO를 켜고 끄는 함수 | C/C++ 세 함수의 `.text` 바이트가 같았습니다. 이 작은 추상화가 같은 명령으로 내려가는 사례입니다. |
+| 허용 범위 밖인 핀16을 C++ 템플릿에 전달 | `static_assert`에서 컴파일에 실패했습니다. 이 예제의 핀 범위 검사를 확인한 결과입니다. |
+| 전체 펌웨어와 보드 동작 | 이 비교에서는 실행 시간·최종 펌웨어 크기·실물 핀 동작을 검증하지 않았습니다. |
 
-## 시리즈 구성
+소스와 실행 명령은 [임베디드 C++ vs C](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c)에 있습니다. 클래스 문법이 같다는 이유로 다른 코드까지 비용이 같다고 결론내리지 않습니다. 반대로 최종 이미지가 커졌다면 [코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)으로 이동해 어떤 함수·테이블·런타임이 포함됐는지 확인합니다. 이 두 글은 작은 함수의 동등성과 제품 전체의 크기를 서로 다른 질문으로 다룹니다.
 
-**총 5개 Part의 본문 40편과 이 소개 글 1편**로 구성됩니다.
+## 지금 겪는 문제에서 시작합니다
 
-C++ 기초부터 zero-cost abstraction, 메모리 관리, 고급 패턴, 하드웨어 추상화까지 체계적으로 다룹니다.
+처음부터 읽을 때는 Part 1에서 빌드와 런타임 조건을 정한 뒤 Part 2의 자원 수명으로 넘어갑니다. 이미 돌아가는 C++ 프로젝트가 있다면 아래 표에서 증상과 가까운 행을 고릅니다. 각 경로의 끝에서는 기능 이름의 장단점보다 해당 프로젝트에서 채택할 조건을 남기는 것이 목적입니다.
 
----
+| 현재 문제 | 읽을 경로 | 읽은 뒤 남길 판단 |
+| --- | --- | --- |
+| C++를 넣은 뒤 부팅이나 링크가 실패합니다. | [런타임](/blog/embedded/embedded-cpp/part1-03-runtime-requirements) → [시작 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) → [링커 배치](/blog/embedded/embedded-cpp/part1-07-linker-scripts) | 필요한 초기화와 라이브러리를 누가 제공하는지 정합니다. |
+| 오류 반환 경로에서 잠금이나 핸들 정리를 빠뜨립니다. | [RAII 기초](/blog/embedded/embedded-cpp/part2-01-raii-basics) → [자원별 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) → [오류 전파](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) | 획득 실패와 정상 반환 각각의 정리 책임을 정합니다. |
+| 실행 중 힙 할당을 제한해야 합니다. | [할당 없는 구성](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) → [고정 블록 풀](/blog/embedded/embedded-cpp/part3-03-pool-allocator) → [소유권](/blog/embedded/embedded-cpp/part3-10-ownership-model) | 최대 객체 수와 고갈 시 행동, 반환 책임을 정합니다. |
+| 템플릿 적용 뒤 코드가 커졌습니다. | [최종 이미지 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) → [템플릿 비용](/blog/embedded/embedded-cpp/part2-07-templates-cost) | 늘어난 인스턴스와 공통화할 구현을 구분합니다. |
+| 보드마다 같은 드라이버를 다시 작성합니다. | [템플릿 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) → [GPIO 추상화](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) → [HAL 설계](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns) | 컴파일 때 고정할 것과 실행 중 바꿀 것을 나눕니다. |
 
-### Part 1: C++ in Embedded Context (8개)
+RAII(Resource Acquisition Is Initialization)는 자원의 획득·해제를 객체 수명과 묶는 방식입니다. [C++ Core Guidelines R.1](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Rr-raii)은 획득·해제 호출의 짝을 객체가 관리하도록 권합니다. HAL(Hardware Abstraction Layer)은 보드별 하드웨어 접근을 감싸는 계층입니다. 위 표에서 RAII는 정리 경로를, HAL은 하드웨어 의존성이 놓일 위치를 고르는 데 쓰입니다.
 
-임베디드에서 C++를 사용하는 기본 원칙을 다룹니다.
+### 한 번에 바꿀 범위를 고르는 예
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 1-01 | C++ vs C: 무엇이 다른가 | 오버헤드 분석, 장단점 |
-| 1-02 | 컴파일러 플래그 가이드 | -fno-exceptions, -fno-rtti, -Os |
-| 1-03 | 런타임 요구사항 | libstdc++, newlib, 최소 런타임 |
-| 1-04 | 코드 크기 분석 | bloat 원인, 측정 방법 |
-| 1-05 | ABI 호환성 | C/C++ 혼합, name mangling |
-| 1-06 | 스타트업 코드 | static 생성자, __libc_init_array |
-| 1-07 | 링커 스크립트와 C++ | .init_array, 섹션 배치 |
-| 1-08 | C++ 표준 선택 | C++11/14/17/20/23 비교 |
+기존 C 센서 드라이버를 유지하고, 새 통신 처리에 잠금 정리 누락이 생겼다고 가정합니다. 프로젝트는 실행 중 힙 할당과 예외를 금지합니다. 이 조건에서의 첫 검토 대상은 전체 드라이버 재작성보다 **잠금 한 종류의 수명과 실패 전달**입니다.
 
----
+먼저 RAII 기초·실전 패턴에서 잠금 획득에 성공한 객체만 해제하도록 구성하고, [No-Exception 설계](/blog/embedded/embedded-cpp/part3-05-no-exception-design)에서 실패를 호출자에게 전달하는 방식을 고릅니다. 예외를 끄는 옵션만 추가해도 실패가 오류 코드로 바뀌는 것은 아닙니다. 그다음 정상 반환·오류 반환·획득 실패를 각각 시험하고, 같은 동작의 수동 정리 구현과 생성 코드를 비교합니다. 이 사례는 적용 순서를 고르는 가상의 프로젝트이며, 이 소개 글에서 해당 보드의 잠금을 실행한 결과는 아닙니다.
 
-### Part 2: Zero-Cost Abstractions (10개)
+이 단계에서 공유 큐나 모든 주변장치까지 함께 바꾸면 자원 수명과 동시성 문제를 한꺼번에 검토하게 됩니다. 잠금 하나의 계약을 확인한 뒤 실제로 자료 전달 병목이 남는다면 Part 4로 이동합니다. 잠금 없는 구조의 기능 시험이 통과했다는 사실만으로 모든 동시 접근이나 인터럽트 사용이 안전해지지는 않으며, 해당 글의 사용 주체·수명·추가 확인 조건을 함께 읽어야 합니다.
 
-동등한 수동 구현과 비용을 비교하고, 상수 평가·인라인 등으로 추가 비용을 줄이는 방법을 다룹니다.
+## 본문 40편 찾아보기
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 2-01 | RAII 기초 | 정상 scope 종료의 자원 정리, 비정상 종료의 한계 |
-| 2-02 | RAII 실전 패턴 | Lock, Handle, ScopedXxx |
-| 2-03 | constexpr 기초 | 컴파일 타임 계산 |
-| 2-04 | constexpr 고급 | LUT 생성, CRC 테이블 |
-| 2-05 | consteval과 constinit | C++20 기능 |
-| 2-06 | Templates 기초 | 함수/클래스 템플릿 |
-| 2-07 | Templates 비용 분석 | 코드 bloat 측정, 제어 |
-| 2-08 | Static Polymorphism | CRTP, virtual 없이 다형성 |
-| 2-09 | Type Traits 활용 | std::is_*, SFINAE |
-| 2-10 | Concepts (C++20) | 템플릿 제약, 가독성 |
+본문은 5개 Part의 8·10·10·8·4편이며, 이 소개를 포함하면 41편입니다. 앞의 문제별 경로는 필요한 절부터 고르는 안내이고, 아래 목차는 각 글의 전체 제목으로 바로 찾아가는 목록입니다. 목차에 나오는 약어와 구현 기법은 해당 글에서 풀이합니다.
 
----
+### Part 1: 빌드와 런타임 조건 (8편)
 
-### Part 3: Memory & Error Handling (10개)
+어떤 기능을 쓸지 정하기 전에 컴파일·링크·초기화와 표준 지원 범위를 확인합니다.
 
-메모리와 에러를 안전하게 다루는 방법을 다룹니다.
+| 번호 | 글 |
+| --- | --- |
+| 1-01 | [임베디드 C++ vs C — 런타임·코드 크기·ABI 관점 비교](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c) |
+| 1-02 | [임베디드 C++ 컴파일러 플래그 분석 — -fno-rtti·-fno-exceptions·-Os](/blog/embedded/embedded-cpp/part1-02-compiler-flags) |
+| 1-03 | [임베디드 C++ 런타임 요구사항 — libstdc++·newlib·crt0 분석](/blog/embedded/embedded-cpp/part1-03-runtime-requirements) |
+| 1-04 | [C++ 코드 크기 분석 — 가상 함수·템플릿·예외 비용 추적](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) |
+| 1-05 | [C++ ABI 호환성 — Itanium ABI·name mangling·vtable 레이아웃](/blog/embedded/embedded-cpp/part1-05-abi-compatibility) |
+| 1-06 | [C++ 스타트업 코드 분석 — .init_array·전역 생성자 호출 순서](/blog/embedded/embedded-cpp/part1-06-startup-code) |
+| 1-07 | [임베디드 C++ 링커 스크립트 — vtable·정적 객체 배치 추적](/blog/embedded/embedded-cpp/part1-07-linker-scripts) |
+| 1-08 | [임베디드 C++ 표준 선택 가이드 — C++11/14/17/20/23 트레이드오프](/blog/embedded/embedded-cpp/part1-08-cpp-standard-choice) |
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 3-01 | 동적 할당 없이 C++ 쓰기 | std::array, static 할당 |
-| 3-02 | Custom Allocator 기초 | Allocator 인터페이스 |
-| 3-03 | Pool Allocator 구현 | 고정 크기 블록 |
-| 3-04 | std::pmr 활용 | polymorphic_allocator |
-| 3-05 | No-Exception 설계 | -fno-exceptions 환경 |
-| 3-06 | 에러 처리 패턴 | error code, optional |
-| 3-07 | std::expected (C++23) | Result 타입 |
-| 3-08 | No-RTTI 설계 | typeid 없이 타입 정보 |
-| 3-09 | 스마트 포인터 선택 | unique_ptr vs shared_ptr |
-| 3-10 | 소유권 모델 | Ownership, borrowing |
+### Part 2: 추상화와 자원 수명 (10편)
 
----
+수동으로 관리하던 일을 객체 수명·상수 평가·템플릿으로 옮길 때 무엇이 달라지는지 확인합니다.
 
-### Part 4: Advanced Patterns (8개)
+| 번호 | 글 |
+| --- | --- |
+| 2-01 | [임베디드 RAII 기초 — 리소스 안전성과 결정적 소멸 보장](/blog/embedded/embedded-cpp/part2-01-raii-basics) |
+| 2-02 | [임베디드 RAII 실전 패턴 — Lock·Pin·DMA·Power 관리](/blog/embedded/embedded-cpp/part2-02-raii-patterns) |
+| 2-03 | [constexpr 기초와 임베디드 적용 — 컴파일 타임 계산 활용](/blog/embedded/embedded-cpp/part2-03-constexpr-basics) |
+| 2-04 | [constexpr 고급 활용 — 정렬 테이블·검색·해시 컴파일 타임 생성](/blog/embedded/embedded-cpp/part2-04-constexpr-advanced) |
+| 2-05 | [consteval과 constinit 분석 — C++20 컴파일 타임 강제 메커니즘](/blog/embedded/embedded-cpp/part2-05-consteval-constinit) |
+| 2-06 | [임베디드 Templates 기초 — 타입 안전과 코드 재사용 분석](/blog/embedded/embedded-cpp/part2-06-templates-basics) |
+| 2-07 | [Template 비용 분석 — 코드 폭증·인스턴스화·디버그 정보 측정](/blog/embedded/embedded-cpp/part2-07-templates-cost) |
+| 2-08 | [CRTP 패턴 분석 — vtable 없는 정적 다형성](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) |
+| 2-09 | [Type Traits 임베디드 활용 — SFINAE·is_pod·컴파일 타임 검사](/blog/embedded/embedded-cpp/part2-09-type-traits) |
+| 2-10 | [C++20 Concepts 활용 — 템플릿 제약과 가독성 개선](/blog/embedded/embedded-cpp/part2-10-concepts) |
 
-고급 C++ 패턴을 임베디드에 적용합니다.
+### Part 3: 메모리와 오류 처리 (10편)
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 4-01 | Intrusive Containers | 동적 할당 없는 자료구조 |
-| 4-02 | ETL 라이브러리 | Embedded Template Library |
-| 4-03 | Lock-free 기초 | atomic, CAS |
-| 4-04 | Lock-free Container | queue, stack |
-| 4-05 | Type-safe Flags | enum class, 비트 플래그 |
-| 4-06 | State Machine | 타입 안전한 상태 머신 |
-| 4-07 | Compile-time FSM | constexpr 상태 머신 |
-| 4-08 | Singleton 대안 | 의존성 주입, static |
+저장 공간의 출처와 소유권, 할당 고갈과 실패의 전달 방식을 함께 정합니다.
 
----
+| 번호 | 글 |
+| --- | --- |
+| 3-01 | [동적 할당 없는 임베디드 C++ — placement new·정적 객체·풀](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) |
+| 3-02 | [Custom Allocator 기초 — std::allocator 인터페이스 분석](/blog/embedded/embedded-cpp/part3-02-custom-allocator-basics) |
+| 3-03 | [Pool Allocator 구현 — Fixed-Size Block과 O(1) 보장](/blog/embedded/embedded-cpp/part3-03-pool-allocator) |
+| 3-04 | [std::pmr 임베디드 활용 — Polymorphic Memory Resource 분석](/blog/embedded/embedded-cpp/part3-04-pmr) |
+| 3-05 | [No-Exception C++ 설계 — 코드 크기·결정성 트레이드오프](/blog/embedded/embedded-cpp/part3-05-no-exception-design) |
+| 3-06 | [임베디드 에러 처리 패턴 — Result 전파·재시도·복구 정책](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) |
+| 3-07 | [std::expected 분석 — C++23 결과 타입과 에러 전파](/blog/embedded/embedded-cpp/part3-07-expected) |
+| 3-08 | [No-RTTI C++ 설계 — dynamic_cast 제거와 정적 타입 분기](/blog/embedded/embedded-cpp/part3-08-no-rtti-design) |
+| 3-09 | [임베디드 스마트 포인터 선택 — unique·shared·custom 비교](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice) |
+| 3-10 | [임베디드 C++ 소유권 모델 — single·shared·borrow 패턴](/blog/embedded/embedded-cpp/part3-10-ownership-model) |
 
-### Part 5: Hardware Abstraction (4개)
+### Part 4: 자료구조와 상태 모델 (8편)
 
-C++로 하드웨어를 추상화하는 방법을 다룹니다.
+동시 접근의 전제와 객체 수명을 확인하고, 플래그·상태·의존성을 표현하는 방식을 고릅니다.
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 5-01 | Register 추상화 | 타입 안전한 MMIO |
-| 5-02 | GPIO 추상화 | 템플릿 기반 GPIO |
-| 5-03 | Peripheral 추상화 | UART, SPI, I2C |
-| 5-04 | HAL 설계 패턴 | 범용 HAL 구조 |
+| 번호 | 글 |
+| --- | --- |
+| 4-01 | [Intrusive Containers 분석 — 동적 할당 없는 컨테이너 설계](/blog/embedded/embedded-cpp/part4-01-intrusive-containers) |
+| 4-02 | [ETL 라이브러리 분석 — Embedded Template Library의 STL 대체](/blog/embedded/embedded-cpp/part4-02-etl-library) |
+| 4-03 | [임베디드 Lock-free 기초 — atomic·memory ordering·CAS](/blog/embedded/embedded-cpp/part4-03-lock-free-basics) |
+| 4-04 | [Lock-free Container 구현 — SPSC Queue·Ring Buffer](/blog/embedded/embedded-cpp/part4-04-lock-free-container) |
+| 4-05 | [Type-safe Flags 패턴 — Enum Class·Strong Typedef·Tag](/blog/embedded/embedded-cpp/part4-05-type-safe-flags) |
+| 4-06 | [임베디드 State Machine 패턴 — Variant·Visitor·Table-driven 비교](/blog/embedded/embedded-cpp/part4-06-state-machine) |
+| 4-07 | [Compile-time FSM 구현 — 템플릿으로 상태 전이 검증](/blog/embedded/embedded-cpp/part4-07-compile-time-fsm) |
+| 4-08 | [Singleton 대안 패턴 — Service Locator·Static Init·Phantom](/blog/embedded/embedded-cpp/part4-08-singleton-alternatives) |
 
----
+### Part 5: 하드웨어 추상화 (4편)
 
-## 학습 로드맵
+레지스터와 핀에서 시작해 주변장치 인터페이스를 묶고, 정적·동적 설계의 경계를 비교합니다.
 
-- **C++ 도입 검토 중** — Part 1 (기초) → Part 2-01~04 (RAII, constexpr)
-- **이미 C++ 사용 중** — Part 2 (zero-cost) → Part 3 (메모리/에러) → Part 4 (패턴)
-- **하드웨어 추상화 설계** — Part 2-06~08 (템플릿) → Part 5 (HAL)
+| 번호 | 글 |
+| --- | --- |
+| 5-01 | [MMIO Register 추상화 — 타입 안전한 비트 필드 접근](/blog/embedded/embedded-cpp/part5-01-register-abstraction) |
+| 5-02 | [GPIO 추상화 패턴 — Template·Concept으로 보드 독립성](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) |
+| 5-03 | [Peripheral 추상화 — UART·SPI·I2C 공통 인터페이스 설계](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) |
+| 5-04 | [임베디드 HAL 설계 패턴 — Static·Dynamic·Hybrid 비교](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns) |
 
-## 핵심 원칙
+## 첫 글로 가져갈 기준
 
-### 1. 측정 가능한 주장만 한다
+실제 프로젝트에는 타깃·컴파일러와 라이브러리·최적화 옵션, 허용할 예외와 할당 범위를 먼저 적습니다. 비교할 때는 같은 입력과 같은 동작을 기준으로 삼고, 전체 이미지 크기와 함수별 명령, 정상·실패 경로를 나눠 확인합니다. 호스트나 가상 보드에서 확인한 기능은 실물의 시간 제한과 하드웨어 동작까지 입증한 것으로 확대하지 않습니다.
 
-- "빠르다" → 타깃·도구 버전·옵션·재현 소스와 관찰 범위를 제시합니다. 명령 수만으로 사이클 수를 단정하지 않습니다
-- "안전하다" → 컴파일 시 검증하는 조건과 런타임·수명·동시성에서 별도로 확인할 조건을 구분합니다
-- Godbolt(Compiler Explorer)로 확인
-
-### 2. 대안을 제시한다
-
-- "이건 쓰지 마세요" → "대신 이걸 쓰세요"
-- 금지만 하지 않고 해결책 제공
-
-### 3. C를 비하하지 않는다
-
-- C가 더 적합한 상황도 있음
-- 부트 코드, 극소형 MCU, 인증 제약
-
-## 핵심 질문
-
-시리즈 전체를 관통하는 질문:
-
-1. **이 기능이 런타임 비용을 추가하는가?**
-2. **이 기능이 디버깅을 더 쉽게 만드는가?**
-3. **이 기능이 코드 품질을 끌어올리는가?**
-4. **바이너리 크기가 감당 가능한가?**
-
-## 대상 환경
-
-| 항목 | 기준 |
-|-----|------|
-| 아키텍처 | ARM Cortex-M/A, RISC-V |
-| OS | bare-metal, FreeRTOS, Zephyr |
-| 컴파일러 | GCC, Clang, ARM Compiler |
-| 플래그 | 예외·RTTI 정책에 따라 선택, 라이브러리와 ABI 일치 확인 |
-| 할당 | 정적 우선, 제한된 동적 |
-| 중요 지표 | 코드 크기, latency, determinism |
-
-## 컴파일러 플래그 가이드
-
-```makefile
-# 기본 설정
-CXXFLAGS += -std=c++17
-CXXFLAGS += -fno-exceptions
-CXXFLAGS += -fno-rtti
-# thread-safe static guard는 기본 유지합니다. ISR·동시 초기화 정책을 별도 설계합니다.
-
-# 최적화
-CXXFLAGS += -Os          # 또는 -O2
-CXXFLAGS += -flto        # Link Time Optimization
-
-# 경고
-CXXFLAGS += -Wall -Wextra -Wpedantic
-CXXFLAGS += -Werror
-
-# ARM 특화
-CXXFLAGS += -mcpu=cortex-m4
-CXXFLAGS += -mthumb
-CXXFLAGS += -mfpu=fpv4-sp-d16
-CXXFLAGS += -mfloat-abi=hard
-```
-
-이 플래그는 FPU가 있는 Cortex-M4F와 hard-float ABI 라이브러리를 쓰는 예입니다. 마지막 두 줄이 왜 중요한지는 작은 함수 하나로 드러납니다. `float scale(float x, float k) { return x * k + 1.0f; }`를 arm-none-eabi-g++ 16.2.0으로 위 플래그(`-flto` 제외) 그대로 컴파일한 결과와, `-mfloat-abi=soft`로 바꾼 결과입니다.
-
-```text
-# -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-00000000 <_Z5scaleff>:
-   0:	eef7 7a00 	vmov.f32	s15, #112	@ 0x3f800000  1.0
-   4:	eee0 7a20 	vfma.f32	s15, s0, s1
-   8:	eeb0 0a67 	vmov.f32	s0, s15
-   c:	4770      	bx	lr
-
-# -mfloat-abi=soft
-00000000 <_Z5scaleff>:
-   0:	b508      	push	{r3, lr}
-   2:	f7ff fffe 	bl	0 <__aeabi_fmul>
-   6:	f04f 517e 	mov.w	r1, #1065353216	@ 0x3f800000
-   a:	f7ff fffe 	bl	0 <__aeabi_fadd>
-   e:	bd08      	pop	{r3, pc}
-```
-
-hard-float 쪽은 인자를 `s0`·`s1` 레지스터로 받아 FPU 명령 하나(`vfma.f32`)로 끝내고, soft-float 쪽은 인자를 정수 레지스터로 받아 libgcc의 `__aeabi_fmul`·`__aeabi_fadd`를 부릅니다. 호출 규약이 다르므로 두 오브젝트를 섞어 링크하면 링커가 거부합니다.
-
-```text
-arm-none-eabi-ld: error: mix.elf uses VFP register arguments, m_soft.o does not
-arm-none-eabi-ld: failed to merge target specific data of file m_soft.o
-```
-
-그래서 FPU 없는 M4나 다른 코어에는 이 조합을 그대로 쓰지 않고, 벤더 라이브러리·RTOS 포트가 어느 ABI로 빌드됐는지(`arm-none-eabi-readelf -A`의 `Tag_ABI_VFP_args`)부터 맞춥니다. `-flto`는 컴파일과 최종 링크 양쪽에 같이 넘기고, `-fno-exceptions`·`-fno-rtti`는 프로젝트 정책으로 고릅니다. 플래그별 효과는 [컴파일러 플래그 가이드](/blog/embedded/embedded-cpp/part1-02-compiler-flags)에서 측정합니다.
-
-## 사전 지식
-
-- C 프로그래밍 (포인터, 구조체)
-- 기본적인 C++ 문법
-- 임베디드 기초 (레지스터, 인터럽트)
-- 컴파일/링크 과정 이해
-
-## 레퍼런스
-
-**서적**
-- *Effective Modern C++* - Scott Meyers
-- *Real-Time C++* (4th ed) - Christopher Kormanyos
-- *Large-Scale C++ Volume I* - John Lakos
-
-**온라인**
-- [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/) - Bjarne Stroustrup·Herb Sutter 편집
-- [cppreference: Zero-overhead principle](https://en.cppreference.com/w/cpp/language/Zero-overhead_principle)
-- [Embedded Template Library (ETL)](https://www.etlcpp.com/)
-- [Compiler Explorer](https://godbolt.org/)
-- [Embedded Artistry](https://embeddedartistry.com/)
-
-**컨퍼런스**
-- [CppCon Embedded Track](https://cppcon.org/embedded/) - 2020년부터 본 프로그램 안의 트랙으로 운영
-- Meeting Embedded - Meeting C++ 전날 베를린에서 열린 1일 단일 트랙 행사(2018·2019년 기록)
-- Embedded World - 뉘른베르크 임베디드 전시회·컨퍼런스
-
-## 이 시리즈의 목표
-
-이 시리즈를 완주하면:
-
-- **C++ 도입 여부를 판단**할 수 있다
-- **zero-cost abstraction을 활용**할 수 있다
-- **메모리 수명·할당 실패·동시 접근을 검토**할 수 있다
-- **예외/RTTI 없이 설계**할 수 있다
-- **하드웨어를 타입 안전하게 추상화**할 수 있다
-- **코드 bloat를 통제**할 수 있다
-
----
-
-다음 글: [Part 1-01: C++ vs C: 무엇이 다른가](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c)
+이 기준을 첫 사례에 적용하는 글이 [임베디드 C++ vs C — 런타임·코드 크기·ABI 관점 비교](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c)입니다. 아직 도입 여부를 결정하지 않았다면 여기서 C와 C++의 작은 비교부터 시작합니다. 보드 설정과 빌드 도구 자체가 낯설다면 [Modern Embedded Recipes](/blog/embedded/modern-recipes/00-preface)의 Part 2·3에서 아키텍처와 빌드 기초를 먼저 보완할 수 있습니다.

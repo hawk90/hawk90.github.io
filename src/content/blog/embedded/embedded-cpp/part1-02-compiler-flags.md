@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 GCC와 Clang의 기본 C++ 설정은 데스크톱 가정입니다. 동적 할당이 풍부하고, 예외가 자유롭고, RTTI가 켜져 있습니다. bare-metal과 임베디드 Linux는 요구가 다르며, 선택한 런타임에서 지원하는 기능과 정책을 먼저 정합니다.
 
-문제는 어떤 플래그를 어떤 순서로 켜야 하는지 명확하지 않다는 점입니다. 잘못된 조합은 링크 실패를 만들고([Part 0](/blog/embedded/embedded-cpp/00-preface)의 hard/soft float 혼합 예), 옳은 조합은 쓰지 않는 코드와 테이블을 링크 결과에서 지웁니다. 이 글의 측정은 모두 같은 Mac에서 Homebrew arm-none-eabi-g++ 16.2.0(`-mcpu=cortex-m4 -mthumb`)으로 했고, 이 툴체인에는 newlib·libstdc++가 없어 C++ 표준 라이브러리가 필요한 측정만 호스트 g++-16과 Clang 23.1.5로 했습니다.
+문제는 어떤 플래그를 어떤 순서로 켜야 하는지 명확하지 않다는 점입니다. 잘못된 조합은 링크 실패를 만들고([ABI 호환성](/blog/embedded/embedded-cpp/part1-05-abi-compatibility)의 호출 규약 설명), 옳은 조합은 쓰지 않는 코드와 테이블을 링크 결과에서 지웁니다. 이 글의 측정은 모두 같은 Mac에서 Homebrew arm-none-eabi-g++ 16.2.0(`-mcpu=cortex-m4 -mthumb`)으로 했고, 이 툴체인에는 newlib·libstdc++가 없어 C++ 표준 라이브러리가 필요한 측정만 호스트 g++-16과 Clang 23.1.5로 했습니다.
 
 이 글은 임베디드 C++ 프로젝트의 표준 플래그 셋과 각 플래그가 실제로 무엇을 하는지 정리합니다.
 
