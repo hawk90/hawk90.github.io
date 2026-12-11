@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 Gigabit Ethernet에서 최소 크기 frame은 64 byte이고, 선로에는 여기에 preamble·SFD 8 byte와 inter-frame gap 12 byte가 붙습니다. 그래서 1 Gbps의 최대 frame rate는 `1e9 / (84 × 8) ≈ 1.488 Mpps`입니다. 패킷마다 인터럽트를 건다면 인터럽트도 초당 1.488백만 번이고, 인터럽트 하나에 쓸 수 있는 시간은 672 ns입니다. 1 GHz 코어라면 672 cycle 안에 진입, 처리, 복귀를 모두 끝내야 한다는 뜻이고, 10 Gbps라면 그 10분의 1입니다.
 
-Cortex-M에서는 3-05에서 본 진입 12 + 복귀 12 cycle이 바닥입니다. 168 MHz에서 인터럽트가 1 µs마다 오면 본문이 비어 있어도 CPU의 14%가 진입·복귀에 쓰입니다.
+Cortex-M4에서는 3-05에서 본 진입 12 + 복귀 10 cycle이 바닥입니다. 168 MHz에서 인터럽트가 1 µs마다 오면 본문이 비어 있어도 CPU의 13%가 진입·복귀에 쓰입니다.
 
 ## Top-Half 짧음 + Bottom-Half에서 batch
 
