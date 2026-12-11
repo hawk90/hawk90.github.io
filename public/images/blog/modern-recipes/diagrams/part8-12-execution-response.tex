@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ box/.style={draw=nodebord,rounded corners,minimum height=1.1cm,align=center}]
+\node[anchor=west,font=\sffamily\bfseries] at (-1.4,1.05) {Fixture: interrupts and other tasks absent};
+\node[box,fill=clifill,minimum width=2.8cm] (start) at (0,0) {Read start};
+\node[box,fill=impfill,minimum width=4.4cm] (work) at (4.3,0) {Call decode()};
+\node[box,fill=clifill,minimum width=2.8cm] (end) at (8.6,0) {Read end};
+\draw[-{Stealth},draw=edgec] (start.east) -- (work.west);
+\draw[-{Stealth},draw=edgec] (work.east) -- (end.west);
+\node[anchor=north,text=inkc] at (4.3,-0.85) {Counter difference includes call and measurement instructions};
+\node[anchor=west,font=\sffamily\bfseries] at (-1.4,-2) {Product task: ready to completion};
+\node[box,fill=warnfill,minimum width=2.5cm] (wait) at (-0.15,-3.1) {Wait for lock};
+\node[box,fill=impfill,minimum width=2.5cm] (a) at (2.85,-3.1) {Execute};
+\node[box,fill=absfill,minimum width=2.5cm] (pre) at (5.85,-3.1) {Preempted};
+\node[box,fill=impfill,minimum width=2.5cm] (b) at (8.85,-3.1) {Execute};
+\draw[-{Stealth},draw=edgec] (wait.east) -- (a.west);
+\draw[-{Stealth},draw=edgec] (a.east) -- (pre.west);
+\draw[-{Stealth},draw=edgec] (pre.east) -- (b.west);
+\draw[draw=edgec] (-1.4,-4) -- (10.1,-4);
+\draw[draw=edgec] (-1.4,-3.85) -- (-1.4,-4.15);
+\draw[draw=edgec] (10.1,-3.85) -- (10.1,-4.15);
+\node[anchor=north,text=inkc] at (4.35,-4.25) {Response window includes waiting and preemption};
+\node[anchor=north,text=mutec] at (4.35,-5.05) {Qualitative sequence: box widths are not measured durations};
+\end{tikzpicture}
+\end{document}

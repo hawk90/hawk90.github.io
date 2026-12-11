@@ -1,8 +1,8 @@
 ---
-title: "NPU 아키텍처 분석 — Ethos·Hexagon·Systolic Array 비교"
+title: "NPU 구성 비교 — Vela의 MAC 수·메모리 추정 읽기"
 slug: "embedded/modern-recipes/part12-03-npu-architecture"
 date: 2026-04-21T09:01:00
-description: "Arm Ethos·Qualcomm Hexagon·Apple Neural Engine 등 NPU 내부 구조와 systolic MAC array·INT8·memory hierarchy."
+description: "Vela 5.2.0으로 같은 Ethos-U55 모델의 MAC 구성과 플래시 조건을 따로 바꾸고, 단계별 최댓값과 전체 합으로 사이클 추정을 검산합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 139
 tags: [recipes, edge-ai, npu, ethos, hexagon]
@@ -11,136 +11,164 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"NPU는 MAC array·vector unit·memory hierarchy를 조합한 workload-specific accelerator입니다."** 같은 모델이라도 MAC 수, SRAM 배치, 지원 operator에 따라 결과가 달라지므로, 비교는 vendor 컴파일러가 내는 보고서와 실측으로 합니다.
+**MAC 수를 네 배로 늘려도 전체 추정 사이클은 약 1.53배만 개선됐습니다.** 같은 모델의 메모리 접근과 연산이 단계마다 다른 비율로 겹치기 때문입니다. 이 글은 Arm Ethos-U55를 대상으로 컴파일러 보고서를 검산하고, 어떤 조건을 고정해야 비교가 성립하는지 보입니다.
 
-## 어떤 상황에서 쓰나
+앞 [추론 파이프라인 측정 편](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)에서는 전처리·추론·후처리의 시간을 나눴습니다. 여기서는 그중 추론 단계에 넣을 NPU(Neural Processing Unit, 신경망 처리 장치) 구성을 고르기 전에 읽는 **컴파일러 내부 추정치**를 다룹니다. 보드 지연 시간·전력·정확도 순위는 이 값으로 결정하지 않습니다.
 
-스마트폰, 스마트 카메라, 로봇, 차량, edge AI 박스처럼 저전력으로 신경망 추론을 해야 하는 곳입니다. CPU와 NPU의 latency·전력 차이는 model·runtime·clock·memory path에 따라 다르므로, 이 글은 수치를 외우는 대신 Arm Ethos-U의 공개 컴파일러(Vela)로 같은 모델을 여러 NPU 구성에 넣어 보는 방법을 보입니다.
+## MAC 수와 데이터 공급을 함께 봅니다
 
-이 글의 실행은 Debian 13 arm64 guest의 Python venv에 설치한 `ethos-u-vela` 5.2.0으로 했고, 모델은 TensorFlow Lite Micro 저장소의 `person_detect.tflite`(96×96 사람 검출, INT8, sha256 `808cfdfc…`)입니다.
+MAC(Multiply-Accumulate)은 두 값을 곱해 누적하는 연산입니다. 처리할 곱셈이 많아도 입력과 가중치가 제때 도착하지 않으면 연산기를 모두 쓰지 못합니다. 같은 연산량을 처리하는 작업대를 늘려도 다음 재료가 늦으면 완료 시간이 같은 비율로 줄지 않는 것과 같습니다.
 
-## 핵심 개념 — MAC Array
+[Vela 5.2.0의 구성 정의](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/ethosu/vela/architecture_features.py)에서 U55 이름 끝의 64·128·256은 한 사이클당 MAC 수입니다. 실제 배치·연산 형태와 스케줄에 따라 사용률이 달라지므로, 숫자를 특정 정사각형 격자의 가로·세로 길이로 해석하지 않습니다. MAC에서 최대 연산량을 구하는 식은 [추론 장치 선택 편](/blog/embedded/modern-recipes/part12-01-edge-inference)에 맡깁니다.
 
-신경망 연산의 대부분은 곱셈-누적(MAC)입니다. convolution은 weight와 입력 window를 곱해 채널·공간 방향으로 더하고, fully connected는 weight 벡터와 입력 벡터의 내적입니다. 아래 Vela 실행에서도 person detection 모델 한 번의 추론은 7,160,196 MAC으로 보고됐습니다.
+메모리 비교에도 경계가 필요합니다. 이 글은 [동봉 `vela.ini`](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/ethosu/config_files/Arm/vela.ini)의 `Ethos_U55_High_End_Embedded`와 `Shared_Sram`을 명시합니다. SRAM(Static Random-Access Memory)은 중간 결과를 두는 작업 메모리이고, 여기서 선택한 외부 플래시는 상수 데이터를 두는 영역입니다. `Shared_Sram`은 SRAM을 호스트 소프트웨어와 공유하는 배치 모드이지, CPU와 NPU가 동시에 접근해도 충돌·대기 시간이 없다는 보장이 아닙니다.
 
-NPU는 MAC unit을 격자로 배치해 cycle마다 여러 MAC을 동시에 굴립니다. 128 × 128 격자라면 cycle당 16,384 MAC입니다. 아래 Ethos-U 구성 이름의 숫자가 바로 이 cycle당 MAC 수입니다.
+![Shared_Sram 구성에서 외부 플래시의 상수 데이터와 SRAM의 중간 결과가 NPU 연산에 공급되는 개념적 메모리 배치](/images/blog/modern-recipes/diagrams/part12-03-memory-estimate.svg)
 
-## Arm Ethos-U — Cortex-M과 짝을 이루는 NPU
+그림은 **선택한 메모리 모드의 개념적 배치**입니다. U55 내부 회로나 특정 데이터 흐름을 복원한 그림은 아닙니다. 설정에서 `const_mem_area=Axi1`, `arena_mem_area=Axi0`, `cache_mem_area=Axi0`이고, 이 시스템은 Axi1을 외부 플래시에, Axi0을 SRAM에 연결합니다. 가중치 버퍼도 SRAM을 쓸 수 있으므로 ‘플래시 사용량=가중치만’, ‘SRAM 사용량=중간 결과만’으로 단정하지 않습니다.
 
-Vela 5.2.0의 `architecture_features.py`는 지원하는 구성을 이름으로 정의합니다. 이름 끝의 숫자가 cycle당 MAC 수입니다.
+## 같은 입력과 설정으로 다시 컴파일합니다
 
-| 계열 | Vela가 받는 구성 |
-| --- | --- |
-| Ethos-U55 | `ethos-u55-32`, `-64`, `-128`, `-256` |
-| Ethos-U65 | `ethos-u65-256`, `-512` (512는 256 MAC 코어 2개로 정의) |
-| Ethos-U85 | `ethos-u85-128`, `-256`, `-512`, `-1024`, `-2048` |
+재현하려면 모델과 도구 버전을 먼저 고정합니다. 실행 환경은 macOS 27 arm64, Python 3.15.2, Vela 5.2.0, NumPy 2.5.5, FlatBuffers 25.12.19입니다. 모델은 TFLite Micro의 [고정 커밋에 있는 `person_detect.tflite`](https://github.com/tensorflow/tflite-micro/blob/aeac6f39e5c7475cea20c54e86d41e3a38312546/tensorflow/lite/micro/models/person_detect.tflite)입니다. 입력은 96×96×1 INT8이고, 이 실행의 연산량은 배치당 7,160,196 MAC입니다. INT8은 8비트 부호 있는 정수이며 양자화 식과 모델 변환은 [다음 편](/blog/embedded/modern-recipes/part12-04-quantization)에서 이어집니다.
 
-peak 연산량은 MAC 수 × 2(곱셈과 덧셈) × clock입니다. Vela의 기본 U55 system 구성(`Ethos_U55_High_End_Embedded`)은 core clock을 500 MHz로 두므로, `ethos-u55-256`이면 256 × 2 × 500 MHz = 256 GOPS입니다. 실제 칩의 clock과 구성은 칩 벤더가 정하므로, 제품의 TOPS는 그 칩의 데이터시트에서 봅니다([12-01](/blog/embedded/modern-recipes/part12-01-edge-inference)의 Alif E7 예).
-
-아래 Vela 실행에서 U55의 기본 메모리 모드는 `Shared_Sram`이었고, SRAM 72.73 KiB와 off-chip flash 228 KiB를 함께 썼습니다. 실행 쪽은 TFLite Micro가 맡습니다. Vela가 NPU로 보낼 부분을 custom operator 하나로 바꾸고, TFLite Micro가 그 operator를 Ethos-U driver로 넘깁니다([12-01](/blog/embedded/modern-recipes/part12-01-edge-inference)에서 인용한 TFLite Micro README).
-
-## Vela로 같은 모델을 여러 구성에 넣기
-
-Vela는 INT8 TFLite 모델을 받아 NPU가 실행할 부분을 custom operator로 바꾸고, 메모리 사용량과 성능 추정을 보고합니다.
+다음 명령은 별도 가상환경에 버전을 고정해 설치하고 모델을 받습니다. 모델의 전체 SHA-256은 `808cfdfc0cf3a6fa6f6fa26bfa379ea97c16d5db7334637766e39c3408502e9d`이며 아래 저장소 검사기도 이 값이 다르면 중단합니다.
 
 ```bash
-python3 -m venv venv && . venv/bin/activate
-pip install ethos-u-vela            # 5.2.0
-for c in ethos-u55-64 ethos-u55-128 ethos-u55-256 ethos-u65-256; do
-    vela --accelerator-config $c --output-dir out-$c person_detect.tflite
+python3 -m venv /tmp/npu-venv
+/tmp/npu-venv/bin/python -m pip install \
+  ethos-u-vela==5.2.0 numpy==2.5.5 flatbuffers==25.12.19
+curl -fL \
+  https://raw.githubusercontent.com/tensorflow/tflite-micro/aeac6f39e5c7475cea20c54e86d41e3a38312546/tensorflow/lite/micro/models/person_detect.tflite \
+  -o /tmp/person_detect.tflite
+```
+
+먼저 U55의 MAC 수만 바꿉니다. 모델·500 MHz·시스템 설정·메모리 모드·`Performance` 최적화를 고정한 컴파일러 내부의 민감도 비교입니다. 서로 다른 제품의 성능 차이로 읽지 않습니다.
+
+```bash
+for mac in 64 128 256; do
+  /tmp/npu-venv/bin/vela /tmp/person_detect.tflite \
+    --config Arm/vela.ini --accelerator-config ethos-u55-$mac \
+    --system-config Ethos_U55_High_End_Embedded \
+    --memory-mode Shared_Sram --optimise Performance \
+    --verbose-cycle-estimate --verbose-performance --output-dir /tmp/npu-$mac
 done
 ```
 
-`ethos-u55-128`의 요약 출력 일부입니다.
+| MAC/사이클 | NPU 사이클 | 외부 플래시 접근 | 전체 사이클 | 전체÷500 MHz |
+|---|---:|---:|---:|---:|
+| 64 | 369,563 | 237,680 | 457,984 | 0.916 ms |
+| 128 | 204,284 | 245,728 | 353,931 | 0.708 ms |
+| 256 | 127,348 | 233,280 | 299,767 | 0.600 ms |
 
-```text
-Accelerator configuration               Ethos_U55_128
-System configuration             Ethos_U55_High_End_Embedded
-Memory mode                               Shared_Sram
-Total SRAM used                                 72.73 KiB
-Total Off-chip Flash used                      228.27 KiB
-CPU operators = 0 (0.0%)
-NPU operators = 57 (100.0%)
-Neural network macs                           7160196 MACs/batch
+64→256에서 NPU 사이클은 약 2.90배, 전체는 약 1.53배 개선됐습니다. 외부 플래시 열은 전체에 더하는 추가 비용이 아닙니다. 다음 절에서는 왜 전체에서 NPU를 빼도 독립적인 ‘메모리 소요 시간’을 구할 수 없는지 검산합니다.
+
+## 전체는 단계별 최댓값을 더합니다
+
+[Vela 5.2.0의 Regor 성능 모델](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/ethosu/regor/compiler/network_performance.cpp)은 각 단계의 NPU 사이클과 메모리 접근 사이클 중 최댓값을 전체 사이클로 고릅니다. [집계 구조의 덧셈](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/ethosu/regor/compiler/network_performance.hpp)은 그 단계별 결과를 합합니다. Regor는 이 실행에서 사용한 Vela의 컴파일 엔진입니다. DRAM(Dynamic Random-Access Memory) 열도 형식에 포함되지만 이번 배치에서는 0입니다.
+
+예를 들어 가정한 두 단계의 NPU/메모리가 10/4, 3/12사이클이라면 전체는 `max(10,4)+max(3,12)=22`입니다. 열 합계인 13과 16을 더한 29도, 합계의 최댓값인 16도 아닙니다. 이는 모델을 읽기 위한 작은 산술 예이며 이번 실행 수치가 아닙니다. NPU 열 자체에도 전송 대기를 다루는 계산이 있으므로 순수 MAC 실행 시간으로 바꾸어 읽지 않습니다.
+
+U55-128의 실제 열 합계는 NPU 204,284, SRAM 99,745, 외부 플래시 245,728, 전체 353,931입니다. `전체−NPU=149,647`은 보고된 외부 플래시 245,728과도 다릅니다. 이 차이가 MAC 수와 함께 커졌다는 이유만으로 메모리 전송 자체가 느려졌다고 판단할 수 없는 이유입니다.
+
+다음 `cycle-check.py`는 이 버전의 단계별 CSV와 요약 CSV를 검산하는 파일 전체입니다. CSV는 열 이름이 있는 텍스트 형식입니다. 각 행의 최댓값·열 합계·요약과의 일치를 확인하며, 빠진 값이나 잘못된 값을 0으로 채우지 않습니다.
+
+```python title="cycle-check.py"
+import csv
+import json
+import sys
+from pathlib import Path
+
+COLUMNS = dict(zip(
+    ["NPU", "SRAM AC", "DRAM AC", "OnFlash AC", "OffFlash AC", "Op Cycles"],
+    ["npu", "sram_access", "dram_access", "on_chip_flash_access",
+     "off_chip_flash_access", "total"]))
+
+def check(folder):
+    folder = Path(folder)
+    paths = list(folder.glob("*_summary_*.csv"))
+    if len(paths) != 1:
+        raise ValueError("expected one summary")
+    with paths[0].open(newline="") as f:
+        summaries = list(csv.DictReader(f))
+    if len(summaries) != 1:
+        raise ValueError("expected one network")
+    with (folder / "person_detect_per-layer.csv").open(newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        raise ValueError("empty per-layer report")
+    sums = dict.fromkeys(COLUMNS, 0)
+    for row in rows:
+        values = {k: int(row[k]) for k in COLUMNS}
+        if min(values.values()) < 0 or values["Op Cycles"] != max(
+                values[k] for k in COLUMNS if k != "Op Cycles"):
+            raise ValueError("invalid per-layer cycles")
+        for k in sums:
+            sums[k] += values[k]
+    if any(float(summaries[0]["cycles_" + suffix]) != sums[k]
+           for k, suffix in COLUMNS.items()):
+        raise ValueError("summary mismatch")
+    return {"rows": len(rows), "cycles": sums}
+
+if __name__ == "__main__":
+    print(json.dumps(check(sys.argv[1])))
 ```
 
-`out-*/*_summary_*.csv`에서 뽑은 구성별 추정치입니다.
+예를 들어 `python3 cycle-check.py /tmp/npu-128`의 결과는 85행, 전체 353,931사이클로 요약과 일치합니다. 85는 최적화 후 보고 행 수입니다. 컴파일 로그의 `CPU operators = 0`·`NPU operators = 57`과 세는 대상이 다르므로, 그 차이를 CPU로 보낸 연산자 수로 취급하지 않습니다. [출력 항목 설명](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/PERFORMANCE.md)도 원본 연산자와 내부 연산이 일대일로 대응하지 않음을 설명합니다.
 
-| 구성 | core clock | NPU cycle | 전체 cycle | 추정 추론 시간 |
-| --- | ---: | ---: | ---: | ---: |
-| `ethos-u55-64` | 500 MHz | 369,563 | 457,984 | 0.916 ms |
-| `ethos-u55-128` | 500 MHz | 204,284 | 353,931 | 0.708 ms |
-| `ethos-u55-256` | 500 MHz | 127,348 | 299,767 | 0.600 ms |
-| `ethos-u65-256` | 1 GHz | 121,810 | 125,147 | 0.125 ms |
+## 플래시 조건 하나만 바꿔 다시 컴파일합니다
 
-MAC 수를 64에서 256으로 네 배 늘리면 NPU cycle은 약 2.9분의 1로 줄지만, 전체 cycle은 1.5분의 1로만 줄었습니다. Vela의 전체 cycle은 NPU 연산 cycle에 메모리 접근 cycle 추정을 더한 값이므로, MAC을 늘려 줄어드는 것은 앞쪽뿐입니다. U65는 Vela가 고른 system 구성 `Ethos_U65_Client_Server`가 `Dedicated_Sram_384KB` 메모리 모드와 1 GHz clock이라 같은 모델에서 전체 cycle이 NPU cycle에 가깝습니다. 이 값들은 Vela의 모델 기반 추정이고, 실제 보드에서 잰 값이 아닙니다.
+MAC 수를 늘려도 전체가 비례해서 줄지 않았으므로, 다음은 데이터 공급 가정을 바꿉니다. U55-128·500 MHz·`Shared_Sram`과 나머지 설정은 같습니다. 다음 `sensitivity.ini`는 동봉 시스템 설정을 상속하고, 외부 플래시 클록 비율만 기준 0.125에서 0.0625/0.25로 바꿉니다. 비율은 모델 안의 설정값이며 실물 보드 설정 변경 명령이 아닙니다.
 
-모델의 operator 57개가 모두 NPU로 갔다는 줄(`CPU operators = 0`)도 중요합니다. 지원되지 않는 operator가 있으면 그 수가 여기에 나오고, 그 부분은 Cortex-M에서 돕니다.
+```ini title="sensitivity.ini"
+[System_Config.Ethos_U55_LabSlow]
+inherit=System_Config.Ethos_U55_High_End_Embedded
+OffChipFlash_clock_scale=0.0625
 
-## 다른 NPU 계열
-
-공개 자료로 확인한 수치만 적습니다.
-
-| 플랫폼 | 공개 수치 | 출처 |
-| --- | --- | --- |
-| Apple M2 Neural Engine | "up to 15.8 trillion operations per second" | Apple Newsroom, 2022-06 M2 발표 |
-| NVIDIA Jetson AGX Orin 64GB | 275 TOPS(sparse), GPU 170 / DLA 105 TOPS(sparse) | NVIDIA Jetson Orin 비교표([12-01](/blog/embedded/modern-recipes/part12-01-edge-inference) 참고) |
-
-Qualcomm Hexagon, Google Edge TPU 등의 TOPS·전력 수치는 이번에 연 공개 자료에서 확인하지 못해 싣지 않았습니다. Apple의 A17 Pro 발표 자료는 Neural Engine이 "up to 2x faster"라고만 적어 TOPS 값은 쓰지 않았습니다.
-
-각 계열의 프로그래밍 진입점은 다음과 같습니다.
-
-| 플랫폼 | 진입점 |
-|--------|-----------|
-| Arm Ethos-U | Vela로 변환한 모델 → TFLite Micro + Ethos-U custom operator |
-| Apple Neural Engine | Core ML |
-| NVIDIA DLA | TensorRT ([12-05](/blog/embedded/modern-recipes/part12-05-tensorrt)) |
-
-## Memory Hierarchy
-
-NPU의 MAC array는 데이터가 제때 오지 않으면 쉽니다. 위 Vela 결과에서 MAC을 네 배로 늘려도 전체 cycle이 1.5분의 1로만 준 것이 그 예이고, 같은 모델을 전용 SRAM 모드로 돌린 U65 구성은 전체 cycle이 NPU cycle에 거의 붙었습니다.
-
-## Quantization — INT8
-
-TFLite(LiteRT) quantization 명세는 INT8 값과 실수의 관계를 다음 식으로 정의합니다.
-
-```text
-real_value = (int8_value - zero_point) × scale
+[System_Config.Ethos_U55_LabFast]
+inherit=System_Config.Ethos_U55_High_End_Embedded
+OffChipFlash_clock_scale=0.25
 ```
 
-같은 명세는 weight를 per-axis(Conv의 per-channel) 또는 per-tensor로, zero-point를 0으로 두고, activation은 per-tensor·asymmetric으로 둡니다. 정의를 뒤집으면 `q = round(x / scale) + zero_point`입니다. 양자화의 자세한 절차와 실행 예는 [12-04](/blog/embedded/modern-recipes/part12-04-quantization)에서 다룹니다.
+설정 이름의 `Ethos_U55` 접두사도 유지합니다. [이 버전의 Regor 설정 변환 코드](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/ethosu/regor/regor.cpp)는 시스템 이름이 그 접두사로 시작하는지에 따라 AXI 버스 폭을 선택합니다. AXI(Advanced eXtensible Interface)는 여기서 메모리 접근에 쓰는 버스 인터페이스입니다. 저속 설정의 이름만 `LabSlow`로 줄인 별도 실행에서는 전체가 572,766 대신 350,041사이클로 나왔습니다. 따라서 이름을 바꿔도 같은 조건이라고 가정하지 않으며, 이 민감도 비교에서는 접두사를 고정합니다.
 
-## 자주 보는 함정
+추가 설정을 `--config`로 뒤에 읽고, 바꾼 이름으로 같은 모델을 컴파일합니다.
 
-> ⚠️ 모든 layer가 NPU에서 돈다는 가정
+```bash
+for system in Ethos_U55_LabSlow Ethos_U55_LabFast; do
+  /tmp/npu-venv/bin/vela /tmp/person_detect.tflite \
+    --config Arm/vela.ini --config sensitivity.ini \
+    --accelerator-config ethos-u55-128 --system-config $system \
+    --memory-mode Shared_Sram --optimise Performance \
+    --verbose-cycle-estimate --verbose-performance --output-dir /tmp/npu-$system
+done
+```
 
-지원되지 않는 operator가 있으면 그 부분은 host CPU로 갑니다. Vela 요약의 `CPU operators` 줄로 확인합니다. 위 모델은 0개였습니다.
+| 외부 플래시 클록 비율 | NPU 사이클 | 외부 플래시 접근 | 전체 사이클 | 전체÷500 MHz |
+|---|---:|---:|---:|---:|
+| 0.0625 | 205,480 | 497,504 | 572,766 | 1.146 ms |
+| 0.125(기준) | 204,284 | 245,728 | 353,931 | 0.708 ms |
+| 0.25 | 204,141 | 120,840 | 254,042 | 0.508 ms |
 
-> ⚠️ MAC 수로 성능을 추정
+입력으로 바꾼 것은 매개변수 하나지만, 다시 컴파일할 때는 스케줄과 배치도 선택됩니다. 실제 플래시 사용량은 기준 228.265625 KiB에서 저속 조건의 228.296875 KiB로 바뀌었습니다. 따라서 같은 명령열의 전송만 느리게 한 실험이 아니라 **컴파일러 최적화를 포함하는 설정 민감도**입니다. U65 기본값처럼 클록·메모리 모드·시스템을 함께 바꾼 수치에서 SRAM만의 효과를 떼어내는 비교도 하지 않습니다.
 
-위 표처럼 MAC을 네 배로 늘려도 전체 cycle은 1.5분의 1로만 줄었습니다. 메모리 구성(SRAM 크기, flash 사용 여부)까지 같은 조건에서 비교합니다.
+## 성공 로그 뒤에 확인할 것
 
-> ⚠️ 추정치를 측정치로 사용
+이번 다섯 설정은 컴파일과 CSV 검산에 성공했습니다. 로그의 57개 연산자는 모두 NPU 대상이지만 CPU의 입출력 처리·드라이버 호출이 사라지는 것은 아니며, 다른 모델의 모든 연산자 지원도 보장하지 않습니다. 부분 실행이 있으면 CPU 연산자와 경계 전송을 확인하고 파이프라인 전체를 다시 잽니다.
 
-Vela의 cycle·추론 시간은 성능 모델의 추정입니다. 실제 칩의 clock, 메모리 wait state, host CPU 부분이 더해지므로 보드에서 [12-02](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)의 방법으로 다시 잽니다.
+저장한 모델을 사용하는 다음 저장소 검사는 본문 코드를 추출해 다섯 설정을 다시 실행하고, CSV 최댓값·합계를 검산합니다. 설정 이름을 축약한 진단 실행도 별도로 기록합니다. 추가로 존재하지 않는 구성명과 손상된 모델의 컴파일 실패, CSV의 누락·음수·비수치·합계 불일치가 성공으로 바뀌지 않는지 확인합니다. 로그·모델/설정/본문 해시·생성물은 작업 폴더에 저장합니다.
 
-> ⚠️ 양자화 공식을 틀리게 구현
+```bash
+VELA=/tmp/npu-venv/bin/vela NPU_PYTHON=/tmp/npu-venv/bin/python \
+NPU_MODEL=/tmp/person_detect.tflite NPU_REVIEW_WORK=/tmp/npu-review \
+node scripts/verify-modern-recipes-npu.mjs
+```
 
-위 정의(`(q - zero_point) × scale`)와 부호가 다른 식으로 전처리를 짜면 입력이 한쪽으로 치우칩니다. 모델의 input tensor가 가진 scale·zero_point를 그대로 씁니다.
+존재하지 않는 구성명은 종료 코드 1로 실패했습니다. 모델을 8바이트로 자른 별도 입력은 스키마 오류 메시지 뒤 `SIGSEGV`(잘못된 메모리 접근 신호)로 종료됐습니다. 이는 정상 오류 반환이 아니므로 신호까지 기록하고, 손상 모델을 안전하게 처리했다는 결과로 계산하지 않습니다.
 
-## 정리
-
-- NPU의 핵심은 MAC array와 그것을 먹여 살리는 memory hierarchy입니다.
-- Ethos-U55는 Vela 기준 32~256 MAC/cycle 구성이고, peak는 MAC × 2 × clock입니다.
-- 같은 person detection 모델에서 U55의 MAC을 64→256으로 늘리면 NPU cycle은 2.9분의 1, 전체 cycle은 1.5분의 1로 줄었습니다(Vela 추정).
-- INT8의 실수 값은 `(q - zero_point) × scale`입니다.
-
-다음 편은 **Quantization**입니다.
+검산은 컴파일러 보고서의 정합성 확인입니다. 추론 실행·정확도·실물 메모리 경합·전력은 확인하지 않았습니다. [Vela 성능 추정 문서](https://gitlab.arm.com/artificial-intelligence/ethos-u/ethos-u-vela/-/blob/5.2.0/PERFORMANCE.md)는 내부 최적화 판단용 수치로 설명합니다. 이 설정 민감도를 제품 성능 순위로 삼지 않고, 실물에서 측정할 후보와 병목 가설을 고르는 자료로 사용합니다.
 
 ## 관련 항목
 
-- [12-05: TensorRT](/blog/embedded/modern-recipes/part12-05-tensorrt)
-- [12-06: TFLite Micro](/blog/embedded/modern-recipes/part12-06-tflite-micro)
-- [12-07: ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime)
-- [12-01: Edge Inference](/blog/embedded/modern-recipes/part12-01-edge-inference)
-- [12-04: Quantization](/blog/embedded/modern-recipes/part12-04-quantization)
+- [12-02: 추론 파이프라인 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement) — 컴파일러 내부 수치를 떠나 입출력을 포함한 실행 시간을 잽니다.
+- [12-04: 양자화](/blog/embedded/modern-recipes/part12-04-quantization) — 다음 편입니다. 입력 모델의 INT8 표현과 보정 절차를 다룹니다.
+- [12-06: TFLite Micro](/blog/embedded/modern-recipes/part12-06-tflite-micro) — 변환한 모델을 넣는 실행 환경을 읽습니다.

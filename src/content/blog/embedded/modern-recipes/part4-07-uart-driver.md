@@ -314,7 +314,7 @@ DMA 판은 같은 헤더로 `-Wall` 경고 없이 컴파일되는 것까지만 �
 - STM32F4의 ORE 등 오류 flag는 `SR` 읽기 → `DR` 읽기로 지웁니다.
 - USART1은 APB2이므로 BRR은 PCLK2(84 MHz)로 계산합니다(115200 baud → 729).
 
-다음 편은 **SPI 드라이버**입니다. CPOL/CPHA, multi-slave CS, full-duplex DMA를 다룹니다.
+다음 [SPI 드라이버 편](/blog/embedded/modern-recipes/part4-08-spi-driver)에서는 바이트 교환을 한 CS 구간으로 묶고, 제한된 대기와 실패 뒤 상태를 관리합니다.
 
 ## 관련 항목
 

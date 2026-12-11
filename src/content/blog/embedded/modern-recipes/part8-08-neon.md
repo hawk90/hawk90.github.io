@@ -194,11 +194,11 @@ Cross compile과 disassembly는 대상 명령이 생성됐는지 확인하지만
 - cross compile/assembly는 실행·측정 결과와 구분합니다.
 - 실제 적용은 대표 입력, 극단 크기, reference 결과와 대상 CPU에서 확인합니다.
 
-다음 편은 high-water, 정적 stack 사용량, FreeRTOS 검사와 MPU guard를 구분합니다.
+다음은 [스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis)입니다. 패턴 잔여량과 실제 스택 포인터 이동을 비교하고, 함수별 보고서를 호출 경로에 맞춰 읽습니다.
 
 ## 관련 항목
 
 - [8-07: SIMD](/blog/embedded/modern-recipes/part8-07-simd)
-- [8-09: Stack Analysis](/blog/embedded/modern-recipes/part8-09-stack-analysis)
+- [8-09: 스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis)
 - [8-03: Cache Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment)
 - [PE 2-09: SIMD NEON](/blog/embedded/performance-engineering/part2-09-simd-neon)

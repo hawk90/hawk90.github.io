@@ -1,0 +1,21 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ box/.style={draw=nodebord,rounded corners,minimum width=3.2cm,minimum height=1.1cm,align=center}]
+\node[anchor=west,font=\sffamily\bfseries] at (-1.6,1.05) {Reachable from entry: kept};
+\node[box,fill=absfill] (reset) at (0,0) {Reset\_Handler};
+\node[box,fill=clifill] (app) at (4.3,0) {app()};
+\node[box,fill=impfill] (encode) at (8.6,0) {encode()};
+\draw[-{Stealth},draw=edgec] (reset.east) -- (app.west);
+\draw[-{Stealth},draw=edgec] (app.east) -- (encode.west);
+\node[anchor=west,font=\sffamily\bfseries] at (-1.6,-1.6) {No path from entry: removed by section GC};
+\node[box,fill=warnfill,minimum width=4.5cm] (unused) at (0.65,-2.65) {unused\_diagnostic()};
+\node[box,fill=warnfill,minimum width=4.5cm] (table) at (6.65,-2.65) {unused\_lookup[256]};
+\draw[-{Stealth},draw=edgec] (unused.east) -- (table.west);
+\node[box,fill=clifill,minimum width=10.2cm] at (3.5,-4.5) {External contract: calibration[4]\\[2pt]KEEP(*(.calibration)) preserves the section};
+\node[anchor=north,text=mutec] at (3.5,-5.3) {Each function / data object uses its own input section};
+\end{tikzpicture}
+\end{document}

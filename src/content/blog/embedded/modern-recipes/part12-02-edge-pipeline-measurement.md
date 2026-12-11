@@ -411,7 +411,7 @@ inference_npu();   /* CPU idles while the accelerator works */
 - 크기 1 mailbox는 대기열 길이를 묶을 뿐 최신 frame을 보장하지 않습니다. 매 frame이 필요한 추론은 backpressure, 최신 frame만 의미 있는 추론은 latest-wins를 고릅니다.
 - 세 stage pipeline의 buffer는 자리 다섯 개를 나열해 셉니다. Pool이 5개면 `pool_get`이 기다리지 않고, `pool waits`가 0이 아니면 셈에 없는 자리가 있다는 뜻입니다.
 
-다음 편은 **[NPU 아키텍처 분석 — Ethos·Hexagon·Systolic Array 비교](/blog/embedded/modern-recipes/part12-03-npu-architecture)**입니다.
+다음 편은 **[NPU 구성 비교 — Vela의 MAC 수·메모리 추정 읽기](/blog/embedded/modern-recipes/part12-03-npu-architecture)**입니다.
 
 ## 관련 항목
 

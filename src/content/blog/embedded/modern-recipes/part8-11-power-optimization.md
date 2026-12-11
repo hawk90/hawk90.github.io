@@ -1,233 +1,153 @@
 ---
-title: "임베디드 전력 최적화 — Sleep Mode·Clock Gating·DVFS"
+title: "전력 최적화 — WFI 경합과 절전 전환 비용 검증"
 slug: "embedded/modern-recipes/part8-11-power-optimization"
 date: 2026-04-17T09:10:00
-description: "Active와 sleep, peripheral clock gating, DVFS, tickless idle, µA-level 측정까지 임베디드 전력 절감 기법을 정리합니다."
+description: "QEMU Cortex-M3에서 이벤트 확인과 WFI 사이의 경합을 재현하고, 진입·대기·복귀 시간을 모두 포함한 전하·에너지 예산으로 절전 상태를 비교합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 99
 tags: [recipes, performance, power]
 topics: ["embedded"]
 ---
 
-## 한 줄 요약
+## 쉬게 하기 전에 깨울 수 있어야 합니다
 
-> 평균 전류와 에너지는 상태별 소비량, 체류 시간, 전환 비용으로 계산합니다. 낮은 정격 sleep 전류만으로 제품 배터리 수명을 예측할 수는 없습니다.
+[8-10 코드 크기 최적화](/blog/embedded/modern-recipes/part8-10-code-size-optimization)에서는 최종 이미지와 실행 경로를 확인했습니다. 전력 최적화에서는 일을 하지 않는 동안 CPU를 쉬게 하되, 새 일이 생기면 제때 처리하는 경로가 필요합니다. 단순히 대기 명령을 넣거나 가장 낮은 대기 전류를 고르는 것만으로는 이 조건이 충족되지 않습니다.
 
-## 어떤 상황에서 쓰나
+이 글은 두 질문을 실행 예제로 확인합니다. **대기 직전에 일이 들어와도 놓치지 않는가, 더 깊은 절전 상태의 전환 비용을 회수할 시간이 있는가**입니다. 첫 질문은 QEMU 11.1.4의 Cortex-M3 모델로, 두 번째는 가정한 상태별 전류·시간·전압을 계산하는 코드로 검증합니다. QEMU의 인터럽트 관측을 전류·전력·실물 복귀 지연 측정으로 바꾸어 읽지 않습니다.
 
-배터리 IoT device, BLE beacon, sensor logger처럼 장시간 동작해야 하는 펌웨어가 전형적입니다. 목표 평균 전류는 배터리의 유효 용량·방전 특성·온도와 목표 수명으로 계산합니다. Active 전류만으로 평균 전류를 판단하지 말고 sleep 체류 시간과 wake·radio·sensor 동작을 포함합니다.
+## 이벤트 확인과 WFI 사이의 빈틈
 
-자동차·산업 장비의 ECO 모드에서도 deadline, wake latency, 유지해야 할 memory·peripheral과 전원 안전 상태를 함께 정해야 합니다.
+WFI(Wait For Interrupt)는 인터럽트 등을 기다리도록 하는 명령입니다. [CMSIS의 WFI 설명](https://arm-software.github.io/CMSIS_6/latest/Core/group__intrinsic__CPU__gr.html)은 처리 가능한 인터럽트, PRIMASK로 마스킹된 인터럽트의 pending 진입, 디버그 진입 요청을 복귀 조건으로 듭니다. pending은 요청이 들어와 처리를 기다리는 상태입니다. WFI 자체가 특정 MCU의 Stop 모드나 소비 전류를 지정하지는 않습니다.
 
-## 핵심 개념
+다음 순서라면 일을 알리는 플래그가 이미 1인데 CPU가 다시 기다릴 수 있습니다. 플래그를 0으로 읽은 직후 인터럽트 처리기가 실행돼 1을 쓰고 끝났다면, 뒤의 WFI 시점에는 그 인터럽트가 더 이상 pending이 아닐 수 있기 때문입니다.
 
-측정 지점에서 상태별 평균 전류는 다음처럼 계산합니다.
+1. 메인 코드가 `work_ready == 0`을 읽습니다.
+2. IRQ(Interrupt Request)가 들어와 처리기가 `work_ready = 1`로 만듭니다.
+3. 메인 코드가 WFI를 실행하고 다른 깨우기 원인을 기다립니다.
 
-```text
-I_avg = Σ(I_state × t_state) / T
-```
+이 빈틈을 막는 아래 `idle-once.c`는 **단일 Cortex-M3, 권한 있는 Thread 모드의 베어메탈 예제**입니다. Thread 모드는 일반 프로그램이 실행되는 문맥입니다. [PRIMASK](https://arm-software.github.io/CMSIS_6/latest/Core/group__Core__Register__gr.html)는 설정 가능한 우선순위의 예외가 처리기에 진입하지 못하게 하는 마스크이며, 요청이 pending이 되는 것까지 막지는 않습니다.
 
-평균 전력은 `P_avg = Σ(V_state × I_state × t_state) / T`입니다. 배터리 측정에서는 regulator 효율·전원 레일·전환 에너지도 경계에 포함합니다. 예를 들어 1초 중 2 ms를 5 mA, 나머지를 5 µA로 쓴다면 전환 비용을 무시한 평균은 약 15 µA입니다. 이는 가상 duty cycle의 산술 예시이지 측정값이 아닙니다.
+```c title="idle-once.c"
+#include <stdint.h>
 
-저전력 상태를 나눠 보는 일반적인 축입니다. 명칭과 실제 동작은 MCU별로 다릅니다.
+extern volatile uint32_t work_ready;
+#ifdef IDLE_TEST_INJECT
+extern void inject_irq0(void);
+#endif
 
-| 동작 상태 | 일반적인 동작 | 확인할 점 |
-|---|---|---|
-| run | CPU와 선택한 clock/peripheral 동작 | 전압·주파수·주변 회로 부하 |
-| shallow sleep | CPU 정지, 선택 clock·memory 유지 가능 | interrupt 빈도, debug 설정, 유지 clock |
-| deep/stop 계열 | clock 일부 정지, 구현에 따라 memory/peripheral 유지 | wake source, 보존 영역, 재시작 지연 |
-| standby/shutdown 계열 | 더 많은 전원 영역 정지 | reset 동작, retention 영역, wake 원인 |
-
-이름·전류·보존 범위·wake 지연은 MCU마다 다릅니다. 대상 part의 datasheet/reference manual과 보드 회로를 기준으로 정합니다.
-
-Mode 전환 외에 자주 쓰는 절감 기법은 세 가지입니다.
-
-- **peripheral clock gating** — 사용하지 않는 peripheral clock을 끌 후보입니다. 절감량과 재기동 비용을 part에서 확인합니다.
-- **DVFS** — dynamic voltage/frequency를 바꾸며 workload 완료시간과 전체 energy를 비교합니다.
-- **tickless idle** — 지원되는 RTOS port에서 periodic tick이 불필요한 wake를 만드는지 확인합니다.
-
-## 코드 / 실제 사용 예
-
-### WFI 한 줄로 시작
-
-```c
-int main(void) {
-    hw_init();
-    while (1) {
-        process_events();
-        /* 간단한 형태만 보인 예. 실제 event flag 검사와 WFI 사이의 race를 막아야 함 */
-        __WFI();
+void idle_once(void) {
+    uint32_t saved;
+    __asm__ volatile("mrs %0, primask\ncpsid i" : "=r"(saved) :: "memory");
+    if (work_ready == 0) {
+#ifdef IDLE_TEST_INJECT
+        inject_irq0();
+#endif
+        __asm__ volatile("dsb\nwfi\nisb" ::: "memory");
     }
+    __asm__ volatile("msr primask, %0\nisb" :: "r"(saved) : "memory");
 }
 ```
 
-`WFI`는 CPU를 대기 상태로 전환하라는 명령이지, 특정 저전력 전류나 mode를 보장하지 않습니다. interrupt가 이미 pending이면 곧바로 깨어날 수 있고, 실제 상태는 MCU의 sleep/deep-sleep bit, clock tree, debug·peripheral 설정에 달립니다. RTOS에서는 port와 idle 정책을 확인합니다.
+마스크를 저장하고 처리기 진입을 막은 뒤 플래그를 다시 봅니다. 그 뒤 요청이 들어오면 pending으로 남아 WFI를 깨울 수 있고, 마스크를 원래 값으로 돌린 뒤 처리기가 실행됩니다. `DSB`(Data Synchronization Barrier)는 앞선 명시적 메모리 접근의 완료를 기다리고, `ISB`(Instruction Synchronization Barrier)는 명령 실행 문맥을 동기화하는 장벽입니다. 빈 컴파일러 장벽이나 `volatile` 플래그만으로 이 처리기 진입 순서를 대신하지 않습니다.
 
-### MCU별 stop mode 진입 순서
+`IDLE_TEST_INJECT`는 경계 시점에 IRQ를 넣는 시험 빌드 옵션입니다. 일반 빌드에서는 해당 호출이 없습니다. 이 함수는 한 번의 대기를 시도할 뿐이며, 복귀했다고 유용한 일이 있다고 보장하지 않습니다. 호출자는 플래그를 다시 검사하고, 실제 이벤트를 소비하거나 지울 때의 경쟁도 설계해야 합니다. 이 예제는 처리기가 0을 1로 바꾸는 플래그에 한정하며 여러 이벤트를 세거나 멀티코어를 동기화하는 구현이 아닙니다.
 
-1. 진행 중인 DMA/peripheral transaction을 완료하거나 안전하게 중단합니다.
-2. sleep 중 필요한 wake source와 retention 영역을 설정합니다.
-3. 기존 wake flag를 정리하고 power/clock mode를 설정합니다.
-4. reference manual의 순서와 barrier 조건에 따라 WFI/WFE를 실행합니다.
-5. wake 후 reset 여부와 clock tree를 확인하고 peripheral을 복원합니다.
+## QEMU에서 기다림의 차이를 확인하기
 
-STM32도 세대별로 STOP mode의 수, 보존 SRAM·peripheral, wake 후 system clock, register와 flag clearing 순서가 다릅니다. mode 번호나 전류를 제품 전체에 일반화하지 않고 해당 부품의 [reference manual](https://www.st.com/en/microcontrollers-microprocessors/stm32u5-series/documentation.html)·datasheet에서 검증합니다. [STM32U5 저전력 application note](https://www.st.com/resource/en/application_note/an5652-how-to-optimize-power-consumption-on-stm32u5-mcus-stmicroelectronics.pdf)는 특정 시리즈의 동작 예입니다.
+저장소 루트에서 다음 명령을 실행합니다. Arm GNU 툴체인과 `qemu-system-arm`, Node.js가 필요합니다. 검증 스크립트는 위 모듈과 뒤의 에너지 계산 모듈을 그대로 추출하며, 시작 코드·벡터·시험 드라이버·결과를 작업 폴더에 남깁니다.
 
-### Standby 계열 mode
-
-standby/shutdown 진입은 해당 MCU의 documented procedure를 따릅니다. wake source를 설정하고 필요한 retention 상태를 저장한 뒤, wake flag를 정확한 write semantics로 정리하고 deep-sleep 진입을 요청합니다. 순서는 MCU별로 다르므로 generic register snippet으로 대체하지 않습니다. 이 mode는 wake 시 reset 경로를 거치는 경우가 많으며 retention 가능한 backup 영역도 part별로 다릅니다. wake 원인과 reset flag를 읽고, 전류·복귀시간은 datasheet 조건으로 확인합니다.
-
-### Peripheral clock gating
-
-```c
-/* 설명용 platform API: 실제 이름과 순서는 MCU/driver 구현에 따름 */
-board_uart_quiesce(UART_CONSOLE);
-board_clock_disable(CLOCK_UART_CONSOLE);
-
-/* 재사용 시 clock 안정화·reset·pin mux·baud 설정을 복원 */
-board_clock_enable(CLOCK_UART_CONSOLE);
-board_uart_resume(UART_CONSOLE, configured_baud);
+```bash
+POWER_REVIEW_WORK=/tmp/power-review \
+node scripts/verify-modern-recipes-power.mjs
 ```
 
-이 API는 MCU에 그대로 복사할 수 없습니다. peripheral idle 상태와 pending flag, DMA/interrupt 의존성, clock enable 이후 안정화 시간을 driver에서 처리합니다. clock gating은 MCU 내부 전력만 바꿀 수 있고 외부 transceiver/sensor 전원 차단을 대신하지 않습니다.
+실행 대상은 QEMU의 `mps2-an385` Cortex-M3 모델입니다([QEMU MPS2 문서](https://www.qemu.org/docs/master/system/arm/mps2.html)). IRQ 0을 소프트웨어로 pending 상태에 넣고, 별도의 SysTick 타이머를 구조용 깨우기로 둡니다. 마스크를 막는 명령만 제거한 비교 빌드와 원래 빌드를 같은 주입 조건으로 실행합니다. 비교 빌드는 잘못된 순서의 재현용이며 적용 코드가 아닙니다.
 
-### Tickless idle (FreeRTOS)
+Arm GNU 14.2.Rel1에서 빌드하고 QEMU 11.1.4에서 얻은 결과입니다. ‘구조 타이머’는 시험이 끝없이 기다리지 않도록 둔 별도의 깨우기 원인입니다.
 
-```c
-/* FreeRTOSConfig.h: 선택한 port가 tickless idle을 지원하는지 확인 */
-#define configUSE_TICKLESS_IDLE 1
-#define configPRE_SLEEP_PROCESSING(x) board_pre_sleep(&(x))
-#define configPOST_SLEEP_PROCESSING(x) board_post_sleep(x)
+| 경로·시험 조건 | 복귀 뒤 작업 플래그 | 작업 IRQ 실행 횟수 | 구조 타이머 실행 횟수 |
+|---|---:|---:|---:|
+| 보호 없음·확인 직후 IRQ 주입 | 1 | 1 | 1 |
+| 보호함·같은 IRQ 주입 | 1 | 1 | 0 |
+| 보호함·시작부터 작업 있음 | 1 | 0 | 0 |
+| 보호함·타이머만 발생 | 0 | 0 | 1 |
 
-void board_pre_sleep(TickType_t *modifiable_idle_ticks) {
-    board_prepare_sleep_peripherals();
-    /* *modifiable_idle_ticks = 0 only if this hook itself performs WFI/WFE. */
-}
+작업 플래그가 이미 1인 경우에는 대기와 시험 주입을 건너뛰었습니다. 일반 빌드는 시험 주입 함수 없이도 대상용 오브젝트로 컴파일되는지 별도로 확인합니다.
 
-void board_post_sleep(TickType_t expected_idle_ticks) {
-    (void)expected_idle_ticks; /* expected ticks are not the measured sleep duration */
-    board_restore_sleep_peripherals();
-}
-```
+보호한 경로에서는 IRQ 처리기가 WFI 전에 실행을 끝내지 않으므로 추가 타이머를 기다리지 않았습니다. 타이머만으로 복귀한 경우에는 작업 플래그가 여전히 0이어서, 복귀와 유용한 작업 발생이 다른 사건이라는 점도 확인할 수 있습니다. 진입 시 PRIMASK가 이미 1인 시험에서는 그 값을 보존하고, 호출자가 마스크를 풀기 전까지 작업 처리기가 실행되지 않는지도 검사합니다.
 
-FreeRTOS tickless idle은 port가 예상 idle tick 수에 맞춰 tick interrupt를 억제하고, wake 뒤 tick을 보정하는 경로입니다. 위 hook은 peripheral 준비와 복원을 위한 예시이며 함수명과 macro 계약은 사용 port에서 확인해야 합니다. FreeRTOS ARM_CM4F port는 pre-sleep hook에 mutable tick-count copy를 전달하고, 값이 0이면 자체 WFI를 건너뜁니다. post-sleep hook의 인자는 예상 idle tick 수이지 실제 sleep 시간 측정값이 아닙니다. system/tick clock을 바꾸면 port의 tick 계산·복귀 절차도 그 clock 변화와 일치해야 합니다. port가 이미 wake timer·tick 보정·WFI를 처리한다면 같은 일을 hook에서 중복하지 않습니다. 임의 `vTaskStepTick()` 호출은 정상 port 경로를 깨뜨릴 수 있습니다. [FreeRTOS low-power support](https://www.freertos.org/Documentation/02-Kernel/02-Kernel-features/07-Lower-power-support)와 [V11.2.0 ARM_CM4F port](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c)를 확인합니다.
+이 시험은 인터럽트 순서의 확인입니다. 실제 보드의 전류 감소량, Stop 진입·복귀, 주변장치 클록 차단은 실행하지 않았습니다. RTOS(Real-Time Operating System)에서는 스케줄러와 포트가 대기·틱 보정을 관리하므로 이 함수를 idle hook에 그대로 추가하지 않습니다. 틱리스(tickless) 경로와 훅의 역할은 [실전 RTOS의 Tickless](/blog/embedded/rtos/practical-internals/part2-09-tickless) 및 [FreeRTOS 저전력 지원](https://www.freertos.org/Documentation/02-Kernel/02-Kernel-features/07-Lower-power-support)으로 이어집니다.
 
-### DVFS
+## 한 주기의 시간을 빠짐없이 에너지 예산에 넣기
 
-```c
-/* 순서와 API는 MCU의 voltage/frequency operating point에 맞게 구현 */
-void set_operating_point(enum operating_point target) {
-    if (target == LOW_POWER) {
-        set_clock_lower_first();
-        wait_for_clock_switch();
-        set_voltage_range_for_low_clock();
-        wait_for_voltage_ready();
-    } else {
-        set_voltage_range_for_high_clock();
-        wait_for_voltage_ready();
-        set_flash_latency_for_target_clock();
-        set_clock_higher();
-        wait_for_clock_switch();
+안전하게 기다릴 수 있어도 깊은 절전 상태가 항상 유리한 것은 아닙니다. 진입·복귀 동안 쓰는 전류와 그 시간만큼 줄어든 대기 시간을 함께 계산해야 합니다. 같은 주기를 비교하면서 전환 비용만 더하고 원래 대기 시간을 그대로 두면, 한 주기보다 긴 시간을 계산한 셈이 됩니다.
+
+다음은 **특정 MCU의 대표값이 아닌 가정 입력**입니다. 비교 주기는 1초이고, 작업은 두 경로 모두 2 ms·5,000 µA입니다. 얕은 대기 전류는 5 µA, 깊은 대기 전류는 1 µA로 가정합니다. 얕은 경로의 추가 전환 비용은 0으로 가정합니다. 깊은 경로는 진입 0.5 ms와 복귀 1.5 ms 동안 각각 10,000 µA를 쓰며, 그만큼 대기가 998 ms에서 996 ms로 줄어듭니다. 측정 경계의 전압은 모두 3 V입니다.
+
+![1초의 얕은 대기 경로가 작업 2 ms와 대기 998 ms로, 깊은 경로가 작업 2 ms·진입 0.5 ms·대기 996 ms·복귀 1.5 ms로 나뉘어 전환 시간을 포함해 같은 주기를 구성하는 비교](/images/blog/modern-recipes/diagrams/part8-11-energy-budget.svg)
+
+그림의 상자는 어떤 구간을 한 번씩 셌는지 보여 줍니다. 상자 폭은 시간이나 전류에 비례하지 않으며 각 라벨의 수치를 계산에 사용합니다. 각 구간의 전류와 시간으로 전하를 구하고, 여기에 해당 구간의 전압을 곱해 에너지를 구합니다.
+
+$$Q = \sum_i I_i t_i, \qquad E = \sum_i V_i I_i t_i, \qquad I_{\mathrm{avg}} = Q/T$$
+
+단위가 µA와 초이면 전하는 µC(마이크로쿨롱), 전압이 V이면 에너지는 µJ(마이크로줄)입니다. 전압이 구간마다 다르면 평균 전류에 임의의 한 전압을 곱하는 대신 각 구간의 에너지를 합칩니다. 아래 `budget.mjs`는 Node.js에서 실행하는 전체 파일입니다. `segments`는 구간 객체의 배열이고 각 객체의 `durationUs`·`currentUa`·`voltageV`는 각각 µs·µA·V 단위의 숫자입니다.
+
+```js title="budget.mjs"
+export function budget(periodUs, segments) {
+    if (!Number.isSafeInteger(periodUs) || periodUs <= 0 ||
+        !Array.isArray(segments) || segments.length === 0)
+        throw new RangeError('invalid period or segments');
+    let usedUs = 0, chargeUc = 0, energyUj = 0;
+    for (const s of segments) {
+        if (!s || !Number.isSafeInteger(s.durationUs) || s.durationUs < 0 ||
+            ![s.currentUa, s.voltageV].every(v => Number.isFinite(v) && v >= 0))
+            throw new RangeError('invalid segment');
+        usedUs += s.durationUs;
+        const q = s.currentUa * (s.durationUs / 1e6);
+        chargeUc += q;
+        energyUj += s.voltageV * q;
     }
+    if (!Number.isSafeInteger(usedUs) || usedUs !== periodUs ||
+        !Number.isFinite(chargeUc) || !Number.isFinite(energyUj))
+        throw new RangeError('time budget mismatch or overflow');
+    return {chargeUc, energyUj, averageUa: chargeUc / (periodUs / 1e6)};
 }
 ```
 
-`P ≈ αCV²f`는 switching power의 단순 근사입니다. leakage, regulator 효율, memory wait state, 주변 회로와 실행시간이 전체 에너지에 영향을 줍니다. 낮은 주파수로 실행시간이 늘어 누설 에너지가 커질 수도 있습니다. 전압 범위, flash latency와 전환 순서는 target reference manual에서 확인합니다.
+이 함수는 각 구간의 전류가 일정하다고 가정하는 계산 모델입니다. 시간 합이 주기보다 짧거나 길면 거절하므로, 전환 시간을 더한 뒤 원래 대기 시간을 그대로 둔 입력을 걸러낼 수 있습니다. 실제 측정 자료라면 구간을 어떻게 나눴는지와 빠진 전류 변화가 없는지도 별도로 확인합니다.
 
-### µA-level 측정
+검증 스크립트가 위 입력으로 계산한 값입니다. 같은 주기의 얕은 경로와 깊은 경로를 비교하며, 10초 행은 애플리케이션이 그 주기를 허용하는 별도 조건입니다.
 
-| 도구 | 특징 |
-|------|------|
-| DMM/ammeter | range·burden voltage·sampling 속도가 짧은 burst 포착에 영향 |
-| shunt + oscilloscope | shunt 값과 bandwidth를 정하고 순간 전류를 시간축으로 확인 |
-| power analyzer | range·noise floor·sample rate·입력 전압 범위를 측정 조건에 맞춤 |
+| 가정 주기·경로 | 주기당 전하 | 평균 전류 | 주기당 에너지 |
+|---|---:|---:|---:|
+| 1초·얕은 대기 | 14.99 µC | 14.99 µA | 44.97 µJ |
+| 1초·깊은 대기 | 30.996 µC | 30.996 µA | 92.988 µJ |
+| 10초·얕은 대기 | 59.99 µC | 5.999 µA | 179.97 µJ |
+| 10초·깊은 대기 | 39.996 µC | 3.9996 µA | 119.988 µJ |
 
-계측 장비는 정확도·burden voltage·range 전환·bandwidth·trigger 동기화를 확인해 고릅니다. 장비 이름만으로 µA 정확도나 burst 포착을 보장할 수 없습니다. 측정 지점과 외부 부하(LED, regulator, sensor, radio)를 기록합니다.
+시간 합의 누락·초과, 음수 전류·전압, 유한하지 않은 값, 너무 짧은 주기는 검사에서 거절합니다. 전압이 다른 두 구간을 넣는 시험도 실행해 구간별 에너지를 합산하는지 확인했습니다.
 
-### Pin float 방지
+깊은 상태의 대기 전류가 작아도 1초 주기에서는 전환 비용을 회수하지 못합니다. 애플리케이션이 10초 주기를 허용하는 조건에서는 같은 작업을 한 번 끝낸 뒤 회수할 시간이 길어져 결론이 뒤집힙니다. 이 두 가정 모델의 전하는 주기 5.0015초에서 같아지며, 그 직전과 직후에서 유불리가 바뀝니다. 모두 보드의 전류 측정값이 아닙니다.
 
-```c
-/* board schematic과 MCU pin leakage 조건에 맞춰 개별 설정 */
-configure_pin_from_board_policy(pin, PIN_ANALOG_OR_SAFE_BIAS);
-```
+## 보드에 적용할 때 남길 증거
 
-floating input, 외부 회로가 구동하는 pin, analog 입력을 한 설정으로 처리하지 않습니다. MCU의 low-power pin guidance와 보드 회로를 보고 pull, analog, output 또는 retention 설정을 선택합니다. 모든 미사용 pin을 무조건 pull-down하거나 output-low로 만들면 외부 회로와 충돌할 수 있습니다.
+전하 예산의 입력은 같은 측정 지점에서 얻어야 합니다. MCU 전원 레일의 전류, 보드 입력단의 전류, 여러 부품의 서로 다른 전압을 한 경계의 값처럼 섞지 않습니다. 전원 변환 손실과 외부 센서·무선 회로가 포함됐는지를 기록하고, 배터리 수명은 유효 용량·부하·온도·자가 방전까지 별도로 평가합니다.
 
-## 측정 / 성능 비교
+| 바꾸려는 것 | 고정할 조건과 추가 증거 |
+|---|---|
+| 대기 상태 | 정확한 부품·보존 메모리·깨우기 원인·복귀 지연과 작업 마감 시각 |
+| 주변장치 클록 차단 | 진행 중 전송의 종료·인터럽트와 DMA 의존성·복원 뒤 동작 |
+| 전압·주파수 | 동일 입력의 작업 완료시간·전환 에너지·클록과 전압의 허용 조합 |
+| 측정 장비 | 측정 지점·샘플 간격·범위 전환·잡음 수준·짧은 전류 변화 포착 |
 
-측정 계획을 세울 때 아래와 같이 단계별 차이를 기록합니다. 예시 글은 board, 부품, 계측 원자료가 없어 실측 수치를 제시하지 않습니다.
+DVFS(Dynamic Voltage and Frequency Scaling)는 전압과 주파수를 조절하는 기법입니다. 주파수를 낮춰 작업이 길어지면 총 에너지가 증가할 수도 있으므로 같은 완료 작업량을 비교합니다. 전압·클록·플래시 대기 설정의 변경 순서는 대상 부품의 절차로 구현하며, 이 글의 에너지 계산을 실제 변경 함수로 취급하지 않습니다.
 
-| 시나리오 | 평균 전류 | 배터리(CR2032) 수명 |
-|----------|-----------|-----------------------|
-| WFI 없이 run loop | 측정 필요 | 배터리 조건으로 계산 |
-| WFI in idle | 측정 필요 | 배터리 조건으로 계산 |
-| + peripheral clock gating | 측정 필요 | 배터리 조건으로 계산 |
-| + stop mode (1초마다 wake) | 측정 필요 | 배터리 조건으로 계산 |
-| + tickless idle + RTC wake-up | 측정 필요 | 배터리 조건으로 계산 |
+계측기를 고를 때는 이름보다 측정 조건을 봅니다. 부담 전압(burden voltage)은 전류 측정을 위해 직렬로 넣은 계측기에 생기는 전압 강하입니다. 이 강하가 보드의 공급 전압을 바꾸는지, 샘플 간격이 짧은 깨우기 전류를 놓치는지 함께 확인합니다. 장비를 연결한 뒤 동작 자체가 바뀌면 전류 수치만 비교할 수 없습니다.
 
-각 단계의 효과와 배터리 수명은 wake 패턴·부하·측정 조건에 따라 달라지므로 단계별로 검증합니다.
+## 다음 글과 관련 항목
 
-DVFS 비교에서는 operating point별 voltage/frequency, workload 완료시간, 전환비용과 전체 energy를 함께 기록합니다. clock과 voltage를 낮추는 것만으로 총 energy 감소가 보장되지는 않습니다.
+다음은 [8-12 WCET 분석 준비](/blog/embedded/modern-recipes/part8-12-wcet-analysis)입니다. 절전 복귀와 클록 변경이 들어간 뒤에도 작업 마감 시각을 지킬 수 있도록, 관측 실행시간과 응답시간 분석의 범위를 나눕니다.
 
-## 자주 보는 함정
-
-> Busy loop를 low-power idle이라고 가정
-
-```c
-while (1) { do_things(); }    /* WFI 없음 */
-```
-
-busy loop는 CPU가 계속 일을 하므로 sleep 상태와 구분합니다. FreeRTOS에서는 tickless port 또는 해당 port가 문서화한 idle 진입을 사용하고, idle hook 안의 WFI를 임의로 추가해 race를 만들지 않습니다.
-
-> Peripheral clock을 모두 켜둠
-
-```c
-/* 임의의 all-ones write: reserved bit/다른 peripheral 상태를 망가뜨릴 수 있음 */
-PERIPH_CLOCK_REGISTER = 0xFFFFFFFF;
-```
-
-register 전체를 상수로 덮어쓰지 않습니다. driver와 MCU reference manual에 맞는 clock API/bit mask를 사용하고, 필요한 기능의 전원·clock 상태를 검증합니다.
-
-> Wake-up source 너무 많음
-
-```c
-/* 모든 wake line을 무조건 활성화하는 설정은 피함 */
-configure_wakeup_lines(ALL_LINES);
-```
-
-불필요한 wake source는 sleep을 짧게 하고 반복 진입 비용을 늘릴 수 있습니다. part가 지원하는 필요한 source만 설정하고 pending flag와 debounce 조건을 확인합니다.
-
-> Stop mode 후 clock 미복원
-
-```c
-enter_platform_stop_mode();
-/* wake 이후 clock/peripheral 상태를 확인한 뒤 driver 사용 */
-uart_send_byte(UART_CONSOLE, 'X');
-```
-
-일부 MCU는 stop wake 후 system clock을 기본 source로 전환합니다. 동작은 part마다 다르므로 wake 이후 clock source·frequency·peripheral 상태를 확인하고 필요한 driver 복원을 합니다.
-
-> µA를 multimeter로 측정
-
-계측기 한 종류를 무조건 배제하지 않습니다. 요구하는 전류 범위와 시간해상도, burden voltage, noise floor에 맞는 장비인지 사양과 검교정 상태를 확인합니다.
-
-## 정리
-
-- 평균 전류는 상태별 전류와 체류 시간으로, 평균 전력은 상태별 voltage/current/시간으로 계산합니다.
-- WFI는 sleep mode 설정·wake source와 함께 검증합니다.
-- Stop/standby 특성은 정확한 MCU part의 datasheet/reference manual에서 확인합니다.
-- peripheral clock gating은 driver·DMA·interrupt 의존성과 복귀 순서를 함께 처리합니다.
-- Tickless idle은 port 구현과 sleep hook 계약을 확인한 뒤 적용합니다.
-- DVFS로 active 전력 자체를 줄일 수 있습니다.
-- 계측기는 정확도·burden voltage·bandwidth·sample rate를 요구 조건에 맞춥니다.
-- pin 상태는 회로도와 MCU의 저전력 pin guidance를 기준으로 정합니다.
-
-다음 편은 **WCET 분석**입니다. Worst-case execution time과 cache 영향을 다룹니다.
-
-## 관련 항목
-
-- [PRTOS 2-09: Tickless](/blog/embedded/rtos/practical-internals/part2-09-tickless)
-- [6-03: Scheduler 동작 이해](/blog/embedded/modern-recipes/part6-03-scheduler-internals)
-- [8-10: 코드 크기 최적화](/blog/embedded/modern-recipes/part8-10-code-size-optimization)
-- [8-12: WCET 분석](/blog/embedded/modern-recipes/part8-12-wcet-analysis)
-- [PE 3-09: Power vs Performance](/blog/embedded/performance-engineering/part3-09-power-vs-performance)
+- [8-10 펌웨어 용량 줄이기](/blog/embedded/modern-recipes/part8-10-code-size-optimization) — 이미지 크기와 실행 경로가 바뀌면 같은 작업을 비교하는 조건도 확인합니다.
+- [6-03 RTOS 스케줄러 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) — 준비 상태와 대기 상태가 스케줄러의 실행 선택으로 이어지는 과정을 봅니다.
+- [Performance 3-09 전력과 성능](/blog/embedded/performance-engineering/part3-09-power-vs-performance) — 같은 작업량에서 빠르게 끝내고 쉬는 전략과 전압·주파수 변경을 비교합니다.

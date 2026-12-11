@@ -1,0 +1,19 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ box/.style={draw=nodebord,rounded corners,minimum width=3.2cm,minimum height=1cm,align=center}]
+\node[box,fill=impfill] (rtl) at (0,1.7) {top.sv\\[2pt]synthesis source};
+\node[box,fill=clifill] (sdc) at (0,0) {top.sdc\\[2pt]base clock requirement};
+\node[box,fill=absfill] (device) at (0,-1.7) {Environment\\[2pt]family and device};
+\node[box,fill=nodefill,minimum height=1.5cm] (script) at (4.8,0) {Quartus runs\\[2pt]project.tcl};
+\node[box,fill=absfill,minimum height=1.5cm,minimum width=4cm] (qsf) at (10,0) {counter\_lab.qsf\\[2pt]settings for the revision};
+\draw[-{Stealth},draw=edgec] (rtl.east) -- ++(0.5,0) |- (script.north);
+\draw[-{Stealth},draw=edgec] (sdc.east) -- (script.west);
+\draw[-{Stealth},draw=edgec] (device.east) -- ++(0.5,0) |- (script.south);
+\draw[-{Stealth},draw=edgec] (script.east) -- (qsf.west);
+\node[box,fill=warnfill,minimum width=12cm] at (4.2,-3.6) {top\_tb.sv goes to the simulator, not the synthesis source list};
+\end{tikzpicture}
+\end{document}

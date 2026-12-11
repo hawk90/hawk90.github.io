@@ -257,7 +257,7 @@ emulator는 호스트 CPU의 부동소수점 하드웨어를 쓰고, `ivdep`로 
 - AMD 쪽 호스트는 XRT native API이고, OpenCL API는 그 위에서 쓸 수 있는 선택지입니다.
 - 이 글의 실행은 GPU에서의 기능 확인까지입니다. II·자원·처리율은 `aoc` 보고서로 확인합니다.
 
-다음 편은 **Intel Quartus 사용법**입니다.
+다음 편은 [Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus)입니다. RTL의 리셋 동작을 시험하고 프로젝트에 소스와 클록 제약을 연결합니다.
 
 ## 재현 절차
 
@@ -270,4 +270,4 @@ emulator는 호스트 CPU의 부동소수점 하드웨어를 쓰고, `ivdep`로 
 - [11-10: Vitis HLS](/blog/embedded/modern-recipes/part11-10-hls)
 - [11-11: HLS 최적화](/blog/embedded/modern-recipes/part11-11-hls-optimization)
 - [11-12: Vitis AI](/blog/embedded/modern-recipes/part11-12-vitis-ai)
-- [11-14: Intel Quartus](/blog/embedded/modern-recipes/part11-14-intel-quartus)
+- [11-14: Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus)

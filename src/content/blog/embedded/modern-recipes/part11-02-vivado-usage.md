@@ -299,4 +299,4 @@ clock이 정의되지 않은 레지스터는 timing 분석에서 빠지므로, W
 - [11-01: FPGA 기초](/blog/embedded/modern-recipes/part11-01-fpga-basics)
 - [11-03: PCIe BAR](/blog/embedded/modern-recipes/part11-03-pcie-bar)
 - [11-04: AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi)
-- [11-14: Intel Quartus 사용법](/blog/embedded/modern-recipes/part11-14-intel-quartus)
+- [11-14: Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus)

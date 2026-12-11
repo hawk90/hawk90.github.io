@@ -376,4 +376,4 @@ XDC에 핀 위치(LOC)가 없는 포트가 있으면 Vivado는 이를 그냥 아
 - [11-02: Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage)
 - [11-04: AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi)
 - [11-05: PS-PL 통신](/blog/embedded/modern-recipes/part11-05-ps-pl-communication)
-- [11-14: Intel Quartus 사용법](/blog/embedded/modern-recipes/part11-14-intel-quartus)
+- [11-14: Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus)
