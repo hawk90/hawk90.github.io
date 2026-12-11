@@ -106,7 +106,7 @@ RAII(Resource Acquisition Is Initialization)는 자원의 획득·해제를 객�
 | 3-03 | [Pool Allocator 구현 — Fixed-Size Block과 O(1) 보장](/blog/embedded/embedded-cpp/part3-03-pool-allocator) |
 | 3-04 | [std::pmr 임베디드 활용 — Polymorphic Memory Resource 분석](/blog/embedded/embedded-cpp/part3-04-pmr) |
 | 3-05 | [No-Exception C++ 설계 — 코드 크기·결정성 트레이드오프](/blog/embedded/embedded-cpp/part3-05-no-exception-design) |
-| 3-06 | [임베디드 에러 처리 패턴 — Result 전파·재시도·복구 정책](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) |
+| 3-06 | [임베디드 에러 처리 정책 — 에러 분류표·재시도 예산·실패 맥락·Crash 기록](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) |
 | 3-07 | [std::expected 분석 — C++23 결과 타입과 에러 전파](/blog/embedded/embedded-cpp/part3-07-expected) |
 | 3-08 | [No-RTTI C++ 설계 — dynamic_cast 제거와 정적 타입 분기](/blog/embedded/embedded-cpp/part3-08-no-rtti-design) |
 | 3-09 | [임베디드 스마트 포인터 선택 — unique·shared·custom 비교](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice) |
