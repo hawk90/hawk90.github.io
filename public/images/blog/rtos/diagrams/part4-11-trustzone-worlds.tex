@@ -26,9 +26,9 @@
 \node[hdr, text=warnbord] at (-5.0, 7.0) {Secure World (S)};
 
 \node[fw] (sfw) at (-5.0, 5.8) {TF-M / Secure Firmware};
-\node[secreg, below=4mm of sfw] (sflash) {Secure Flash \\[2pt] \footnotesize \texttt{0x0C00\_0000}};
-\node[secreg, below=4mm of sflash] (ssram) {Secure SRAM \\[2pt] \footnotesize \texttt{0x3000\_0000}};
-\node[secreg, below=4mm of ssram] (speri) {Secure Peripherals \\[2pt] \footnotesize TRNG, Crypto, AHB};
+\node[secreg, below=4mm of sfw] (sflash) {Secure Flash \\[2pt] \footnotesize secure image·key};
+\node[secreg, below=4mm of sflash] (ssram) {Secure SRAM \\[2pt] \footnotesize secure stack·data};
+\node[secreg, below=4mm of ssram] (speri) {Secure Peripherals \\[2pt] \footnotesize TRNG, Crypto};
 
 % ============================================================
 % MIDDLE: NSC veneer
@@ -36,8 +36,7 @@
 \node[nscreg, minimum width=26mm, minimum height=26mm] (nsc) at (0, 2.4) {
   \textbf{NSC} \\[4pt]
   Veneer \\[4pt]
-  \texttt{SG} 명령 \\[6pt]
-  \footnotesize \texttt{0x0C03\_8000}
+  \texttt{SG} 명령
 };
 
 \node[subhdr, anchor=south, yshift=2pt] at (nsc.north) {Non-Secure Callable};
@@ -48,8 +47,8 @@
 \node[hdr, text=absbord] at (5.0, 7.0) {Non-Secure World (NS)};
 
 \node[fwns] (nsfw) at (5.0, 5.8) {FreeRTOS / Zephyr + App};
-\node[nsreg, below=4mm of nsfw] (nsflash) {Non-Secure Flash \\[2pt] \footnotesize \texttt{0x0800\_0000}};
-\node[nsreg, below=4mm of nsflash] (nssram) {Non-Secure SRAM \\[2pt] \footnotesize \texttt{0x2000\_0000}};
+\node[nsreg, below=4mm of nsfw] (nsflash) {Non-Secure Flash \\[2pt] \footnotesize NS image};
+\node[nsreg, below=4mm of nsflash] (nssram) {Non-Secure SRAM \\[2pt] \footnotesize NS stack·heap};
 \node[nsreg, below=4mm of nssram] (nsperi) {NS Peripherals \\[2pt] \footnotesize GPIO, UART, SPI};
 
 % ============================================================
@@ -63,17 +62,16 @@
 \draw[focus, line width=0.7pt, ->] (nsc.west) -- (sfw.east)
   node[midway, above, font=\sffamily\scriptsize, text=focusc] {SG $\to$ S};
 
-% Secure -> NS (return via BXNS) — below
-\draw[arr, dashed, draw=mutec, line width=0.5pt] (ssram.east) -- ($(nsc.west)+(0,-0.6)$);
-\draw[arr, dashed, draw=mutec, line width=0.5pt] ($(nsc.east)+(0,-0.6)$) -- (nssram.west)
-  node[midway, below, font=\sffamily\scriptsize, text=mutec] {BXNS return};
+% Secure -> NS (return via BXNS) — over the top, away from the call arrows
+\draw[arr, dashed, draw=mutec, line width=0.5pt] (sfw.north) to[bend left=18]
+  node[midway, above, font=\sffamily\scriptsize, text=mutec] {BXNS 복귀} (nsfw.north);
 
 % ============================================================
 % Bottom caption
 % ============================================================
 \node[caption, text width=16cm, anchor=north, align=center] at (0, -1.2) {
-  \textbf{SAU}(software) + \textbf{IDAU}(hardware)가 각 region에 S / NS / NSC attribute를 부여.\\[3pt]
-  더 secure한 쪽이 적용. NS는 NSC veneer 없이 Secure로 진입 불가.
+  \textbf{SAU}(software 설정)와 \textbf{IDAU}(칩 설계)가 주소마다 S / NS / NSC를 정한다.\\[3pt]
+  NS 코드가 secure 함수를 부를 때는 NSC의 veneer(\texttt{SG})를 거친다.
 };
 
 \end{tikzpicture}

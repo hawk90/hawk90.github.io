@@ -125,7 +125,7 @@ RTOS의 심장인 스케줄러와 컨텍스트 스위치를 깊이 분석합니�
 | 4-08 | Spinlock과 SMP 동기화 | 멀티코어 동기화 기법 |
 | 4-09 | Software Timer 구현 | Timer task, callback |
 | 4-10 | System Call 구현 | User/Kernel 모드 분리 |
-| 4-11 | TrustZone과 TF-M 통합 | Cortex-M33+ 보안 격리, PSA |
+| 4-11 | TrustZone과 TF-M 통합 | Cortex-M33 보안 격리, 태스크별 secure context, PSA |
 | 4-12 | AMP와 OpenAMP | Heterogeneous SoC, RPMsg, remoteproc |
 | 4-13 | C++ in RTOS | RAII, std::thread thunks, coroutine |
 
