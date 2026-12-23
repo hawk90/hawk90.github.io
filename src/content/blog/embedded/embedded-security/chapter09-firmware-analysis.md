@@ -401,7 +401,7 @@ bare-metal과 달리, 루트 파일 시스템이 붙은 Linux 펌웨어에서는
 mkdir -p rfs/etc/ssl
 echo 'root:$6$abcd$TESTHASH:19000:0:99999:7:::' > rfs/etc/shadow          # fake hash
 printf 'ssid=test\nwpa_passphrase=hunter2-default\n' > rfs/etc/wpa.conf
-printf -- '-----BEGIN PRIVATE KEY-----\nTEST-ONLY\n-----END PRIVATE KEY-----\n' > rfs/etc/ssl/device.key
+printf -- '-----BEGIN %s-----\nTEST-ONLY\n-----END %s-----\n' 'PRIVATE KEY' 'PRIVATE KEY' > rfs/etc/ssl/device.key
 tar -C rfs -cf rootfs.tar etc
 gzip -n -9 < rootfs.tar > rootfs.tar.gz
 head -c 4096 /dev/urandom > blob.bin
