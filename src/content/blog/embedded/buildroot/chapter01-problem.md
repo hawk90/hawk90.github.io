@@ -14,7 +14,7 @@ topics: ["embedded"]
 
 > **"Buildroot는 *한 장의 Makefile* 같은 임베디드 리눅스 빌드 시스템입니다."** — 작은 시스템을 빠르게 만들고 싶을 때 가장 단순한 선택지입니다.
 
-이 시리즈는 **Buildroot 2026.02.3**(LTS 계열, commit `679b9ead`)을 기준으로 합니다. 빌드 결과는 Apple M2 Pro 호스트 위 QEMU(HVF 가속)로 띄운 Debian 13 arm64 VM(vCPU 10개, RAM 12 GB)에서 실제로 돌린 값입니다. Buildroot 매뉴얼은 "Buildroot is designed to run on Linux systems"라고 적고 있어서, macOS에서 직접 빌드하지 않고 Linux VM을 썼습니다.
+이 시리즈는 **Buildroot 2026.02.3**(2026년 6월 릴리스, 지원 종료, commit `679b9ead`)을 기준으로 합니다. 빌드 결과는 Apple M2 Pro 호스트 위 QEMU(HVF 가속)로 띄운 Debian 13 arm64 VM(vCPU 10개, RAM 12 GB)에서 실제로 돌린 값입니다. Buildroot 매뉴얼은 "Buildroot is designed to run on Linux systems"라고 적고 있어서, macOS에서 직접 빌드하지 않고 Linux VM을 썼습니다.
 
 ## 임베디드 리눅스의 부팅 가능한 이미지란
 
@@ -264,6 +264,6 @@ Buildroot를 처음 접하면 흔히 빠지는 오해가 몇 가지 있습니다
 - [Ch 4: 첫 빌드 — QEMU에서 동작하는 시스템](/blog/embedded/buildroot/chapter04-first-build)
 - [Ch 10: 실전 — BeagleBone Black 시스템 처음부터 끝까지](/blog/embedded/buildroot/chapter10-real-board)
 - [Ch 20: Yocto로의 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — 두 도구의 개념 매핑과 이전 신호
-- [BSP Development Ch 16: Buildroot/Yocto와 BSP — rootfs 통합](/blog/embedded/bsp/chapter16-rootfs) — BSP 관점에서 빌드 시스템 선택
+- [BSP Development Ch 16: RootFS 통합](/blog/embedded/bsp/chapter16-rootfs) — 같은 보드 조각을 Buildroot와 Yocto 양쪽에 담아 비교하고 고르는 기준
 - [원문 — Buildroot Manual](https://buildroot.org/downloads/manual/manual.html)
 - [원문 — Buildroot FAQ: Why doesn't Buildroot generate binary packages?](https://buildroot.org/downloads/manual/manual.html#faq-no-binary-packages)

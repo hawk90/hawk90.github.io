@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  ask/.style={cls, minimum width=58mm, minimum height=11mm, draw=absbord, fill=absfill},
+  ans/.style={cls, minimum width=58mm, minimum height=11mm, draw=nodebord, fill=nodefill},
+  good/.style={cls, minimum width=58mm, minimum height=11mm, draw=okbord, fill=okfill},
+  bad/.style={cls, minimum width=58mm, minimum height=11mm, draw=warnbord, fill=warnfill},
+  go/.style={-{Stealth}, draw=edgec, line width=0.8pt},
+  lab/.style={font=\sffamily\footnotesize, fill=white, inner sep=2pt}
+]
+\node[ask, draw=hibord, fill=hifill] (w) at (0,0) {페이지에 처음 쓴다};
+\node[ask] (v) at (0,-2.1) {이 주소 범위에 정책이 있나?\\[2pt] (mbind)};
+\node[ask] (t) at (0,-4.5) {쓰는 스레드에 정책이 있나?\\[2pt] (numactl, set\_mempolicy)};
+\node[ans]  (d) at (0,-6.9) {지금 실행 중인 CPU의 노드};
+\node[ans]  (p) at (8.6,-3.3) {정책에 적힌 노드};
+\node[ask] (f) at (8.6,-6.9) {그 노드에 빈 페이지가 있나?};
+\node[good] (y) at (8.6,-9.1) {거기에 놓인다};
+\node[ans]  (n) at (17.2,-5.7) {다음으로 가까운 노드\\[2pt] (그 밖의 정책)};
+\node[bad]  (o) at (17.2,-8.1) {파일 캐시를 비워도 모자라면\\[2pt] OOM killer (MPOL\_BIND)};
+\draw[go] (w) -- (v);
+\draw[go] (v) -- node[lab] {없음} (t);
+\draw[go] (t) -- node[lab] {없음} (d);
+\draw[go] (v.east) -- node[lab, pos=0.45] {있음} (4.3,-2.1) -- (4.3,-3.1) -- (p.west |- 0,-3.1);
+\draw[go] (t.east) -- node[lab, pos=0.45] {있음} (4.3,-4.5) -- (4.3,-3.5) -- (p.west |- 0,-3.5);
+\draw[go] (d) -- (f);
+\draw[go] (p) -- (f);
+\draw[go] (f) -- node[lab] {있음} (y);
+\draw[go] (f.east) -- (12.9,-6.9) -- (12.9,-5.7) -- (n.west);
+\draw[go] (12.9,-6.9) -- (12.9,-8.1) -- (o.west);
+\node[lab] at (12.9,-6.9) {없음};
+\end{tikzpicture}
+\end{document}

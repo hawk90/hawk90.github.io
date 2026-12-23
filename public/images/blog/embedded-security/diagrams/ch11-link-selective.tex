@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  prt/.style={draw=nodebord, fill=nodefill, rounded corners=2pt, minimum width=2.6cm, minimum height=1.3cm, align=center, line width=0.6pt},
+  sw/.style={prt, draw=clibord, fill=clifill, minimum width=3.4cm},
+  lnk/.style={draw=absbord, line width=2.2pt},
+  sel/.style={draw=okbord, line width=2.2pt, dashed},
+  atk/.style={font=\sffamily\footnotesize, text=warnbord, align=center},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt, align=center}
+]
+\node[prt] (rp) at (0,0) {루트 포트\\[2pt] (CPU 쪽)};
+\node[sw]  (s)  at (6.4,0) {스위치};
+\node[prt] (ep) at (12.8,0) {카드\\[2pt] (endpoint)};
+\draw[draw=edgec, line width=0.8pt] (rp.east) -- (s.west);
+\draw[draw=edgec, line width=0.8pt] (s.east) -- (ep.west);
+\node[atk] at (3,-0.45) {\bfseries ×\ \ 끼어든 장비};
+\node[atk] at (9.8,-0.45) {\bfseries ×\ \ 끼어든 장비};
+% link IDE, one per hop
+\draw[lnk] (0,1.6) -- (4.9,1.6);
+\draw[lnk] (7.9,1.6) -- (12.8,1.6);
+\foreach \x in {0,4.9,7.9,12.8} \draw[lnk] (\x,1.42) -- (\x,1.78);
+\node[lab] at (2.45,2.05) {Link IDE, 키 A};
+\node[lab] at (10.35,2.05) {Link IDE, 키 B};
+\node[lab, text=warnbord] at (6.4,1.6) {스위치 안은 평문};
+% selective IDE
+\draw[sel] (0,-1.6) -- (12.8,-1.6);
+\foreach \x in {0,12.8} \draw[lnk, draw=okbord] (\x,-1.42) -- (\x,-1.78);
+\node[lab] at (6.4,-2.05) {Selective IDE, 키 C: 스위치도 데이터를 읽지 못함};
+\end{tikzpicture}
+\end{document}

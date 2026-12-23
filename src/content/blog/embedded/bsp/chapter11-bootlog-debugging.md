@@ -196,7 +196,7 @@ console=tty0 console=ttymxc1,115200
 
 ## 다음 편 예고
 
-[Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add)에서는 보드 specific peripheral을 통합할 때 기존 드라이버 활용과 DT binding 작성을 살펴봅니다.
+[Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add)에서는 보드에 칩이 늘었을 때 드라이버를 새로 써야 하는지 판단하고, 안 붙은 장치가 어디서 끊겼는지 추적합니다.
 
 ## 관련 항목
 

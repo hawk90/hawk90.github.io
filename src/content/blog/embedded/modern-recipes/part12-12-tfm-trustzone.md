@@ -51,6 +51,8 @@ PSA API는 vendor에 관계없이 같은 C API로 secure service를 부르게 �
 
 TF-M의 PS integration guide는 "The current PS service provides rollback protection based on NV counters"라고 적습니다.
 
+표의 service가 늘 모두 들어가는 것은 아닙니다. TF-M v2.3.1의 [`config_base.cmake`](https://github.com/TrustedFirmware-M/trusted-firmware-m/blob/TF-Mv2.3.1/config/config_base.cmake#L165-L179)는 네 partition을 모두 `OFF`로 두고, `TFM_PROFILE`로 고른 profile이 켭니다. [Profile Small](https://github.com/TrustedFirmware-M/trusted-firmware-m/blob/TF-Mv2.3.1/config/profile/profile_small.cmake#L17-L21)은 Crypto·ITS·Initial Attestation만 켜므로 `psa_ps_*`를 쓸 수 없습니다. [Medium](https://github.com/TrustedFirmware-M/trusted-firmware-m/blob/TF-Mv2.3.1/config/profile/profile_medium.cmake#L18-L22)과 Large는 넷을 모두 켭니다.
+
 ## 코드 / 실제 사용 예
 
 ### 빌드 — SPE와 NSPE를 따로
@@ -238,7 +240,7 @@ imgtool sign --key root-ec-p256.pem --header-size 0x400 --slot-size 0x100000 \
 
 imgtool 2.5.0의 `sign --help`에 `-k/--key`, `-H/--header-size`, `-S/--slot-size`, `-v/--version`, `-s/--security-counter`, `--align`이 있습니다. an521 primary slot은 S + NS = 1 MB(0x100000)입니다. TF-M build는 이 서명을 `mcuboot_imagesign_wrapper`로 자동으로 하고, NSPE를 다시 서명할 수 있도록 `api_ns/image_signing`을 내보냅니다.
 
-MCUboot 설계 문서는 primary slot의 image가 유효하지 않으면 `BOOT_SWAP_TYPE_FAIL`이 되고 "MCUboot hangs rather than booting an invalid or compromised image"라고 적습니다. downgrade 방지는 새 image가 "higher version/security counter number"를 가져야 한다는 기능입니다. 업데이트 방식은 TF-M 기본값이 `MCUBOOT_UPGRADE_STRATEGY = OVERWRITE_ONLY`이고, `SWAP_USING_SCRATCH`, `SWAP_USING_MOVE`, `DIRECT_XIP`, `RAM_LOAD`를 고를 수 있습니다. 두 image를 번갈아 쓰는 A/B 방식이 필요하면 이 값을 바꿉니다.
+MCUboot 설계 문서는 primary slot의 image가 유효하지 않으면 `BOOT_SWAP_TYPE_FAIL`이 되고 "MCUboot hangs rather than booting an invalid or compromised image"라고 적습니다. downgrade 방지는 새 image가 "higher version/security counter number"를 가져야 한다는 기능입니다. 실제 코드는 값이 같은 image도 받아들입니다([Security Ch 6](/blog/embedded/embedded-security/chapter06-ota-update)에서 확인합니다). 업데이트 방식은 TF-M 기본값이 `MCUBOOT_UPGRADE_STRATEGY = OVERWRITE_ONLY`이고, `SWAP_USING_SCRATCH`, `SWAP_USING_MOVE`, `DIRECT_XIP`, `RAM_LOAD`를 고를 수 있습니다. 두 image를 번갈아 쓰는 A/B 방식이 필요하면 이 값을 바꿉니다.
 
 ### SAU 설정
 

@@ -266,7 +266,7 @@ gcc -g -O0 -fno-omit-frame-pointer main.c -o myapp
  698:	bl	650 <printf@plt>
 ```
 
-**`-Og`**에 대해 [GCC 14.2 매뉴얼(Optimize Options)](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html)은 "Optimize debugging experience"라고 설명하고, `-O1`의 최적화 중 디버깅을 방해하는 것을 뺀 묶음이라고 적습니다. 위 표에서 `-Og`와 `-O1`이 `n=n@entry=5`로 표시된 것은 GDB가 DWARF의 entry value 정보를 써서 "함수에 들어올 때의 n 값"이라고 알려 주는 표기입니다.
+**`-Og`에** 대해 [GCC 14.2 매뉴얼(Optimize Options)](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html)은 "Optimize debugging experience"라고 설명하고, `-O1`의 최적화 중 디버깅을 방해하는 것을 뺀 묶음이라고 적습니다. 위 표에서 `-Og`와 `-O1`이 `n=n@entry=5`로 표시된 것은 GDB가 DWARF의 entry value 정보를 써서 "함수에 들어올 때의 n 값"이라고 알려 주는 표기입니다.
 
 ### 디버그 심볼 분리 — Linux ELF
 

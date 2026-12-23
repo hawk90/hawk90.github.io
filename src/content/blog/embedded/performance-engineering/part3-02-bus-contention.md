@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Contention = 여러 master가 한 slave에 동시에 접근하는 상황"**입니다. arbiter는 공평과 빠름 사이에서 trade-off를 선택합니다.
+> "**Contention = 여러 master가 한 slave에 동시에 접근하는 상황**"입니다. arbiter는 공평과 빠름 사이에서 trade-off를 선택합니다.
 
 ## 측정 — 다른 master가 버스를 쓰면 내 load가 얼마나 늦어지나
 

@@ -406,7 +406,7 @@ $ arm-none-eabi-gdb example.elf
 이 시리즈에서는 J-Link를 실행하지 않았습니다. 아래 형식은 SEGGER의 [J-Link GDB Server 문서](https://kb.segger.com/J-Link_GDB_Server)를 따른 것입니다. 문서의 Command line options 절에 `-device`, `-if`, `-speed`가 있고, GDB에서는 `target remote localhost:2331`로 연결하라고 적혀 있습니다. 같은 문서는 GDB 시작 명령으로 `monitor reset`과 `load`를 듭니다.
 
 ```bash
-JLinkGDBServer -device STM32F407VG -if SWD -speed 1000
+JLinkGDBServer -device STM32F407VG -if SWD -speed 1000 -LocalhostOnly 1
 arm-none-eabi-gdb firmware.elf
 ```
 

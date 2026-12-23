@@ -1,0 +1,70 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% \cell{style}{first byte}{bytes}{row}{label}: 16 bytes per row
+\newcommand{\cell}[5]{%
+  \draw[#1, line width=0.5pt] ({#2*0.34}, {-#4*0.56}) rectangle ++({#3*0.34}, -0.56);
+  \node[font=\sffamily\footnotesize, text=inkc] at ({(#2+#3/2)*0.34}, {-(#4+0.5)*0.56}) {#5};}
+\begin{tikzpicture}[blog,
+  data/.style={draw=absbord, fill=absfill},
+  head/.style={draw=clibord, fill=clifill},
+  phy/.style={draw=conbord, fill=confill},
+  crd/.style={draw=impbord, fill=impfill},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc},
+  note/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% ---- 68B ----
+\begin{scope}
+\node[ttl] at (2.72, 0.95) {68B};
+\cell{phy}{0}{4}{0}{ID 2}
+\cell{head}{0}{16}{1}{slot 0}
+\cell{data}{0}{16}{2}{slot 1}
+\cell{data}{0}{16}{3}{slot 2}
+\cell{data}{0}{16}{4}{slot 3}
+\cell{phy}{0}{4}{5}{CRC 2}
+\end{scope}
+% ---- Standard ----
+\begin{scope}[xshift=6.5cm]
+\node[ttl] at (2.72, 0.95) {Standard 256B};
+\cell{phy}{0}{4}{0}{HDR 2}
+\cell{head}{4}{12}{0}{slot 0 (14)}
+\foreach \r in {1,...,14} {\cell{data}{0}{16}{\r}{slot \r}}
+\cell{crd}{0}{4}{15}{CRD 2}
+\cell{phy}{4}{6.5}{15}{CRC 8}
+\cell{phy}{10.5}{5.5}{15}{FEC 6}
+\end{scope}
+% ---- LOpt ----
+\begin{scope}[xshift=13cm]
+\node[ttl] at (2.72, 0.95) {Latency-Optimized 256B};
+\cell{phy}{0}{4}{0}{HDR 2}
+\cell{head}{4}{12}{0}{slot 0 (14)}
+\foreach \r in {1,...,6} {\cell{data}{0}{16}{\r}{slot \r}}
+\cell{data}{0}{10}{7}{slot 7 (10)}
+\cell{phy}{10}{6}{7}{CRC 6}
+\cell{head}{0}{10}{8}{slot 8 (10)}
+\cell{data}{10}{6}{8}{slot 7 (6)}
+\foreach \r in {9,...,14} {\cell{data}{0}{16}{\r}{slot \r}}
+\cell{crd}{0}{4}{15}{CRD 2}
+\cell{head}{4}{3}{15}{S8 2}
+\cell{phy}{7}{4.5}{15}{FEC 6}
+\cell{phy}{11.5}{4.5}{15}{CRC 6}
+\draw[draw=focusc, line width=1.6pt] (-0.15, -4.48) -- (5.59, -4.48);
+\node[note, anchor=west] at (5.7, -2.24) {앞 128 B};
+\node[note, anchor=west] at (5.7, -6.72) {뒤 128 B};
+\end{scope}
+% ---- legend ----
+\draw[head] (0, -5.0) rectangle ++(0.45, -0.32);
+\node[note, anchor=west] at (0.55, -5.16) {데이터를 싣지 않는 slot};
+\draw[data] (0, -5.7) rectangle ++(0.45, -0.32);
+\node[note, anchor=west] at (0.55, -5.86) {데이터도 싣는 slot};
+\draw[crd] (0, -6.4) rectangle ++(0.45, -0.32);
+\node[note, anchor=west] at (0.55, -6.56) {credit 반환};
+\draw[phy] (0, -7.1) rectangle ++(0.45, -0.32);
+\node[note, anchor=west] at (0.55, -7.26) {구분 표시와 오류 검사};
+\end{tikzpicture}
+\end{document}

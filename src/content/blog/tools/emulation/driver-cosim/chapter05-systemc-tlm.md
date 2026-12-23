@@ -101,7 +101,7 @@ SC_MODULE(device_target) {
 };
 ```
 
-**`tlm_generic_payload`**가 transaction 본체입니다. initiator는 매 접근마다 다음 필드를 채워 `b_transport`를 부르고, 돌아온 response status를 확인합니다.
+**`tlm_generic_payload`가** transaction 본체입니다. initiator는 매 접근마다 다음 필드를 채워 `b_transport`를 부르고, 돌아온 response status를 확인합니다.
 
 ```cpp
 trans.set_command(cmd);

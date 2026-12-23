@@ -413,7 +413,7 @@ topics: ["embedded", "embedded/hardware"]
 
 **Live Migration**
 - ✦ Pass-through 디바이스의 live migration 문제
-- ✦ Dirty page tracking (PRI 활용)
+- ✦ Dirty page tracking (장치의 DMA logging 또는 IOMMU의 dirty bitmap, PRI와는 다른 기능)
 - ✦ vDPA·virtio가 live migration에 유리한 이유
 - ◦ Pre-copy / post-copy 기법
 

@@ -217,7 +217,7 @@ ETL(Embedded Template Library)의 `etl::vector<T, N>` 같은 container는 용량
 
 ## 컴파일러 플래그 — RTTI와 Exception
 
-`-fno-rtti`와 `-fno-exceptions`가 줄이는 크기는 프로그램마다 다르고, 이 글에서는 재지 않았습니다. 예전 판의 "일정 비율 감소" 같은 수치는 출처가 없어 지웠습니다.
+`-fno-rtti`와 `-fno-exceptions`가 줄이는 크기는 프로그램마다 다르고, 이 글에서는 재지 않았습니다.
 
 `-fno-threadsafe-statics`는 함수 안 `static` 객체의 첫 초기화를 감싸는 guard 호출을 없앱니다. g++ 14.2.0 `-O2`로 `static S s;`를 가진 함수를 컴파일하고 `nm`으로 봤습니다.
 
@@ -231,7 +231,7 @@ ETL(Embedded Template Library)의 `etl::vector<T, N>` 같은 container는 용량
                  U _ZN1SC1Ev
 ```
 
-옵션을 주면 `__cxa_guard_acquire`·`release`·`abort`가 사라집니다. 두 task가 처음 호출에 동시에 들어오면 constructor가 두 번 돌 수 있다는 뜻이므로, 이 옵션을 쓴다면 scheduler 시작 전에 그 함수를 한 번 불러 초기화를 끝내 둡니다.
+옵션을 주면 `__cxa_guard_acquire`·`release`·`abort`가 사라집니다. 두 task가 처음 호출에 동시에 들어오면 constructor가 두 번 돌 수 있다는 뜻이므로, scheduler 시작 전에 그 함수를 한 번 불러 초기화를 끝내 둡니다. 옵션을 주지 않아도 마찬가지입니다. `Thread model: single`인 `arm-none-eabi` 툴체인의 guard는 다른 task를 기다리지 않고, 초기화 중에 들어온 호출을 오류로 처리해 멈춥니다([Embedded C++ 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#베어메탈의-guard는-잠그지-않습니다)).
 
 ## std::atomic — Cortex-M에서의 동작
 
@@ -296,14 +296,14 @@ step3: phase=2 more=0
 
 ## Virtual Function의 비용
 
-virtual 호출은 vtable을 거치는 간접 호출이지만, 컴파일러가 타입을 알면 직접 호출로 바꾸기도 합니다(devirtualization). 이 글에서는 재지 않았고, 예전 판의 Cortex-M4 cycle 표와 "RAII는 24 byte 동일 assembly" 표는 출처가 없어 지웠습니다. objdump에서 `blx rN`(간접)인지 `bl 함수`(직접)인지 보면 어느 쪽이 됐는지 알 수 있습니다. [정적 다형성](/blog/embedded/embedded-cpp/part2-08-static-polymorphism)으로 연결합니다.
+virtual 호출은 vtable을 거치는 간접 호출이지만, 컴파일러가 타입을 알면 직접 호출로 바꾸기도 합니다(devirtualization). 이 글에서는 비용을 재지 않았습니다. objdump에서 `blx rN`(간접)인지 `bl 함수`(직접)인지 보면 어느 쪽이 됐는지 알 수 있습니다. [정적 다형성](/blog/embedded/embedded-cpp/part2-08-static-polymorphism)으로 연결합니다.
 
 ## 자주 보는 함정과 안티패턴
 
 - RAII가 `vTaskDelete()`나 reset에서도 소멸자를 실행한다고 봅니다.
 - take 실패를 무시하고 `lock()`에서 돌아옵니다.
 - byte-copy queue에 `std::string` 같은 객체를 넣습니다. `static_assert`로 막습니다.
-- 여러 task가 첫 호출을 할 수 있는데 `-fno-threadsafe-statics`를 켭니다.
+- 여러 task가 처음 부를 수 있는 함수 안 `static`을 scheduler 시작 전에 초기화하지 않습니다. `-fno-threadsafe-statics`를 켜지 않아도 안전하지 않습니다.
 - Cortex-M에서 `std::atomic<uint64_t>`가 lock-free라고 봅니다. 위 실행에서 M3도 helper 호출이었습니다.
 - `std::thread`를 join 없이 파괴합니다.
 

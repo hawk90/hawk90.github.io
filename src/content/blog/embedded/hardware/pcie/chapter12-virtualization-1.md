@@ -35,7 +35,7 @@ find "/sys/bus/pci/devices/$pf/" -maxdepth 1 -name 'virtfn*' -type l -exec readl
 /sys/devices/pci0000:00/0000:00:05.0/0000:03:10.2
 ```
 
-이전 판의 명령은 `find` 경로 끝에 `/`가 없었는데, 그대로 실행하면 아무것도 나오지 않았습니다. `/sys/bus/pci/devices/<BDF>`는 symlink이고 `find`는 기본적으로 시작 경로의 symlink를 따라가지 않기 때문입니다. 끝에 `/`를 붙이자 VF 두 개가 나왔습니다. 각 VF의 sysfs 값은 다음과 같았고, 실험 뒤 VF는 지웠습니다.
+`find`의 시작 경로 끝에는 `/`를 붙입니다. `/sys/bus/pci/devices/<BDF>`는 symlink이고 `find`는 시작 경로의 symlink를 따라가지 않아서, `/`가 없으면 아무것도 나오지 않습니다. 이 명령으로 VF 두 개가 나왔습니다. 각 VF의 sysfs 값은 다음과 같았고, 실험 뒤 VF는 지웠습니다.
 
 ```text
 03:10.0 group=13 reset_method=flr physfn=0000:03:00.0

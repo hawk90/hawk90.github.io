@@ -160,7 +160,7 @@ arm-none-eabi-size aes.o gcm.o sha256.o bignum.o bignum_core.o ecp.o ecp_curves.
 
 이 제약 때문에 임베디드에서는 다음과 같은 *타협*을 검토합니다.
 
-- RSA 대신 ECC — 크기 차이는 서명과 키에서 납니다. OpenSSL 4.1.0으로 만든 RSA-2048 서명은 256 B, P-256 서명은 DER로 69~72 B(raw r‖s는 64 B)였습니다([Ch 2](/blog/embedded/embedded-security/chapter02-secure-boot)). 반면 위 표에서 코드 크기는 RSA 경로(`rsa`+`rsa_alt_helpers`+`bignum`+`bignum_core` = 22,938 B)와 P-256 ECDSA 경로(`ecdsa`+`ecp`+P-256 `ecp_curves`+`bignum`+`bignum_core` = 25,959 B)가 비슷합니다. ECC로 바꾸면 flash보다 전송·저장하는 바이트가 줄어듭니다.
+- RSA 대신 ECC — 크기 차이는 서명과 키에서 납니다. OpenSSL 4.1.1로 만든 RSA-2048 서명은 256 B, P-256 서명은 DER로 69~72 B(raw r‖s는 64 B)였습니다([Ch 2](/blog/embedded/embedded-security/chapter02-secure-boot)). 반면 위 표에서 코드 크기는 RSA 경로(`rsa`+`rsa_alt_helpers`+`bignum`+`bignum_core` = 22,938 B)와 P-256 ECDSA 경로(`ecdsa`+`ecp`+P-256 `ecp_curves`+`bignum`+`bignum_core` = 25,959 B)가 비슷합니다. ECC로 바꾸면 flash보다 전송·저장하는 바이트가 줄어듭니다.
 - 전송 protocol과 인증 정책을 따로 고릅니다. UDP 위에서는 TLS 대신 DTLS([RFC 9147](https://www.rfc-editor.org/rfc/rfc9147), DTLS 1.3)를 씁니다. PSK를 쓰면 인증서 검증 코드가 빠지는 대신 키 배포·교체를 직접 설계해야 합니다.
 - 매 패킷 서명 대신 *세션 시작에만* 서명, 이후 MAC으로.
 - Merkle tree로 부분 검증할 때도 신뢰된 root hash의 인증과 실행 정책은 유지해야 합니다. Tree만으로 서명 기반 신뢰 시작점을 대체하지 않습니다.
@@ -177,7 +177,7 @@ arm-none-eabi-size aes.o gcm.o sha256.o bignum.o bignum_core.o ecp.o ecp_curves.
 
 ## 신뢰 경계를 검토 가능한 질문으로 바꾸기
 
-그림은 Cortex-A 구성입니다. Cortex-M의 TrustZone-M에는 EL3와 SMC가 없고, Non-secure에서 Secure로 들어가는 길은 NSC 영역의 `SG` 명령입니다([Ch 4](/blog/embedded/embedded-security/chapter04-trustzone)). 어느 쪽이든 DFD를 그릴 때는 외부 주체·process·저장소·data flow를 정하고, 경계를 넘는 각 flow에 입력 형식·인증 주체·권한·실패 정책을 붙입니다.
+그림은 Cortex-A 구성입니다. Cortex-M의 TrustZone-M에는 EL3와 SMC가 없고, Non-secure가 Secure 함수를 부르는 입구는 NSC 영역의 `SG` 명령입니다([Ch 4](/blog/embedded/embedded-security/chapter04-trustzone)). 어느 쪽이든 DFD를 그릴 때는 외부 주체·process·저장소·data flow를 정하고, 경계를 넘는 각 flow에 입력 형식·인증 주체·권한·실패 정책을 붙입니다.
 
 | Flow 예 | 먼저 확인할 가정 | 거부·복구 검증 |
 |------|------|------|
@@ -221,11 +221,11 @@ arm-none-eabi-size aes.o gcm.o sha256.o bignum.o bignum_core.o ecp.o ecp_curves.
 - Mbed TLS 3.6.4의 Cortex-M4 object 크기로 보면 기본 AES는 RAM 8.7 KB를 쓰고, 곡선을 P-256 하나로 줄이면 `ecp_curves`가 34.9 KB에서 2.7 KB가 됩니다.
 - 위협 모델은 가정·시험 계획·잔여 위험을 적는 문서이며, 새 기능이 들어올 때마다 다시 엽니다.
 
-다음 편은 **Ch 2: Secure Boot — 부트 체인 검증**. 위협 모델 표에서 평균이 가장 높았던 "RoT 공개키 변조"와 "펌웨어 이미지 변조"를 어떻게 막는지, ROM부터 application까지 체인을 따라가며 봅니다.
+다음 편은 **Ch 2: Secure Boot 분석**입니다. 위협 모델 표에서 평균이 가장 높았던 "RoT 공개키 변조"와 "펌웨어 이미지 변조"를 어떻게 막는지, 작은 부트 ROM에 검사를 하나씩 더해 가며 봅니다.
 
 ## 관련 항목
 
-- [Ch 2: Secure Boot — 부트 체인 검증](/blog/embedded/embedded-security/chapter02-secure-boot)
+- [Ch 2: Secure Boot 분석 — 부트 체인 서명 검증과 RoT 구축](/blog/embedded/embedded-security/chapter02-secure-boot)
 - [Ch 3: MCU 크립토 — HW accelerator](/blog/embedded/embedded-security/chapter03-mcu-crypto)
 - [Ch 4: TrustZone — Cortex-A / Cortex-M](/blog/embedded/embedded-security/chapter04-trustzone)
 - [Ch 7: 사이드채널 공격](/blog/embedded/embedded-security/chapter07-side-channel)

@@ -1,0 +1,55 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=0.62cm, y=1cm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  small/.style={font=\sffamily\scriptsize, text=inkc},
+  addr/.style={font=\ttfamily\scriptsize, text=inkc}
+]
+% x = logical byte address 0x00..0x1B
+\newcommand{\seg}[5]{\filldraw[fill=#1fill, draw=#1bord] (#2,#4) rectangle (#3,#4+0.8);
+  \node[txt] at ({(#2+#3)/2},#4+0.4) {#5};}
+\node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (0,2.1) {논리 주소: LRW datagram 하나의 데이터 28바이트};
+\seg{cli}{0}{4}{0}{출력 a}
+\seg{cli}{4}{12}{0}{출력 b}
+\seg{imp}{12}{16}{0}{입력 a}
+\seg{imp}{16}{24}{0}{입력 b}
+\seg{imp}{24}{28}{0}{입력 s}
+\foreach \x/\l in {0/0x00,4/0x04,12/0x0C,16/0x10,24/0x18,28/0x1C} {
+  \node[addr, anchor=south] at (\x,0.85) {\l};}
+
+% three slaves, each with its own physical addresses
+\newcommand{\dev}[3]{\filldraw[fill=neutfill!50, draw=neutbord, rounded corners=3pt] (#1,-5.6) rectangle (#2,-2.4);
+  \node[font=\sffamily\bfseries\small, text=inkc] at ({(#1+#2)/2},-5.25) {#3};}
+\dev{-1.2}{8.4}{servo-a}
+\dev{9.4}{19.0}{servo-b}
+\dev{20.0}{29.2}{sensor}
+\seg{cli}{-0.6}{3.4}{-3.6}{SM2 버퍼}
+\seg{imp}{3.8}{7.8}{-3.6}{SM3 버퍼}
+\seg{cli}{10.0}{14.0}{-3.6}{SM2 버퍼}
+\seg{imp}{14.4}{18.4}{-3.6}{SM3 버퍼}
+\seg{imp}{22.6}{26.6}{-3.6}{SM3 버퍼}
+\node[addr] at (1.4,-3.95) {0x1100, 4 B};   \node[addr] at (5.8,-3.95) {0x1180, 4 B};
+\node[addr] at (12.0,-3.95) {0x1100, 8 B};  \node[addr] at (16.4,-3.95) {0x1180, 8 B};
+\node[addr] at (24.6,-3.95) {0x1180, 4 B};
+\node[small] at (3.6,-4.6) {슬레이브 안의 물리 주소};
+\node[small] at (14.2,-4.6) {같은 0x1100이라도 다른 칩의 메모리};
+
+% FMMU links
+\draw[flow, draw=clibord] (2,0) -- (1.4,-2.8);
+\draw[flow, draw=clibord] (8,0) -- (12.0,-2.8);
+\draw[flow, draw=impbord] (5.8,-2.8) -- (14,0);
+\draw[flow, draw=impbord] (16.4,-2.8) -- (20,0);
+\draw[flow, draw=impbord] (24.6,-2.8) -- (26,0);
+\node[small, anchor=east, align=right] at (1.2,-1.2) {FMMU 0};
+\node[small, anchor=west] at (19.0,-1.2) {FMMU 1};
+\node[small, anchor=west] at (25.7,-1.2) {FMMU 0};
+\node[small, anchor=west] at (11.6,-2.05) {FMMU 0};
+\node[small, anchor=west] at (8.4,-2.15) {FMMU 1};
+\end{tikzpicture}
+\end{document}

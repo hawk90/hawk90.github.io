@@ -120,21 +120,26 @@ void itm_init(uint32_t traceclk_hz, uint32_t swo_baud) {
     ITM->TER = 0xFFFFFFFF;                            // stimulus port 32개 모두
 }
 
-static inline void itm_putchar(char c) {
-    if ((ITM->TCR & ITM_TCR_ITMENA_Msk) == 0) return;
-    if ((ITM->TER & 1) == 0) return;
-    while (ITM->PORT[0].u32 == 0) {}                  // FIFO가 받을 준비가 될 때까지
+static uint32_t itm_dropped;
+
+static inline bool itm_try_putchar(char c) {
+    if ((ITM->TCR & ITM_TCR_ITMENA_Msk) == 0 || (ITM->TER & 1) == 0) return false;
+    for (uint32_t n = 0; ITM->PORT[0].u32 == 0; n++)  // wait for the FIFO, but not forever
+        if (n == 1000) return false;
     ITM->PORT[0].u8 = (uint8_t)c;
+    return true;
 }
 ```
 
-근거를 짚으면 이렇습니다. SPPR 값 2가 async NRZ라는 것은 OpenOCD `src/target/arm_tpiu_swo.h`의 `TPIU_PIN_PROTOCOL_ASYNC_UART = 2`에서, ACPR이 PRESCALER + 1로 나눈다는 것은 Cortex-M4 TRM의 TPIU_ACPR 설명에서 확인했습니다. FFCR은 TRM에서 리셋값이 0x102이고 비트 8 TrigIn은 RAO, 비트 1이 EnFCont(continuous formatting)입니다. `0xC5ACCE55`는 OpenOCD `arm_coresight.h`의 `ARM_CS_LAR_UNLOCK_KEY`와 같은 값입니다. `itm_putchar`의 대기 조건은 CMSIS의 `ITM_SendChar()`가 쓰는 조건과 같습니다.
+근거를 짚으면 이렇습니다. SPPR 값 2가 async NRZ라는 것은 OpenOCD `src/target/arm_tpiu_swo.h`의 `TPIU_PIN_PROTOCOL_ASYNC_UART = 2`에서, ACPR이 PRESCALER + 1로 나눈다는 것은 Cortex-M4 TRM의 TPIU_ACPR 설명에서 확인했습니다. FFCR은 TRM에서 리셋값이 0x102이고 비트 8 TrigIn은 RAO, 비트 1이 EnFCont(continuous formatting)입니다. `0xC5ACCE55`는 OpenOCD `arm_coresight.h`의 `ARM_CS_LAR_UNLOCK_KEY`와 같은 값입니다. `itm_try_putchar`가 켜졌는지 보는 조건은 CMSIS의 `ITM_SendChar()`와 같습니다. 다른 점은 기한입니다. `ITM_SendChar()`는 자리가 날 때까지 계속 기다리지만, 이 함수는 1,000번 보고도 자리가 없으면 글자를 버립니다.
 
-`printf`를 ITM으로 보내려면 newlib의 `_write`를 정의합니다.
+`printf`를 ITM으로 보내려면 newlib의 `_write`를 정의합니다. 버린 글자는 `itm_dropped`에 세어 둡니다.
 
 ```c
 int _write(int fd, char *ptr, int len) {
-    for (int i = 0; i < len; i++) itm_putchar(ptr[i]);
+    (void)fd;
+    for (int i = 0; i < len; i++)
+        if (!itm_try_putchar(ptr[i])) itm_dropped++;
     return len;
 }
 ```
@@ -160,16 +165,21 @@ itm port 0 on
 포트가 32개이므로 채널을 나눠 쓸 수 있습니다. 포트 0을 텍스트, 포트 1을 32비트 측정값으로 쓰는 식입니다.
 
 ```c
-static inline void itm_send_u32(uint8_t port, uint32_t value) {
-    while (ITM->PORT[port].u32 == 0) {}
+static inline bool itm_try_send_u32(uint8_t port, uint32_t value) {
+    if ((ITM->TCR & ITM_TCR_ITMENA_Msk) == 0 || (ITM->TER & (1UL << port)) == 0 ||
+        ITM->PORT[port].u32 == 0)
+        return false;                                 // off, or no room now
     ITM->PORT[port].u32 = value;
+    return true;
 }
 ```
+
+`false`가 돌아오면 그 값은 보내지 못한 것입니다. 포트가 켜졌는지 먼저 보는 이유는, 꺼진 포트에서는 자리가 났다는 값이 나오지 않아 기다리는 루프가 끝나지 않기 때문입니다.
 
 ### 한계
 
 - SWO 핀이 패키지에 나와 있어야 합니다.
-- FIFO가 찰 정도로 많이 쓰면 위의 대기 루프에서 CPU가 기다립니다.
+- FIFO가 찰 정도로 많이 쓰면 CPU가 기다리거나 글자를 잃습니다. 위 함수들은 기다리는 시간을 제한하고 잃는 쪽을 골랐습니다.
 - Cortex-M0/M0+(Armv6-M)에는 ITM이 없습니다. CMSIS `core_cm0.h`·`core_cm0plus.h`에 `ITM_Type`이 정의돼 있지 않습니다.
 
 ## 3. RTT (Real-Time Transfer)

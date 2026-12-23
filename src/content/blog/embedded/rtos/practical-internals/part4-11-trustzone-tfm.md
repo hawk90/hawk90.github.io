@@ -204,4 +204,4 @@ TF-M v2.1.0의 `docs/design_docs/booting/tfm_secure_boot.rst:68-77`은 bootloade
 - [2-05: Cortex-M Context Switch](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context) — 이 글이 secure stack 전환을 덧붙이는 PendSV·PSP 동작
 - [Modern Recipes 2-09: TrustZone-M 기초](/blog/embedded/modern-recipes/part2-09-trustzone-m) — 이 글이 돌리지 않은 S·NS 두 image를 QEMU에서 실행하고 SecureFault를 확인
 - [Modern Recipes 12-12: TF-M·TrustZone](/blog/embedded/modern-recipes/part12-12-tfm-trustzone) — TF-M을 빌드해 PSA service regression을 QEMU에서 돌림
-- [Embedded Security 4장: ARM TrustZone 분석](/blog/embedded/embedded-security/chapter04-trustzone) — Cortex-A TrustZone, GTZC 같은 SoC 보안 컨트롤러, TF-M 서비스 구성을 더 깊게
+- [Embedded Security 4장: ARM TrustZone 분석](/blog/embedded/embedded-security/chapter04-trustzone) — QEMU에서 Non-secure가 Secure 서비스를 속여 키를 빼내는 과정과, 포인터 검사와 DMA 마스터 설정으로 막는 방법

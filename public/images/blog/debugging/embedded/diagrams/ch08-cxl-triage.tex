@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  ask/.style={prp, text width=5.0cm, minimum height=14mm},
+  res/.style={cls, font=\sffamily\small, text width=5.6cm, minimum height=14mm}]
+
+\node[font=\sffamily\bfseries\large] at (3.6,1.6) {CXL 디바이스가 안 보일 때 — 네 질문};
+\node[ask] (q1) at (0,0)    {\textbf{링크가 올라왔나?}\\[2pt]\footnotesize 포트 LnkSta의 DLActive};
+\node[ask] (q2) at (0,-2.5) {\textbf{CXL로 협상됐나?}\\[2pt]\footnotesize 포트 FBSta의 Cache·Mem};
+\node[ask] (q3) at (0,-5.0) {\textbf{속도·폭이 기대값인가?}\\[2pt]\footnotesize LnkSta = 양쪽 LnkCap의 최솟값};
+\node[ask] (q4) at (0,-7.5) {\textbf{커널에 등록됐나?}\\[2pt]\footnotesize cxl list의 memdev};
+\node[res, ok] (done) at (0,-10.0) {\textbf{링크·등록 정상}\\[2pt]\footnotesize 다음은 9장의 디바이스 오류};
+\node[res, warn, font=\sffamily\small] (r1) at (7.6,0)    {\textbf{LTSSM 상태 확인}\\[2pt]\footnotesize 전원·PERST\#·REFCLK·lane};
+\node[res, hi, font=\sffamily\small]   (r2) at (7.6,-2.5) {\textbf{Flex Bus 능력과 오류 비트 비교}\\[2pt]\footnotesize 그다음 protocol analyzer};
+\node[res, cli]  (r3) at (7.6,-5.0) {\textbf{lane·커넥터·신호 품질}\\[2pt]\footnotesize 링크는 살아 있고 성능만 낮음};
+\node[res, abs, font=\sffamily\small]  (r4) at (7.6,-7.5) {\textbf{드라이버와 펌웨어 표}\\[2pt]\footnotesize cxl\_acpi·cxl\_mem 모듈, CEDT};
+\foreach \a/\b in {q1/q2,q2/q3,q3/q4,q4/done} { \draw[arr] (\a) -- node[right, font=\footnotesize] {예} (\b); }
+\foreach \a/\b in {q1/r1,q2/r2,q3/r3,q4/r4} { \draw[arr] (\a) -- node[above, font=\footnotesize] {아니오} (\b); }
+
+\end{tikzpicture}
+\end{document}

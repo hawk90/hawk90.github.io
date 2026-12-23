@@ -1,0 +1,41 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bit/.style={rectangle, draw=neutbord, fill=nodefill, line width=0.4pt, minimum width=8.4mm, minimum height=8mm, inner sep=0pt, font=\sffamily\small},
+  seton/.style={bit, fill=impfill, draw=impbord, font=\sffamily\bfseries\small},
+  rston/.style={bit, fill=confill, draw=conbord, font=\sffamily\bfseries\small},
+  num/.style={font=\sffamily\footnotesize, text=mutec},
+  side/.style={font=\sffamily\small, text=inkc, anchor=east, align=right}
+]
+% column x for bit b (15..0): (15-b)*0.84
+\foreach \b in {0,...,15} {
+  \pgfmathsetmacro{\x}{(15-\b)*0.84}
+  \pgfmathtruncatemacro{\hi}{\b+16}
+  \node[num] at (\x, 5.75) {\hi};
+  \node[num] at (\x, 3.55) {\b};
+  \node[num] at (\x, 0.85) {\b};
+}
+\foreach \b in {14,12,11,10,...,0} { \pgfmathsetmacro{\x}{(15-\b)*0.84} \node[bit, text=mutec] at (\x, 5.1) {0}; }
+\foreach \b in {15,13,11,10,9,...,0} { \pgfmathsetmacro{\x}{(15-\b)*0.84} \node[bit, text=mutec] at (\x, 2.9) {0}; }
+\foreach \b in {11,10,...,0} { \pgfmathsetmacro{\x}{(15-\b)*0.84} \node[bit, text=mutec] at (\x, 0.2) {·}; }
+\foreach \b in {15,13} { \pgfmathsetmacro{\x}{(15-\b)*0.84} \node[rston] at (\x, 5.1) {1}; \node[rston] at (\x, 0.2) {0}; }
+\foreach \b in {14,12} { \pgfmathsetmacro{\x}{(15-\b)*0.84} \node[seton] at (\x, 2.9) {1}; \node[seton] at (\x, 0.2) {1}; }
+
+\node[side] at (-0.7, 5.1) {\texttt{BSRR} 상위 16비트\\[2pt]1이면 핀을 0으로};
+\node[side] at (-0.7, 2.9) {\texttt{BSRR} 하위 16비트\\[2pt]1이면 핀을 1로};
+\node[side] at (-0.7, 0.2) {쓴 뒤의 \texttt{ODR}\\[2pt]점은 전과 같음};
+
+% which LED sits on which bit
+\foreach \b/\n in {15/파랑, 14/빨강, 13/주황, 12/초록} {
+  \pgfmathsetmacro{\x}{(15-\b)*0.84}
+  \node[font=\sffamily\footnotesize, text=inkc] at (\x, -0.65) {\n};
+}
+\node[font=\sffamily\small, text=inkc] at (6.3, 6.6) {\texttt{Leds::write(0b0101)} → \texttt{BSRR}에 0xA0005000을 한 번 씀};
+\end{tikzpicture}
+\end{document}

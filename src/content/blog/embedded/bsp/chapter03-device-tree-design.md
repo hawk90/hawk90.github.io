@@ -215,7 +215,7 @@ AM335x UART의 binding은 v6.12 기준 `serial/8250_omap.yaml`입니다. YAML �
 make ARCH=arm dt_binding_check dtbs_check DT_SCHEMA_FILES=8250_omap.yaml
 ```
 
-이 글에서는 `dtbs_check`를 돌리지 않았습니다(dtschema를 설치하지 않았습니다).
+dtschema를 설치해 보드의 DTB를 바인딩과 대조하고 `compatible` 오타와 틀린 전원 이름을 잡는 과정은 [Ch 12](/blog/embedded/bsp/chapter12-driver-add#순서를-스크립트로-옮긴다)에 있습니다.
 
 처음 노드를 작성할 때는 *기존 비슷한 보드*의 dts를 참고하면서 *바인딩 문서를 옆에 두고* 작업합니다.
 

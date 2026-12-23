@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"3C — Compulsory·Capacity·Conflict"**입니다. 각각 원인과 대응이 다릅니다.
+> "**3C — Compulsory·Capacity·Conflict**"입니다. 각각 원인과 대응이 다릅니다.
 
 ## 실험 환경 — Cachegrind로 캐시를 고정하기
 

@@ -12,7 +12,7 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"CXL switch는 *2.0의 단일 계층 switch·MLD pooling*에서 *3.x의 multi-level switching·PBR fabric·G-FAM*으로 넓어졌고, 그 구성을 바꾸는 주체가 *Fabric Manager(FM)*입니다."** — switch 안은 *VCS(Virtual CXL Switch)*와 *vPPB*로 나뉘고, FM은 *FM API*로 vPPB를 물리 포트·LD에 bind/unbind하거나 DCD 용량을 붙입니다. FM API는 mailbox CCI나 MCTP로 전달됩니다.
+> **"CXL switch는 *2.0의 단일 계층 switch·MLD pooling*에서 *3.x의 multi-level switching·PBR fabric·G-FAM*으로 넓어졌고, 그 구성을 바꾸는 주체가 *Fabric Manager*(FM)입니다."** — switch 안은 *VCS(Virtual CXL Switch)*와 *vPPB*로 나뉘고, FM은 *FM API*로 vPPB를 물리 포트·LD에 bind/unbind하거나 DCD 용량을 붙입니다. FM API는 mailbox CCI나 MCTP로 전달됩니다.
 
 [Ch 4 Pooling·GFAM](/blog/embedded/hardware/cxl/chapter04-pooling-gfam)에서 *CXL 2.0·3.x fabric의 개념*을 봤습니다. 이 장은 *그 토폴로지를 움직이는* switch 구조와 Fabric Manager를 봅니다.
 
@@ -187,4 +187,4 @@ bind는 vPPB를 물리 포트·LD에 연결하는 것이고, host는 이를 hot-
 
 ## 시리즈 자료 출처 안내
 
-이 글은 CXL 3.1 spec(§7, §8.2.9.9.9, §9.13.3)과 개정 이력, CXL 3.2·4.0 발표문, DMTF DSP0234 1.0.0(2021-05-25), QEMU 11.1.3 게스트의 `cxl list`·`lspci` 출력을 대조했습니다. 세대별 신기능은 [Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features)의 공식 발표 출처를 참고하세요. 시리즈 전체의 자료 정책은 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내)에 있습니다.
+이 글은 CXL 3.1 spec(§7, §8.2.9.9.9, §9.13.3)과 개정 이력, CXL 3.2·4.0 발표문, DMTF DSP0234 1.0.0(2021-05-25), QEMU 11.1.3 게스트의 `cxl list`·`lspci` 출력을 대조했습니다. 세대별 신기능은 [Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features)에서 다룹니다. 시리즈 전체의 자료 정책은 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내)에 있습니다.

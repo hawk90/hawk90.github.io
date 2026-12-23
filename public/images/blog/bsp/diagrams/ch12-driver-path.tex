@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  stage/.style={cls, draw=absbord, fill=absfill, minimum width=56mm, minimum height=13mm},
+  cut/.style={cls, draw=warnbord, fill=warnfill, minimum width=58mm, minimum height=13mm},
+  see/.style={cls, draw=neutbord, fill=neutfill, minimum width=62mm, minimum height=13mm},
+  head/.style={font=\sffamily\bfseries, text=inkc}
+]
+\node[head] at (0, 1.4)    {장치가 지나는 단계};
+\node[head] at (6.7, 1.4)  {여기서 끊기는 이유};
+\node[head] at (13.7, 1.4) {증거가 남는 곳};
+
+\foreach \i/\ta/\tb/\tc in {
+  1/{1. 노드\\실행 중인 DT에 있다}/{예전 DTB, disabled}/{/sys/firmware/devicetree/base},
+  2/{2. 버스\\위쪽 컨트롤러가 돈다}/{컨트롤러 드라이버 없음}/{컨트롤러의 driver 링크},
+  3/{3. 장치\\2-0048이 생긴다}/{주소가 겹침}/{커널 로그\\/sys/bus/i2c/devices},
+  4/{4. 드라이버\\compatible이 맞는다}/{오타, CONFIG, 모듈 미적재}/{modalias와 modules.alias},
+  5/{5. 전원, 클록, 핀\\먼저 준비된다}/{공급자 대기, 핀 충돌}/{devices\_deferred\\커널 로그},
+  6/{6. probe\\칩이 대답한다}/{주소 핀, 전원, 인터럽트}/{커널 로그의 오류 번호}
+}{
+  \node[stage] (s\i) at (0, {-1.9*(\i-1)}) {\ta};
+  \node[cut]  (c\i) at (6.7, {-1.9*(\i-1)}) {\tb};
+  \node[see]  (e\i) at (13.7, {-1.9*(\i-1)}) {\tc};
+  \draw[edge] (s\i) -- (c\i);
+  \draw[edge] (c\i) -- (e\i);
+}
+\foreach \i/\j in {1/2,2/3,3/4,4/5,5/6} \draw[arr] (s\i) -- (s\j);
+\node[cls, draw=okbord, fill=okfill, minimum width=56mm, minimum height=13mm] (u) at (0,-11.4) {7. 사용자 공간\\temp1\_input을 읽는다};
+\draw[arr] (s6) -- (u);
+\node[cut] (cu) at (6.7,-11.4) {이름이 틀린 전원, 비슷한 칩};
+\node[see] (eu) at (13.7,-11.4) {dt-validate, 읽은 값};
+\draw[edge] (u) -- (cu); \draw[edge] (cu) -- (eu);
+\end{tikzpicture}
+\end{document}

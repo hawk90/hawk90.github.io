@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  stage/.style={cls, draw=absbord, fill=absfill, minimum width=62mm, minimum height=21mm},
+  fate/.style={cls, minimum width=58mm, minimum height=14mm},
+  via/.style={font=\sffamily\footnotesize, text=mutec}
+]
+
+\node[stage] (a) at (0, 0)
+  {\textbf{시작 전}\\[2pt]커널에 옛 고장의 흔적이 없나\\[2pt]커널 로그가 PC까지 오나};
+\node[stage] (b) at (0, -3.4)
+  {\textbf{시험하는 동안}\\[2pt]부하마다 일한 증거가 있나\\[2pt]표본이 끝까지 이어지나};
+\node[stage] (c) at (0, -6.8)
+  {\textbf{끝난 뒤}\\[2pt]재부팅, 오류 로그, 틀린 값,\\[2pt]늘어난 메모리가 있나};
+
+\node[fate, draw=neutbord, fill=neutfill] (void) at (10, -1.7)
+  {\textbf{무효 INVALID}\\[2pt]고장이 나도 몰랐을 시험};
+\node[fate, draw=warnbord, fill=warnfill] (bad) at (10, -6.8)
+  {\textbf{실패 FAIL}\\[2pt]고장을 찾았다};
+\node[fate, draw=okbord, fill=okfill] (good) at (10, -9.6)
+  {\textbf{통과 PASS}\\[2pt]볼 수 있었는데 보이지 않았다};
+
+\draw[arr] (a) -- (b);
+\draw[arr] (b) -- (c);
+\draw[arr] (a.east) -| node[via, pos=0.25, above] {아니오, 고장은 못 봄} (void.north);
+\draw[arr] (b.east) -| node[via, pos=0.25, above] {아니오, 고장은 못 봄} (void.south);
+\draw[arr] (c.east) -- node[via, above] {하나라도 예} (bad.west);
+\draw[arr] (c.south) |- node[via, pos=0.75, above] {모두 아니오} (good.west);
+
+\end{tikzpicture}
+\end{document}

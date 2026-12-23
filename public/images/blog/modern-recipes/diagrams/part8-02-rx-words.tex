@@ -1,0 +1,44 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={minimum width=1.25cm,minimum height=1.0cm,inner sep=0pt,align=center,line width=0.5pt},
+ addr/.style={font=\sffamily\footnotesize,text=mutec},
+ lab/.style={font=\sffamily\small,text=inkc}]
+% one byte per cell, addresses 0x2000011c .. 0x20000127
+\foreach \i/\v/\a in {0/01/..1c}{
+  \node[cell,draw=neutbord,fill=neutfill] at (1.25*\i,0) {\texttt{\v}};
+  \node[addr] at (1.25*\i,0.8) {\texttt{\a}};
+}
+\foreach \i/\v/\a in {1/E8/..1d,2/03/..1e,3/00/..1f,4/00/..20}{
+  \node[cell,draw=absbord,fill=absfill] at (1.25*\i,0) {\texttt{\v}};
+  \node[addr] at (1.25*\i,0.8) {\texttt{\a}};
+}
+\foreach \i/\v/\a in {5/2A/..21,6/00/..22,7/00/..23,8/00/..24}{
+  \node[cell,draw=impbord,fill=impfill] at (1.25*\i,0) {\texttt{\v}};
+  \node[addr] at (1.25*\i,0.8) {\texttt{\a}};
+}
+\foreach \i/\a in {9/..25,10/..26,11/..27}{
+  \node[cell,draw=neutbord,dashed,fill=white] at (1.25*\i,0) {};
+  \node[addr] at (1.25*\i,0.8) {\texttt{\a}};
+}
+% word boundaries: multiples of four
+\foreach \x in {-0.625,4.375,9.375,14.375}{
+  \draw[draw=focusc,line width=1.1pt] (\x,-0.75) -- (\x,2.05);
+}
+\foreach \x in {1.875,6.875,11.875}{
+  \node[lab,text=focusc] at (\x,1.65) {4의 배수에서 시작하는 칸};
+}
+% fields
+\node[lab] at (0,-1.35) {\texttt{type}};
+\draw[draw=absbord,line width=1pt] (0.7,-0.95) -- (5.55,-0.95);
+\node[lab,text=absbord] at (3.125,-1.35) {\texttt{uptime\_ms} = 1000};
+\draw[draw=impbord,line width=1pt] (5.7,-0.95) -- (10.55,-0.95);
+\node[lab,text=impbord] at (8.125,-1.35) {\texttt{rx\_frames} = 42};
+\end{tikzpicture}
+\end{document}

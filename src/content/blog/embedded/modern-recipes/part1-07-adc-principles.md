@@ -70,7 +70,7 @@ STM32F405/407 데이터시트 DS8626 Rev 12는 오차 1/4 LSB 이내를 기준�
 
 R_AIN = (k − 0.5) / (f_ADC × C_ADC × ln(2^(N+2))) − R_ADC
 
-Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입니다. R_ADC는 최대값 6 kΩ만 있고, 그 값은 V_DD = 1.8 V 조건입니다(3.3 V 값은 비어 있음). f_ADC 최대는 V_DDA 1.8~2.4 V에서 18 MHz, 2.4~3.6 V에서 36 MHz(typ 30 MHz)이고, V_DDA는 V_DD에 연결해야 합니다(DS8626 3.14절). 그래서 R_ADC = 6 kΩ과 f_ADC = 30 MHz는 한 칩에서 함께 성립하지 않습니다. 아래 표는 두 동작점을 따로 계산했습니다. C_ADC=4pF는 대표값이므로 이 RC 계산을 부품 편차까지 포함한 정착 보장으로 쓰지 않습니다. 외부 R_AIN 최대50kΩ는 R_AIN+R_ADC 합의 상한과 별도로 적용합니다. 변환 시간은 RM0090 Rev 22 13.5절의 T_conv = sampling time + 12 cycles입니다.
+Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입니다. R_ADC는 최대값 6 kΩ만 있고, 그 값은 V_DD = 1.8 V 조건입니다(3.3 V 값은 비어 있음). f_ADC 최대는 V_DDA 1.8~2.4 V에서 18 MHz, 2.4~3.6 V에서 36 MHz(typ 30 MHz)이고, V_DDA는 V_DD에 연결해야 합니다(DS8626 3.14절). 그래서 R_ADC = 6 kΩ과 f_ADC = 30 MHz는 한 칩에서 함께 성립하지 않습니다. 아래 표는 두 동작점을 따로 계산했습니다. C_ADC = 4 pF는 대표값이므로 이 RC 계산을 부품 편차까지 포함한 정착 보장으로 쓰지 않습니다. 외부 R_AIN의 최대값 50 kΩ은 R_AIN + R_ADC 합의 상한과 별도로 적용합니다. 변환 시간은 RM0090 Rev 22 13.5절의 T_conv = sampling time + 12 cycles입니다.
 
 | sampling (cycles) | R_AIN 상한 (V_DD = V_DDA = 1.8 V, f_ADC = 18 MHz, R_ADC = 6 kΩ) | R_AIN + R_ADC 상한 (V_DDA 2.4~3.6 V, f_ADC = 30 MHz) | T_conv @ 30 MHz |
 | ---: | ---: | ---: | ---: |
@@ -83,7 +83,7 @@ Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입�
 
 1.8 V 동작점에서 3 cycles는 R_AIN = 0이어도 1/4 LSB 기준을 만족하지 못합니다. R_ADC 하나만으로 상한을 넘기 때문에 op-amp buffer로 source 저항을 낮춰도 이 행은 살아나지 않습니다. buffer가 살리는 것은 15·28 cycles 행입니다. source 저항이 14.8 kΩ보다 큰 센서도 buffer를 거치면 15 cycles를 쓸 수 있습니다.
 
-30 MHz 동작점에서는 R_AIN과 R_ADC의 합만 정해집니다. 3 cycles에서는 합이 2.1 kΩ 이하여야 하는데, DS8626이 3.3 V의 R_ADC를 주지 않으므로 buffer를 달아도 3 cycles가 이 기준을 만족하는지는 이 데이터시트로 판정할 수 없습니다. 비교 표의 8채널 계산은 15 cycles를 가정한 처리량입니다. 이 선택만으로 임의 source가 정착한다는 뜻은 아니며 합12.5kΩ 조건과 source·기생 용량을 따로 확인해야 합니다.
+30 MHz 동작점에서는 R_AIN과 R_ADC의 합만 정해집니다. 3 cycles에서는 합이 2.1 kΩ 이하여야 하는데, DS8626이 3.3 V의 R_ADC를 주지 않으므로 buffer를 달아도 3 cycles가 이 기준을 만족하는지는 이 데이터시트로 판정할 수 없습니다. 비교 표의 8채널 계산은 15 cycles를 가정한 처리량입니다. 이 선택만으로 임의 source가 정착한다는 뜻은 아니며 합 12.5 kΩ 조건과 source·기생 용량을 따로 확인해야 합니다.
 
 ## 코드 / 실제 사용 예
 
@@ -132,7 +132,7 @@ float adc_to_volt(uint16_t code, float vref) {
 - ADON 뒤 첫 변환 전에 power-up time t_STAB(Table 67 최대 3 µs)을 기다립니다. 반복 한 번이 HCLK 한 cycle 이상 걸리므로 360회 반복은 120 MHz에서 3 µs 이상입니다.
 - 1 LSB = V_REF+/2^n는 DS8626 Figure 49의 정의입니다. 그래서 4095가 아니라 4096으로 나눕니다.
 
-위 코드는 `cmsis_device_f4` 헤더로 다음과 같이 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). 보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 ADC 모델(`hw/adc/stm32f2xx_adc.c`)은 `ADON`과 `SWSTART`가 켜져 있을 때 `DR`을 읽으면 이전 값에 7을 더한 가짜 값을 돌려주고 `SWSTART`를 지우며(그 밖에는 0), `SR`의 `EOC`는 세우지 않으므로, `adc_read()`의 `EOC` 대기 루프가 끝나지 않아 실제 변환 정확도는 검증할 수 없습니다. QEMU11.1.4 bounded probe에서 EOC를 1000회 확인해도0이고 DR 직접 읽기는7/14로 증가하며 SWSTART가 지워짐을 재확인했습니다. 이 probe는 EOC 대기·아날로그 변환 성공이 아닙니다. 호스트 모델에서는 초기 RES/scan/IRQ 상태를 바꿔 12비트 단발 설정과 4096개 code의 전압 환산을 확인했습니다.
+위 코드는 `cmsis_device_f4` 헤더로 다음과 같이 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). 보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 ADC 모델(`hw/adc/stm32f2xx_adc.c`)은 `ADON`과 `SWSTART`가 켜져 있을 때 `DR`을 읽으면 이전 값에 7을 더한 가짜 값을 돌려주고 `SWSTART`를 지우며(그 밖에는 0), `SR`의 `EOC`는 세우지 않으므로, `adc_read()`의 `EOC` 대기 루프가 끝나지 않아 실제 변환 정확도는 검증할 수 없습니다. QEMU 11.1.4에서 `EOC`를 1,000번 읽어도 0이었고, `DR`을 직접 읽으면 7, 14로 늘었습니다.
 
 ```bash
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2 \

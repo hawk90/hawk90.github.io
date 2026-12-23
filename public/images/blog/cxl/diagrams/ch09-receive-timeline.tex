@@ -1,0 +1,52 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% \seg{style}{from ns}{to ns}{y}{label}
+\newcommand{\seg}[5]{%
+  \draw[#1, line width=0.6pt] ({#2*0.95}, {#4-0.38}) rectangle ({#3*0.95}, {#4+0.38});
+  \node[font=\sffamily\footnotesize, text=inkc] at ({(#2+#3)/2*0.95}, #4) {#5};}
+\begin{tikzpicture}[blog,
+  rx/.style={draw=absbord, fill=absfill},
+  chk/.style={draw=clibord, fill=clifill},
+  fecs/.style={draw=conbord, fill=confill},
+  ok/.style={draw=okbord, fill=okfill},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west, fill=white, inner sep=2pt},
+  tick/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\foreach \t in {0,4,8} {
+  \draw[draw=gridc, line width=0.8pt] ({\t*0.95}, 0.9) -- ({\t*0.95}, -8.2);
+  \node[tick] at ({\t*0.95}, 1.15) {\t\ ns};
+}
+% Standard
+\node[ttl] at (0.1, 0.55) {Standard, FEC를 거치는 순서};
+\seg{rx}{0}{8}{-0.35}{256 B를 모두 받음}
+\seg{fecs}{8}{9.8}{-0.35}{FEC}
+\seg{chk}{9.8}{11.6}{-0.35}{CRC}
+\seg{ok}{11.6}{14}{-0.35}{256 B 전달}
+% LOpt clean
+\node[ttl] at (0.1, -1.55) {Latency-Optimized, 오류 없음};
+\seg{rx}{0}{4}{-2.45}{앞 128 B}
+\seg{rx}{4}{8}{-2.45}{뒤 128 B}
+\seg{chk}{4}{5.8}{-3.35}{CRC}
+\seg{ok}{5.8}{8.2}{-3.35}{앞 전달}
+\seg{chk}{8}{9.8}{-2.45}{CRC}
+\seg{ok}{9.8}{12.2}{-2.45}{뒤 전달}
+% LOpt with an error in the 2nd half
+\node[ttl] at (0.1, -4.55) {Latency-Optimized, 뒤 128 B에 오류};
+\seg{rx}{0}{4}{-5.45}{앞 128 B}
+\seg{rx}{4}{8}{-5.45}{뒤 128 B}
+\seg{chk}{4}{5.8}{-6.35}{CRC}
+\seg{ok}{5.8}{8.2}{-6.35}{앞 전달}
+\seg{chk}{8}{9.8}{-5.45}{CRC 실패}
+\seg{fecs}{9.8}{11.6}{-5.45}{FEC}
+\seg{chk}{11.6}{13.4}{-5.45}{CRC}
+\seg{ok}{13.4}{15.8}{-5.45}{뒤만 전달}
+\draw[-{Stealth[length=2.4mm]}, draw=warnbord, line width=1pt] ({12.5*0.95}, -5.83) -- ({12.5*0.95}, -6.95);
+\seg{fecs}{9.6}{15.4}{-7.35}{또 실패: 256 B 다시 받음}
+\end{tikzpicture}
+\end{document}

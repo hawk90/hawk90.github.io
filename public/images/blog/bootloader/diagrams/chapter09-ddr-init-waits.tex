@@ -1,0 +1,72 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\input{../../_design-sequence.tex}
+% Sources: U-Boot v2024.04
+%   arch/arm/mach-imx/imx8m/clock_imx8mm.c:124   PLL lock
+%   drivers/ddr/imx/imx8m/ddr_init.c:384-454     SWSTAT, CalBusy, DFISTAT, STAT
+%   drivers/ddr/imx/phy/ddrphy_utils.c:15-35     PMU mailbox
+\begin{tikzpicture}[blog, seq,
+  wait/.style={-{Stealth[length=2.4mm]}, draw=warnbord, line width=0.7pt, dashed},
+  num/.style={circle, draw=warnbord, fill=warnfill, line width=0.5pt, inner sep=1pt,
+              minimum size=5mm, font=\sffamily\bfseries\footnotesize, text=inkc}
+]
+
+\node[actor]     (s) at (0,    0) {SPL};
+\node[actorWarn] (p) at (6.2,  0) {DRAM PLL};
+\node[actorAlt]  (c) at (11.4, 0) {controller\\[2pt](uMCTL2)};
+\node[actorAlt]  (y) at (17.2, 0) {PHY\\[2pt](안에 PMU)};
+\foreach \n in {s,p,c,y} { \draw[lifeline] (\n) -- ++(0,-17.8); }
+
+% clock
+\draw[msgsync] (s |- 0,-1.5) -- node[msglabel]{주파수 설정} (p |- 0,-1.5);
+\draw[wait]    (p |- 0,-2.3) -- node[msglabel]{lock} (s |- 0,-2.3);
+\node[num] at (-0.55,-2.3) {1};
+
+% controller table
+\draw[msgsync] (s |- 0,-3.3) -- node[msglabel, pos=0.27]{\texttt{ddrc\_cfg} 표} (c |- 0,-3.3);
+\draw[wait]    (c |- 0,-4.1) -- node[msglabel, pos=0.73]{\texttt{SWSTAT}} (s |- 0,-4.1);
+\node[num] at (-0.55,-4.1) {2};
+
+% PHY table and training loop
+\draw[msgsync] (s |- 0,-5.1) -- node[msglabel, pos=0.18]{\texttt{ddrphy\_cfg} 표} (y |- 0,-5.1);
+\draw[frame] (-1.2,-5.7) rectangle (18.6,-9.7);
+\node[framelabel, anchor=north west] at (-1.2,-5.7) {training 네 번};
+\draw[msgsync] (s |- 0,-6.9) -- node[msglabel, pos=0.2]{clock과 입력 설정, PMU 실행} (y |- 0,-6.9);
+\draw[wait]    (y |- 0,-7.7) -- node[msglabel, pos=0.82]{메시지 도착} (s |- 0,-7.7);
+\node[num] at (-0.55,-7.7) {3};
+\draw[msgsync] (s |- 0,-8.5) -- node[msglabel, pos=0.18]{읽었다고 알림} (y |- 0,-8.5);
+\draw[wait]    (y |- 0,-9.3) -- node[msglabel, pos=0.82]{메시지 거둠} (s |- 0,-9.3);
+\node[num] at (-0.55,-9.3) {4};
+
+% PHY init engine table
+\draw[msgsync] (s |- 0,-10.6) -- node[msglabel, pos=0.18]{\texttt{ddrphy\_pie} 표} (y |- 0,-10.6);
+
+% calibration
+\draw[wait]    (y |- 0,-11.5) -- node[msglabel, pos=0.82]{\texttt{CalBusy} = 0} (s |- 0,-11.5);
+\node[num] at (-0.55,-11.5) {5};
+
+% DFI handshake
+\draw[msgsync] (s |- 0,-12.5) -- node[msglabel, pos=0.27]{\texttt{dfi\_init\_start} = 1} (c |- 0,-12.5);
+\draw[wait]    (c |- 0,-13.3) -- node[msglabel, pos=0.73]{\texttt{SWSTAT}} (s |- 0,-13.3);
+\node[num] at (-0.55,-13.3) {6};
+\draw[{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}, draw=edgec, line width=0.5pt]
+  (c |- 0,-13.7) -- node[msglabel]{DFI 연결} (y |- 0,-13.7);
+\draw[wait]    (c |- 0,-14.1) -- node[msglabel, pos=0.73]{\texttt{DFISTAT}} (s |- 0,-14.1);
+\node[num] at (-0.55,-14.1) {7};
+
+% normal mode
+\draw[msgsync] (s |- 0,-15.1) -- node[msglabel, pos=0.27]{연결 마무리} (c |- 0,-15.1);
+\draw[wait]    (c |- 0,-15.9) -- node[msglabel, pos=0.73]{\texttt{SWSTAT}} (s |- 0,-15.9);
+\node[num] at (-0.55,-15.9) {8};
+\draw[wait]    (c |- 0,-16.7) -- node[msglabel, pos=0.73]{\texttt{STAT} = 정상 동작} (s |- 0,-16.7);
+\node[num] at (-0.55,-16.7) {9};
+\draw[msgsync] (s |- 0,-17.5) -- node[msglabel, pos=0.27]{\texttt{PCTRL\_0} = 1: DRAM 사용 가능} (c |- 0,-17.5);
+
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,46 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{kotex}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    host/.style={rectangle, rounded corners=3pt, draw=absbord, fill=absfill,
+                 minimum width=56mm, minimum height=21mm, align=center},
+    dev/.style={rectangle, rounded corners=3pt, draw=nodebord, fill=nodefill,
+                minimum width=56mm, minimum height=21mm, align=center},
+    neut/.style={rectangle, rounded corners=2pt, draw=neutbord, fill=neutfill,
+                 minimum width=48mm, minimum height=8mm, align=center},
+    blk/.style={rectangle, rounded corners=2pt, draw=hibord, fill=hifill,
+                minimum width=48mm, minimum height=8mm, align=center},
+    good/.style={-{Stealth[length=2.4mm]}, draw=hibord, line width=1.1pt},
+    same/.style={-{Stealth[length=2.4mm]}, draw=edgesc, line width=0.7pt, dashed}
+]
+
+\node[host, minimum height=31mm, anchor=north] (ha) at (0, 0) {};
+\node[anchor=north, font=\sffamily\small\bfseries] at (0, -0.12) {host A (LD0)};
+\node[blk] (a1) at (0, -2.4) {HPA 0x3a4000b00};
+
+\node[host, minimum height=31mm, anchor=north] (hb) at (9.4, 0) {};
+\node[anchor=north, font=\sffamily\small\bfseries] at (9.4, -0.12) {host B (LD1)};
+\node[neut] (b2) at (9.4, -1.35) {HPA 0x3a4000b00};
+\node[blk] (b1) at (9.4, -2.4) {HPA 0x394000a00};
+
+\node[dev, anchor=north] (d0) at (0, -6.4) {};
+\node[anchor=south, font=\sffamily\small\bfseries] at (0, -8.35) {장치 0x10};
+\node[neut] (t0) at (0, -7.05) {관계없는 데이터};
+
+\node[dev, anchor=north] (d1) at (9.4, -6.4) {};
+\node[anchor=south, font=\sffamily\small\bfseries] at (9.4, -8.35) {장치 0x11};
+\node[blk] (t1) at (9.4, -7.05) {T1 + 0x500};
+
+\draw[good] ([xshift=16mm]a1.south) -- ([xshift=-16mm]t1.north);
+\draw[good] ([xshift=10mm]b1.south) -- ([xshift=10mm]t1.north);
+\draw[same] (b2.west) -- ++(-1.1, 0) -- ([xshift=16mm]t0.north);
+\node[anchor=west, font=\sffamily\scriptsize, align=left] at (10.55, -4.75) {B의 DPA\\[2pt]0x2000500};
+\node[anchor=east, font=\sffamily\scriptsize, align=right] at (2.0, -3.75) {A의 DPA\\[2pt]0xa000500};
+
+\end{tikzpicture}
+\end{document}

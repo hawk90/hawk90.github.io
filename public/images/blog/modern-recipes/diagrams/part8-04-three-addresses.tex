@@ -1,0 +1,45 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={minimum width=3.3cm,minimum height=8mm,inner sep=0pt,align=center,line width=0.5pt},
+ addr/.style={font=\sffamily\footnotesize,text=inkc}]
+% column titles
+\node[font=\sffamily\bfseries] at (0,1.5) {CPU 가상 주소};
+\node[font=\sffamily\bfseries] at (6,1.5) {물리 주소};
+\node[font=\sffamily\bfseries] at (12,1.5) {DMA 주소};
+\node[addr,text=mutec] at (0,0.95) {드라이버의 포인터};
+\node[addr,text=mutec] at (6,0.95) {데이터가 실제로 있는 곳};
+\node[addr,text=mutec] at (12,0.95) {장치에 알려 주는 주소};
+% virtual: contiguous, pages 0..3
+\foreach \i/\a in {0/add000,1/ade000,2/adf000,3/ae0000}{
+  \node[cell,draw=absbord,fill=absfill] (v\i) at (0,-1.6-0.8*\i) {page \i\quad \texttt{..82\a}};
+}
+% physical: 8 page block 101968000 .. 10196f000
+\foreach \k/\a in {1/969000,3/96b000,5/96d000,7/96f000}{
+  \node[cell,draw=neutbord,fill=neutfill,text=mutec] (p\k) at (6,-0.4-0.8*\k) {다른 page\quad \texttt{101\a}};
+}
+\foreach \k/\n/\a in {0/1/968000,2/3/96a000,4/2/96c000,6/0/96e000}{
+  \node[cell,draw=impbord,fill=impfill] (p\k) at (6,-0.4-0.8*\k) {page \n\quad \texttt{101\a}};
+}
+% dma: contiguous
+\foreach \i/\a in {0/fff8000,1/fff9000,2/fffa000,3/fffb000}{
+  \node[cell,draw=hibord,fill=hifill] (d\i) at (12,-1.6-0.8*\i) {page \i\quad \texttt{0f\a}};
+}
+% mappings
+\foreach \i/\k in {0/6,1/0,2/4,3/2}{
+  \draw[-{Stealth[length=2.2mm]},draw=absbord,line width=0.7pt] (v\i.east) -- (p\k.west);
+  \draw[-{Stealth[length=2.2mm]},draw=hibord,line width=0.7pt] (d\i.west) -- (p\k.east);
+}
+\node[addr,text=absbord] at (3,-6.7) {CPU MMU};
+\node[addr,text=hibord] at (9,-6.7) {IOMMU};
+\node[addr] at (0,-5.3) {연속된 16 KB};
+\node[addr] at (6,-7.0) {떨어진 page 네 개};
+\node[addr] at (12,-5.3) {연속된 16 KB 한 조각};
+\end{tikzpicture}
+\end{document}

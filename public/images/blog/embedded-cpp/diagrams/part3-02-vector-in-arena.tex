@@ -1,0 +1,34 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  num/.style={font=\sffamily\small, text=inkc},
+  note/.style={font=\sffamily\footnotesize, text=mutec}
+]
+% scale: 12 cm = 4096 bytes
+\node[head] at (0, 4.35) {push\_back만: 512개에서 멈춤};
+\foreach \a/\b in {0/0.012, 0.012/0.035, 0.035/0.082, 0.082/0.176, 0.176/0.363, 0.363/0.738, 0.738/1.488, 1.488/2.988, 2.988/5.988}
+  \draw[draw=neutbord, fill=neutfill, line width=0.4pt] (\a, 2.8) rectangle (\b, 3.9);
+\draw[draw=impbord, fill=impfill, line width=0.5pt] (5.988, 2.8) rectangle (11.988, 3.9);
+\draw[draw=nodebord, line width=0.6pt] (0, 2.8) rectangle (12, 3.9);
+\node[num] at (4.488, 3.35) {1024};
+\node[num] at (2.238, 3.35) {512};
+\node[num] at (1.113, 3.35) {256};
+\node[num] at (8.988, 3.35) {지금 쓰는 블록 2048};
+\node[note] at (2.994, 2.45) {vector가 버린 블록 9개, 합계 2044바이트};
+\node[note] at (8.988, 2.45) {다음 요청 4096바이트는 들어갈 곳이 없음};
+
+\node[head] at (0, 1.45) {reserve(1024) 먼저: 1024개};
+\draw[draw=impbord, fill=impfill, line width=0.5pt] (0, -0.1) rectangle (12, 1.0);
+\draw[draw=nodebord, line width=0.6pt] (0, -0.1) rectangle (12, 1.0);
+\node[num] at (6, 0.45) {블록 하나 4096};
+\node[note, anchor=west] at (0, -0.45) {0};
+\node[note, anchor=east] at (12, -0.45) {4096바이트};
+\end{tikzpicture}
+\end{document}

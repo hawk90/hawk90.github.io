@@ -331,7 +331,7 @@ $ make SIM=icarus
 [95000] SV BFM read back 0xdeadbeef
 ```
 
-SV BFM과 Python BFM이 같은 handshake 규칙으로 서로 맞물렸고, 32-bit 값이 little-endian byte로 RAM에 들어갔습니다. 이 장의 이전 판에 있던 `axi_ram.wait_for_write(...)`는 cocotbext-axi 0.1.28 소스 어디에도 없는 메서드라 지웠습니다. 쓰기 완료를 기다리려면 위처럼 DUT의 상태 신호를 기다린 뒤 `read()`로 확인합니다.
+SV BFM과 Python BFM이 같은 handshake 규칙으로 서로 맞물렸고, 32-bit 값이 little-endian byte로 RAM에 들어갔습니다. cocotbext-axi 0.1.28의 `AxiRam`에는 쓰기를 기다리는 메서드가 없습니다. 쓰기 완료를 기다리려면 위처럼 DUT의 상태 신호를 기다린 뒤 `read()`로 확인합니다.
 
 ## 정리
 

@@ -240,7 +240,7 @@ hash의 한계를 메우는 것이 서명입니다. configuration 노드에 `sig
 - [Ch 16: Verified Boot](/blog/embedded/bootloader/chapter16-verified-boot) — FIT 서명을 root of trust로
 - [Ch 17: A/B 업데이트](/blog/embedded/bootloader/chapter17-ab-update) — FIT 단위의 atomic update
 - [Security Ch 2: Secure Boot](/blog/embedded/embedded-security/chapter02-secure-boot) — root of trust 개념
-- [Security Ch 6: OTA Update](/blog/embedded/embedded-security/chapter06-ota-update) — FIT와 OTA 결합
+- [Security Ch 6: OTA Update](/blog/embedded/embedded-security/chapter06-ota-update) — 서명이 맞는 업데이트를 되돌리고 옛 버전을 거부하는 순서
 - [U-Boot v2024.04 `doc/usage/fit/source_file_format.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/fit/source_file_format.rst)
 - [U-Boot v2024.04 `doc/usage/fit/signature.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/fit/signature.rst)
 - [U-Boot v2024.04 `boot/image-fit.c`](https://github.com/u-boot/u-boot/blob/v2024.04/boot/image-fit.c)

@@ -1,0 +1,44 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  frame/.style={cls, minimum width=34mm, minimum height=9mm, text width=31mm},
+  head/.style={font=\sffamily\bfseries\small, text=inkc},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc, align=left, anchor=west}
+]
+% left: error code
+\node[head] at (0, 7.6) {오류 코드};
+\node[frame, draw=okbord, fill=okfill] (r3) at (0, 6.3) {request()};
+\node[frame] (r2) at (0, 4.2) {layer<2>()};
+\node[frame] (r1) at (0, 2.1) {layer<1>()};
+\node[frame, draw=conbord, fill=confill] (r0) at (0, 0) {layer<0>(): 실패};
+\draw[arr] (r0.north) -- (r1.south);
+\draw[arr] (r1.north) -- (r2.south);
+\draw[arr] (r2.north) -- (r3.south);
+\node[lbl] at (0.2, 1.05) {return 7};
+\node[lbl] at (0.2, 3.15) {소멸자, return 7};
+\node[lbl] at (0.2, 5.25) {소멸자, return 7};
+
+% right: exception
+\node[head] at (6.6, 7.6) {예외};
+\node[frame, draw=okbord, fill=okfill] (t3) at (6.6, 6.3) {request(): catch};
+\node[frame] (t2) at (6.6, 4.2) {layer<2>()};
+\node[frame] (t1) at (6.6, 2.1) {layer<1>()};
+\node[frame, draw=conbord, fill=confill] (t0) at (6.6, 0) {layer<0>(): throw};
+\draw[arr, draw=absbord, line width=1pt] (8.9, 0) -- (8.9, 6.2);
+\draw[arr, draw=hibord, line width=1pt] (12.9, 0) -- (12.9, 6.2);
+\foreach \y in {0, 2.1, 4.2, 6.3} {
+  \draw[draw=absbord, fill=absfill] (8.9, \y) circle (0.09);
+  \draw[draw=hibord, fill=hifill] (12.9, \y) circle (0.09);
+}
+\node[lbl, text width=32mm] at (9.2, 5.2) {1단계: catch 찾기};
+\node[lbl, text width=32mm] at (9.2, 3.15) {점마다 .ARM.exidx에서\\[2pt]그 함수를 검색};
+\node[lbl, text width=32mm] at (13.2, 5.2) {2단계: 되감기};
+\node[lbl, text width=32mm] at (13.2, 3.15) {다시 검색하고\\[2pt]소멸자를 부름};
+\end{tikzpicture}
+\end{document}

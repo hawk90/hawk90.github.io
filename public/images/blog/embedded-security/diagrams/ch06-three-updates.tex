@@ -1,0 +1,47 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% columns: x = 0, 4.6, 9.2; rows: y = 0, -2.7, -5.4
+\newcommand{\device}[7]{% x y slot1style slot1 slot2style slot2 counter
+  \node[#3, minimum width=16mm, minimum height=8mm] at (#1-0.95,#2) {#4};
+  \node[#5, minimum width=16mm, minimum height=8mm] at (#1+0.85,#2) {#6};
+  \node[font=\sffamily\footnotesize, text=inkc] at (#1-0.05,#2-0.75) {카운터 #7};
+}
+\begin{tikzpicture}[blog,
+  headl/.style={font=\sffamily\small\bfseries, text=inkc},
+  rowl/.style={font=\sffamily\small, text=inkc, anchor=east, align=right},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  small/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\foreach \x/\t in {0/설치 직후, 5.4/첫 부팅 뒤, 10.8/둘째 부팅 뒤} {
+  \node[headl] at (\x,1.55) {\t};
+  \node[small] at (\x-0.95,0.95) {슬롯 1};
+  \node[small] at (\x+0.85,0.95) {슬롯 2};
+}
+\node[rowl] at (-2.3,-0.1) {정상 이미지};
+\node[rowl] at (-2.3,-2.8) {죽는 이미지};
+\node[rowl] at (-2.3,-5.5) {카운터를 먼저\\올리는 이미지};
+
+\device{0}{0}{abs}{1.0.0}{hi}{2.0.0}{1}
+\device{5.4}{0}{hi}{2.0.0}{abs}{1.0.0}{1}
+\device{10.8}{0}{ok}{2.0.0}{neut}{1.0.0}{2}
+\device{0}{-2.7}{abs}{1.0.0}{hi}{2.0.0}{1}
+\device{5.4}{-2.7}{hi}{2.0.0}{abs}{1.0.0}{1}
+\device{10.8}{-2.7}{ok}{1.0.0}{neut}{2.0.0}{1}
+\device{0}{-5.4}{abs}{1.0.0}{hi}{2.0.0}{1}
+\device{5.4}{-5.4}{hi}{2.0.0}{abs}{1.0.0}{2}
+\device{10.8}{-5.4}{warn}{2.0.0}{neut}{지워짐}{2}
+
+\foreach \y in {0,-2.7,-5.4} {
+  \draw[arr] (1.85,\y) -- node[lab, above=1pt] {교체} (3.5,\y);
+}
+\draw[arr] (7.25,0) -- node[lab, above=1pt] {확정됨} (8.9,0);
+\draw[arr] (7.25,-2.7) -- node[lab, above=1pt] {되돌리기} (8.9,-2.7);
+\draw[arr, draw=warnbord] (7.25,-5.4) -- node[lab, above=1pt] {1.0.0 거부} (8.9,-5.4);
+\end{tikzpicture}
+\end{document}

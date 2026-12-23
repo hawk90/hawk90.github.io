@@ -1,0 +1,44 @@
+% Transitions follow the LTSSM figure in the Teledyne LeCroy post cited in Ch 9.
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\input{../../../_design-state.tex}
+\begin{tikzpicture}[blog, state,
+  big/.style={stateBox, font=\sffamily\bfseries\small, minimum width=30mm, minimum height=10mm},
+  note/.style={font=\sffamily\footnotesize, anchor=east, align=right, text width=4.6cm}]
+
+\node[font=\sffamily\bfseries\large] at (1.2,1.5) {링크가 올라가는 순서};
+\node[big] (d) at (0,0) {Detect};
+\node[big] (p) at (0,-2.0) {Polling};
+\node[big] (c) at (0,-4.0) {Configuration};
+\node[big, draw=okbord, fill=okfill] (l) at (0,-6.0) {L0};
+\node[big, draw=hibord, fill=hifill] (r) at (5.6,-6.0) {Recovery};
+\node[stateBox] (ls) at (2.9,-7.7) {L0s}; \node[stateBox] (ps) at (0,-8.9) {L1 · L2};
+
+\node[note] at (-2.7,0)    {건너편에 수신기가 있는가};
+\node[note] at (-2.7,-2.0) {비트와 심벌의 경계를 맞춤};
+\node[note] at (-2.7,-4.0) {폭과 lane 번호를 정함};
+\node[note] at (-2.7,-6.0) {데이터를 주고받음};
+\node[note] at (-2.7,-8.9) {절전};
+
+\draw[trans, draw=okbord, line width=1.4pt] ([xshift=-4mm]d.south) -- ([xshift=-4mm]p.north);
+\draw[trans, draw=okbord, line width=1.4pt] (p.south) -- (c.north);
+\draw[trans, draw=okbord, line width=1.4pt] (c.south) -- (l.north);
+\draw[trans, draw=okbord, line width=1.4pt] ([yshift=2mm]l.east) -- node[above, font=\sffamily\footnotesize] {속도 변경·오류} ([yshift=2mm]r.west);
+\draw[trans, draw=okbord, line width=1.4pt] ([yshift=-2mm]r.west) -- node[below, font=\sffamily\footnotesize] {새 속도로 복귀} ([yshift=-2mm]l.east);
+\draw[transError] ([xshift=4mm]p.north) -- ([xshift=4mm]d.south);
+\draw[transError] ([yshift=2mm]c.east) -- ++(1.0,0) |- ([yshift=-2mm]d.east);
+\draw[transError] (r.north) |- node[pos=0.75, above, font=\sffamily\footnotesize, text=warnbord] {맞추지 못하면 처음부터} ([yshift=2mm]d.east);
+\draw[trans] ([yshift=-2mm]c.east) -| ([xshift=-7mm]r.north);
+\draw[trans, {Stealth[length=2.4mm]}-] ([yshift=-4.2mm]c.east) -| ([xshift=-11mm]r.north);
+\draw[trans] (l.south) -- (ps.north);
+\draw[trans, {Stealth[length=2.4mm]}-Stealth] ([xshift=9mm]l.south) |- (ls.west);
+\draw[trans] (ls.east) -| ([xshift=-5mm]r.south);
+\draw[trans] (ps.east) -| node[pos=0.25, below, font=\sffamily\footnotesize] {L1에서 깨어남} ([xshift=5mm]r.south);
+\end{tikzpicture}
+\end{document}

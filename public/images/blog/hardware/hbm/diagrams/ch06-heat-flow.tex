@@ -7,34 +7,42 @@
 \begin{document}
 \input{../../../_design.tex}
 \begin{tikzpicture}[blog,
-  cp/.style={rectangle, draw=tealbord, fill=tealfill, line width=0.5pt, minimum width=70mm, minimum height=6mm, font=\sffamily\footnotesize\bfseries, text=tealbord},
-  dram/.style={rectangle, draw=absbord, fill=absfill, line width=0.4pt, minimum width=70mm, minimum height=5mm, font=\sffamily\footnotesize, align=left},
-  tim/.style={rectangle, draw=mutec, fill=neutfill, line width=0.3pt, minimum width=70mm, minimum height=1.4mm, font=\sffamily\scriptsize, text=mutec, align=center, dashed},
-  base/.style={rectangle, draw=conbord, fill=confill, line width=0.5pt, minimum width=70mm, minimum height=7mm, font=\sffamily\footnotesize\bfseries, text=conbord, align=left},
-  intp/.style={rectangle, draw=hibord, fill=hifill, line width=0.5pt, minimum width=70mm, minimum height=6mm, font=\sffamily\footnotesize, text=hibord, align=center},
-  note/.style={font=\sffamily\footnotesize\itshape, text=mutec, anchor=west}
+  lay/.style={rectangle, draw=#1bord, fill=#1fill, line width=0.5pt, minimum width=70mm, minimum height=7mm, inner sep=0pt},
+  joint/.style={rectangle, draw=mutec, fill=neutfill, line width=0.3pt, minimum width=70mm, minimum height=3.4mm, inner sep=0pt, font=\sffamily\scriptsize, text=mutec},
+  lname/.style={font=\sffamily\footnotesize, anchor=east, align=right},
+  heat/.style={-{Stealth[length=2.6mm, width=3.4mm]}, draw=conbord},
+  note/.style={font=\sffamily\footnotesize\linespread{1.4}\selectfont, text=mutec, anchor=west, align=left, text width=48mm}
 ]
+% y grows upward; layers are 7 mm, joints 3.4 mm
+\node[lay=hi]   (intp) at (0, -1.05) {};
+\node[lay=con]  (base) at (0, 0) {};
+\node[joint] at (0, 0.52) {};
+\node[lay=abs]  (d1)   at (0, 1.04) {};
+\node[joint] at (0, 1.56) {};
+\node[lay=abs]  (d2)   at (0, 2.08) {};
+\node[joint] at (0, 2.60) {};
+\node[lay=abs]  (dm)   at (0, 3.12) {};
+\node[joint] at (0, 3.64) {};
+\node[lay=abs]  (dn)   at (0, 4.16) {};
+\node[lay=teal] (cp)   at (0, 5.55) {};
 
-% Cold plate
-\node[cp] (cp) at (0, 6.7) {Cold plate};
-\node[note] at (3.7, 6.7) {liquid / vapor chamber};
+\node[lname] at (-3.8, -1.05) {interposer};
+\node[lname] at (-3.8, 0)    {base die};
+\node[lname] at (-3.8, 1.04) {DRAM die 1};
+\node[lname] at (-3.8, 2.08) {DRAM die 2};
+\node[lname] at (-3.8, 3.12) {\ldots};
+\node[lname] at (-3.8, 4.16) {맨 위 DRAM die};
+\node[lname] at (-3.8, 5.55) {냉각 쪽};
 
-% Top die
-\node[dram, below=1mm of cp] (d12) {DRAM die 12};
-\node[tim, below=0pt of d12] (t12) {bonding layer};
-\node[dram, below=0pt of t12] (d11) {DRAM die 11};
-\node[tim, below=0pt of d11] (t11) {bonding layer};
-\node[dram, below=0pt of t11, font=\sffamily\footnotesize\itshape, text=mutec, align=center] (ddots) {\ldots};
-\node[tim, below=0pt of ddots] (tdots) {bonding layer};
-\node[dram, below=0pt of tdots] (d1) {DRAM die 1};
-\node[tim, below=0pt of d1] (t1) {bonding layer};
+% heat crossing each joint, wider toward the top
+\draw[heat, line width=1.2pt] (0, 0.15) -- (0, 0.92);
+\draw[heat, line width=2.0pt] (0, 1.20) -- (0, 1.96);
+\draw[heat, line width=2.8pt] (0, 2.24) -- (0, 3.00);
+\draw[heat, line width=3.6pt] (0, 3.28) -- (0, 4.04);
+\draw[heat, line width=4.6pt] (0, 4.32) -- (0, 5.38);
 
-% Base die
-\node[base, below=0pt of t1] (bd) {Base die};
-
-% Interposer
-\node[intp, below=1mm of bd] (intp) {interposer};
-
-
+\node[note] at (4.0, 4.85) {모든 die의 열이 지나는 곳};
+\node[note] at (4.0, 2.60) {접합층(회색): microbump와 underfill. 열이 지날 때마다 온도 차가 생김};
+\node[note] at (4.0, 0.0) {냉각에서 가장 먼 die, 모델에서 가장 뜨거움};
 \end{tikzpicture}
 \end{document}

@@ -1,0 +1,45 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% x: 1.6 cm per year, 2024-01-01 at x=0
+\begin{tikzpicture}[blog, x=1.6cm, y=1cm,
+  rowl/.style={font=\sffamily\footnotesize, text=inkc, anchor=east, align=right},
+  bar/.style={line width=0.6pt, rounded corners=1pt},
+  inbar/.style={font=\sffamily\footnotesize, text=inkc},
+  day/.style={font=\sffamily\footnotesize\bfseries, text=inkc, align=center}
+]
+\foreach \y in {2024,...,2033} {
+  \draw[draw=gridc] ({\y-2024},0.3) -- ({\y-2024},6.9);
+  \node[font=\sffamily\footnotesize, text=mutec] at ({\y-2024},0) {\y};
+}
+\node[rowl] at (-0.15,6.4) {영국 PSTI};
+\node[rowl] at (-0.15,5.4) {EU RED 보안 요구};
+\node[rowl] at (-0.15,4.4) {EU CRA 14조 보고};
+\node[rowl] at (-0.15,3.4) {EU CRA 전체};
+\node[rowl] at (-0.15,2.0) {TH-1 판매};
+\node[rowl] at (-0.15,1.0) {TH-1 업데이트 지원};
+
+\filldraw[bar, draw=neutbord, fill=neutfill] (0.33,6.1) rectangle (9.6,6.7);
+\node[inbar] at (6.6,6.4) {2024-04-29부터};
+\filldraw[bar, draw=hibord, fill=hifill] (1.58,5.1) rectangle (3.94,5.7);
+\node[inbar] at (2.3,5.4) {2025-08-01부터};
+\node[inbar, anchor=west] at (4.05,5.4) {2027-12-10까지 내놓은 기기에 적용};
+\filldraw[bar, draw=warnbord, fill=warnfill] (2.70,4.1) rectangle (9.6,4.7);
+\node[inbar] at (6.6,4.4) {2026-09-11부터, 이미 판 제품도};
+\filldraw[bar, draw=warnbord, fill=warnfill] (3.94,3.1) rectangle (9.6,3.7);
+\node[inbar] at (6.6,3.4) {2027-12-11부터 내놓는 기기};
+
+\filldraw[bar, draw=okbord, fill=okfill] (3.16,1.7) rectangle (4.16,2.3);
+\node[inbar, anchor=west] at (4.25,2.0) {2027-03-01 첫 출고, 2028-02-28 마지막 출고};
+\filldraw[bar, draw=okbord, fill=okfill] (3.16,0.7) rectangle (9.24,1.3);
+\node[inbar] at (6.6,1.0) {2033-03까지};
+
+\draw[draw=focusc, dashed, line width=0.9pt] (3.94,0.4) -- (3.94,7.1);
+\node[day] at (3.94,7.4) {2027-12-11};
+\end{tikzpicture}
+\end{document}

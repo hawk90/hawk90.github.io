@@ -321,7 +321,7 @@ void IRQ(void) {
 - ISR set은 **timer service task로 미뤄지므로** 그 task의 우선순위와 `INCLUDE_xTimerPendFunctionCall`이 관여합니다.
 - 누가 언제 bit를 지울지 정합니다. 지우지 않으면 wait가 곧바로 돌아옵니다.
 
-다음 편은 **Software Timer**입니다. One-shot, auto-reload, timer task의 안전한 사용을 다룹니다.
+다음 편은 **Software Timer**입니다. 타이머로 디바운스와 타임아웃을 만들고, 타이머를 멈춘 뒤 메모리를 안전하게 해제하는 방법을 다룹니다.
 
 ## 관련 항목
 

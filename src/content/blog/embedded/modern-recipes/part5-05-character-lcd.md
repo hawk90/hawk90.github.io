@@ -365,7 +365,7 @@ HD44780U의 CGROM은 5 × 8 dot 글자 208개와 5 × 10 dot 글자 32개이고,
 - 2-line DDRAM은 **0x00·0x40**에서 시작하고, CGRAM 글자는 **8개**입니다.
 - PCF8574 경로는 주소가 **0x20–0x27**이고 SCL은 **100 kHz 이하**입니다.
 
-다음 편은 **SPI OLED (SSD1306)**입니다. 128×64 graphic display, framebuffer, page mode를 다룹니다.
+다음 편은 **SPI OLED** (SSD1306)입니다. 128×64 graphic display, framebuffer, page mode를 다룹니다.
 
 ## 관련 항목
 

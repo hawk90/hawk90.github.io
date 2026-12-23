@@ -1,0 +1,57 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Times are the recorded ones (STORE=SUSPEND and STORE=FIXED), minus 779 ms.
+\begin{tikzpicture}[blog, x=2.1cm,
+  hdr/.style={font=\sffamily\bfseries\small, anchor=west, text=inkc},
+  lane/.style={font=\sffamily\footnotesize, text=inkc, anchor=east},
+  evt/.style={font=\sffamily\footnotesize, text=conbord, anchor=south},
+  axis/.style={font=\sffamily\footnotesize, text=mutec, anchor=north}
+]
+\newcommand{\run}[5]{% x0 x1 y fill border
+  \filldraw[fill=#4, draw=#5, line width=0.5pt] (#1,#3-0.24) rectangle (#2,#3+0.24);}
+\newcommand{\irq}[2]{% x y
+  \filldraw[fill=clibord, draw=clibord] (#1-0.012,#2-0.24) rectangle (#1+0.012,#2+0.24);}
+\newcommand{\lanes}[1]{% y of the lowest lane
+  \foreach \n/\k in {store (1)/0, control (3)/1, net (4)/2, 인터럽트/3} {
+    \draw[draw=edgec, line width=0.3pt] (0,#1+0.7*\k) -- (5.9,#1+0.7*\k);
+    \node[lane] at (-0.1,#1+0.7*\k) {\n};}}
+
+\node[hdr] at (0,8.55) {고치기 전: 780 ms에 보낸 메시지를 3.7 ms 뒤에 받음};
+\fill[fill=confill, opacity=0.55] (0.109,4.65) rectangle (4.127,7.45);
+\node[font=\sffamily\footnotesize, text=conbord] at (2.6,6.05) {스케줄러 멈춤};
+\lanes{5}
+\run{0.104}{4.137}{5}{impfill}{impbord}
+\run{4.137}{4.746}{6.4}{clifill}{clibord}
+\run{4.746}{5.065}{5.7}{absfill}{absbord}
+\foreach \t in {0.097,1.097,2.097,3.097,4.097,5.097} {\irq{\t}{7.1}}
+\draw[draw=conbord, line width=1pt] (1.064,4.65) -- (1.064,7.65);
+\node[evt] at (1.064,7.65) {보냄};
+\draw[draw=conbord, line width=1pt] (4.127,4.65) -- (4.127,7.65);
+\node[evt, anchor=south east] at (4.25,7.65) {준비됨};
+\draw[draw=conbord, line width=1pt] (4.749,4.65) -- (4.749,7.65);
+\node[evt] at (4.749,7.65) {받음};
+
+\node[hdr] at (0,3.75) {고친 뒤: 같은 메시지를 0.012 ms 뒤에 받음};
+\lanes{0.2}
+\run{0.104}{1.073}{0.2}{impfill}{impbord}
+\run{1.073}{1.394}{0.9}{absfill}{absbord}
+\run{1.394}{4.455}{0.2}{impfill}{impbord}
+\run{5.104}{5.713}{1.6}{clifill}{clibord}
+\foreach \t in {0.097,1.097,2.097,3.097,4.097,5.097} {\irq{\t}{2.3}}
+\draw[draw=conbord, line width=1pt] (1.066,-0.15) -- (1.066,2.85);
+\node[evt] at (1.066,2.85) {보냄·준비됨·받음};
+
+\draw[-{Stealth[length=2mm]}, draw=edgec, line width=0.5pt] (0,-0.4) -- (6.0,-0.4);
+\foreach \t in {0,...,5} {
+  \pgfmathtruncatemacro{\l}{779+\t}
+  \draw[draw=edgec] (\t,-0.4) -- (\t,-0.52);
+  \node[axis] at (\t,-0.55) {\l};}
+\node[font=\sffamily\footnotesize, text=mutec, anchor=west] at (6.05,-0.4) {ms};
+\end{tikzpicture}
+\end{document}

@@ -35,7 +35,7 @@ EtherCAT·PROFINET·EtherNet/IP·POWERLINK·Sercos는 각자의 통신 방식과
 |---|---|---|---|
 | EtherCAT | ET1100 MII 포트 간 처리 지연 평균 305 ns(min 280, max 335) | Beckhoff ET1100 데이터시트 v2.1 Table 91 | 칩 데이터시트, 조건 명시 |
 | EtherCAT | DC system time 64 bit, 1 ns 단위 | Beckhoff ESC Section I v2.3 9.1 | 규격 정의 |
-| PROFINET RT | update time 250 μs~512 ms, VLAN priority 6 | PI System Description(2018) 3.1 | 단체 기술 설명 |
+| PROFINET RT | update time 250 μs~512 ms(2018년 설명서), 모든 등급의 기본 기능은 1~512 ms(2025년 지침), VLAN priority 6 | PI System Description(2018) 3.1, PI Design Guideline 1.59 2.3.1 | 단체 기술 설명 |
 | PROFINET IRT | 기본 최소 250 μs, 하드웨어에 따라 31.25 μs, jitter 1 μs 미만 | PI System Description 5장, [PI IRT 페이지](https://us.profinet.com/?p=19941) | 단체 기술 설명 |
 | PROFINET MRP | 전형적 재구성 시간 200 ms 미만 | PI System Description 6.7 | 단체 기술 설명 ("typical") |
 | EtherNet/IP CIP Sync | 두 장치 간 동기 정확도 100 ns 미만 | [ODVA CIP Sync](https://www.odva.org/technology-standards/distinct-cip-services/cip-sync/) | 단체 소개 |
@@ -57,7 +57,7 @@ EtherCAT·PROFINET·EtherNet/IP·POWERLINK·Sercos는 각자의 통신 방식과
 
 ## EtherNet/IP의 CIP 메시징과 RPI
 
-EtherCAT은 프레임이 ESC를 통과하며 데이터를 교환합니다. EtherNet/IP에서는 표준 Ethernet·IP 위에서 **CIP(Common Industrial Protocol)**가 장치 데이터와 서비스를 정의합니다. [ODVA의 CIP 설명](https://www.odva.org/technology-standards/key-technologies/common-industrial-protocol-cip/)에 따르면 CIP는 producer-consumer 통신과 객체 모델을 사용합니다. 객체의 class는 종류, instance는 개별 대상, attribute는 데이터, service는 요청할 동작을 나타냅니다. Device Profile은 장치 종류별 객체와 I/O 형식을 묶습니다. 따라서 같은 Ethernet 포트를 가졌다는 사실보다 **필요한 profile과 데이터 모델이 맞는가**를 먼저 확인합니다.
+EtherCAT은 프레임이 ESC를 통과하며 데이터를 교환합니다. EtherNet/IP에서는 표준 Ethernet·IP 위에서 **CIP**(Common Industrial Protocol)가 장치 데이터와 서비스를 정의합니다. [ODVA의 CIP 설명](https://www.odva.org/technology-standards/key-technologies/common-industrial-protocol-cip/)에 따르면 CIP는 producer-consumer 통신과 객체 모델을 사용합니다. 객체의 class는 종류, instance는 개별 대상, attribute는 데이터, service는 요청할 동작을 나타냅니다. Device Profile은 장치 종류별 객체와 I/O 형식을 묶습니다. 따라서 같은 Ethernet 포트를 가졌다는 사실보다 **필요한 profile과 데이터 모델이 맞는가**를 먼저 확인합니다.
 
 ### Explicit와 implicit: 두 통신 경로
 
@@ -197,7 +197,7 @@ Gateway로 다른 망을 연결할 때는 안전·보안·시간 기준이 자�
 
 | 시험 항목 | 입력·관측 조건 | 이 단계에서 내릴 결론 |
 |---|---|---|
-| EtherCAT 데이터 매핑 | Ch 3~4의 두 장치, 출력 12 B·입력 12 B, 기대 WKC 6 | WKC와 offset·자료형을 함께 확인해야 함 |
+| EtherCAT 데이터 매핑 | Ch 4의 두 장치, 출력 12 B·입력 12 B, 기대 WKC 6 | WKC와 offset·자료형을 함께 확인해야 함 |
 | PROFINET 주기 설정 | Ch 6의 SendClock 목록에 8 존재, ratio 1 | 250 μs 조합의 구성 가능성. 실제 지연 시험은 남음 |
 | EtherNet/IP 처리량 | 32대, O→T 32 B/1 ms, T→O 64 B/2 ms | 48,000 packet/s와 payload 16.384 Mbit/s를 처리할 용량 확인 필요 |
 | TSN 한 포트의 예약 | Ch 9의 1 Gbit/s·256 B×4, 모두 미리 준비 | 12 μs 창의 산술 통과. 준비 시각·다음 hop·시계 시험은 남음 |
@@ -225,7 +225,7 @@ EtherCAT의 WKC 6, PROFINET의 DataValid, EtherNet/IP의 Connection ID는 서로
 
 - [Ch 1: 산업용 이더넷 개요](/blog/embedded/protocols/industrial-ethernet/chapter01-overview)
 - [Ch 5: EtherCAT Master 구현](/blog/embedded/protocols/industrial-ethernet/chapter05-ethercat-master)
-- [Ch 6: PROFINET 기능 클래스](/blog/embedded/protocols/industrial-ethernet/chapter06-profinet)
+- [Ch 6: PROFINET 개요 — RT·IRT 클래스](/blog/embedded/protocols/industrial-ethernet/chapter06-profinet)
 - [Ch 8: TSN 기능 개요](/blog/embedded/protocols/industrial-ethernet/chapter08-tsn)
 - [Ch 10: POWERLINK와 openSAFETY](/blog/embedded/protocols/industrial-ethernet/chapter10-powerlink)
 - [Ch 11: Linux 실시간 산업 통신](/blog/embedded/protocols/industrial-ethernet/chapter11-linux-realtime)

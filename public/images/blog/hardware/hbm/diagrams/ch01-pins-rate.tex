@@ -1,0 +1,53 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% log2 axes: x = (log2(pins) - 7.5) * 1.7, y = (log2(Gbps) - 1) * 1.45
+\begin{tikzpicture}[blog,
+  declare function={X(\p)=(ln(\p)/ln(2)-7.5)*1.7; Y(\r)=(ln(\r)/ln(2)-1)*1.45;},
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\foreach \p in {256,512,1024,2048,4096,8192} {
+  \draw[draw=gridc] ({X(\p)},0) -- ({X(\p)},{Y(64)});
+  \node[ax, anchor=north] at ({X(\p)},-0.1) {\p};
+}
+\foreach \r in {2,4,8,16,32,64} {
+  \draw[draw=gridc] (0,{Y(\r)}) -- (11.05,{Y(\r)});
+  \node[ax, anchor=east] at (-0.1,{Y(\r)}) {\r};
+}
+\draw[draw=inkc, line width=0.7pt] (0,{Y(64)}) -- (0,0) -- (11.05,0);
+\node[lab, anchor=north] at ({X(1800)},-0.75) {데이터 pin 수(로그 눈금)};
+\node[lab, anchor=south west] at (-0.6,{Y(64)+0.15}) {pin rate, Gbps(로그 눈금)};
+% iso-bandwidth lines: log2(pins) + log2(rate) = k = log2(BW * 8)
+\begin{scope}
+\clip (0,0) rectangle (11.05,{Y(64)});
+\foreach \k in {12.966,13.966,14.966}
+  \draw[draw=prpbord, dashed, line width=0.6pt] ({(\k-13.5)*1.7},7.25) -- ({(\k-8.5)*1.7},0);
+\end{scope}
+\foreach \k/\t in {12.966/1,13.966/2,14.966/4}
+  \node[font=\sffamily\footnotesize, text=prpbord, fill=white, inner sep=1.5pt] at ({(\k-3.248-7.5)*1.7},{Y(9.5)}) {\t\ TB/s};
+% products
+\foreach \p/\r in {384/18,384/21,512/28}
+  \node[circle, draw=hibord, fill=hifill, line width=0.8pt, minimum size=2.6mm, inner sep=0pt] at ({X(\p)},{Y(\r)}) {};
+\foreach \p/\r in {5120/2.43,5120/5.23,8192/5.2}
+  \node[rectangle, draw=absbord, fill=absfill, line width=0.8pt, minimum size=2.6mm, inner sep=0pt] at ({X(\p)},{Y(\r)}) {};
+\node[lab, anchor=east] at ({X(384)-0.1},{Y(16.8)}) {L40};
+\node[lab, anchor=east] at ({X(384)-0.1},{Y(20.4)}) {RTX 4090};
+\node[lab, anchor=east, fill=white, inner sep=1pt] at ({X(512)-0.18},{Y(28)}) {RTX 5090};
+\node[lab, anchor=east] at ({X(5120)-0.1},{Y(2.43)}) {A100};
+\node[lab, anchor=east] at ({X(5120)-0.2},{Y(5.23)}) {H100};
+\node[lab, anchor=south west] at ({X(8192)},{Y(5.6)}) {MI300X};
+% legend
+\node[circle, draw=hibord, fill=hifill, line width=0.8pt, minimum size=2.6mm, inner sep=0pt] at ({X(2300)},{Y(48)}) {};
+\node[lab, anchor=west] at ({X(2300)+0.2},{Y(48)}) {GDDR};
+\node[rectangle, draw=absbord, fill=absfill, line width=0.8pt, minimum size=2.6mm, inner sep=0pt] at ({X(2300)},{Y(34)}) {};
+\node[lab, anchor=west] at ({X(2300)+0.2},{Y(34)}) {HBM};
+\draw[draw=prpbord, dashed, line width=0.6pt] ({X(2300)-0.25},{Y(24)}) -- ({X(2300)+0.2},{Y(24)});
+\node[lab, anchor=west] at ({X(2300)+0.3},{Y(24)}) {대역폭이 같은 선};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={minimum width=1.05cm,minimum height=1.0cm,inner sep=0pt,align=center,line width=0.5pt},
+ idx/.style={font=\sffamily\footnotesize,text=mutec},
+ lab/.style={font=\sffamily\small,text=inkc}]
+\foreach \i in {0,...,11}{ \node[idx] at (1.05*\i,0.8) {\i}; }
+\node[lab,anchor=east] at (-0.9,0.8) {offset};
+% s1: a pad*3 b*4 c pad*3
+\node[lab,anchor=east] at (-0.9,0) {\texttt{struct s1}};
+\node[cell,draw=hibord,fill=hifill] at (0,0) {\texttt{a}};
+\foreach \i in {1,2,3,9,10,11}{ \node[cell,draw=neutbord,dashed,fill=neutfill,text=mutec] at (1.05*\i,0) {빈칸}; }
+\foreach \i in {4,5,6,7}{ \node[cell,draw=absbord,fill=absfill] at (1.05*\i,0) {\texttt{b}}; }
+\node[cell,draw=impbord,fill=impfill] at (8.4,0) {\texttt{c}};
+\node[lab,anchor=west] at (12.4,0) {12바이트};
+% s2: b*4 a c pad*2
+\node[lab,anchor=east] at (-0.9,-1.7) {\texttt{struct s2}};
+\foreach \i in {0,1,2,3}{ \node[cell,draw=absbord,fill=absfill] at (1.05*\i,-1.7) {\texttt{b}}; }
+\node[cell,draw=hibord,fill=hifill] at (4.2,-1.7) {\texttt{a}};
+\node[cell,draw=impbord,fill=impfill] at (5.25,-1.7) {\texttt{c}};
+\foreach \i in {6,7}{ \node[cell,draw=neutbord,dashed,fill=neutfill,text=mutec] at (1.05*\i,-1.7) {빈칸}; }
+\node[lab,anchor=west] at (12.4,-1.7) {8바이트};
+% multiples of four
+\foreach \x in {-0.525,3.675,7.875,12.075}{ \draw[draw=focusc,line width=1.1pt] (\x,-2.4) -- (\x,0.6); }
+\node[lab,text=focusc] at (5.775,-2.8) {붉은 선은 offset이 4의 배수인 자리};
+\end{tikzpicture}
+\end{document}

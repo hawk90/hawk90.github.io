@@ -1,0 +1,62 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Times are the recorded ones (STORE=PRIORITY, SUSPEND, CRITICAL), minus 779 ms.
+\begin{tikzpicture}[blog, x=2.2cm,
+  hdr/.style={font=\sffamily\bfseries\small, anchor=west, text=inkc},
+  evt/.style={font=\sffamily\footnotesize, text=conbord, anchor=north},
+  axis/.style={font=\sffamily\footnotesize, text=mutec, anchor=north}
+]
+\newcommand{\run}[6]{% x0 x1 y fill border label
+  \filldraw[fill=#4, draw=#5, line width=0.5pt] (#1,#3-0.3) rectangle (#2,#3+0.3);
+  \node[font=\sffamily\footnotesize] at ({(#1+#2)/2},#3) {#6};}
+\newcommand{\tck}[2]{% x y of the CPU row
+  \filldraw[fill=clibord, draw=clibord] (#1-0.012,#2+0.42) rectangle (#1+0.012,#2+0.72);}
+\newcommand{\ev}[3]{% x y label
+  \draw[draw=conbord, line width=1pt] (#1,#2-0.55) -- (#1,#2+0.4);
+  \node[evt] at (#1,#2-0.55) {#3};}
+
+\node[hdr] at (0,8.0) {1. 더 높은 태스크가 실행 중: 바로 준비되고, 차례를 기다림};
+\run{0.104}{4.135}{6.7}{impfill}{impbord}{store (우선순위 5)}
+\run{4.135}{4.745}{6.7}{clifill}{clibord}{net}
+\run{4.745}{5.064}{6.7}{absfill}{absbord}{}
+\foreach \t in {0.097,1.097,2.097,3.097,4.097,5.097} {\tck{\t}{6.7}}
+\ev{1.066}{6.7}{보냄·준비됨}
+\ev{4.748}{6.7}{받음}
+
+\node[hdr] at (0,5.1) {2. 스케줄러 멈춤: 보냄과 준비됨이 벌어지고, tick은 계속 옴};
+\run{0.104}{4.137}{3.8}{impfill}{impbord}{store (우선순위 1)}
+\run{4.137}{4.746}{3.8}{clifill}{clibord}{net}
+\run{4.746}{5.065}{3.8}{absfill}{absbord}{}
+\foreach \t in {0.097,1.097,2.097,3.097,4.097,5.097} {\tck{\t}{3.8}}
+\ev{1.064}{3.8}{보냄}
+\ev{4.127}{3.8}{준비됨}
+\ev{4.749}{3.8}{받음}
+
+\node[hdr] at (0,2.2) {3. 인터럽트 막힘: tick이 사라지고, 보냄 자체가 늦음};
+\run{0.104}{4.107}{0.9}{impfill}{impbord}{store (우선순위 1)}
+\run{4.127}{4.736}{0.9}{clifill}{clibord}{net}
+\run{4.736}{5.055}{0.9}{absfill}{absbord}{}
+\foreach \t in {0.097,4.120,5.097} {\tck{\t}{0.9}}
+\draw[draw=mutec, dashed, line width=0.7pt] (1.061,0.35) -- (1.061,1.3);
+\node[evt, text=mutec] at (1.061,0.35) {와야 했던 때};
+\ev{4.112}{0.9}{보냄·준비됨}
+\ev{4.739}{0.9}{받음}
+
+\draw[-{Stealth[length=2mm]}, draw=edgec, line width=0.5pt] (0,-0.55) -- (5.9,-0.55);
+\foreach \t in {0,...,5} {
+  \pgfmathtruncatemacro{\l}{779+\t}
+  \draw[draw=edgec] (\t,-0.55) -- (\t,-0.67);
+  \node[axis] at (\t,-0.7) {\l};}
+\node[font=\sffamily\footnotesize, text=mutec, anchor=west] at (5.95,-0.55) {ms};
+\filldraw[fill=clibord, draw=clibord] (0.0,-1.75) rectangle (0.024,-1.45);
+\node[font=\sffamily\footnotesize, text=inkc, anchor=west] at (0.08,-1.6) {tick 인터럽트};
+\filldraw[fill=absfill, draw=absbord, line width=0.5pt] (1.4,-1.75) rectangle (1.62,-1.45);
+\node[font=\sffamily\footnotesize, text=inkc, anchor=west] at (1.68,-1.6) {control};
+\end{tikzpicture}
+\end{document}

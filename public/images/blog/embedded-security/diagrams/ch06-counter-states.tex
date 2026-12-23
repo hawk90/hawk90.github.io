@@ -1,0 +1,20 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,calc,decorations.pathreplacing}
+\begin{document}
+\input{../../_design.tex}
+\input{../../_design-state.tex}
+\begin{tikzpicture}[blog, state]
+  \node[stateBox, minimum width=34mm, minimum height=13mm] (old) at (0,0) {옛 이미지 실행\\카운터 1};
+  \node[stateBox, accent, minimum width=34mm, minimum height=13mm] (test) at (7,0) {새 이미지 시험 중\\카운터 1};
+  \node[stateBox, accent, minimum width=34mm, minimum height=13mm] (conf) at (7,-3.6) {새 이미지 확정\\카운터 1};
+  \node[stateOk, minimum width=34mm, minimum height=13mm] (new) at (0,-3.6) {새 이미지 실행\\카운터 2};
+  \draw[trans] ([yshift=3mm]old.east) -- node[transLabel, above]{test로 설치하고 리셋} ([yshift=3mm]test.west);
+  \draw[transAlt] ([yshift=-3mm]test.west) -- node[transLabel, below]{확정 없이 리셋: 되돌리기} ([yshift=-3mm]old.east);
+  \draw[trans] (test) -- node[transLabel, right=2pt, align=left]{자체 검사 통과\\확정 기록} (conf);
+  \draw[transFocus] (conf) -- node[transLabel, above]{리셋} node[transLabel, below]{부트로더가 카운터를 올림} (new);
+\end{tikzpicture}
+\end{document}

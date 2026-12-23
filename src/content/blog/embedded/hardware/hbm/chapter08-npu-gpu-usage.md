@@ -210,7 +210,7 @@ HBM·GDDR 부분인 Ch 1~8을 한 줄씩 정리합니다. Ch 9부터는 HBM 너�
 | 3 | 세대 비교 | HBM2 → HBM3E → HBM4 |
 | 4 | GDDR 진화 | NRZ → PAM4 → PAM3 |
 | 5 | 대역폭 병목 | sustained BW, roofline, memory wall |
-| 6 | 열·전력 | refresh, liquid cooling |
+| 6 | 열과 냉각 | 적층 온도 차, refresh 증가, clock 제한 사유 |
 | 7 | 메모리 컨트롤러 | bank scheduling, address mapping |
 | 8 | NPU·GPU 활용 | weight, KV cache, tiering |
 
@@ -244,6 +244,6 @@ decode는 토큰마다 *weight 전체를 읽어야* 합니다. [Ch 5](/blog/embe
 
 ## 관련 항목
 
-- [Ch 1: 고대역 메모리 개요](/blog/embedded/hardware/hbm/chapter01-overview)
+- [Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
 - [Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
 - [Ch 7: 메모리 컨트롤러 인터페이스](/blog/embedded/hardware/hbm/chapter07-memory-controller)

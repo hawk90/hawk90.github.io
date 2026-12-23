@@ -1,0 +1,46 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={cls, minimum width=52mm, minimum height=13mm, text width=48mm},
+  app/.style={box, draw=impbord, fill=impfill},
+  tool/.style={box, draw=absbord, fill=absfill},
+  mine/.style={box, draw=hibord, fill=hifill},
+  sym/.style={font=\sffamily\footnotesize, text=inkc}
+]
+
+\node[app]  (app)  at (0, 7.2)  {내 코드의 오브젝트\\[2pt]\footnotesize 컴파일러가 참조를 남김};
+\node[tool] (cxx)  at (0, 4.4)  {libstdc++\\[2pt]\footnotesize 언어 지원은 libsupc++};
+\node[tool] (c)    at (0, 1.6)  {libc (newlib)};
+\node[mine] (port) at (0, -1.2) {보드 포트 함수};
+
+\node[mine] (st)   at (-8.2, 7.2) {startup + 링커 스크립트};
+\node[tool] (gcc)  at (8.2, 4.4)  {libgcc};
+
+\draw[flow] (st.east) -- (app.west);
+\node[sym, anchor=south] at (-4.1, 7.3) {.init\_array};
+
+\draw[flow] (app.south) -- (cxx.north);
+\node[sym, anchor=west] at (0.2, 5.8) {\_\_cxa\_*, operator new};
+\draw[flow] (cxx.south) -- (c.north);
+\node[sym, anchor=west] at (0.2, 3.0) {malloc, abort, \_\_cxa\_atexit};
+\draw[flow] (c.south) -- (port.north);
+\node[sym, anchor=west] at (0.2, 0.2) {\_sbrk, \_write, \_exit};
+
+\draw[flow] (app.east) -| (gcc.north);
+\node[sym, anchor=south] at (5.4, 7.3) {\_\_aeabi\_uldivmod};
+\draw[flow] (cxx.east) -- (gcc.west);
+\node[sym, anchor=south] at (4.1, 4.5) {\_Unwind\_*};
+
+\node[tool, minimum width=7mm, minimum height=4mm, text width=3mm, inner sep=1pt] at (4.6, 0.0) {};
+\node[sym, anchor=west] at (5.2, 0.0) {툴체인이 주는 것};
+\node[mine, minimum width=7mm, minimum height=4mm, text width=3mm, inner sep=1pt] at (4.6, -1.0) {};
+\node[sym, anchor=west] at (5.2, -1.0) {보드마다 준비할 것};
+
+\end{tikzpicture}
+\end{document}

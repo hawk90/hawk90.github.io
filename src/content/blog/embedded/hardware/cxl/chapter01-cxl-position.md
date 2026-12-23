@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"CXL은 *PCIe의 물리 인프라를 공유하면서* *가속기와 메모리 디바이스가 CPU와 더 가깝게 동작하도록* 만든 인터커넥트입니다."** — 가속기는 *host 메모리를 캐시*하고, host는 *device 메모리를 native load/store*합니다. CXL 4.0은 *PCIe 7.0 기반 128 GT/s*에 *Bundled Port·Streamlined Port*를 더한 세대입니다.
 
-이 시리즈는 CXL의 개념·프로토콜·소프트웨어 관찰을 15편으로 정리합니다. PCIe enumeration과 물리 주소·캐시의 기본 개념을 아는 독자를 대상으로 합니다. 규격 본문은 컨소시엄이 공개한 CXL 3.1 평가판(Revision 3.1, 2023년 8월)을 절·표 번호로 인용합니다. CXL 4.0 규격 평가판은 내려받으려면 신청자 이름·이메일·회사를 제출해야 해서 열람하지 않았습니다. 그래서 4.0 내용은 컨소시엄의 발표문·백서·공식 Q&A에 적힌 범위만 씁니다. 최초 실행 결과는 Debian 13 arm64 게스트(커널 6.12.116)를 QEMU 11.1.3의 CXL Type 3 에뮬레이션 위에서 돌려 얻었습니다. 이번 재검증은 같은 모델과 switch topology의 6.12.118 게스트에서 수행했습니다. 4.0 규격 평가판 신청에는 개인정보 제출이 필요하므로 신청하지 않았으며, 아래 발표 자료의 설명과 직접 확인한 규격 본문을 구분합니다.
+이 시리즈는 CXL의 개념·프로토콜·소프트웨어 관찰을 15편으로 정리합니다. PCIe enumeration과 물리 주소·캐시의 기본 개념을 아는 독자를 대상으로 합니다. 규격 본문은 컨소시엄이 공개한 CXL 3.1 평가판(Revision 3.1, 2023년 8월)을 절·표 번호로 인용합니다. 다만 3장, 5장, 9장은 규격 본문 대신 컨소시엄의 백서와 발표 자료, 논문, 공개 소스만 근거로 씁니다. 4.0 내용은 모든 장에서 컨소시엄의 발표문·백서·웨비나·공식 Q&A에 적힌 범위만 씁니다. 최초 실행 결과는 Debian 13 arm64 게스트(커널 6.12.116)를 QEMU 11.1.3의 CXL Type 3 에뮬레이션 위에서 돌려 얻었습니다. 이번 재검증은 같은 모델과 switch topology의 6.12.118 게스트에서 수행했습니다.
 
 ## 세 가지 질문으로 읽기
 
@@ -62,7 +62,7 @@ CXL 설계의 구조적 특징은 *I/O와 메모리·캐시 시맨틱의 분리*
 | **3.0** | 2022년 8월 1일 | 256B flit, Back-Invalidate, multi-level switching·fabric, memory sharing, G-FAM, PBR, Multi-headed MLD, DCD | 64 GT/s (PAM4) |
 | **3.1** | 2023년 8월 7일 | Direct P2P CXL.mem, Extended Metadata, PBR fabric 디코딩·라우팅과 FM API, GIM, TSP | 64 GT/s |
 | **3.2** | 2024년 12월 3일 발표 | CHMU(Hot-Page Monitoring Unit), common event record, online FW activation, PPR 개선, 성능 모니터링 event 추가, TSP 확장 | — |
-| **4.0** | 2025년 11월 18일 발표 | 128 GT/s, native x2 width, retimer 최대 4개, Bundled Port, memory RAS 개선 | 128 GT/s |
+| **4.0** | 2025년 11월 18일 발표 | 128 GT/s, native x2 width(최고 속도가 128 GT/s인 링크), retimer 최대 4개, Bundled Port, memory RAS 개선 | 128 GT/s |
 
 1.0 규격은 열람하지 않았고, 3.2 발표문은 링크 속도를 언급하지 않아 두 칸을 `—`로 두었습니다. 4.0 발표문은 "64GTs에서 128GTs로" 두 배라고 씁니다.
 
@@ -80,7 +80,7 @@ CXL 설계의 구조적 특징은 *I/O와 메모리·캐시 시맨틱의 분리*
 
 | 영역 | 변경 |
 |------|------|
-| **물리 계층** | *128 GT/s* — 백서는 "PCIe 7.0을 기반으로" 한다고 씁니다. *native x2 width*로 플랫폼 fan-out을 늘리고, *retimer 최대 4개*로 channel reach를 늘립니다. |
+| **물리 계층** | *128 GT/s* — 백서는 "PCIe 7.0을 기반으로" 한다고 씁니다. 최고 속도가 128 GT/s인 링크에 *native x2 width*를 허용해 플랫폼 fan-out을 늘리고, *retimer 최대 4개*로 channel reach를 늘립니다. |
 | **토폴로지** | **Bundled Port** — 여러 물리 device port를 *하나의 논리 entity*로 묶습니다. 묶음마다 full-capability port 하나 이상과, 데이터 이동에 최적화한 *Streamlined Port*를 둘 수 있습니다. |
 | **Memory RAS** | 장치 boot 시점의 *host-initiated PPR*(Post Package Repair), boot 중 수행하거나 다음 주기로 미룰 수 있는 *memory sparing*, *patrol scrub* 주기의 세분화된 오류 검출·event 생성 |
 | **호환성** | CXL 3.x·2.0·1.1·1.0과 하위 호환 |
@@ -105,7 +105,7 @@ CXL의 *물리적 매개체*는 *Flex Bus*입니다. §1.4.2는 Flex Bus port가
 |------|------|
 | 모드 결정 | 링크 트레이닝 중 alternate protocol negotiation (§1.4.2) |
 | 전기 규격 | PCIe electrical. PCIe retimer·form factor와 호환 (§1.4.2) |
-| link width | x16·x8·x4, degraded x2·x1 (§1.5). 4.0은 x2를 native로 추가 |
+| link width | x16·x8·x4, degraded x2·x1 (§1.5). 4.0은 x2를 native로 추가(백서) |
 | 협상 결과 기록 | PCIe DVSEC for Flex Bus Port, DVSEC ID 0007h (§8.1.8, Table 8-2) |
 
 협상 결과가 어디에 남는지 QEMU 게스트에서 확인했습니다. 다음은 에뮬레이션한 Type 3 endpoint `0f:00.0`의 `lspci -vvv` 일부입니다.
@@ -201,7 +201,7 @@ QEMU 게스트에서 이 오해가 그대로 드러났습니다. 256 MiB volatil
 
 - [CXL 3.1 공개 평가판](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf)(Revision 3.1, Version 1.0, 2023-08-07)과 [CXL 1.1 공개 규격](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-1.1-Specification.pdf): 절·표 번호는 3.1 기준입니다.
 - [CXL 3.2 발표문](https://computeexpresslink.org/wp-content/uploads/2024/12/CXL_3.2-Spec-Announcement_FINAL-1.pdf)(2024-12-03): 3.2 규격 본문은 열람하지 않았습니다.
-- [CXL 4.0 발표문](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-Specification-Release_FINAL_Website-Copy.pdf), [CXL 4.0 백서](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-White-Paper_FINAL.pdf), [공식 Q&A](https://computeexpresslink.org/blog/introducing-the-cxl-4-0-specification-webinar-qa-recap-4386/)(2026-01-15): 4.0 규격 본문은 열람하지 않았습니다.
+- [CXL 4.0 발표문](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-Specification-Release_FINAL_Website-Copy.pdf), [CXL 4.0 백서](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-White-Paper_FINAL.pdf), [공식 Q&A](https://computeexpresslink.org/blog/introducing-the-cxl-4-0-specification-webinar-qa-recap-4386/)(2026-01-15): 이 시리즈의 4.0 내용은 이 자료들에서 왔습니다.
 - [Linux v6.12 `drivers/cxl`](https://github.com/torvalds/linux/tree/adc218676eef25575469234709c2d87185ca223a/drivers/cxl): 소스의 파일:행 인용 기준입니다. 최초 실행 커널은 Debian `6.12.116+deb13-arm64`이고 이번 Ch01·04·05 재검증은 `6.12.118+deb13-arm64`입니다. Source 기준과 runtime 버전을 구분합니다.
 - [ndctl v81](https://github.com/pmem/ndctl/tree/v81)(Debian 패키지 `cxl 81-1`)와 QEMU 11.1.3(Homebrew, 소스는 `qemu-11.1.3.tar.xz`).
 - 실행 환경: macOS arm64 host, `qemu-system-aarch64 -M virt,cxl=on -accel tcg`, Debian 13 nocloud arm64 이미지(SHA512SUMS로 검증). 토폴로지는 pxb-cxl host bridge 아래 root port 1개, switch 1개(downstream port 2개), Type 3 두 대(volatile 256 MiB, persistent 256 MiB + LSA)입니다.

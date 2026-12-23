@@ -87,7 +87,7 @@ void board_init_f(ulong dummy)
 }
 ```
 
-BSS를 직접 `memset`으로 지우는 줄이 눈에 띕니다. `crt0_64.S`에도 `board_init_f()`가 돌아온 뒤 BSS를 지우는 `clear_loop`가 있습니다(SPL에서는 143~168행 경로). 그런데 이 보드의 `board_init_f()`는 마지막 줄에서 `board_init_r()`을 직접 부르고 돌아오지 않으므로 그 루프까지 가지 않습니다. 그래서 보드 파일이 C 코드 초반에 BSS를 지웁니다. `spl_early_init()`이 driver model을 띄우고, `preloader_console_init()`이 콘솔을 엽니다. 이 함수(`common/spl/spl.c:826`)의 836행이 찍는 첫 줄이 `U-Boot SPL 2024.04 (날짜 - 시각)` 형식의 배너입니다. 그다음 `power_init_board()`가 PMIC(PCA9450) 전압을 고친 뒤 `spl_dram_init()`이 `ddr_init(&dram_timing)`을 부르도록 짜여 있습니다. DDR 전원 설정이 training보다 먼저라는 의도입니다. 그런데 v2024.04 코드를 그대로 읽으면 이 단계는 실제로 아무것도 쓰지 않습니다. `power_init_board()`(`board/freescale/imx8mm_evk/spl.c:77`)는 `pmic_get("pca9450@25", &dev)`로 장치를 이름으로 찾는데, DT의 PMIC 노드 이름은 `pmic@4b`입니다(`arch/arm/dts/imx8mm-evk.dtsi:186`, 빌드한 SPL DTB에서도 같음). 이름이 맞지 않으면 `-ENODEV`가 되고, 함수는 `No pmic`을 찍고 0을 돌려줍니다. 실제 보드에서 이 줄이 찍히는지는 확인하지 않았지만, 소스 기준으로는 PMIC 레지스터 쓰기 없이 DDR 초기화로 넘어갑니다. 함수 이름과 순서만 보고 "PMIC를 설정했다"고 판단하면 안 되는 예입니다.
+BSS를 직접 `memset`으로 지우는 줄이 눈에 띕니다. `crt0_64.S`에도 `board_init_f()`가 돌아온 뒤 BSS를 지우는 `clear_loop`가 있습니다(SPL에서는 143~168행 경로). 그런데 이 보드의 `board_init_f()`는 마지막 줄에서 `board_init_r()`을 직접 부르고 돌아오지 않으므로 그 루프까지 가지 않습니다. 그래서 보드 파일이 C 코드 초반에 BSS를 지웁니다. `spl_early_init()`이 driver model을 띄우고, `preloader_console_init()`이 콘솔을 엽니다. 이 함수(`common/spl/spl.c:826`)의 836행이 찍는 첫 줄이 `U-Boot SPL 2024.04 (날짜 - 시각)` 형식의 배너입니다. 그다음 `power_init_board()`가 PMIC(PCA9450) 전압을 고친 뒤 `spl_dram_init()`이 `ddr_init(&dram_timing)`을 부르도록 짜여 있습니다. DDR 전원 설정이 training보다 먼저라는 의도입니다. 그런데 v2024.04 코드를 그대로 읽으면 이 단계는 실제로 아무것도 쓰지 않습니다. `power_init_board()`(`board/freescale/imx8mm_evk/spl.c:77`)는 `pmic_get("pca9450@25", &dev)`로 장치를 이름으로 찾는데, DT의 PMIC 노드 이름은 `pmic@4b`입니다(`arch/arm/dts/imx8mm-evk.dtsi:186`, 빌드한 SPL DTB에서도 같음). 이름이 맞지 않으면 `-ENODEV`가 되고, 함수는 `No pmic`을 찍고 0을 돌려줍니다. 게다가 이 노드의 compatible은 `rohm,bd71847`인데 SPL에 켜진 PMIC 드라이버는 PCA9450용뿐이라, 찾는 이름만 `pmic@4b`로 바꿔도 장치는 잡히지 않습니다. QEMU에서 이 SPL을 돌리면 `No pmic`이 찍힙니다([Ch 9](/blog/embedded/bootloader/chapter09-dram-init)). 실제 보드에서는 확인하지 않았지만, 소스 기준으로는 PMIC 레지스터 쓰기 없이 DDR 초기화로 넘어갑니다. 함수 이름과 순서만 보고 "PMIC를 설정했다"고 판단하면 안 되는 예입니다.
 
 `board_init_r()`로 넘어간 뒤에는 `common/spl/spl.c:685`에서 `mem_malloc_init()`으로 DDR의 `0x42200000`에 전체 malloc을 열고 `GD_FLG_FULL_MALLOC_INIT`을 세웁니다. 그림의 "DDR 초기화 뒤 전환"이 이 지점입니다.
 
@@ -210,7 +210,7 @@ dtc -I dtb -O dts spl/u-boot-spl.dtb > spl-review.dts
 
 ## 실기 없이 확인한 것과 못 한 것
 
-이 장의 숫자는 빌드 산출물(`.config`, ELF, `nm`, `objdump`, `mkimage -l`, binman map, 디컴파일한 DTB)과 링커 실패 재현에서 나왔습니다. 실제 i.MX8MM 보드에서 SPL을 실행하지 않았으므로 콘솔 출력은 소스의 문자열 형식으로만 인용했고, DDR training 결과나 부팅 시간은 다루지 않았습니다. QEMU에는 i.MX8MM 머신이 없어서 이전 장처럼 에뮬레이터로 대신 돌릴 수도 없습니다.
+이 장의 숫자는 빌드 산출물(`.config`, ELF, `nm`, `objdump`, `mkimage -l`, binman map, 디컴파일한 DTB)과 링커 실패 재현에서 나왔습니다. 실제 i.MX8MM 보드에서 SPL을 실행하지 않았으므로 콘솔 출력은 소스의 문자열 형식으로만 인용했고, DDR training 결과나 부팅 시간은 다루지 않았습니다. QEMU 11.2.0에는 `imx8mm-evk` 머신이 있지만 TCM과 DRAM controller가 없어서 이 SPL을 그대로 돌릴 수는 없습니다. 실행 주소를 옮기고 controller의 응답을 스크립트로 대신해 흐름만 확인한 실험은 [Ch 9](/blog/embedded/bootloader/chapter09-dram-init#응답을-하나씩-막아-보기)에 있습니다.
 
 ## 정리
 
@@ -218,7 +218,7 @@ dtc -I dtb -O dts spl/u-boot-spl.dtb > spl-review.dts
 - SPL 코드는 TCM `0x7E1000`, BSS(456 B)는 OCRAM `0x910000`, 초기 스택은 `0x920000`, early malloc은 `0x930000`, 전체 malloc은 DDR `0x42200000`에 있습니다.
 - `CONFIG_SPL_MAX_SIZE`는 링커 `MEMORY` 영역으로 강제되어, `0x20000`으로 줄이면 "overflowed by 13328 bytes"로 실패합니다. 뒤에 붙는 DTB는 이 검사에 들어가지 않습니다.
 - fdtgrep은 `bootph-pre-ram`/`bootph-all` 노드와 필요한 부모·필수 노드를 보존해 DTB를 241개 노드·41,168 B에서 42개 노드·8,199 B로 줄입니다.
-- `board_init_f()`는 BSS 클리어 → driver model → 콘솔 → PMIC → DDR 순서로 짜여 있지만, v2024.04의 PMIC 조회 이름(`pca9450@25`)은 DT 노드(`pmic@4b`)와 맞지 않아 PMIC 쓰기는 건너뜁니다.
+- `board_init_f()`는 BSS 클리어 → driver model → 콘솔 → PMIC → DDR 순서로 짜여 있지만, v2024.04의 PMIC 조회 이름(`pca9450@25`)과 드라이버(PCA9450)가 모두 DT 노드(`pmic@4b`, `rohm,bd71847`)와 맞지 않아 PMIC 쓰기는 건너뜁니다.
 - FIT의 U-Boot 이미지에 entry가 없으면 첫 loadable(BL31)의 entry가 점프 주소가 됩니다(`spl_fit.c:826`).
 - defconfig를 cross 전처리기 없이 처리하면 `# ... is not set` 줄이 무시될 수 있으니 Kconfig 경고를 확인합니다.
 

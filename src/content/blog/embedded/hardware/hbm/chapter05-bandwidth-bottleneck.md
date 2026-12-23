@@ -42,7 +42,7 @@ peak에서 *실제로 쓰는 대역폭*까지의 갭은 다음 요인에서 옵�
 - **bank conflict** — 같은 이유로 여러 요청이 *같은 bank의 다른 row*를 노리면 그 순서대로 PRE·ACT를 거칩니다.
 - **방향 전환** — PG276: HBM stack은 전기적 인터페이스가 하나라 write 뒤 read 사이에 *bus turnaround* 시간이 듭니다.
 
-각 요인이 몇 %를 깎는지를 세대별로 공개한 1차 자료는 찾지 못했습니다. 대신 컨트롤러가 이 요인들을 직접 겨냥한다는 것은 공개 문서에 나옵니다. [AMD PG276](https://docs.amd.com/r/en-US/pg276-axi-hbm/Features)의 HBM 컨트롤러 기능 목록에는 *temperature controlled refresh rate*, *overhead를 줄이는 hidden single row refresh*, *page opening activation overhead 최소화*, *Read/Write grouping*, *access reordering*이 들어 있습니다.
+refresh의 몫은 PG276이 HBM2 기준으로 4-Hi 약 7%, 8-Hi 약 9%라고 [밝힙니다](https://docs.amd.com/r/en-US/pg276-axi-hbm/Raw-Throughput-Evaluation). 온도가 오르면 이 몫이 커지는 과정은 [Ch 6](/blog/embedded/hardware/hbm/chapter06-thermal-power)에서 계산합니다. 나머지 요인의 비율을 세대별로 공개한 1차 자료는 찾지 못했습니다. 대신 컨트롤러가 이 요인들을 직접 겨냥한다는 것은 공개 문서에 나옵니다. [AMD PG276](https://docs.amd.com/r/en-US/pg276-axi-hbm/Features)의 HBM 컨트롤러 기능 목록에는 *temperature controlled refresh rate*, *overhead를 줄이는 hidden single row refresh*, *page opening activation overhead 최소화*, *Read/Write grouping*, *access reordering*이 들어 있습니다.
 
 ### Row activation latency
 
@@ -255,10 +255,10 @@ MFU만 보면 *compute 사용률*은 알지만 *memory 사용률은 모릅니다
 
 ## 다음 편
 
-[Ch 6: 열 설계와 전력 관리](/blog/embedded/hardware/hbm/chapter06-thermal-power)에서는 HBM stack의 *열 구조*, 온도와 *refresh*의 관계, *냉각 방식*과 *thermal throttling*을 봅니다.
+[Ch 6: HBM의 열과 냉각](/blog/embedded/hardware/hbm/chapter06-thermal-power)에서는 대역폭이 stack 안의 *온도 차*로 바뀌는 과정, 온도와 *refresh*의 관계, *냉각 방식*과 *clock 제한 사유*를 봅니다.
 
 ## 관련 항목
 
 - [Ch 3: HBM 세대 비교](/blog/embedded/hardware/hbm/chapter03-hbm-generations)
-- [Ch 6: 열 설계와 전력 관리](/blog/embedded/hardware/hbm/chapter06-thermal-power)
+- [Ch 6: HBM의 열과 냉각](/blog/embedded/hardware/hbm/chapter06-thermal-power)
 - [Ch 8: NPU·GPU 활용](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage)

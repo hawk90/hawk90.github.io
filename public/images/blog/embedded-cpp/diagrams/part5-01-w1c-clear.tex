@@ -1,0 +1,55 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+% EXTI_PR1 bits 13..11 while the button (13) and the IMU (11) are both pending.
+% Source: RM0351 Rev 11, 14.5.6 (rc_w1); the values match the QEMU run in the post.
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bit/.style={rectangle, draw=neutbord, fill=nodefill, line width=0.4pt, minimum width=9mm, minimum height=9mm, inner sep=0pt, font=\sffamily\small, text=mutec},
+  one/.style={bit, fill=clifill, draw=clibord, font=\sffamily\bfseries\small, text=inkc},
+  wr/.style={bit, fill=absfill, draw=absbord, font=\sffamily\bfseries\small, text=inkc},
+  lost/.style={bit, fill=confill, draw=conbord, font=\sffamily\bfseries\small, text=inkc},
+  kept/.style={bit, fill=impfill, draw=impbord, font=\sffamily\bfseries\small, text=inkc},
+  num/.style={font=\sffamily\footnotesize, text=mutec},
+  head/.style={font=\sffamily\bfseries\small, text=inkc},
+  ann/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  go/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt}
+]
+% columns start at x = 0, 5.2, 10.4; cell pitch 0.9
+\node[head] at (0.9, 2.1) {쓰기 전의 \texttt{PR1}};
+\node[head] at (6.1, 2.1) {CPU가 쓰는 값};
+\node[head] at (11.3, 2.1) {쓴 뒤의 \texttt{PR1}};
+\foreach \x in {0, 5.2, 10.4} {
+  \node[num] at (\x, 1.45) {13};
+  \node[num] at (\x+0.9, 1.45) {12};
+  \node[num] at (\x+1.8, 1.45) {11};
+}
+% row 1: |=
+\node[one] at (0, 0.7) {1};      \node[bit] at (0.9, 0.7) {0};    \node[one] at (1.8, 0.7) {1};
+\node[wr]  at (5.2, 0.7) {1};    \node[bit] at (6.1, 0.7) {0};    \node[lost] at (7.0, 0.7) {1};
+\node[bit] at (10.4, 0.7) {0};   \node[bit] at (11.3, 0.7) {0};   \node[lost] at (12.2, 0.7) {0};
+\draw[go] (2.5, 0.7) -- (4.5, 0.7);
+\draw[go] (7.7, 0.7) -- (9.7, 0.7);
+\node[ann] at (3.5, 1.05) {읽어서 OR};
+\node[ann] at (8.7, 1.05) {1이면 지움};
+\node[head, anchor=east] at (-0.9, 0.7) {\texttt{PR1 |= PIF13}};
+\node[ann] at (6.1, -0.1) {0x2800: 읽은 11번의 1도 함께 씀};
+\node[ann, text=warnbord] at (11.3, -0.1) {센서 이벤트가 사라짐};
+% row 2: clear
+\node[one] at (0, -1.4) {1};     \node[bit] at (0.9, -1.4) {0};   \node[one] at (1.8, -1.4) {1};
+\node[wr]  at (5.2, -1.4) {1};   \node[bit] at (6.1, -1.4) {0};   \node[bit] at (7.0, -1.4) {0};
+\node[bit] at (10.4, -1.4) {0};  \node[bit] at (11.3, -1.4) {0};  \node[kept] at (12.2, -1.4) {1};
+\draw[go] (2.5, -1.4) -- (4.5, -1.4);
+\draw[go] (7.7, -1.4) -- (9.7, -1.4);
+\node[ann] at (3.5, -1.05) {읽지 않음};
+\node[ann] at (8.7, -1.05) {1이면 지움};
+\node[head, anchor=east] at (-0.9, -1.4) {\texttt{PR1::clear(PIF13)}};
+\node[ann] at (6.1, -2.2) {0x2000: 지울 비트만 씀};
+\node[ann] at (11.3, -2.2) {센서 이벤트가 남음};
+\node[ann] at (0.9, -2.2) {13 버튼, 11 센서};
+\end{tikzpicture}
+\end{document}

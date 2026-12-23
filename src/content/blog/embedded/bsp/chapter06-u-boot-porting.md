@@ -111,7 +111,7 @@ Image 'itb' is missing external blobs and is non-functional: atf-blob
 Some images are invalid
 ```
 
-`BINMAN_ALLOW_MISSING=1`을 주었기 때문에 `flash.bin`(1,196,968바이트)은 만들어졌지만 binman 스스로 "non-functional"이라고 적습니다. 보드에 쓰려면 Ch 5의 DDR training firmware 네 개와 Ch 7의 `bl31.bin`을 빌드 디렉터리에 넣어야 합니다.
+`BINMAN_ALLOW_MISSING=1`을 주었기 때문에 `flash.bin`(1,196,968바이트)은 만들어졌지만 binman 스스로 "non-functional"이라고 적습니다. 보드에 쓰려면 DDR training firmware 네 개([Ch 5](/blog/embedded/bsp/chapter05-ddr-params#계산으로-정할-수-없는-값))와 Ch 7의 `bl31.bin`을 빌드 디렉터리에 넣어야 합니다.
 
 > **메모** Debian 13의 SWIG 4.3.0에서는 v2024.04의 `scripts/dtc/pylibfdt/libfdt.i`가 `too few arguments to function 'SWIG_Python_AppendOutput'`로 컴파일되지 않았습니다. guest의 복사본에서 이 이름 세 곳을 `SWIG_AppendOutput`으로 바꿔 빌드했습니다.
 
@@ -185,7 +185,7 @@ void board_init_f(ulong dummy)
 
 시리얼에 아무것도 없으면 BootROM이 SPL을 못 찾았을 수 있습니다.
 
-- U-Boot v2024.04 `doc/board/nxp/imx8mp_evk.rst:51-55`는 SD에 `flash.bin`을 32 KiB 오프셋으로 씁니다(`dd if=flash.bin of=/dev/sd[x] bs=1K seek=32 conv=notrunc`). 이 값은 i.MX 8M Plus SD 부팅의 값이고 다른 SoC·매체에는 문서를 따로 봅니다.
+- U-Boot v2024.04 `doc/board/nxp/imx8mp_evk.rst:51-55`는 SD에 `flash.bin`을 32 KB 오프셋으로 씁니다(`dd if=flash.bin of=/dev/sd[x] bs=1K seek=32 conv=notrunc`). 이 값은 i.MX 8M Plus SD 부팅의 값이고 다른 SoC·매체에는 문서를 따로 봅니다.
 - boot switch가 SD를 가리키는지 Ch 2의 SW4 표로 확인합니다(EVK 기본값은 eMMC).
 - 전원과 reset 회로를 확인합니다.
 
@@ -204,7 +204,7 @@ JTAG이 있으면 SPL 시작 주소(0x920000)에 break를 걸어 PC가 닿는지
 
 ### 단계 3: 배너는 뜨는데 *DDR training 실패*
 
-Ch 5에서 본 `drivers/ddr/imx/phy/ddrphy_utils.c:101`의 `Training FAILED`가 이 단계의 신호입니다. DDR 표, training firmware 판, 보드 신호를 봅니다.
+`drivers/ddr/imx/phy/ddrphy_utils.c:101`이 찍는 `Training FAILED`가 이 단계의 신호입니다. DDR 표, training firmware 판, 보드 신호를 봅니다.
 
 ### 단계 4: DDR은 통과, U-Boot proper가 *적재 안 됨*
 
@@ -281,7 +281,7 @@ OK
 
 ## TFTP로 빠른 dev cycle
 
-개발 중에 커널을 바꿀 때마다 SD를 다시 굽는 대신 TFTP로 받습니다. QEMU의 user 네트워크는 `-nic user,model=virtio-net-pci,tftp=<디렉터리>`로 내장 TFTP 서버를 띄우므로, 호스트에 서버를 따로 설치하지 않고 흐름을 확인했습니다. 4 MiB 임의 파일을 `Image`로, Ch 3에서 컴파일한 GW74xx DTB를 함께 올렸습니다.
+개발 중에 커널을 바꿀 때마다 SD를 다시 굽는 대신 TFTP로 받습니다. QEMU의 user 네트워크는 `-nic user,model=virtio-net-pci,tftp=<디렉터리>`로 내장 TFTP 서버를 띄우므로, 호스트에 서버를 따로 설치하지 않고 흐름을 확인했습니다. 4 MB 임의 파일을 `Image`로, Ch 3에서 컴파일한 GW74xx DTB를 함께 올렸습니다.
 
 ```text
 => setenv autoload no
@@ -319,7 +319,7 @@ model = "Gateworks Venice GW74xx i.MX8MP board"
 
 ### SD 이미지의 *오프셋*을 놓침
 
-i.MX 8M Plus SD 부팅은 32 KiB입니다(`imx8mp_evk.rst:55`). 다른 SoC의 값을 가져오지 않습니다.
+i.MX 8M Plus SD 부팅은 32 KB입니다(`imx8mp_evk.rst:55`). 다른 SoC의 값을 가져오지 않습니다.
 
 ### 콘솔 UART가 단계마다 다름
 

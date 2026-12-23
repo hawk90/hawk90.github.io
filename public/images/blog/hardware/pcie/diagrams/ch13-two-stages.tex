@@ -1,0 +1,32 @@
+% Two ways to use both tables: merge them in software, or let the IOMMU walk both (Ch 13).
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=3pt, minimum width=3.2cm, minimum height=1.4cm, align=center},
+  gst/.style={box, draw=clibord, fill=clifill},
+  hst/.style={box, draw=absbord, fill=absfill},
+  hw/.style={box, draw=okbord, fill=okfill},
+  use/.style={-{Stealth[length=2.6mm]}, draw=okbord, line width=1.2pt},
+  copy/.style={-{Stealth[length=2.6mm]}, draw=warnbord, line width=1.2pt},
+  lab/.style={font=\sffamily\footnotesize, inner sep=3pt},
+  head/.style={font=\sffamily\bfseries, anchor=west}]
+\node[head] at (-1.7,1.5) {합친 표(shadow)};
+\node[gst] (g1) at (0,0) {게스트의 표\\[2pt]IOVA → GPA};
+\node[hst] (m1) at (6.2,0) {VMM이 합친 표\\[2pt]IOVA → HPA};
+\node[hw] (h1) at (12.4,0) {IOMMU\\[2pt]표 하나를 읽음};
+\draw[copy] (g1) -- node[lab, above, text=warnbord] {바뀔 때마다} node[lab, below, text=warnbord] {VMM이 개입} (m1);
+\draw[use] (m1) -- (h1);
+\node[head] at (-1.7,-2.0) {중첩 변환(nested)};
+\node[gst] (g2) at (0,-3.5) {게스트의 표\\[2pt]IOVA → GPA};
+\node[hst] (m2) at (6.2,-5.4) {호스트의 표\\[2pt]GPA → HPA};
+\node[hw] (h2) at (12.4,-3.5) {IOMMU\\[2pt]표 둘을 읽음};
+\draw[use] (g2) -- node[lab, above, text=okbord] {stage 1: 그대로 사용} (h2);
+\draw[use] (m2.east) -- node[lab, below, text=okbord] {stage 2} (12.4,-5.4) -- (h2.south);
+\end{tikzpicture}
+\end{document}

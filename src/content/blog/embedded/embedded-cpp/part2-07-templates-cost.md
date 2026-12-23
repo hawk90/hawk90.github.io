@@ -538,9 +538,9 @@ GCC 16.2.0 문서는 C++20 modules 지원을 아직 실험적이라 적고 `-fmo
 
 - [Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) — template 기본
 - [Part 1-04: 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) — bloat 측정 도구
-- [Part 2-08: Static Polymorphism](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP로 vtable 제거
+- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP로 vtable 제거
 - [Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library) — heap 없는 STL
 
 ## 다음 글
 
-[Part 2-08: Static Polymorphism](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP를 통해 virtual 함수 없이 컴파일 타임 다형성을 구현합니다.
+[Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP를 통해 virtual 함수 없이 컴파일 타임 다형성을 구현합니다.

@@ -37,7 +37,7 @@ pre-silicon 디버깅이 늘 부딪히는 딜레마가 여기 있습니다. **�
 
 그림에서 virtual platform만 대각선에서 벗어나 있습니다. virtual platform은 *소프트웨어 상태*(레지스터 값, 메모리, 코어의 PC(프로그램 카운터))는 전부 보여 주지만, 하드웨어 쪽은 모델이 흉내 낸 결과만 보여 줍니다. 그래서 SW 엔지니어에게는 가시성이 높고, HW 엔지니어에게는 가시성이 낮은 플랫폼입니다.
 
-속도는 설계 규모와 장비에 따라 몇 자릿수씩 달라지므로 절대 수치보다 *순서*를 기억하는 편이 낫습니다. 느린 쪽부터 RTL 시뮬레이션, 에뮬레이터, FPGA 프로토타입, virtual platform 순이고, 실리콘이 가장 빠릅니다. Ch 1에서 RTL 시뮬레이션과 co-simulation이 Hz~kHz 영역이라고 했던 것을 떠올리면, 리눅스 부팅처럼 수십억 명령어가 필요한 일이 왜 시뮬레이션에서 비현실적인지 감이 옵니다.
+속도는 설계 규모와 장비에 따라 몇 자릿수씩 달라지므로 절대 수치보다 *순서*를 기억하는 편이 낫습니다. 느린 쪽부터 RTL 시뮬레이션, 에뮬레이터, FPGA 프로토타입, virtual platform 순이고, 실리콘이 가장 빠릅니다. Ch 1에서 본, 칩 전체를 RTL로 시뮬레이션하면 1 kHz 수준이라는 Chipyard 문서의 수치를 떠올리면, 리눅스 부팅처럼 수십억 명령어가 필요한 일이 왜 시뮬레이션에서 비현실적인지 감이 옵니다.
 
 ## 플랫폼별로 들여다보기
 
@@ -188,7 +188,7 @@ pytest tests/test_dma.py -k "irq_back_to_back" --seed 4242 --dump-on-fail
 
 ## 관련 항목
 
-- [Ch 1: Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — co-simulation과 QEMU·FPGA의 첫 비교
+- [Ch 1: Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — 같은 드라이버를 C 모델과 RTL에 붙여 버그 네 개를 비교하고, 어디서 돌릴지 정하는 순서
 - [Ch 5: SystemC TLM](/blog/tools/emulation/driver-cosim/chapter05-systemc-tlm) — virtual platform 구축
 - [Ch 8: End-to-End Driver + RTL Co-simulation](/blog/tools/emulation/driver-cosim/chapter08-end-to-end) — 이 장의 3단계가 쓰는 환경
 - [Ch 10: Waveform 디버깅 실전](/blog/tools/emulation/driver-cosim/chapter10-waveform-debug)

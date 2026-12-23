@@ -131,7 +131,7 @@ C 코드 빌드와 다른 C++ 특유의 섹션들입니다.
 } >FLASH
 ```
 
-`__libc_fini_array`가 끝에서부터 역순으로 호출합니다. newlib crt0에서는 `exit` 안에서 돕니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#부트-시퀀스--무엇이-언제-실행되는가)). 전역 C++ 객체의 소멸자는 arm-none-eabi-g++ 16.2.0 기본 설정에서 `.fini_array`가 아니라 `__aeabi_atexit`로 등록됐고, `-fno-use-cxa-atexit`를 주면 `.fini_array` entry가 됐습니다([Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#-fno-use-cxa-atexit--등록-방식-변경)). 어느 쪽이든 소멸자는 남습니다.
+`__libc_fini_array`가 끝에서부터 역순으로 호출합니다. newlib crt0에서는 `exit` 안에서 돌고, newlib-nano에서는 등록되지 않아 돌지 않습니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#부트-시퀀스--무엇이-언제-실행되는가)). 전역 C++ 객체의 소멸자는 arm-none-eabi-g++ 16.2.0 기본 설정에서 `.fini_array`가 아니라 `__aeabi_atexit`로 등록됐고, `-fno-use-cxa-atexit`를 주면 `.fini_array` entry가 됐습니다([Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#-fno-use-cxa-atexit--등록-방식-변경)). 어느 쪽이든 소멸자는 남습니다.
 
 ### COMDAT 그룹 `.text._Z...` — 템플릿 인스턴스
 
@@ -381,9 +381,9 @@ Heap은 위로 자라고 Stack은 아래로 자랍니다. 만나면 둘 중 하�
 
 STM32F407 CCM에는 DMA 경로가 없습니다(RM0090). DMA buffer는 DMA controller가 접근하는 일반 SRAM 영역(`.dma`)에 둡니다.
 
-### 6. 예외 사용하면서 `.eh_frame`을 /DISCARD/
+### 6. 예외를 쓰면서 예외 테이블을 /DISCARD/
 
-`-fexceptions`와 DISCARD를 함께 쓴 빌드는 이 글의 툴체인(libsupc++ 없음)에서 링크까지 확인하지 못했습니다. GCC 16 `eh_throw.cc`를 보면, unwinder가 테이블을 찾지 못해 `_Unwind_RaiseException`이 돌아오면 `__cxa_throw`가 `std::terminate()`를 부릅니다. 둘 중 하나로 통일합니다.
+`-fexceptions`로 빌드하고 `.ARM.exidx`와 `.ARM.extab`을 `/DISCARD/`로 버려도 Arm GNU Toolchain 14.2.Rel1에서 링크는 됩니다. 하지만 QEMU에서 실행하니 `throw 1`을 바로 바깥의 `catch (int)`가 받지 못하고, `terminate called after throwing an instance of 'int'`를 찍은 뒤 끝났습니다. 두 섹션을 남기면 정상으로 받습니다. 예외를 끄거나 테이블을 남기거나, 둘 중 하나로 통일합니다.
 
 ### 7. 외부 SDRAM 미설정으로 access
 

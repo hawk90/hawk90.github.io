@@ -320,7 +320,7 @@ void itm_putchar(char c) {
 }
 ```
 
-OpenOCD 매뉴얼의 예도 같은 패턴으로, 데이터 손실을 막으려면 `ITM_STIM_FIFOREADY`를 기다리라고 적습니다. 출력 경로는 위 SWO 절의 TPIU 설정입니다.
+OpenOCD 매뉴얼의 예도 같은 패턴으로, 데이터 손실을 막으려면 `ITM_STIM_FIFOREADY`를 기다리라고 적습니다. 다만 이 루프에는 기한이 없으므로, 인터럽트나 제품 코드에는 [6장](/blog/tools/debugging/embedded/chapter06-trace)의 기한을 둔 함수를 씁니다. 출력 경로는 위 SWO 절의 TPIU 설정입니다.
 
 ITM은 Armv7-M과 Armv8-M Mainline의 구성 요소입니다. CMSIS 5.9.0 `core_cm0.h`·`core_cm0plus.h`에는 `ITM_Type` 정의 자체가 없는데, Cortex-M0/M0+(Armv6-M)에서 ITM을 쓸 수 없다는 뜻입니다.
 

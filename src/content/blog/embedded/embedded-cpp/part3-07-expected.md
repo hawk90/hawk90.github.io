@@ -23,7 +23,7 @@ std::optional<int> divide(int a, int b);
 // b == 0이라 실패? 또는 overflow? — 모름
 ```
 
-C++23의 **`std::expected<T, E>`**가 이를 해결합니다.
+C++23의 **`std::expected<T, E>`가** 이를 해결합니다.
 
 ```cpp
 enum class Error { DivideByZero, Overflow };
@@ -98,7 +98,7 @@ expected 자체는 값을 내부에 보관합니다. 저장 기간은 expected �
 #endif
 ```
 
-미지원 환경에서는 [TartanLlama/expected](https://github.com/TartanLlama/expected)의 C++11/14/17용 구현을 검토할 수 있습니다. release·구성 매크로를 고정하고 std와 API·실패 정책 차이를 확인합니다. 이 장의 named 예제는 std를 사용합니다. 재검토에서는 tl::expected 1.3.1도 별도 fixture로 빌드해 API 차이를 구분했습니다.
+미지원 환경에서는 [TartanLlama/expected](https://github.com/TartanLlama/expected)의 C++11/14/17용 구현을 검토할 수 있습니다. release·구성 매크로를 고정하고 std와 API·실패 정책 차이를 확인합니다. 이 장의 named 예제는 std를 사용합니다. `tl::expected` 1.3.1은 클래스에 `[[nodiscard]]`가 붙어 있고, 예외를 끄면 실패한 `value()`가 `std::terminate()`를 부릅니다([Part 3-05](/blog/embedded/embedded-cpp/part3-05-no-exception-design#패턴-4--tlexpected-c11-이후)).
 
 ## Monadic operations (C++23)
 
@@ -273,10 +273,10 @@ if (r == true) { /* */ }   // 직관에 어긋남
 
 ### 4. 에러 무시
 ```cpp
-auto r = risky();
-proceed();   // r 확인 안 함
+risky();     // 결과를 버림
+proceed();
 ```
-`[[nodiscard]]`를 붙이지 않은 함수의 결과를 버리면 라이브러리마다 결과가 달랐습니다. g++-16은 libstdc++가 `std::expected` 클래스 자체에 `[[nodiscard]]`를 붙여 두어 `warning: ignoring returned value of type 'std::expected<int, Error>', declared with attribute 'nodiscard' [-Wunused-result]`를 냈고, Clang 23.1.5(libc++)는 아무 경고도 내지 않았습니다. 실패 무시를 차단해야 하는 함수에는 `[[nodiscard]]`를 직접 붙이고 `-Werror=unused-result`로 검증합니다.
+`[[nodiscard]]`를 붙이지 않은 함수의 결과를 버리면 라이브러리마다 결과가 다릅니다. GCC 16.2의 libstdc++는 `std::expected` 클래스 자체에 `[[nodiscard]]`를 붙여 두어 `warning: ignoring returned value of type 'std::expected<int, Error>', declared with attribute 'nodiscard' [-Wunused-result]`를 냅니다. GCC 14.2의 libstdc++와 Clang 23의 libc++에는 그 표시가 없어 경고가 없습니다. 실패를 무시하면 안 되는 함수에는 `[[nodiscard]]`를 직접 붙이고 `-Werror=unused-result`로 빌드합니다. `auto r = risky();`처럼 변수에 받아 두고 확인하지 않는 것은 이 표시로 잡지 못합니다.
 
 ### 5. Result type 인스턴스화 폭증
 ```cpp
@@ -334,7 +334,7 @@ clang++ -std=c++23 -fno-exceptions -Wall -Wextra -Werror expected-check.cpp -o e
 ./expected-check
 ```
 
-Homebrew Clang 23.1.5와 g++-16 모두 `-std=c++23 -fno-exceptions -Wall -Wextra -Werror`로 exit 0이었고, `-DIGNORE_RESULT`는 두 컴파일러 모두 `-Werror`에서 거부했습니다. 이 글의 ARM 툴체인에는 libstdc++가 없어 Cortex-M 코드 크기는 재지 못했습니다. sizeof는 객체 배치의 크기이며 함수의 기계어 크기가 아닙니다.
+Homebrew Clang 23.1.5와 g++-16 모두 `-std=c++23 -fno-exceptions -Wall -Wextra -Werror`로 exit 0이었고, `-DIGNORE_RESULT`는 두 컴파일러 모두 `-Werror`에서 거부했습니다. Cortex-M4의 코드 크기는 [Part 3-05](/blog/embedded/embedded-cpp/part3-05-no-exception-design#크기는-무엇이-만드나)에서 Arm GNU Toolchain 14.2로 쟀습니다. 같은 펌웨어가 오류 코드로 533바이트, `std::expected`로 581바이트였습니다. sizeof는 객체 배치의 크기이며 함수의 기계어 크기가 아닙니다.
 
 ## 정리
 
@@ -347,7 +347,7 @@ Homebrew Clang 23.1.5와 g++-16 모두 `-std=c++23 -fno-exceptions -Wall -Wextra
 
 ## 근거와 검증 범위
 
-2026-11-16에 `expected-check.cpp`와 `sizeof`·`value()`·`==`·nodiscard 시험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·WCET는 검증하지 않았습니다. 재검토에서 tl::expected 1.3.1의 별도 빌드를 확인했습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `expected-check.cpp`와 `sizeof`·`value()`·`==`·nodiscard 시험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·WCET는 검증하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [expected 값·에러·monadic 계약](https://eel.is/c++draft/expected)
 

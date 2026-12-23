@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"SIMD = 한 명령으로 여러 데이터"**입니다. M2 Pro에서 dot product는 scalar 0.87 ns/원소에서 NEON 누산기 넷으로 0.07 ns/원소가 됐습니다.
+> "**SIMD = 한 명령으로 여러 데이터**"입니다. M2 Pro에서 dot product는 scalar 0.87 ns/원소에서 NEON 누산기 넷으로 0.07 ns/원소가 됐습니다.
 
 ## ARM NEON — 128-bit Vector
 
@@ -239,7 +239,7 @@ NEON에는 `int16`을 `float`으로 바로 바꾸는 intrinsic이 없습니다. 
 ## 관련 항목
 
 - [2-08: Memory Bandwidth](/blog/embedded/performance-engineering/part2-08-memory-bandwidth)
-- [2-10: PMU](/blog/embedded/performance-engineering/part2-10-pmu)
+- [2-10: PMU](/blog/embedded/performance-engineering/part2-10-pmu) — IPC가 높은 scalar가 NEON보다 cycle을 더 쓰는 예와 카운터 읽는 법
 
 ## 참고 자료
 

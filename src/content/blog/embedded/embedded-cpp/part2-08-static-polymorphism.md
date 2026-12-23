@@ -561,4 +561,4 @@ Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++20 -Wall -Wextra -peda
 
 ## 다음 글
 
-[Part 2-09: Type Traits 활용](/blog/embedded/embedded-cpp/part2-09-type-traits) — `std::is_*`, `std::enable_if`, SFINAE로 컴파일 타임 type 분기를 다룹니다.
+[Part 2-09: Type Traits 활용](/blog/embedded/embedded-cpp/part2-09-type-traits) — 아무 타입이나 받는 함수가 틀린 바이트를 보내는 것을 보고, trait와 SFINAE로 컴파일러가 그 호출을 막게 합니다.

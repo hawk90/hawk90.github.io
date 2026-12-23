@@ -254,7 +254,7 @@ Orin의 fan 속도는 `nvfancontrol`이 온도 표에 따라 정합니다. 바�
 - `nvpmodel`이 mode의 최대 주파수를 정하고, `jetson_clocks`는 그 최대값으로 clock을 고정합니다. MAXN도 TDP를 넘으면 throttling됩니다.
 - Orin의 fan은 `nvfancontrol`이 관리하므로 profile과 service로 다룹니다.
 
-다음 편은 **Jetson 가족과 최적화 stack**입니다.
+다음 편은 **Jetson Orin 실행 경로 선택**입니다.
 
 ## 관련 항목
 

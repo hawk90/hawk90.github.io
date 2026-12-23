@@ -72,7 +72,7 @@ topics: ["embedded"]
 | 1-05 | SPI 하드웨어 | MOSI/MISO/SCK/CS·mode 0~3·daisy-chain |
 | 1-06 | I2C 하드웨어 | open-drain·addressing·clock stretching |
 | 1-07 | ADC 동작 원리 | sampling·SAR vs Σ-Δ·ENOB |
-| 1-08 | DAC 동작 원리 | R-2R·Σ-Δ·glitch·monotonicity |
+| 1-08 | DAC 동작 원리 | 출력 범위·계단과 필터·부하·단조성 |
 | 1-09 | PWM 신호 생성 | duty·frequency·dead-time |
 | 1-10 | CAN 버스 전기적 특성 | differential·termination·bit timing |
 | 1-11 | RS-485 / RS-422 | multi-drop·fail-safe biasing |
@@ -103,7 +103,7 @@ Cortex-M/A 코어를 소프트웨어 관점에서 다룹니다. 레지스터·ex
 |---|--------|------|
 | 3-01 | 크로스 컴파일러 | arm-none-eabi·sysroot·multilib |
 | 3-02 | 컴파일 4단계 | preprocess·compile·assemble·link |
-| 3-03 | ELF 파일 구조 | header·sections·symbols·readelf |
+| 3-03 | ELF 파일 구조 | header·section·segment·symbol, 플래시에 쓰기 전 검사 |
 | 3-04 | 링커 스크립트 기초 | MEMORY·SECTIONS·alignment |
 | 3-05 | 링커 스크립트 고급 | LMA vs VMA·KEEP·AT>·overlay |
 | 3-06 | 스타트업 코드 분석 | Reset_Handler·vector table·main 진입 |
@@ -142,7 +142,7 @@ DC/스테퍼/서보 모터·LCD/OLED/TFT·환경 센서·IMU·CAN·USB·Ethernet
 | # | 레시피 | 핵심 |
 |---|--------|------|
 | 5-01 | PWM 출력 | LED 밝기·모터 속도 |
-| 5-02 | DC 모터 제어 | H-bridge·PWM·flyback |
+| 5-02 | DC 모터 제어 | H-bridge·PWM·encoder 속도 제어 |
 | 5-03 | 스테퍼 모터 | full/half/micro-step·ramp |
 | 5-04 | 서보 모터 | 50Hz·1~2ms duty |
 | 5-05 | Character LCD (HD44780) | 4/8-bit·custom char |
@@ -169,9 +169,9 @@ Super-loop를 넘어 RTOS로 갑니다. Task·scheduler·semaphore·mutex·queue
 | 6-05 | Mutex 활용 | priority inheritance·recursive |
 | 6-06 | Queue 활용 | producer-consumer·backpressure |
 | 6-07 | Event Group | AND/OR 조건·multi-task sync |
-| 6-08 | Software Timer | one-shot·auto-reload·timer task |
+| 6-08 | Software Timer | 디바운스·타임아웃·주기 점검·안전한 해제 |
 | 6-09 | ISR-Safe API | reentrant·atomic·defer |
-| 6-10 | Priority Inversion 진단 | Mars Pathfinder·inheritance |
+| 6-10 | Priority Inversion 진단 | 리셋 뒤에 읽는 잠금 기록·우선순위 상속·대기 상한 |
 | 6-11 | Timer Wheel | hashed·hierarchical·O(1) tick |
 | 6-12 | RTOS 디버깅 | stack overflow·deadlock·heap |
 
@@ -285,11 +285,11 @@ Edge inference·NPU·quantization·TensorRT·TFLite Micro·ONNX·thermal·Jetson
 | 12-02 | Edge 추론 Pipeline 측정 | stage latency·mailbox·buffer 수 |
 | 12-03 | NPU 구성 비교 | Vela MAC 구성·메모리 설정 민감도·CSV 검산 |
 | 12-04 | Quantization | PTQ·QAT·INT8·INT4·calibration |
-| 12-05 | TensorRT | ONNX→engine·FP16·INT8·DLA |
+| 12-05 | TensorRT | 엔진 빌드·출력 비교·실행 시간 분리 |
 | 12-06 | TFLite Micro | op resolver·tensor arena·MCU |
 | 12-07 | ONNX Runtime | EP·CUDA/TensorRT/DML·minimal |
 | 12-08 | Thermal Management | throttling·DVFS·fan curve |
-| 12-09 | Jetson | Orin/Thor·JetPack·DLA·VPI |
+| 12-09 | Jetson | Orin 가속기 유무·GPU/DLA 비교·공유 메모리 |
 | 12-10 | Zero-Copy Camera | V4L2·DMA-BUF·GPU·NPU |
 | 12-11 | 온디바이스 LLM | llama.cpp·GGUF·MLX·NPU backend |
 | 12-12 | TF-M·TrustZone | Cortex-M33 secure·PSA·MCUboot |

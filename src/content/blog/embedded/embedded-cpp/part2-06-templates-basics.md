@@ -219,15 +219,10 @@ if (Button::read()) { /* */ }
 ```cpp
 template<typename T>
 struct Serializer {
-    static size_t serialize(T value, uint8_t* buf) {
-        static_assert(std::is_trivially_copyable_v<T>, "object representation copy only");
-        // 기본 — host object representation, portable wire format 아님
-        std::memcpy(buf, &value, sizeof(T));
-        return sizeof(T);
-    }
+    static_assert(sizeof(T) == 0, "write a Serializer<T> specialization for this type");
 };
 
-// uint16_t — big-endian 직접
+// uint16_t: big-endian
 template<>
 struct Serializer<uint16_t> {
     static size_t serialize(uint16_t value, uint8_t* buf) {
@@ -237,7 +232,7 @@ struct Serializer<uint16_t> {
     }
 };
 
-// uint32_t — big-endian
+// uint32_t: big-endian
 template<>
 struct Serializer<uint32_t> {
     static size_t serialize(uint32_t value, uint8_t* buf) {
@@ -248,13 +243,24 @@ struct Serializer<uint32_t> {
         return 4;
     }
 };
+
+// float: the same big-endian order, through its 32 bits
+template<>
+struct Serializer<float> {
+    static size_t serialize(float value, uint8_t* buf) {
+        static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+        uint32_t bits;
+        std::memcpy(&bits, &value, sizeof bits);
+        return Serializer<uint32_t>::serialize(bits, buf);
+    }
+};
 ```
 
-호출자는 동일한 syntax를 쓰고, 컴파일러가 타입별 specialization을 선택합니다. `<type_traits>`, `<cstring>`, `<cstdint>`, `<cstddef>`가 필요합니다. 기본 memcpy는 padding·endianness·float 표현을 보존하므로 장치 간 wire format은 필드별로 정의합니다.
+호출자는 동일한 syntax를 쓰고, 컴파일러가 타입별 specialization을 선택합니다. `<limits>`, `<cstring>`, `<cstdint>`, `<cstddef>`가 필요합니다. 특수화가 없는 타입은 컴파일이 멈춥니다. 메모리를 그대로 복사하면 패딩과 주소까지 나가므로, 구조체는 필드별로 적습니다. 복사가 왜 위험한지는 [Part 2-09](/blog/embedded/embedded-cpp/part2-09-type-traits)에서 바이트로 확인합니다.
 
 ```cpp
-Serializer<uint16_t>::serialize(0x1234, buf);   // big-endian 직접
-Serializer<float>::serialize(1.5f, buf);        // 기본 memcpy
+Serializer<uint16_t>::serialize(0x1234, buf);   // 12 34
+Serializer<float>::serialize(1.5f, buf);        // 3f c0 00 00
 ```
 
 ## 템플릿과 `auto` (C++14+)
@@ -445,7 +451,7 @@ Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++17 -Wall -Wextra -peda
 ## 관련 항목
 
 - [Part 2-07: Templates 비용 분석](/blog/embedded/embedded-cpp/part2-07-templates-cost) — code bloat 추적
-- [Part 2-08: Static Polymorphism](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP
+- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP
 - [Part 2-09: Type Traits 활용](/blog/embedded/embedded-cpp/part2-09-type-traits) — SFINAE
 - [Part 2-10: Concepts (C++20)](/blog/embedded/embedded-cpp/part2-10-concepts) — template 제약
 - [Part 5-02: GPIO 추상화](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) — 템플릿 GPIO

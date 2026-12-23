@@ -1,0 +1,55 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc, align=center},
+  piece/.style={rectangle, rounded corners=3pt, draw=clibord, line width=0.5pt, fill=clifill, text width=36mm, minimum height=13mm, align=center, font=\sffamily\small},
+  stage/.style={rectangle, rounded corners=3pt, draw=absbord, line width=0.5pt, fill=absfill, text width=54mm, minimum height=13mm, align=center, font=\sffamily\small},
+  yst/.style={rectangle, rounded corners=3pt, draw=prpbord, line width=0.5pt, fill=prpfill, text width=54mm, minimum height=13mm, align=center, font=\sffamily\small},
+  fin/.style={stage, draw=impbord, fill=impfill},
+  note/.style={font=\sffamily\scriptsize, text=focusc, align=left}
+]
+\node[hdr] at (0, 1.3) {보드 조각};
+\node[hdr] at (6.2, 1.3) {Buildroot 단계};
+\node[hdr] at (13.6, 1.3) {Yocto 작업};
+
+\node[piece] (p1) at (0, 0) {커널 패치};
+\node[piece] (p2) at (0, -2.4) {커널 설정 조각};
+\node[piece] (p3) at (0, -4.8) {에이전트 패키지\\[2pt] (기본 설정 파일 포함)};
+\node[piece] (p4) at (0, -7.2) {보드용 설정 파일};
+\node[piece] (p5) at (0, -9.6) {사용자, 소유자, 권한};
+
+\node[stage] (b1) at (6.2, 0) {\textbf{linux-patch}\\[2pt] 커널 소스에 패치 적용};
+\node[stage] (b2) at (6.2, -2.4) {\textbf{linux-configure}\\[2pt] 기본 설정 + 설정 조각 = .config};
+\node[stage] (b3) at (6.2, -4.8) {\textbf{패키지 설치}\\[2pt] output/target에 파일 복사};
+\node[stage] (b4) at (6.2, -7.2) {\textbf{target-finalize}\\[2pt] overlay 복사 (0644, 실행 파일 0755)};
+\node[stage] (b5) at (6.2, -9.6) {\textbf{파일 시스템 생성}\\[2pt] 권한 표 적용, 0640 root:mybsp};
+\node[fin] (b6) at (6.2, -12.0) {\textbf{rootfs.ext4}, Image};
+
+\node[yst] (y1) at (13.6, 0) {\textbf{do\_patch}};
+\node[yst] (y2) at (13.6, -2.4) {\textbf{do\_kernel\_configme}\\[2pt] do\_kernel\_configcheck가 검사};
+\node[yst, minimum height=18mm] (y3) at (13.6, -6.0) {\textbf{do\_install, do\_package}\\[2pt] 보드용 파일을 골라 넣고\\[2pt] 권한까지 패키지에 기록};
+\node[yst] (y5) at (13.6, -9.6) {\textbf{do\_rootfs, do\_image}\\[2pt] 패키지를 설치};
+\node[fin] (y6) at (13.6, -12.0) {\textbf{이미지.ext4}, Image};
+
+\draw[arr] (p1) -- (b1);
+\draw[arr] (p2) -- (b2);
+\draw[arr] (p3) -- (b3);
+\draw[arr] (p4) -- (b4);
+\draw[arr] (p5) -- (b5);
+\draw[arr] (b1) -- (b2);
+\draw[arr] (b2) -- (b3);
+\draw[arr] (b3) -- node[note, right=2pt] {같은 파일을 덮어씀} (b4);
+\draw[arr] (b4) -- node[note, right=2pt] {권한을 덮어씀} (b5);
+\draw[arr] (b5) -- (b6);
+\draw[arr] (y1) -- (y2);
+\draw[arr] (y2) -- (y3);
+\draw[arr] (y3) -- (y5);
+\draw[arr] (y5) -- (y6);
+\end{tikzpicture}
+\end{document}

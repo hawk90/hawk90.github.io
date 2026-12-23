@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  st/.style={abs, font=\sffamily\bfseries\small, text width=2.3cm, minimum height=12mm},
+  note/.style={text width=2.75cm, align=center, font=\sffamily\footnotesize, anchor=north}]
+
+\node[font=\sffamily\bfseries\large] at (6.8,2.5) {링크 training에서 CXL이 결정되는 지점};
+\node[st] (d) at (0,0)    {Detect};
+\node[st] (p) at (3.4,0)  {Polling};
+\node[st, draw=hibord, fill=hifill] (c) at (6.8,0)  {Configuration};
+\node[st] (l) at (10.2,0) {L0\\[2pt]\footnotesize 2.5 GT/s};
+\node[st, draw=okbord, fill=okfill] (h) at (13.6,0) {L0\\[2pt]\footnotesize 8 GT/s 이상};
+\draw[arr] (d) -- (p); \draw[arr] (p) -- (c); \draw[arr] (c) -- (l); \draw[arr] (l) -- (h);
+\node[note] at (0,-0.85)   {상대가 있는지\\[2pt]확인};
+\node[note] at (3.4,-0.85) {training 패턴을\\[2pt]주고받음};
+\node[note] at (6.8,-0.85) {폭·lane 번호 결정\\[2pt]\textbf{PCIe냐 CXL이냐}\\[2pt]\textbf{여기서 협상}};
+\node[note] at (10.2,-0.85){협상은 이미 끝남};
+\node[note] at (13.6,-0.85){협상한 CXL 기능이\\[2pt]켜짐};
+% failure returns
+\draw[arr, draw=warnbord, dashed] (c.north) -- ++(0,0.75) -| node[pos=0.25, above, font=\sffamily\footnotesize, text=warnbord] {Phase 2 불일치} (d.north);
+\draw[arr, draw=warnbord, dashed] (12.0,-0.12) -- (12.0,-3.1) -| node[pos=0.25, below, font=\sffamily\footnotesize, text=warnbord] {CXL로 정했는데 8 GT/s 이상으로 못 올라가면 Detect로} (-1.7,-0.0) -- (d.west);
+
+\end{tikzpicture}
+\end{document}

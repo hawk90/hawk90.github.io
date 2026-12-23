@@ -216,7 +216,7 @@ MCU 검증 로직 자체가 glitch 표적입니다. Secure element 내부 검증
 
 - [Ch 3: MCU 크립토 — API와 가속기 검증](/blog/embedded/embedded-security/chapter03-mcu-crypto)
 - [Ch 4: TrustZone — secure/non-secure 분리](/blog/embedded/embedded-security/chapter04-trustzone)
-- [Ch 6: OTA Update — 서명·counter·복구 정책](/blog/embedded/embedded-security/chapter06-ota-update)
+- [Ch 6: OTA Update 보안](/blog/embedded/embedded-security/chapter06-ota-update) — 이 비교를 통과한 이미지가 확정되고 되돌아가는 순서
 - [Practical RTOS Internals — Part 4-11: TrustZone & TF-M](/blog/embedded/rtos/practical-internals/part4-11-trustzone-tfm)
 - [원문 — Paul Kocher: Timing Attacks on Implementations of DH, RSA, DSS](https://www.paulkocher.com/doc/TimingAttacks.pdf)
 - [원문 — Differential Power Analysis (Kocher, Jaffe, Jun, 1999)](https://www.paulkocher.com/doc/DifferentialPowerAnalysis.pdf)

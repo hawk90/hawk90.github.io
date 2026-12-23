@@ -516,7 +516,7 @@ add_my_executable(app2 main2.cpp)
 
 ## 제너레이터 표현식
 
-**제너레이터 표현식(Generator Expressions)**은 CMake 구성 시점이 아니라 **빌드 시스템 생성 시점**에 평가됩니다. `$<...>` 문법을 사용합니다.
+**제너레이터 표현식**(Generator Expressions)은 CMake 구성 시점이 아니라 **빌드 시스템 생성 시점**에 평가됩니다. `$<...>` 문법을 사용합니다.
 
 ### 왜 필요한가
 

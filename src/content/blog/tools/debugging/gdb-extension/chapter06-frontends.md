@@ -163,7 +163,7 @@ README의 설치 방법은 `wget -P ~ https://github.com/cyrus-and/gdb-dashboard
 
 ## gef / pwndbg / peda
 
-세 도구 모두 보안·exploit 분석 쪽에서 출발한 GDB 확장입니다. 이 장에서는 실행하지 않았고, 각 README가 밝히는 성격은 다음과 같습니다. [GDB and LLDB Ch 10](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends)의 표와 같은 출처입니다.
+세 도구 모두 보안·exploit 분석 쪽에서 출발한 GDB 확장입니다. 이 장에서는 실행하지 않았고, 각 README가 밝히는 성격은 다음과 같습니다. 실제로 GEF를 켜 본 화면은 [GDB and LLDB Ch 10](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends)에 있습니다.
 
 | 도구 | README의 설명 |
 |---|------|

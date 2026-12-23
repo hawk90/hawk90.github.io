@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> Standard Boot(bootstd)는 **장치(bootdev) × 파티션 × 부팅 방법(bootmeth)**을 차례로 시도해, 부팅할 수 있는 후보(bootflow)를 모으고 그중 하나를 실행합니다. 같은 디스크에 extlinux 설정, `boot.scr`, EFI 실행 파일을 함께 넣으면 bootflow 세 개가 나오고, 어느 것을 먼저 고를지는 bootmeth 순서가 정합니다.
+> Standard Boot(bootstd)는 **장치(bootdev) × 파티션 × 부팅 방법(bootmeth)을** 차례로 시도해, 부팅할 수 있는 후보(bootflow)를 모으고 그중 하나를 실행합니다. 같은 디스크에 extlinux 설정, `boot.scr`, EFI 실행 파일을 함께 넣으면 bootflow 세 개가 나오고, 어느 것을 먼저 고를지는 bootmeth 순서가 정합니다.
 
 이 글의 출력은 U-Boot **v2024.04**(`qemu_arm64_defconfig`, `CONFIG_BOOTSTD_FULL=y`)를 QEMU 11.1.3 `virt`에서 실행한 것입니다. 128 MiB GPT 디스크의 ext4 파티션 하나에 세 가지를 넣어 virtio-blk로 붙였습니다.
 

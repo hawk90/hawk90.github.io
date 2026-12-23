@@ -109,7 +109,7 @@ void outer(void *arg) {
 | T_med (priority 3) | 계속 실행하며 T_low를 선점 |
 | T_low (priority 1) | semaphore를 쥔 채 선점당함 |
 
-T_med가 runnable인 동안 T_low는 돌지 못하고, 그만큼 T_high도 기다립니다. 그림은 이 구조를 그린 설명용 모델입니다. Pathfinder에서는 bus management task가 information bus mutex를 기다리는 동안 communications task가 meteorological task를 선점했고, 결국 watchdog이 system reset을 일으켰습니다(1-03, Reeves의 사건 설명).
+T_med가 runnable인 동안 T_low는 돌지 못하고, 그만큼 T_high도 기다립니다. 그림은 이 구조를 그린 설명용 모델입니다. Pathfinder에서는 `bc_dist` task가 `select()` 안의 mutex를 기다리는 동안 여러 중간 task가 기상 관측 task를 선점했고, 다음 주기에 깨어난 `bc_sched`가 `bc_dist`가 끝나지 않은 것을 보고 system reset을 일으켰습니다([3-04](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion#mars-pathfinder는-왜-재부팅했나)).
 
 ### 해결 — Priority Inheritance
 
@@ -255,7 +255,7 @@ mutex를 쥔 채 다른 mutex나 queue를 `portMAX_DELAY`로 기다리면, 이 m
 - Owner 추적이 **Priority Inheritance**의 토대입니다.
 - Recursive mutex는 필요한 재진입과 횟수·대응 해제 계약을 확인해 선택합니다.
 - FreeRTOS는 쥔 mutex가 모두 풀릴 때 base priority로 돌아갑니다(QEMU: m1을 놓아도 m2를 놓을 때까지 3 유지).
-- Mars Pathfinder 사례는 PI를 켜지 않은 mutex가 watchdog reset까지 이어진 경우입니다.
+- Mars Pathfinder 사례는 PI를 켜지 않은 mutex가 데드라인 위반과 reset으로 이어진 경우입니다.
 - ISR에서는 사용할 수 없습니다. TakeFromISR는 조용히 성공해 holder 없는 mutex를 만들고, 쥔 mutex의 GiveFromISR는 assert에 걸립니다.
 - Hold time은 짧게, lock order는 일관되게 유지합니다.
 

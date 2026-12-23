@@ -1,0 +1,55 @@
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc,decorations.pathreplacing,decorations.pathmorphing}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=2pt, draw=absbord, fill=absfill, minimum width=26mm, minimum height=11mm, inner sep=3pt, font=\sffamily\footnotesize, align=center},
+  dev/.style={box, draw=clibord, fill=clifill},
+  dram/.style={box, draw=impbord, fill=impfill},
+  sw/.style={box, draw=conbord, fill=confill, minimum width=30mm},
+  lab/.style={font=\sffamily\scriptsize, text=mutec, align=center},
+  head/.style={font=\sffamily\footnotesize\bfseries, text=inkc, anchor=west},
+  tot/.style={font=\sffamily\footnotesize\bfseries, text=conbord, anchor=west}
+]
+% row 1: direct
+\node[head] at (-1.4,1.25) {direct: 장치 하나를 서버 하나가 씁니다};
+\node[box] (a1) at (0,0) {CPU 내부\\[2pt]75$\sim$170 ns};
+\node[dev] (a2) at (8.6,0) {장치 내부\\[2pt]25 ns};
+\node[dram] (a3) at (12.0,0) {DRAM\\[2pt]35$\sim$40 ns};
+\draw[arr,<->] (a1) -- node[lab, above] {CPU 포트와 선로 왕복 65 ns} (a2);
+\draw[arr,<->] (a2) -- (a3);
+\node[tot] at (13.8,0) {합 200$\sim$300 ns};
+
+% row 2: multi-ported pool
+\node[head] at (-1.4,-2.05) {pool, 포트가 여럿인 장치: 서버마다 포트에 바로 붙습니다};
+\node[box, minimum height=8mm] (b1) at (0,-3.1) {서버 1};
+\node[box, minimum height=8mm] (b2) at (0,-4.5) {서버 2};
+\node[dev, minimum height=22mm] (b3) at (8.6,-3.8) {장치 내부\\[2pt]포트 2개\\[2pt]중재};
+\node[dram] (b4) at (12.0,-3.8) {DRAM};
+\draw[arr,<->] (b1.east) -- (b1.east -| b3.west);
+\draw[arr,<->] (b2.east) -- (b2.east -| b3.west);
+\draw[arr,<->] (b3) -- (b4);
+\node[tot] at (13.8,-3.8) {측정 260$\sim$300 ns};
+
+% row 3: switch
+\node[head] at (-1.4,-6.25) {switch: 왕복에 switch 통과가 두 번 더해집니다};
+\node[box, minimum height=8mm] (c1) at (0,-7.3) {서버 1};
+\node[box, minimum height=8mm] (c2) at (0,-8.7) {서버 2};
+\node[sw, minimum height=22mm] (c3) at (4.3,-8.0) {CXL switch\\[2pt]왕복에\\[2pt]220 ns 이상};
+\node[dev, minimum height=8mm] (c4) at (8.6,-7.3) {장치 A};
+\node[dev, minimum height=8mm] (c5) at (8.6,-8.7) {장치 B};
+\node[dram, minimum height=8mm] (c6) at (12.0,-7.3) {DRAM};
+\node[dram, minimum height=8mm] (c7) at (12.0,-8.7) {DRAM};
+\draw[arr,<->] (c1.east) -- (c1.east -| c3.west);
+\draw[arr,<->] (c2.east) -- (c2.east -| c3.west);
+\draw[arr,<->] (c4.west -| c3.east) -- (c4.west);
+\draw[arr,<->] (c5.west -| c3.east) -- (c5.west);
+\draw[arr,<->] (c4) -- (c6);
+\draw[arr,<->] (c5) -- (c7);
+\node[tot] at (13.8,-8.0) {측정 490$\sim$600 ns};
+\end{tikzpicture}
+\end{document}

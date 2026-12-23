@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"DMB는 memory access의 관찰 순서, DSB는 앞선 access의 완료, ISB는 그 뒤 명령을 다시 가져오는 것"**입니다. Cortex-M에서는 Arm AN321이 상황마다 어떤 barrier가 아키텍처상 필요한지, 그리고 M0+/M3/M4 구현에서는 무엇을 생략해도 되는지를 나눠 적어 둡니다.
+> "**DMB는 memory access의 관찰 순서, DSB는 앞선 access의 완료, ISB는 그 뒤 명령을 다시 가져오는 것**"입니다. Cortex-M에서는 Arm AN321이 상황마다 어떤 barrier가 아키텍처상 필요한지, 그리고 M0+/M3/M4 구현에서는 무엇을 생략해도 되는지를 나눠 적어 둡니다.
 
 이 글의 정의는 ARMv7-M Architecture Reference Manual(DDI 0403E.e)과 Arm *Application Note 321: ARM Cortex-M Programming Guide to Memory Barrier Instructions*(DAI 0321A, 2012, 이하 AN321), Armv8-A 쪽은 Arm *Learn the architecture - Memory Systems, Ordering, and Barriers*(102336, 1.1)에서 옮겼습니다. 코드 생성 결과는 arm-none-eabi-gcc 16.2.0(CMSIS 5.9.0)과 Debian 13 arm64 guest의 GCC 14.2.0에서 직접 뽑았습니다.
 
@@ -250,7 +250,8 @@ SCB_CleanDCache_by_Addr(buf, len);   /* cache → memory */
 __DSB();
 DMA_start(buf, len);
 
-/* RX path */
+/* RX path: buf and len are whole cache lines */
+SCB_InvalidateDCache_by_Addr(buf, len);   /* drop dirty lines before DMA writes */
 DMA_start(buf, len);
 /* DMA writes memory */
 wait_dma_done();
@@ -362,6 +363,6 @@ ARMv7-M은 DMB option으로 SY만 정의합니다. 다른 encoding은 SY로 실�
 
 ## 관련 항목
 
-- [6-10: Priority Inversion 진단·예방](/blog/embedded/modern-recipes/part6-10-priority-inversion)
+- [6-10: Priority Inversion 진단·예방](/blog/embedded/modern-recipes/part6-10-priority-inversion) — 순서가 아니라 잠금을 쥔 시간 때문에 급한 태스크가 늦는 경우
 - [9-02: Wait-Free Signaling](/blog/embedded/modern-recipes/part9-02-wait-free)
 - [2-06: ARM 캐시 (L1/L2)](/blog/embedded/modern-recipes/part2-06-arm-cache)

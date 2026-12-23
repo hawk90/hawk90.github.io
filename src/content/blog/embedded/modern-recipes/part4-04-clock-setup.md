@@ -278,7 +278,7 @@ DS8626 Rev 4의 clock tree 주석은 "The timers connected to APB2 are clocked f
 
 ## 측정 / 동작 확인
 
-보드에서는 **MCO (Master Clock Output)**로 확인합니다. ST open_pin_data의 STM32F407 GPIO 표에서 `RCC_MCO_1`은 PA8, `RCC_MCO_2`는 PC9이고 둘 다 AF0입니다. HAL `HAL_RCC_MCOConfig()`는 MCO2를 `MODIFY_REG(RCC->CFGR, (RCC_CFGR_MCO2 | RCC_CFGR_MCO2PRE), (RCC_MCOSource | (RCC_MCODiv << 3U)))`로 설정하고, `RCC_MCO2SOURCE_SYSCLK`는 0, `RCC_MCODIV_4`는 `RCC_CFGR_MCO1PRE_1 | RCC_CFGR_MCO1PRE_2`입니다. 3 bit 올리면 MCO2PRE 필드(bit 29:27) 값 `0b110` = 6이 됩니다.
+보드에서는 **MCO** (Master Clock Output)로 확인합니다. ST open_pin_data의 STM32F407 GPIO 표에서 `RCC_MCO_1`은 PA8, `RCC_MCO_2`는 PC9이고 둘 다 AF0입니다. HAL `HAL_RCC_MCOConfig()`는 MCO2를 `MODIFY_REG(RCC->CFGR, (RCC_CFGR_MCO2 | RCC_CFGR_MCO2PRE), (RCC_MCOSource | (RCC_MCODiv << 3U)))`로 설정하고, `RCC_MCO2SOURCE_SYSCLK`는 0, `RCC_MCODIV_4`는 `RCC_CFGR_MCO1PRE_1 | RCC_CFGR_MCO1PRE_2`입니다. 3 bit 올리면 MCO2PRE 필드(bit 29:27) 값 `0b110` = 6이 됩니다.
 
 ```c
 // MCO2(PC9)에 SYSCLK / 4 출력

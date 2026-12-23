@@ -1,0 +1,51 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west}
+]
+% x: 1 us = 0.032 cm. Full frame 123.04 us, drive frame 8.64 us, 2 us inside each switch.
+\draw[draw=gridc] (0.000,0.95) -- (0.000,-4.95); \node[small, anchor=north, text=mutec] at (0.000,-5.0) {0};
+\draw[draw=gridc] (3.200,0.95) -- (3.200,-4.95); \node[small, anchor=north, text=mutec] at (3.200,-5.0) {100};
+\draw[draw=gridc] (6.400,0.95) -- (6.400,-4.95); \node[small, anchor=north, text=mutec] at (6.400,-5.0) {200};
+\draw[draw=gridc] (9.600,0.95) -- (9.600,-4.95); \node[small, anchor=north, text=mutec] at (9.600,-5.0) {300};
+\draw[draw=gridc] (12.800,0.95) -- (12.800,-4.95); \node[small, anchor=north, text=mutec] at (12.800,-5.0) {400};
+\node[head] at (-4.3,0.35) {드라이브 10의 포트};
+\draw[fill=clifill, draw=clibord] (0.000,-0.00) rectangle ++(3.937,0.7);
+\node[small] at (1.969,0.35) {사진 프레임 1};
+\draw[fill=clifill, draw=clibord] (4.214,-0.00) rectangle ++(3.937,0.7);
+\node[small] at (6.182,0.35) {사진 프레임 2};
+\draw[fill=clifill, draw=clibord] (8.151,-0.00) rectangle ++(3.937,0.7);
+\node[small] at (10.120,0.35) {사진 프레임 3};
+\draw[fill=focusc, draw=focusc] (3.937,-0.00) rectangle ++(0.276,0.7);
+\draw[draw=focusc, line width=0.9pt, {Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (0.160,-0.22) -- (3.937,-0.22);
+\node[small, anchor=north, text=focusc] at (2.049,-0.28) {118 μs 기다림};
+\draw[draw=focusc, dashed, line width=0.7pt] (4.214,-0.00) -- (4.278,-1.30);
+\node[head] at (-4.3,-1.65) {드라이브 9의 포트};
+\draw[fill=clifill, draw=clibord] (4.001,-2.00) rectangle ++(3.937,0.7);
+\node[small] at (5.970,-1.65) {사진 프레임 1};
+\draw[fill=clifill, draw=clibord] (8.215,-2.00) rectangle ++(3.937,0.7);
+\node[small] at (10.184,-1.65) {사진 프레임 2};
+\draw[fill=clifill, draw=clibord] (12.152,-2.00) rectangle ++(2.248,0.7);
+\node[small] at (13.276,-1.65) {사진 프레임 3};
+\draw[fill=focusc, draw=focusc] (7.939,-2.00) rectangle ++(0.276,0.7);
+\draw[draw=focusc, line width=0.9pt, {Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (4.278,-2.22) -- (7.939,-2.22);
+\node[small, anchor=north, text=focusc] at (6.108,-2.28) {114 μs 기다림};
+\draw[draw=focusc, dashed, line width=0.7pt] (8.215,-2.00) -- (8.279,-3.30);
+\node[head] at (-4.3,-3.65) {드라이브 8의 포트};
+\draw[fill=clifill, draw=clibord] (8.003,-4.00) rectangle ++(3.937,0.7);
+\node[small] at (9.971,-3.65) {사진 프레임 1};
+\draw[fill=clifill, draw=clibord] (12.216,-4.00) rectangle ++(2.184,0.7);
+\node[small] at (13.308,-3.65) {사진 프레임 2};
+\draw[fill=focusc, draw=focusc] (11.940,-4.00) rectangle ++(0.276,0.7);
+\draw[draw=focusc, line width=0.9pt, {Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (8.279,-4.22) -- (11.940,-4.22);
+\node[small, anchor=north, text=focusc] at (10.109,-4.28) {114 μs 기다림};
+\node[small, anchor=north, text=mutec] at (7.2,-5.5) {드라이브 10의 포트에서 사진 프레임 1이 나가기 시작한 뒤의 시간 (μs)};
+\end{tikzpicture}
+\end{document}

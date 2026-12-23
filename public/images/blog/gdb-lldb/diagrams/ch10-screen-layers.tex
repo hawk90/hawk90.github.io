@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{kotex}
+
+% 출처: GDB 16.3 매뉴얼 TUI 장(curses 창), TUI Windows In Python 절, Input/Output 절(프로그램은 GDB와 같은 터미널을 씀),
+%       Debugger Adapter Protocol 장, gdb-dashboard v0.17.5 .gdbinit(stop 이벤트 콜백에서 gdb.write)
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    box/.style={rectangle, rounded corners=3pt, minimum width=48mm, minimum height=15mm,
+                align=center, font=\sffamily\small},
+    screen/.style={box, draw=nodebord, fill=nodefill},
+    core/.style={rectangle, rounded corners=3pt, draw=absbord, fill=absfill, minimum width=106mm,
+                 minimum height=13mm, align=center, font=\sffamily\small},
+    prog/.style={box, draw=hibord, fill=hifill},
+    arr/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=0.6pt},
+    warn/.style={-{Stealth[length=2.4mm]}, draw=hibord, line width=0.7pt, dashed},
+    lbl/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt, align=center}
+]
+
+\node[screen] (tui)  at (0, 5.2)    {\textbf{TUI · Python 창}\\[2pt]\footnotesize 터미널을 창으로 나눔};
+\node[screen] (dash) at (5.8, 5.2)  {\textbf{dashboard · GEF}\\[2pt]\footnotesize 터미널에 줄을 이어 찍음};
+\node[screen] (edit) at (11.6, 5.2) {\textbf{편집기의 변수 창}\\[2pt]\footnotesize 편집기가 직접 그림};
+
+\node[core] (gdb) at (2.9, 1.6) {\textbf{GDB}\\[2pt]\footnotesize breakpoint · 심볼 · 메모리와 레지스터 읽기};
+\node[box, draw=absbord, fill=absfill] (adp) at (11.6, 1.6) {\textbf{디버그 어댑터}\\[2pt]\footnotesize gdb -i=dap 이면 GDB 자신};
+
+\node[prog] (fan) at (2.9, -1.4) {\textbf{디버깅 중인 프로그램}\\[2pt]\footnotesize printf 출력};
+
+\draw[arr] (0, 2.25) -- node[lbl, pos=0.45] {curses로 그림} (tui.south);
+\draw[arr] (5.8, 2.25) -- node[lbl, pos=0.45] {멈출 때마다 출력} (dash.south);
+\draw[arr, {Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}] (adp.north) -- node[lbl, pos=0.45] {DAP 요청과 응답} (edit.south);
+\draw[arr, {Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}] (gdb.east) -- (adp.west);
+\draw[arr] (gdb.south) -- node[lbl, pos=0.5] {멈춤 · 재개} (fan.north);
+
+\draw[warn] (fan.west) -- (-3.6, -1.4) -- (-3.6, 5.2) -- (tui.west);
+\node[lbl, text=hibord] at (-3.6, 1.6) {같은 터미널이면\\[2pt]화면을 덮어씀};
+\end{tikzpicture}
+\end{document}

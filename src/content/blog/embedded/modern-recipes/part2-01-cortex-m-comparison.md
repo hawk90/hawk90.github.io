@@ -49,13 +49,15 @@ topics: ["embedded"]
 
 | 코어 | 문서의 기술 | 출처 |
 | --- | --- | --- |
+| M0 | 3-stage | Cortex-M0 Processor Datasheet |
 | M0+ | 2-stage | Cortex-M0+ Processor Datasheet (102835) |
 | M23 | "low gate count, two-stage" | Cortex-M23 TRM r2p0, 2.1 |
 | M3 | 분기 시 pipeline refill 1~3 cycle (`P`) | Cortex-M3 TRM r2p0, Table 3-1 범례 |
+| M4 | "3-stage pipeline Harvard architecture" | Cortex-M4 Devices Generic User Guide (DUI 0553A), 1.1 |
 | M55 | "in-order four-stage integer pipeline" | Cortex-M55 TRM r1p1 |
 | M7 | "in-order issue, super-scalar pipeline with dynamic branch prediction" | Cortex-M7 TRM r1p2, 1.1.1 |
 
-M4 TRM의 "three stage pipeline"은 *FPU*의 pipeline을 설명하는 항목이라 정수 pipeline 깊이로 옮기면 안 됩니다. M0·M3·M4·M33·M85의 정수 pipeline 단수는 이 글에서 확인한 TRM·datasheet에는 정수 pipeline 단수가 없어 표에 넣지 않았습니다.
+M4 TRM의 "three stage pipeline"은 *FPU*의 pipeline을 설명하는 항목입니다. 정수 pipeline의 단수는 TRM이 아니라 Generic User Guide에 있습니다. M3·M33·M85의 정수 pipeline 단수는 이 글에서 확인한 문서에 없어 표에 넣지 않았습니다.
 
 ### 3) DSP / SIMD / Helium
 

@@ -28,18 +28,18 @@
 ]
 
 \node[box] (req) at (0, 4.2)
-  {GDB가 breakpoint 설정 요청\\[2pt]\footnotesize J-Link 소프트웨어가 처리};
+  {GDB가 BP 설정 요청\\[2pt]\footnotesize J-Link 소프트웨어가 처리};
 
-\node[dec] (q) at (0, 1.9) {hardware breakpoint\\[2pt]남아 있는가?};
+\node[dec] (q) at (0, 1.9) {하드웨어 BP를\\[2pt]걸 수 있는가?};
 
 \node[hwbox] (hw) at (-4.2, -0.6)
-  {\textbf{hardware breakpoint}\\[2pt]\footnotesize 먼저 사용};
+  {\textbf{하드웨어 BP}\\[2pt]\footnotesize 먼저 사용};
 \node[flbox] (fl) at (4.2, -0.6)
-  {\textbf{flash breakpoint}\\[2pt]\footnotesize flash sector를 다시 프로그래밍해\\[2pt]\footnotesize breakpoint를 설정·해제};
+  {\textbf{flash BP}\\[2pt]\footnotesize flash sector를 다시 프로그래밍해\\[2pt]\footnotesize BP를 설정·해제};
 
 \draw[arr] (req) -- (q);
 \draw[arr] (q.west) -| node[lbl, pos=0.25, above]{예} (hw.north);
-\draw[arr] (q.east) -| node[lbl, pos=0.5, above]{아니오 (모두 사용 중)} (fl.north);
+\draw[arr] (q.east) -| node[lbl, pos=0.5, above]{아니오 (다 썼거나 외부 메모리)} (fl.north);
 
 \node[note, below=6mm of fl] (n1)
   {$\bullet$ sector는 필요할 때만 프로그래밍\\[2pt]\hphantom{$\bullet$ }(보통 대상 프로그램 실행을 시작할 때)\\[2pt]

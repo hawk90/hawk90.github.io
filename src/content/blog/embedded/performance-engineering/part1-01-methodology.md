@@ -100,7 +100,7 @@ void measure_once(void)
 perf stat -e cycles,instructions,l1d_cache,l1d_cache_refill -- ./app
 ```
 
-이 이름은 코어가 PMCEID 레지스터로 그 이벤트를 지원한다고 알릴 때만 sysfs에 보입니다(같은 파일 269~280행 `armv8pmu_event_attr_is_visible`). 이 시리즈의 Debian 게스트(QEMU HVF)에서는 커널 로그에 `1 (0,80000000) counters available`가 찍히고 `/sys/bus/event_source/devices/armv8_pmuv3_0/events/`가 비어 있습니다. 그래서 위 명령은 `Bad event name`으로 거부되고, `cycles`·`instructions`만 주면 `<not supported>`가 나옵니다. 하드웨어 카운터 측정은 2-10에서 다룹니다.
+이 이름은 코어가 PMCEID 레지스터로 그 이벤트를 지원한다고 알릴 때만 sysfs에 보입니다(같은 파일 269~280행 `armv8pmu_event_attr_is_visible`). 이 시리즈의 Debian 게스트(QEMU HVF)에서는 커널 로그에 `1 (0,80000000) counters available`가 찍히고 `/sys/bus/event_source/devices/armv8_pmuv3_0/events/`가 비어 있습니다. 그래서 위 명령은 `Bad event name`으로 거부되고, `cycles`·`instructions`만 주면 `<not supported>`가 나옵니다. 하드웨어 카운터 측정은 [2-10](/blog/embedded/performance-engineering/part2-10-pmu)에서 다룹니다.
 
 카운터 값이 예측과 맞으면 가설을 지지하는 증거가 됩니다. 다만 refill 횟수만으로는 그것이 실행 시간의 원인인지 알 수 없습니다. 같은 실행의 cycle 수, 작업량(입력 크기) 변화와 함께 비교합니다.
 

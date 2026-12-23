@@ -119,7 +119,7 @@ void watchdog_task(void) {
 }
 ```
 
-`|=`와 clear는 read-modify-write라서, 선점되는 사이에 다른 task의 신호가 지워지지 않도록 PRIMASK로 감쌌습니다. 이 패턴이 기대는 조건은 하나입니다. mask를 지운 직후 가장 느린 task가 다시 신호하기까지 최대 T_task_max가 걸리고, supervisor가 그것을 보기까지 최대 T_sup가 더 걸립니다. 따라서 T_task_max + T_sup < 0.681 s여야 정상 동작 중에 reset이 나지 않습니다. FreeRTOS 소프트웨어 timer callback에서 refresh하는 구조는 [6-12: RTOS 디버깅](/blog/embedded/modern-recipes/part6-12-rtos-debugging)의 "Watchdog 통합" 절에 있습니다. 그 절의 코드에는 flag를 지우는 부분이 없으므로, 옮겨 쓸 때는 위 `watchdog_task()`처럼 refresh할 때 flag를 함께 지웁니다.
+`|=`와 clear는 read-modify-write라서, 선점되는 사이에 다른 task의 신호가 지워지지 않도록 PRIMASK로 감쌌습니다. 이 패턴이 기대는 조건은 하나입니다. mask를 지운 직후 가장 느린 task가 다시 신호하기까지 최대 T_task_max가 걸리고, supervisor가 그것을 보기까지 최대 T_sup가 더 걸립니다. 따라서 T_task_max + T_sup < 0.681 s여야 정상 동작 중에 reset이 나지 않습니다. FreeRTOS 소프트웨어 timer callback에서 refresh하는 구조는 [6-08의 레시피 3](/blog/embedded/modern-recipes/part6-08-software-timer#레시피-3--주기-점검과-watchdog)에 있습니다.
 
 ### WWDG with window
 

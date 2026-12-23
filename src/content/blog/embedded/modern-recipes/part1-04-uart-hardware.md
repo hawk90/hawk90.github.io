@@ -147,7 +147,7 @@ arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -O2 -ffreestanding -DSTM32H743xx \
 
 - 2026-10-11: STM32H743 USART 기준으로 다시 썼습니다. 이전 판의 "±2.5%는 경험적 기준"을 RM0433 Table 406·407의 형식별 허용 오차로, STM32F4 84 MHz BRR 예(729/730)를 64 MHz HSI 반올림 예로 바꿨습니다. 내부 RC를 "±1~2%로 위험"이라고만 했던 것을 DS12110 Table 37로 셈한 판정으로 바꿨고, 출처가 없던 배선 길이별 권장 baud 표를 지웠습니다.
 
-다음 편은 **[SPI 하드웨어 분석 — Clock Mode·MOSI/MISO·Chip Select](/blog/embedded/modern-recipes/part1-05-spi-hardware)**입니다.
+다음 편은 **[SPI 하드웨어 분석 — Clock Mode·MOSI/MISO·Chip Select](/blog/embedded/modern-recipes/part1-05-spi-hardware)입니다**.
 
 ## 관련 항목
 

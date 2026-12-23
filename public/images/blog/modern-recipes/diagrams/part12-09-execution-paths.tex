@@ -1,0 +1,18 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ box/.style={draw=nodebord,rounded corners,minimum width=3cm,minimum height=1.2cm,align=center}]
+\node[box,fill=clifill] (cpu) at (0,0) {CPU\\[2pt]control / processing};
+\node[box,fill=impfill] (gpu) at (4,0) {GPU\\[2pt]inference / processing};
+\node[box,dashed,fill=absfill] (dla) at (8,0) {DLA candidate\\[2pt]module dependent};
+\node[box,dashed,fill=absfill] (vision) at (12,0) {PVA / VIC candidate\\[2pt]check backend support};
+\node[box,fill=tealfill,minimum width=15cm] (ram) at (6,-2.5) {Shared physical SoC DRAM; allocation and synchronization still matter};
+\foreach \n in {cpu,gpu,dla,vision} {
+  \draw[{Stealth}-{Stealth},draw=edgec] (\n.south) -- (\n.south |- ram.north);
+}
+\node[align=center] at (6,1.4) {Execution candidates, not a bus topology or a zero-copy guarantee};
+\end{tikzpicture}
+\end{document}

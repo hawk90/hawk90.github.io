@@ -62,7 +62,7 @@ target_include_directories(app2 PRIVATE include)
 
 ## 타겟이란
 
-CMake에서 **타겟(target)**은 빌드할 대상입니다. 세 가지 종류가 있습니다.
+CMake에서 **타겟**(target)은 빌드할 대상입니다. 세 가지 종류가 있습니다.
 
 | 종류 | 생성 명령 | 설명 |
 |------|-----------|------|
@@ -70,7 +70,7 @@ CMake에서 **타겟(target)**은 빌드할 대상입니다. 세 가지 종류�
 | **라이브러리** | `add_library` | 정적/동적 라이브러리 |
 | **커스텀 타겟** | `add_custom_target` | 빌드 단계 (코드 생성 등) |
 
-타겟에는 **속성(property)**이 붙습니다. 컴파일 옵션, 인클루드 경로, 링크 라이브러리 등이 속성입니다.
+타겟에는 **속성**(property)이 붙습니다. 컴파일 옵션, 인클루드 경로, 링크 라이브러리 등이 속성입니다.
 
 ```cmake
 add_executable(app main.cpp)

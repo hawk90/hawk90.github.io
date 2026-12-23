@@ -1,52 +1,57 @@
 \documentclass[border=10pt,tikz]{standalone}
-\usepackage{fontspec}
-\setmainfont{Apple SD Gothic Neo}
-\setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: Linux Documentation/admin-guide/perf/arm-cmn.rst (배치는 예시)
+
 \begin{document}
 \input{../../_design.tex}
+
 \begin{tikzpicture}[blog,
-  cluster/.style={rectangle, rounded corners=2pt, draw=absbord, fill=absfill,
-    minimum width=22mm, minimum height=9mm, font=\sffamily\footnotesize, align=center, line width=0.4pt},
-  periph/.style={rectangle, rounded corners=2pt, draw=impbord, fill=impfill,
-    minimum width=22mm, minimum height=9mm, font=\sffamily\footnotesize, align=center, line width=0.4pt},
-  noc/.style={rectangle, rounded corners=4pt, draw=prpbord, fill=prpfill,
-    minimum width=14mm, minimum height=40mm, font=\sffamily\bfseries\footnotesize, align=center, line width=0.5pt}
+    b/.style={rectangle, rounded corners=3pt, draw=nodebord, fill=nodefill,
+              minimum height=10mm, align=center, font=\sffamily\small},
+    mgr/.style={b, draw=absbord, fill=absfill},
+    sub/.style={b, draw=impbord, fill=impfill},
+    bus/.style={b, draw=hibord, fill=hifill},
+    apb/.style={b, draw=clibord, fill=clifill},
+    arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.55pt},
+    lbl/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt},
+    ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west}
 ]
-
-% Title
-\node[font=\sffamily\bfseries\small, text=inkc] at (2.5, 4.5) {NoC — Network-on-Chip (Multi-core SoC)};
-
-% Clusters (left side)
-\node[cluster] (c0) at (0, 3) {Cluster 0};
-\node[cluster] (c1) at (0, 1.5) {Cluster 1};
-\node[cluster] (c2) at (0, 0) {Cluster 2};
-\node[cluster, draw=clibord, fill=clifill] (io) at (0, -1.5) {IO Master};
-
-% NoC center
-\node[noc] (noc) at (3.2, 0.75) {NoC};
-
-% Peripherals (right side)
-\node[periph, draw=hibord, fill=hifill] (ddr) at (6.5, 3) {DDR Controller};
-\node[periph] (gpu) at (6.5, 1.5) {GPU};
-\node[periph] (vpu) at (6.5, 0) {VPU};
-\node[periph, draw=clibord, fill=clifill] (pcie) at (6.5, -1.5) {PCIe};
-
-% Connections left
-\draw[arr] (c0.east) -- (noc.west |- c0.east);
-\draw[arr] (c1.east) -- (noc.west |- c1.east);
-\draw[arr] (c2.east) -- (noc.west |- c2.east);
-\draw[arr] (io.east) -- (noc.west |- io.east);
-
-% Connections right
-\draw[arr] (noc.east |- ddr.west) -- (ddr.west);
-\draw[arr] (noc.east |- gpu.west) -- (gpu.west);
-\draw[arr] (noc.east |- vpu.west) -- (vpu.west);
-\draw[arr] (noc.east |- pcie.west) -- (pcie.west);
-
-% Annotation
-\node[font=\sffamily\scriptsize, text=mutec, anchor=north] at (3.2, -2.5) {ARM CMN (Coherent Mesh Network) — grid topology};
+\node[bus, minimum width=13mm] (x00) at (0.0,0.0) {XP};
+\node[bus, minimum width=13mm] (x01) at (0.0,-2.0) {XP};
+\node[bus, minimum width=13mm] (x02) at (0.0,-4.0) {XP};
+\node[bus, minimum width=13mm] (x10) at (4.4,0.0) {XP};
+\node[bus, minimum width=13mm] (x11) at (4.4,-2.0) {XP};
+\node[bus, minimum width=13mm] (x12) at (4.4,-4.0) {XP};
+\node[bus, minimum width=13mm] (x20) at (8.8,0.0) {XP};
+\node[bus, minimum width=13mm] (x21) at (8.8,-2.0) {XP};
+\node[bus, minimum width=13mm] (x22) at (8.8,-4.0) {XP};
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x00) -- (x10);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x00) -- (x01);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x01) -- (x11);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x01) -- (x02);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x02) -- (x12);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x10) -- (x20);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x10) -- (x11);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x11) -- (x21);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x11) -- (x12);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x12) -- (x22);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x20) -- (x21);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (x21) -- (x22);
+\node[mgr, minimum width=34mm] (d00) at (0.0,1.9) {CPU cluster};
+\draw[draw=edgec, line width=0.55pt] (d00) -- (x00);
+\node[mgr, minimum width=34mm] (d10) at (4.4,1.9) {CPU cluster};
+\draw[draw=edgec, line width=0.55pt] (d10) -- (x10);
+\node[mgr, minimum width=34mm] (d20) at (8.8,1.9) {CPU cluster};
+\draw[draw=edgec, line width=0.55pt] (d20) -- (x20);
+\node[sub, minimum width=34mm] (d02) at (0.0,-5.9) {메모리 컨트롤러};
+\draw[draw=edgec, line width=0.55pt] (d02) -- (x02);
+\node[apb, minimum width=34mm] (d12) at (4.4,-5.9) {PCIe, I/O};
+\draw[draw=edgec, line width=0.55pt] (d12) -- (x12);
+\node[sub, minimum width=34mm] (d22) at (8.8,-5.9) {메모리 컨트롤러};
+\draw[draw=edgec, line width=0.55pt] (d22) -- (x22);
 
 \end{tikzpicture}
 \end{document}

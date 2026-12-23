@@ -181,7 +181,7 @@ write lock은 reader가 모두 나가기를 기다리는데, 그 reader 중 하�
 
 ## Priority Inversion과의 구분
 
-L이 mutex를 쥔 채 M에게 밀리고, H는 그 mutex를 기다립니다. M이 mutex와 무관하게 CPU를 쓰는 동안 H는 기한 없이 기다립니다. wait-for graph에는 H → L 화살표 하나뿐이고 cycle이 없으므로 deadlock은 아닙니다. M이 끝나면 풀리기 때문입니다. 그래도 H 입장에서는 상한이 없다는 점이 같고, 해법은 priority inheritance입니다. 3-06의 QEMU 실행에서 PI가 켜진 mutex로 같은 L·M·H 배치를 돌린 결과를 볼 수 있습니다.
+L이 mutex를 쥔 채 M에게 밀리고, H는 그 mutex를 기다립니다. M이 mutex와 무관하게 CPU를 쓰는 동안 H도 기다립니다. wait-for graph에는 H → L 화살표 하나뿐이고 cycle이 없으므로 deadlock은 아닙니다. M이 끝나면 풀리기 때문입니다. 그래도 잠금 코드만 봐서는 그 시간의 상한을 알 수 없고, 해법은 priority inheritance입니다. 3-06의 QEMU 실행에서 PI가 켜진 mutex로 같은 L·M·H 배치를 돌린 결과를 볼 수 있습니다.
 
 ## 검출 도구
 

@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  dev/.style={cls, minimum width=24mm, minimum height=12mm},
+  small/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% ---- row of devices; every drive has a small switch inside
+\node[dev, fill=absfill, draw=absbord, align=center] (ctl) at (0,0) {제어기};
+\foreach \n/\x/\t in {d1/4/드라이브 1, d2/8/드라이브 2, d10/13/드라이브 10} {
+  \node[dev, fill=impfill, draw=impbord, minimum height=17mm] (\n) at (\x,0) {};
+  \node[small, anchor=north] at (\x,0.75) {\t};
+  \node[rectangle, draw=neutbord, fill=neutfill, minimum width=16mm, minimum height=6mm,
+        font=\sffamily\footnotesize, text=inkc] at (\x,-0.35) {스위치};
+}
+\node[dev, fill=clifill, draw=clibord] (cam) at (17,0) {카메라};
+\node[font=\sffamily\large, text=mutec] at (10.5,0) {···};
+% ---- cables, data flows to the left
+\draw[flow] (d1.west) -- (ctl.east);
+\draw[flow] (d2.west) -- (d1.east);
+\draw[flow] (10.05,0) -- (d2.east);
+\draw[flow] (d10.west) -- (10.95,0);
+\draw[flow] (cam.west) -- (d10.east);
+% ---- what travels
+\draw[flow, draw=focusc, line width=1pt] (13,-1.35) -- (13,-1.9) -- (0,-1.9) -- (0,-0.75);
+\node[small, text=focusc, fill=white, inner sep=3pt] at (6.5,-1.9) {드라이브 10의 위치값: 1 ms마다, 출력 포트 10개를 지난다};
+\draw[flow, draw=clibord, line width=1pt] (17,0.7) -- (17,1.7) -- (0,1.7) -- (0,0.7);
+\node[small, fill=white, inner sep=3pt] at (8.5,1.7) {사진: 4.3 ms마다 가장 긴 프레임 20개, 같은 케이블};
+\end{tikzpicture}
+\end{document}

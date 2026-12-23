@@ -94,7 +94,7 @@ ACS 설정을 바꾸는 Linux v6.12 커널 인자는 `kernel-parameters.txt:4636
 - [Ch 2: TLP — Transaction Layer Packet](/blog/embedded/hardware/pcie/chapter02-tlp) — Tag·non-posted 요청
 - [Ch 6: Power Management — D·L-state·ASPM](/blog/embedded/hardware/pcie/chapter06-power-management) — L0p의 자리
 - [Ch 8: Data Link Layer — FLIT Mode](/blog/embedded/hardware/pcie/chapter08-dllp) — Flit과 DLLP
-- [Ch 9: Physical Layer — Equalization·SerDes](/blog/embedded/hardware/pcie/chapter09-physical-layer) — Lane Margining의 맥락
+- [Ch 9: Physical Layer — LTSSM·Equalization·SerDes](/blog/embedded/hardware/pcie/chapter09-physical-layer) — Lane Margining의 맥락
 - [Ch 11: DMA·IOMMU](/blog/embedded/hardware/pcie/chapter11-linux-dma) — ACS와 IOMMU group
 - [Ch 12: Virtualization I — SR-IOV·VFIO](/blog/embedded/hardware/pcie/chapter12-virtualization-1) — ACS와 pass-through
 - [원문 — pciutils 3.13.0 pcilmr.man](https://github.com/pciutils/pciutils/blob/v3.13.0/pcilmr.man)

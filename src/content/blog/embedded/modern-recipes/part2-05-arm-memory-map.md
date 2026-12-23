@@ -200,7 +200,7 @@ SECTIONS
 }
 ```
 
-CCM은 별도64KB 영역이며, 주소가 Code 영역(0x10000000)에 있어도 이름만으로 instruction fetch 가능 여부를 판단하면 안 됩니다. [ST RM0090 Rev22](https://www.st.com/resource/en/reference_manual/rm0090-stm32f405415-stm32f407417-stm32f427437-and-stm32f429439-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) 2.1은 CCM data RAM이 bus matrix 밖에 있고 CPU만 접근할 수 있다고 설명합니다. 따라서 STM32F407의 DMA buffer를 CCM에 배치하면 안 됩니다. 위 스크립트는 배치 예이며 완전한 startup script가 아닙니다. `.data` 복사·`.bss` 초기화·별도 `.ccmram` 초기화 정책과 vector/stack 배치는 [3-04 링커 스크립트 기초](/blog/embedded/modern-recipes/part3-04-linker-script-basics)와 함께 구성해야 합니다.
+CCM은 별도 64 KB 영역입니다. 주소가 Code 영역(0x10000000)에 있지만 D-bus에만 연결되어 있어 코드를 실행할 수 없습니다(RM0090 2.3.1). [ST RM0090 Rev22](https://www.st.com/resource/en/reference_manual/rm0090-stm32f405415-stm32f407417-stm32f427437-and-stm32f429439-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) 2.1은 CCM data RAM이 bus matrix 밖에 있고 CPU만 접근할 수 있다고 설명합니다. 따라서 STM32F407의 DMA buffer를 CCM에 배치하면 안 됩니다. 위 스크립트는 배치 예이며 완전한 startup script가 아닙니다. `.data` 복사·`.bss` 초기화·별도 `.ccmram` 초기화 정책과 vector/stack 배치는 [3-04 링커 스크립트 기초](/blog/embedded/modern-recipes/part3-04-linker-script-basics)와 함께 구성해야 합니다.
 
 ## 측정 / 비교
 
@@ -253,7 +253,7 @@ M7 TRM은 bit-banding에 의존하지 않는 코드만 M3/M4와 호환된다고 
 - MPU로 Normal non-cacheable을 만들 때는 TEX=001 C=0 B=0이고, PRIVDEFENA와 AP를 함께 설정해야 enable 직후 fault가 나지 않습니다.
 - Linker script는 `stm32f407xx.h`가 정의한 실제 주소를 기준으로 영역을 정의합니다.
 
-다음 편에서는 **ARM 캐시 (L1/L2)**를 다룹니다. Cortex-M7과 Cortex-A의 cache 관리입니다.
+다음 편에서는 **ARM 캐시** (L1/L2)를 다룹니다. Cortex-M7과 Cortex-A의 cache 관리입니다.
 
 ## 관련 항목
 

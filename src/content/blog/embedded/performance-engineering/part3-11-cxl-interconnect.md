@@ -172,23 +172,15 @@ CXL.io와 CXL.cache·CXL.mem이 ARB/MUX에서 같은 링크를 나눠 쓰므로,
 
 ## CXL.cache 트랜잭션 흐름
 
-CXL.cache는 MESI 상태를 디바이스와 호스트 사이로 넓힙니다. 데이터 단위는 64-byte cacheline입니다(3.2.1절). 명세 3.2.4절의 메시지로 디바이스가 line을 읽고, 호스트가 그 line에 쓰려는 흐름을 그리면 다음과 같습니다.
+CXL.cache를 쓰면 디바이스가 호스트 메모리의 64 B 라인을 자기 캐시에 두고 고칠 수 있습니다. 고치기 전에 호스트의 허락(`GO-E`)을 받고, CPU가 그 라인을 찾으면 호스트가 snoop으로 거둡니다. 한쪽이 라인을 오래 쥐면 링크를 건너는 메시지가 없고, 양쪽이 번갈아 고치면 매번 오갑니다. 이렇게 라인이 오가는 것을 ping-pong이라고 합니다.
 
-| 단계 | 메시지 | 명세 |
-|------|------|------|
-| 1 | Device → host D2H 요청. `RdShared`(Shared로 캐시) 또는 `RdOwn`(쓰기 가능 상태로 캐시) | 3.2.4.2.8, 3.2.4.2.7 |
-| 2 | 호스트가 다른 캐시의 상태를 확인하고 필요하면 snoop | 3.2.4.4 |
-| 3 | Host → device `GO` 응답. RspType에 MESI 상태(GO-S, GO-E, GO-M 등) | 3.2.4.5.2 |
-| 4 | 호스트 쪽 쓰기가 생기면 host → device H2D `SnpInv` | 3.2.4.4.2 |
-| 5 | 디바이스는 모든 사본을 무효화하고, dirty면 데이터를 돌려줌 | 3.2.4.4.2 |
-
-3.2.4.4.2절은 `SnpInv`를 "typically triggered by write requests"라고 적고, 받은 디바이스가 "must invalidate all cachelines"라고 정합니다. CXL.cache의 H2D 요청은 `SnpData`, `SnpInv`, `SnpCur` 세 가지이고(Table 3-26), 그중 무효화를 맡는 것이 `SnpInv`입니다. 이름에 Inv가 들어간 `MemInv`·`MemInvNT`는 CXL.mem 쪽 명령입니다. 호스트와 디바이스가 같은 line을 번갈아 쓰면 `RdOwn`과 `SnpInv`가 링크를 오가는 ping-pong이 생깁니다.
+메시지의 순서와, DMA나 AtomicOps로 충분한 경우는 [CXL Ch 7](/blog/embedded/hardware/cxl/chapter07-cxl-cache)에서 실행되는 모델로 따라갑니다.
 
 ## 자주 보는 함정과 안티패턴
 
 > ⚠️ CXL.cache에서 false sharing
 
-CXL.cache의 coherency 단위는 64-byte line입니다(3.2.1절). 같은 line을 호스트와 디바이스가 번갈아 쓰면 위 4~5단계가 쓰기마다 반복됩니다. `alignas(64)`로 라인을 분리하고, 디바이스가 쓰는 영역과 호스트가 쓰는 영역을 처음부터 다른 line에 둡니다.
+CXL.cache도 64 B 라인 단위로 허락을 주고받습니다. 겹치는 변수가 없어도 같은 라인을 호스트와 디바이스가 번갈아 쓰면 쓰기마다 메시지가 오갑니다. `alignas(64)`로 라인을 분리하고, 디바이스가 쓰는 영역과 호스트가 쓰는 영역을 처음부터 다른 라인에 둡니다. 메시지 수로 본 비용은 [CXL Ch 7](/blog/embedded/hardware/cxl/chapter07-cxl-cache#한-라인에-두-카운터를-두면)에 있습니다.
 
 > ⚠️ CXL.mem을 hot data 저장소로 사용
 
@@ -211,7 +203,7 @@ Sun et al.의 세 디바이스 중 가장 빠른 CXL-A도 원격 소켓 DDR5보�
 - 실제 CXL 디바이스의 ld 지연은 원격 소켓 DDR5 대비 35% 증가부터 거의 3배까지 디바이스마다 갈립니다(Sun et al., MICRO 2023, 4.1절).
 - 68B flit은 16B slot 4개 + 2B CRC + ARB/MUX 2B입니다. 대역폭 모델은 이 오버헤드를 넣거나 실측값으로 세웁니다.
 
-다음 편은 [3-12: CXL.mem 지연·대역폭 실측](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)으로, 토폴로지별로 지연을 어떻게 재는지 이어서 봅니다.
+다음 편은 [3-12: CXL.mem 지연·대역폭 실측](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)으로, CXL로 옮긴 작업이 얼마나 느려질지 예측하고, 지연 시간을 직접 재는 방법을 이어서 봅니다.
 
 ## 관련 항목
 

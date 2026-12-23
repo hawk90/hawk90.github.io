@@ -1,0 +1,41 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  ask/.style={cls, draw=absbord, fill=absfill, minimum width=54mm, minimum height=13mm},
+  fate/.style={cls, minimum width=66mm, minimum height=13mm},
+  via/.style={font=\sffamily\footnotesize, text=mutec}
+]
+
+\node[ask] (a) at (0, 0)    {새 커널에\\같은 기능이 있나?};
+\node[ask] (b) at (0, -2.2) {우리 보드에서만\\쓸 기능인가?};
+\node[ask] (c) at (0, -4.4) {더 새로운 메인라인에\\같은 고침이 있나?};
+
+\node[fate, draw=neutbord, fill=neutfill] (drop)  at (8.4, 0)    {버린다\\새 커널의 코드를 쓴다};
+\node[fate, draw=hibord, fill=hifill]     (carry) at (8.4, -2.2) {들고 간다\\이유를 패치에 적는다};
+\node[fate, draw=impbord, fill=impfill]   (back)  at (8.4, -4.4) {백포트로 바꾼다\\버릴 버전을 적고 stable에 요청한다};
+\node[fate, draw=prpbord, fill=prpfill]   (send)  at (8.4, -6.6) {메인라인에 보낸다\\들어갈 때까지 들고 간다};
+
+\draw[arr] (a) -- node[via, above] {예} (drop);
+\draw[arr] (b) -- node[via, above] {예} (carry);
+\draw[arr] (c) -- node[via, above] {예} (back);
+\draw[arr] (a) -- node[via, right=1mm] {아니오} (b);
+\draw[arr] (b) -- node[via, right=1mm] {아니오} (c);
+\draw[arr] (c.south) |- node[via, pos=0.75, above] {아니오} (send.west);
+
+\node[cls, draw=warnbord, fill=warnfill, minimum width=66mm, minimum height=13mm] (test) at (8.4, -9.2)
+  {어느 쪽이든 빌드하고 부팅해\\기능을 확인한다};
+\draw[arr] (send) -- (test);
+\coordinate (bus) at (12.5, -2.2);
+\draw[edge] (drop.east) -| (bus);
+\draw[edge] (carry.east) -- (bus);
+\draw[edge] (back.east) -| (bus);
+\draw[arr] (bus) |- (test.east);
+
+\end{tikzpicture}
+\end{document}

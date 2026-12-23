@@ -110,7 +110,7 @@ int my_check(void *p) {
 }
 ```
 
-tail 값을 `n` 바로 뒤에 두므로, 그 4바이트가 정렬되지 않은 주소일 수 있습니다. Cortex-M4는 일반 `LDR`/`STR`의 비정렬 접근을 허용하지만(`CCR.UNALIGN_TRP`가 0일 때, ARMv7-M ARM A3.2.1), 다른 코어로 옮길 때는 tail을 4바이트 경계로 올립니다.
+tail 값을 `n` 바로 뒤에 두므로, 그 4바이트가 정렬되지 않은 주소일 수 있습니다. Cortex-M4는 일반 `LDR`/`STR`의 비정렬 접근을 허용하지만(`CCR.UNALIGN_TRP`가 0일 때, ARMv7-M ARM A3.2.1), 어긋난 `uint32_t *`를 역참조하는 동작은 C 표준이 보장하지 않습니다. 실제 코드에서는 tail을 `memcpy()`로 읽고 쓰거나 4바이트 경계로 올립니다. 이유는 [8-02](/blog/embedded/modern-recipes/part8-02-memory-alignment)에서 다룹니다.
 
 ## 도구 3 — MPU guard
 

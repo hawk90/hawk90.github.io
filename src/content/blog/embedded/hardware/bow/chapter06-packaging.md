@@ -324,7 +324,7 @@ BoW 시리즈를 여기서 마칩니다. 1장에서 *BoW의 정체*를, 2장에�
 - [Ch 4: BoW Memory](/blog/embedded/hardware/bow/chapter04-bow-memory)
 - [Ch 5: BoW Flexi](/blog/embedded/hardware/bow/chapter05-bow-flexi)
 - [UCIe Ch 1: 개요](/blog/embedded/hardware/ucie/chapter01-overview)
-- [HBM Ch 1: 메모리 스택](/blog/embedded/hardware/hbm/chapter01-overview)
+- [HBM Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
 - [CXL Ch 1: 개요](/blog/embedded/hardware/cxl/chapter01-cxl-position)
 - [원문 — OCP ODSA BoW Specification](https://www.opencompute.org/projects/ocp-server/odsa)
 - [원문 — IEEE 1149.6 boundary scan](https://standards.ieee.org/ieee/1149.6/)

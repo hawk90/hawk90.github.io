@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  src/.style={cls, draw=neutbord, fill=neutfill, font=\sffamily\footnotesize, minimum width=46mm, minimum height=13mm},
+  tool/.style={cls, draw=hibord, fill=hifill, font=\sffamily\footnotesize, minimum width=34mm, minimum height=16mm},
+  res/.style={cls, font=\sffamily\footnotesize, minimum width=58mm, minimum height=15mm},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+\node[src] (i) at (0,4.4) {출고 이미지\\[2pt]thermo.img};
+\node[src] (r) at (0,2.2) {실행 기록\\[2pt]boot.sh가 남긴 runtime.txt};
+\node[src] (p) at (0,0)   {공장 라벨, SBOM\\[2pt]고객에게 공개한 페이지};
+\node[tool] (t) at (5.6,2.2) {evidence.py\\[2pt]실행 기록과 답을\\이미지 해시로 묶음};
+\node[res, draw=neutbord, fill=neutfill] (m) at (11.8,4.4) {MACHINE: 스크립트가 본 것\\[2pt]problem, no evidence, seen, not found};
+\node[res, draw=neutbord, fill=neutfill] (h) at (11.8,2.2) {PERSON: 팀이 정하고 서명\\[2pt]open, answered};
+\node[res, draw=neutbord, fill=neutfill] (e) at (11.8,0) {EXPERT: 법률가, 인증기관, 시험소\\[2pt]open, answered};
+\draw[go] (i.east) -- (t.north west);
+\draw[go] (r.east) -- (t.west);
+\draw[go] (p.east) -- (t.south west);
+\draw[go] (t.north east) -- (m.west);
+\draw[go] (t.east) -- (h.west);
+\draw[go] (t.south east) -- (e.west);
+\end{tikzpicture}
+\end{document}

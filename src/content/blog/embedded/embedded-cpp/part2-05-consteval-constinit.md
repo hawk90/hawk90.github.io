@@ -27,7 +27,7 @@ int b = square(read_input());        // 런타임 — 의도 아님
 
 `b`도 컴파일이 되어 버립니다. 컴파일 타임만 허용하고 싶었지만 막을 수 없습니다.
 
-C++20의 **`consteval`**과 **`constinit`**이 이 빈틈을 메웁니다.
+C++20의 **`consteval`과** **`constinit`이** 이 빈틈을 메웁니다.
 
 - `consteval`은 함수가 컴파일 타임에만 호출되도록 강제합니다. 런타임 호출은 컴파일 에러입니다.
 - `constinit`은 지정한 static/thread 저장 기간 변수의 동적 초기화를 금지합니다. 초기값을 RAM에 복사하는 시작 코드나 이후 읽기·수정 비용까지 제거하지는 않습니다. `constinit int counter = 0;`과 `constinit int pi_thousand = 3141;`을 arm-none-eabi-g++ 16.2.0으로 컴파일하면 `counter`는 `.bss`, `pi_thousand`는 `.data`에 놓였고 `.init_array`는 없었습니다. `.data`에 놓인 값은 [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code)의 Reset_Handler가 Flash에서 RAM으로 복사합니다.

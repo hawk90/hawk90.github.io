@@ -1,0 +1,47 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=4.3cm, y=1cm,
+  lab/.style={font=\sffamily\footnotesize, anchor=east, text=inkc},
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% x = ms after the first byte starts; edges come from lab_turns and lab_slow
+\newcommand{\bx}[5]{\filldraw[fill=#1fill, draw=#1bord] (#2,#4) rectangle (#3,#4+0.6); \node[txt] at ({(#2+#3)/2},#4+0.3) {#5};}
+
+\node[head] at (-0.62,6.05) {버퍼 절반의 주인};
+\node[lab] at (-0.05,5.3) {앞 절반};
+\bx{abs}{0}{0.696}{5.0}{DMA가 씀}
+\bx{imp}{0.696}{1.390}{5.0}{CPU가 읽음}
+\bx{abs}{1.390}{2.084}{5.0}{DMA가 씀}
+\bx{imp}{2.084}{2.779}{5.0}{CPU가 읽음}
+\node[lab] at (-0.05,4.4) {뒤 절반};
+\bx{neut}{0}{0.696}{4.1}{아직 비어 있음}
+\bx{abs}{0.696}{1.390}{4.1}{DMA가 씀}
+\bx{imp}{1.390}{2.084}{4.1}{CPU가 읽음}
+\bx{abs}{2.084}{2.779}{4.1}{DMA가 씀}
+
+\node[head] at (-0.62,3.35) {한 바이트에 0.15 ms를 쓰는 CPU};
+\node[lab] at (-0.05,2.6) {앞 절반 읽기};
+\bx{imp}{0.696}{1.390}{2.3}{}
+\bx{warn}{1.390}{1.896}{2.3}{주인은 DMA}
+\node[lab] at (-0.05,1.7) {뒤 절반 읽기};
+\bx{imp}{1.896}{2.084}{1.4}{}
+\bx{warn}{2.084}{2.779}{1.4}{주인은 DMA}
+
+\begin{scope}[on background layer]
+\foreach \t/\n in {0.696/HT,1.390/TC,2.084/HT,2.779/TC} {
+  \draw[draw=edgesc, dashed] (\t,0.95) -- (\t,5.95);
+  \node[txt, anchor=south] at (\t,5.95) {\n};
+}
+\end{scope}
+\draw[draw=edgesc] (0,0.95) -- (2.9,0.95);
+\foreach \t/\n in {0/0,0.696/0.70,1.390/1.39,2.084/2.08,2.779/2.78} { \draw[draw=edgesc] (\t,0.95) -- (\t,0.85); \node[txt, anchor=north] at (\t,0.82) {\n}; }
+\node[txt, anchor=west] at (2.9,0.6) {ms};
+\end{tikzpicture}
+\end{document}

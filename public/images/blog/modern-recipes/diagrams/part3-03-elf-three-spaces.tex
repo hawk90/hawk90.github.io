@@ -1,0 +1,63 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  adr/.style={font=\ttfamily\footnotesize, text=mutec, anchor=east},
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\small, text=inkc},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+% every number comes from: readelf -SlW good.elf (heights are not to scale)
+\newcommand{\bx}[6]{\filldraw[fill=#1fill, draw=#1bord, line width=0.5pt] (#2,#4) rectangle (#3,#5); \node[txt] at ({(#2+#3)/2},{(#4+#5)/2}) {#6};}
+
+% column 1: file, x 0..3.4
+\node[head] at (1.7,8.75) {파일 good.elf (offset)};
+\bx{neut}{0}{3.4}{7.6}{8.3}{\footnotesize ELF header, program header}
+\bx{neut}{0}{3.4}{6.9}{7.6}{빈칸 3,980 B}
+\bx{abs}{0}{3.4}{6.2}{6.9}{.vectors}
+\bx{abs}{0}{3.4}{5.3}{6.2}{.text}
+\bx{abs}{0}{3.4}{4.6}{5.3}{.rodata}
+\bx{neut}{0}{3.4}{3.9}{4.6}{빈칸 2,400 B}
+\bx{hi}{0}{3.4}{3.2}{3.9}{.data 초기값 8 B}
+\bx{neut}{0}{3.4}{2.1}{3.2}{.debug\_*, .symtab 등}
+\node[adr] at (-0.15,8.3) {0x0000};
+\node[adr] at (-0.15,6.9) {0x1000};
+\node[adr] at (-0.15,6.2) {0x10c0};
+\node[adr] at (-0.15,5.3) {0x163c};
+\node[adr] at (-0.15,4.6) {0x16a0};
+\node[adr] at (-0.15,3.9) {0x2000};
+\node[adr] at (-0.15,3.2) {0x2008};
+\node[txt, text=mutec] at (1.7,1.75) {회색 칸은 플래시에 쓰지 않음};
+
+% column 2: flash, x 7..10
+\node[head] at (8.5,8.75) {플래시 (PhysAddr)};
+\bx{abs}{7}{10}{6.2}{6.9}{.vectors}
+\bx{abs}{7}{10}{5.3}{6.2}{.text}
+\bx{abs}{7}{10}{4.6}{5.3}{.rodata}
+\bx{hi}{7}{10}{3.9}{4.6}{.data 초기값 8 B}
+\node[adr] at (6.85,6.9) {0x0000};
+\node[adr] at (6.85,6.2) {0x00c0};
+\node[adr] at (6.85,5.3) {0x063c};
+\node[adr] at (6.85,4.6) {0x06a0};
+\node[adr] at (6.85,3.9) {0x06a8};
+
+% column 3: RAM, x 13.6..16.6
+\node[head] at (15.1,8.75) {RAM (VirtAddr)};
+\bx{hi}{13.6}{16.6}{3.9}{4.6}{.data 8 B}
+\bx{cli}{13.6}{16.6}{2.7}{3.9}{.bss 516 B}
+\node[adr, anchor=west] at (16.75,4.6) {0x20000000};
+\node[adr, anchor=west] at (16.75,3.9) {0x20000008};
+\node[adr, anchor=west] at (16.75,2.7) {0x2000020c};
+
+% flows
+\draw[go, draw=absbord] (3.4,5.75) -- node[txt, above, pos=0.42] {LOAD 0} (5.75,5.75);
+\draw[go, draw=hibord] (3.4,3.55) -- node[txt, below, pos=0.6] {LOAD 1} (4.9,3.55) -- (4.9,4.25) -- (5.75,4.25);
+\draw[go, draw=hibord] (10,4.25) -- node[txt, above, pos=0.5] {startup이 복사} (13.5,4.25);
+\node[txt, text=mutec] at (15.1,2.35) {.bss는 startup이 0으로 채움};
+\end{tikzpicture}
+\end{document}

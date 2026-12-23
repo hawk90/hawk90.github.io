@@ -240,7 +240,7 @@ static 저장 공간은 객체가 사용되는 동안 살아 있어야 합니다
 
 > ⚠️ Mutex 대신 semaphore로 보호
 
-semaphore로 자원을 보호하면 PI가 없어 Mars Pathfinder와 같은 구조의 inversion이 생깁니다. 임계 자원에는 mutex를 씁니다.
+semaphore로 자원을 보호하면 PI가 없어, 상속이 꺼진 mutex를 쓴 Mars Pathfinder와 같은 구조의 inversion이 생깁니다. 임계 자원에는 mutex를 씁니다.
 
 > ⚠️ Counting semaphore의 max 초과 give
 

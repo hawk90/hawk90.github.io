@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> U-Boot가 이상할 때 쓰는 도구는 단계마다 다릅니다. **시리얼 드라이버 전에는 DEBUG UART, 초기화 순서는 파일별 `#define DEBUG`, relocation 뒤 코드는 `reloc off`만큼 옮긴 심볼로 gdb, 죽은 뒤에는 예외 덤프의 `elr (reloc)`과 `addr2line`**입니다. 이 글은 네 가지를 같은 U-Boot에서 모두 실제로 실행합니다.
+> U-Boot가 이상할 때 쓰는 도구는 단계마다 다릅니다. **시리얼 드라이버 전에는 DEBUG UART, 초기화 순서는 파일별 `#define DEBUG`, relocation 뒤 코드는 `reloc off`만큼 옮긴 심볼로 gdb, 죽은 뒤에는 예외 덤프의 `elr (reloc)`과 `addr2line`입니다**. 이 글은 네 가지를 같은 U-Boot에서 모두 실제로 실행합니다.
 
 기준은 U-Boot **v2024.04** `qemu_arm64_defconfig`에 `CONFIG_DEBUG_UART`(PL011)를 켜고 `lib/initcall.c` 맨 위에 `#define DEBUG`를 넣은 디버그 빌드입니다. QEMU 11.1.3 `virt`에서 실행했고 gdb는 `aarch64-elf-gdb` 18.1입니다. v2024.04 `doc/develop/driver-model/debugging.rst`가 권하는 순서(`#define DEBUG`, 로그 레벨, `CONFIG_LOG_ERROR_RETURN`, DEBUG UART, JTAG)를 따라가되, 결과는 모두 이 빌드에서 얻은 것입니다.
 

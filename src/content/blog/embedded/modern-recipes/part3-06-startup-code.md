@@ -358,11 +358,11 @@ CFSR 0x00080000은 UsageFault의 NOCP(bit 19, coprocessor 접근 불가)이고, 
 - newlib의 `__libc_init_array`는 `.preinit_array` → `_init` → `.init_array` 순으로 호출하고, 빠지면 생성자가 조용히 생략됩니다.
 - CPACR을 켜지 않은 hard-float 이미지는 첫 FPU 명령에서 NOCP fault가 납니다.
 
-다음 편에서는 **C 런타임 (crt0)**을 다룹니다. newlib의 `_start`와 system call stub입니다.
+다음 편에서는 **C 런타임** (crt0)을 다룹니다. newlib의 `_start`와 system call stub입니다.
 
 ## 관련 항목
 
 - [3-04: 링커 스크립트 기초](/blog/embedded/modern-recipes/part3-04-linker-script-basics)
-- [3-05: 링커 스크립트 고급](/blog/embedded/modern-recipes/part3-05-linker-script-advanced)
+- [3-05: 링커 스크립트 고급](/blog/embedded/modern-recipes/part3-05-linker-script-advanced) — `.data` 말고도 복사할 섹션이 있을 때의 복사 표와 생성자 순서
 - [3-07: C 런타임 (crt0)](/blog/embedded/modern-recipes/part3-07-c-runtime)
 - 더 깊이 — [Embedded C++ for Real Systems: 초기화 순서](/blog/embedded/embedded-cpp/00-preface)

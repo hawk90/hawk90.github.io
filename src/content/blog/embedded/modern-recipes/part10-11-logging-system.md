@@ -141,21 +141,19 @@ per call: V1 3.0, V2 336.6, V3 319.6, V4 13.0 insns/call
 
 ## Layer 4 — SWO / RTT 출력
 
-ring을 비우는 쪽은 hot path가 아니므로 느려도 됩니다. ITM stimulus port 0으로 내보내는 예입니다. port 레지스터를 읽었을 때 bit 0이 1이면 FIFO가 받을 준비가 된 것입니다([Embedded Debugging 2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)의 ITM 절).
+ring을 비우는 쪽은 hot path가 아니므로 느려도 됩니다. ITM stimulus port 0으로 내보내는 예입니다. port 레지스터를 읽었을 때 bit 0이 1이면 FIFO가 받을 준비가 된 것입니다([Embedded Debugging 2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)의 ITM 절). 자리가 없으면 기다리지 않고 돌아옵니다. 남은 글자는 ring에 그대로 있으므로 다음에 다시 보냅니다.
 
 ```c
-static inline void swo_put(char c) {
-    if ((ITM->TER & 1) && (ITM->TCR & 1)) {
-        while (ITM->PORT[0].u32 == 0) ;
-        ITM->PORT[0].u8 = c;
-    }
+static inline bool swo_try_put(char c) {
+    if ((ITM->TCR & 1) == 0 || (ITM->TER & 1) == 0 || ITM->PORT[0].u32 == 0)
+        return false;                    /* ITM is off, or no room now */
+    ITM->PORT[0].u8 = (uint8_t)c;
+    return true;
 }
 
 void log_flush_swo(void) {
-    while (g_tail != g_head) {
-        swo_put(g_log[g_tail]);
+    while (g_tail != g_head && swo_try_put(g_log[g_tail]))
         g_tail = (g_tail + 1) & (LOG_RING - 1);
-    }
 }
 ```
 

@@ -2,7 +2,7 @@
 title: "I2C 드라이버 구현 — STM32F405/407 Master·Repeated START·Clock Stretching·Bus Recovery"
 slug: "embedded/modern-recipes/part4-09-i2c-driver"
 date: 2026-04-13T09:43:00
-description: "NACK·clock stretching·SDA 고착에서 멈추지 않는 STM32F405/407 polling I2C master. 1·2·N byte 수신 순서, repeated START read, 모든 대기의 timeout, 9-clock bus recovery."
+description: "NACK·clock stretching·SDA 고착에서 멈추지 않는 STM32F405/407 polling I2C master. 1·2·N byte 수신 순서, repeated START read, 모든 대기의 timeout, clock마다 STOP을 시도하는 bus recovery."
 series: "Modern Embedded Recipes"
 seriesOrder: 43
 tags: [recipes, bare-metal, i2c]
@@ -79,6 +79,7 @@ void i2c_init_fm(void) {
     I2C1->CR1 = I2C_CR1_SWRST;
     I2C1->CR1 = 0;
 
+    I2C1->OAR1  = 1u << 14;        // reserved bit: software must keep it at 1
     I2C1->CR2   = 42u;             // FREQ = PCLK1 in MHz
     I2C1->CCR   = I2C_CCR_FS | 35; // Fm, DUTY=0
     I2C1->TRISE = 13;
@@ -86,7 +87,7 @@ void i2c_init_fm(void) {
 }
 ```
 
-순서는 HAL v1.8.5 `HAL_I2C_Init()`과 같습니다. HAL은 `__HAL_I2C_DISABLE()`로 PE를 끄고, SWRST를 set했다가 지운 뒤, CR2의 FREQ, TRISE, CCR을 쓰고 마지막에 `__HAL_I2C_ENABLE()`로 PE를 켭니다.
+순서는 HAL v1.8.5 `HAL_I2C_Init()`과 같습니다. HAL은 `__HAL_I2C_DISABLE()`로 PE를 끄고, SWRST를 set했다가 지운 뒤, CR2의 FREQ, TRISE, CCR, OAR1을 쓰고 마지막에 `__HAL_I2C_ENABLE()`로 PE를 켭니다.
 
 ### 2. 공통 단계와 Write (master TX)
 
@@ -176,7 +177,10 @@ static int i2c_rx(uint8_t addr7, uint8_t *buf, size_t n) {
         I2C1->CR1 &= ~I2C_CR1_ACK;
         I2C1->CR1 |= I2C_CR1_POS;
         (void)I2C1->SR1; (void)I2C1->SR2;
-        if ((e = wait_sr1(I2C_SR1_BTF))) return i2c_abort(e);
+        if ((e = wait_sr1(I2C_SR1_BTF))) {
+            I2C1->CR1 &= ~I2C_CR1_POS;        // do not leak POS into the next transfer
+            return i2c_abort(e);
+        }
         I2C1->CR1 |= I2C_CR1_STOP;
         buf[0] = I2C1->DR;
         buf[1] = I2C1->DR;
@@ -224,7 +228,7 @@ int i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *buf, size_t n) {
 }
 ```
 
-1-byte 분기는 HAL v1.8.5 `HAL_I2C_Master_Receive()`의 Size = 1 분기(ACK clear → ADDR clear → STOP)와 같은 순서이고, HAL처럼 그 사이에 interrupt를 막지 않습니다. 이 분기의 RxNE timeout은 STOP을 이미 요청한 뒤라 `i2c_abort`를 거치지 않습니다.
+1-byte 분기는 HAL v1.8.5 `HAL_I2C_Master_Receive()`의 Size = 1 분기(ACK clear → ADDR clear → STOP)와 같은 순서이고, HAL처럼 그 사이에 interrupt를 막지 않습니다. ADDR을 지우면 clock이 다시 나가므로, 그 직후 긴 interrupt가 끼면 STOP 요청이 늦어집니다. 그런 interrupt가 있는 firmware라면 ADDR clear와 STOP 두 줄 동안만 PRIMASK를 저장하고 interrupt를 막았다가 되돌립니다. 이 분기의 RxNE timeout은 STOP을 이미 요청한 뒤라 `i2c_abort`를 거치지 않습니다.
 
 2-byte 분기 끝에서 POS를 다시 끕니다. HAL LL `stm32f4xx_ll_i2c.h`의 설명대로 POS가 켜져 있으면 "the ACK bit controls the (N)ACK of the next byte received"이고, 꺼져 있어야 "the current byte"를 제어하므로, 다음 transaction의 1·3+ byte 순서가 기대하는 상태로 되돌립니다. `i2c_read`는 register 주소 없이 바로 읽는 장치(명령 write 뒤 결과를 읽는 센서 등)에 씁니다. 두 read 함수는 읽을 byte가 없으면 버스를 건드리지 않고 0을 돌려줍니다.
 
@@ -256,17 +260,17 @@ int i2c_bus_recover(void) {
     gpio_init(GPIOB, 9, &(gpio_config_t){.mode=GPIO_MODE_OUTPUT, .otype=GPIO_OTYPE_OD});
     if (scl_release()) return -5;
 
+    // clock only while SDA is low: an extra clock could complete a half-sent byte
     for (int i = 0; i < 9 && !(GPIOB->IDR & (1u << 9)); i++) {
         GPIOB->BSRR = (1u << (8 + 16)); delay_us_dwt(5, CPU_HZ);   // SCL low
-        if (scl_release()) return -5;                               // SCL high
+        GPIOB->BSRR = (1u << (9 + 16)); delay_us_dwt(5, CPU_HZ);   // SDA low (SCL low: no START)
+        if (scl_release()) {                                        // SCL high
+            GPIOB->BSRR = (1u << 9);
+            return -5;
+        }
+        GPIOB->BSRR = (1u << 9);        delay_us_dwt(5, CPU_HZ);   // SDA high: STOP, if the target let go
     }
     if (!(GPIOB->IDR & (1u << 9))) return -4;
-
-    // STOP: SDA low -> high while SCL is high
-    GPIOB->BSRR = (1u << (8 + 16)); delay_us_dwt(5, CPU_HZ);   // SCL low
-    GPIOB->BSRR = (1u << (9 + 16)); delay_us_dwt(5, CPU_HZ);   // SDA low (SCL low: no START)
-    if (scl_release()) return -5;                               // SCL high
-    GPIOB->BSRR = (1u << 9);        delay_us_dwt(5, CPU_HZ);   // SDA high: STOP
 
     i2c_init_fm();      // back to AF4, SWRST, reprogram timing
     return 0;
@@ -308,9 +312,9 @@ qemu-system-arm -M b-l475e-iot01a -nographic -kernel od.elf -monitor stdio -seri
 
 `r[0]`부터 차례로 pull-up 입력의 IDR, ODR의 reset 값, ODR을 둔 채 open-drain 출력으로 바꾼 직후의 IDR, BSRR로 ODR을 1로 쓴 뒤의 IDR입니다.
 
-pull-up만 걸린 입력에서 1로 읽히던 선이, ODR을 건드리지 않은 채 open-drain 출력으로 바꾸자 0이 됐습니다. reset 값 그대로인 ODR = 0이 선을 끌어내린 것입니다. I2C 버스에서 이 일이 SDA에 일어나면 MCU가 SDA를 스스로 붙잡고, 9-clock 루프는 SDA high를 끝내 보지 못해 -4로 끝납니다. 출력 상태에서 IDR로 선을 읽을 수 있다는 것도 같은 실행에서 확인됩니다. QEMU는 logic level만 모델링하므로 이 확인은 순서에 대한 것이고, 전기적 특성은 보드에서 봅니다.
+pull-up만 걸린 입력에서 1로 읽히던 선이, ODR을 건드리지 않은 채 open-drain 출력으로 바꾸자 0이 됐습니다. reset 값 그대로인 ODR = 0이 선을 끌어내린 것입니다. I2C 버스에서 이 일이 SDA에 일어나면 MCU가 SDA를 스스로 붙잡고, recovery 루프는 SDA high를 끝내 보지 못해 -4로 끝납니다. 출력 상태에서 IDR로 선을 읽을 수 있다는 것도 같은 실행에서 확인됩니다. QEMU는 logic level만 모델링하므로 이 확인은 순서에 대한 것이고, 전기적 특성은 보드에서 봅니다.
 
-마지막 STOP 순서는 UM10204 3.1.4의 정의에서 나옵니다. SCL이 high인 동안 SDA가 high에서 low로 바뀌면 START, low에서 high로 바뀌면 STOP입니다. 그래서 SDA는 SCL이 low일 때 내려 START를 만들지 않고, SCL을 올린 뒤에 SDA를 올려 STOP을 냅니다.
+루프 안의 STOP 순서는 UM10204 3.1.4의 정의에서 나옵니다. SCL이 high인 동안 SDA가 high에서 low로 바뀌면 START, low에서 high로 바뀌면 STOP입니다. 그래서 SDA는 SCL이 low일 때 내려 START를 만들지 않고, SCL을 올린 뒤에 SDA를 올려 STOP을 냅니다. target이 아직 SDA를 잡고 있으면 SDA가 올라오지 않으므로 다음 clock으로 갑니다. STOP을 clock마다 시도하고 그때마다 SDA를 다시 읽는 이유는 [1-06](/blog/embedded/modern-recipes/part1-06-i2c-hardware#클록-아홉-개만-보내면-안-되는-이유)에서 실험으로 봅니다. 9개를 다 보낸 뒤 STOP을 한 번만 내면, 쓰기 도중에 끊긴 target에 `0xFF`를 쓰거나 SDA가 아직 low인데 성공으로 끝날 수 있습니다. 처음부터 SDA가 high이면 clock 없이 끝내는 이유도 그 절에 있습니다.
 
 `scl_release()`는 SCL을 놓은 뒤 IDR로 선이 실제로 올라왔는지 확인합니다. target이 SCL을 붙잡고 있으면 -5로 끝나고, 이때는 위 Bus clear 절차대로 HW reset이나 전원 재투입을 합니다. 5 µs low와 "올라온 뒤 5 µs" high는 UM10204 Table 11 Standard-mode의 tLOW 최소 4.7 µs, tHIGH 최소 4.0 µs, tSU;STO 최소 4.0 µs를 만족합니다. `i2c_init_fm()`은 HAL `HAL_I2C_Init()`처럼 SWRST로 peripheral을 다시 초기화하고 AF4로 핀을 되돌립니다. 이 함수는 버스가 풀린 경우(반환값 0)에만 부릅니다.
 
@@ -331,7 +335,7 @@ pull-up만 걸린 입력에서 1로 읽히던 선이, ODR을 건드리지 않은
 
 | 반환값 | 기대 파형 | 다음 조치 |
 | --- | --- | --- |
-| 0 | SDA가 풀린 뒤 STOP(SCL high에서 SDA low → high) | transaction 재시도 |
+| 0 | SDA가 low였다면 풀린 clock에서 STOP(SCL high에서 SDA low → high). 처음부터 high였다면 clock 없음 | transaction 재시도 |
 | -4 | SCL clock 9개 뒤에도 SDA low | HW reset 또는 전원 재투입(UM10204 3.1.16) |
 | -5 | SCL을 놓은 뒤에도 low에 머묾 | HW reset 또는 전원 재투입(UM10204 3.1.16) |
 
@@ -346,9 +350,9 @@ datasheet의 7-bit 주소(예: `0x76`)는 주소 byte의 bit 7:1에 들어가고
 - 모든 flag 대기에 AF 검사와 timeout을 붙이고, START 전에는 BUSY가 풀리기를 기다립니다.
 - 수신은 byte 수에 따라 HAL `HAL_I2C_Master_Receive()`와 같은 세 순서를 따르고, 2·3+ byte의 마지막 부분은 BTF를 기다린 뒤 ACK·STOP을 겁니다.
 - CCR·TRISE는 HAL 매크로와 같은 식으로 PCLK1에서 계산하고(42 MHz Fm: CCR 35, TRISE 13), 실제 SCL은 보드에서 잽니다.
-- recovery는 ODR을 먼저 1로 쓰고 SCL이 실제로 올라오는지 확인하며, 풀리지 않으면 HW reset·전원 재투입으로 넘어갑니다.
+- recovery는 ODR을 먼저 1로 쓰고, clock마다 SCL이 올라왔는지 확인하고 STOP을 시도하며, 풀리지 않으면 HW reset·전원 재투입으로 넘어갑니다.
 
-다음 편은 **DMA 기초**입니다. memory-to-memory·peripheral·circular mode를 다룹니다.
+다음 편은 **DMA 기초**입니다. 버퍼가 언제 DMA의 것이고 언제 CPU의 것인지를 UART 수신으로 살펴봅니다.
 
 ## 관련 항목
 

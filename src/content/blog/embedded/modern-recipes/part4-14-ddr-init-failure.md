@@ -319,4 +319,4 @@ DDR3-1600의 tCK 1.25 ns에서는 위 값들이 딱 나누어떨어지지만, �
 - [4-13: Flash 프로그래밍](/blog/embedded/modern-recipes/part4-13-flash-programming) — 칩 안 Flash를 지우고 쓰는 앞 편
 - [Bootloader Internals: DDR Controller 프로그래밍과 PHY Training](/blog/embedded/bootloader/chapter09-dram-init) — SPL이 DDR을 초기화하는 흐름과 QEMU에서 돌린 `mtest`
 - [Bootloader Internals: DDR training 깊이](/blog/embedded/bootloader/chapter26-ddr-training) — i.MX8M 코드로 보는 training 결과 해석
-- [BSP Development: DDR 매개변수 결정](/blog/embedded/bsp/chapter05-ddr-params) — i.MX 8M Plus 보드의 DDR timing 표(`lpddr4_timing.c`)와 training firmware가 U-Boot에 들어가 쓰이는 구조
+- [BSP Development: DDR 매개변수 결정](/blog/embedded/bsp/chapter05-ddr-params) — i.MX 8M Plus의 DDR timing 표(`lpddr4_timing.c`)를 데이터시트와 비교하고, 주소가 겹치는 설정을 찾는 방법

@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Cache = locality 활용"**입니다. 자주 쓰는 데이터를 코어 가까이 둡니다.
+> "**Cache = locality 활용**"입니다. 자주 쓰는 데이터를 코어 가까이 둡니다.
 
 ## Memory Hierarchy — M2 Pro에서 재 보기
 
@@ -177,9 +177,10 @@ for (j = 0; j < W; j++)
 
 C 배열은 row-major이므로 안쪽 루프에서 `i`가 바뀌면 매번 `W × sizeof(element)` byte씩 건너뜁니다. 안쪽 루프를 `j`로 바꿉니다. 2-06에서 측정합니다.
 
-> ⚠️ DMA 후 cache invalidate 안 함
+> ⚠️ DMA 수신 전후에 cache invalidate 안 함
 
 ```c
+SCB_InvalidateDCache_by_Addr(buf, len);   // 이게 없으면 dirty line이 받은 데이터를 덮을 수 있음
 HAL_UART_Receive_DMA(&huart, buf, len);
 /* ... DMA 완료 후 */
 SCB_InvalidateDCache_by_Addr(buf, len);   // 이게 없으면 cache의 옛 값을 읽을 수 있음

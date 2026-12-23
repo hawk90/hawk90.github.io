@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Wait-free는 *각* 스레드가 남의 속도와 상관없이 유한한 단계 안에 끝난다는 보장"**입니다. Lock-free보다 강하고, 그래서 최악 실행 단계를 따질 때 의미가 있습니다. 이 글은 flag, seqlock, double/triple buffer, ISR 카운터를 실제로 돌려 어느 쪽이 그 보장을 지키고 어느 쪽이 못 지키는지 숫자로 봅니다.
+> "**Wait-free는 *각* 스레드가 남의 속도와 상관없이 유한한 단계 안에 끝난다는 보장**"입니다. Lock-free보다 강하고, 그래서 최악 실행 단계를 따질 때 의미가 있습니다. 이 글은 flag, seqlock, double/triple buffer, ISR 카운터를 실제로 돌려 어느 쪽이 그 보장을 지키고 어느 쪽이 못 지키는지 숫자로 봅니다.
 
 ## Progress Property 복습
 

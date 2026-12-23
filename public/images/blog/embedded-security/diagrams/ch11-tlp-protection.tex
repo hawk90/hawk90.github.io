@@ -1,0 +1,52 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% \cell{style}{x from}{x to}{y}{label}
+\newcommand{\cell}[5]{%
+  \draw[#1, line width=0.6pt] (#2, {#4-0.42}) rectangle (#3, {#4+0.42});
+  \node[font=\sffamily\footnotesize, text=inkc] at ({(#2+#3)/2}, #4) {#5};}
+\begin{tikzpicture}[blog,
+  raw/.style={draw=neutbord, fill=neutfill},
+  aad/.style={draw=clibord, fill=clifill},
+  enc/.style={draw=absbord, fill=absfill},
+  mac/.style={draw=okbord, fill=okfill},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west},
+  leg/.style={font=\sffamily\footnotesize, text=inkc, anchor=west}
+]
+\node[ttl] at (0, 0.95) {IDE 없음};
+\cell{raw}{0}{1.6}{0}{순서 번호}
+\cell{raw}{1.6}{5.4}{0}{헤더 (주소, 길이)}
+\cell{raw}{5.4}{9.2}{0}{데이터}
+\cell{raw}{9.2}{10.6}{0}{LCRC}
+\node[ttl] at (0, -1.25) {IDE, TLP마다 MAC};
+\cell{raw}{0}{1.6}{-2.2}{순서 번호}
+\cell{aad}{1.6}{3.2}{-2.2}{IDE 표시}
+\cell{aad}{3.2}{7}{-2.2}{헤더 (주소, 길이)}
+\cell{enc}{7}{10.8}{-2.2}{데이터}
+\cell{mac}{10.8}{12.4}{-2.2}{MAC 12 B}
+\cell{raw}{12.4}{13.8}{-2.2}{LCRC}
+\node[ttl] at (0, -3.45) {IDE, TLP 둘에 MAC 하나};
+\cell{raw}{0}{0.9}{-4.4}{번호}
+\cell{aad}{0.9}{1.8}{-4.4}{IDE}
+\cell{aad}{1.8}{3.1}{-4.4}{헤더 1}
+\cell{enc}{3.1}{5.2}{-4.4}{데이터 1}
+\cell{raw}{5.2}{6.3}{-4.4}{LCRC}
+\cell{raw}{6.8}{7.7}{-4.4}{번호}
+\cell{aad}{7.7}{8.6}{-4.4}{IDE}
+\cell{aad}{8.6}{9.9}{-4.4}{헤더 2}
+\cell{enc}{9.9}{12}{-4.4}{데이터 2}
+\cell{mac}{12}{13.6}{-4.4}{MAC 1+2}
+\cell{raw}{13.6}{14.7}{-4.4}{LCRC}
+\draw[aad, line width=0.6pt] (0, -6.15) rectangle (0.5, -5.75);
+\node[leg] at (0.6, -5.95) {읽히지만 바꾸면 들킴};
+\draw[enc, line width=0.6pt] (4.7, -6.15) rectangle (5.2, -5.75);
+\node[leg] at (5.3, -5.95) {읽히지 않고 바꾸면 들킴};
+\draw[raw, line width=0.6pt] (9.8, -6.15) rectangle (10.3, -5.75);
+\node[leg] at (10.4, -5.95) {IDE가 지키지 않음};
+\end{tikzpicture}
+\end{document}

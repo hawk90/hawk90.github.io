@@ -12,7 +12,7 @@
   ann/.style={font=\sffamily\scriptsize, anchor=west}
 ]
 
-\node[font=\sffamily\bfseries\small, anchor=south] at (3.5, 4.2) {DAC code 0x7FFF → 0x8000 (모든 비트 toggle)};
+\node[font=\sffamily\bfseries\small, anchor=south] at (3.5, 4.2) {16비트 DAC의 코드 0x7FFF → 0x8000};
 
 % Reference line: before and after differ by only 1 LSB
 \draw[ref] (0, 2.5) -- (7, 2.5);
@@ -26,11 +26,11 @@
   -- (7, 2.5);
 
 % Annotations
-\node[ann, text=warnbord] at (2.95, 3.75) {glitch (면적 = nV-s)};
+\node[ann, text=warnbord] at (2.95, 3.75) {글리치 (면적의 단위가 nV·s)};
 \node[ann, text=okbord] at (4.6, 2.85) {+1 LSB 위치에 정착};
 
 \node[font=\sffamily\scriptsize, text=mutec, anchor=west] at (-0.2, 0.6)
-  {코드는 1 LSB만 바뀌지만 모든 비트가 뒤집혀 순간 spike가 생김 (개념도, 실측 아님)};
+  {코드는 1 LSB만 바뀌지만 16비트가 모두 뒤집힌다 (개념도, 실측 아님)};
 
 \end{tikzpicture}
 \end{document}

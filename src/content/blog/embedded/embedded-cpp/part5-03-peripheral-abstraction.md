@@ -38,7 +38,7 @@ C++로 감싸면 이 약속을 타입과 함수 이름에 담을 수 있습니�
 
 ## 레지스터 블록을 타입으로 둡니다
 
-[Part 5-01](/blog/embedded/embedded-cpp/part5-01-register-abstraction)에서 레지스터 블록을 `volatile` 구조체로 표현해 필드 이름으로 읽고 썼습니다. 여기서는 한 걸음 더 나가 *그 구조체가 어디에 있는지*를 타입으로 만듭니다. 그러면 실제 보드에서는 MMIO(Memory-Mapped I/O) 주소를, 호스트 테스트에서는 평범한 전역 변수를 같은 코드에 넘길 수 있습니다.
+[Part 5-01](/blog/embedded/embedded-cpp/part5-01-register-abstraction)에서는 레지스터마다 타입을 만들어 할 수 있는 일을 제한했습니다. 이 글은 완료 시점에 집중하려고 레지스터 블록을 벤더 헤더와 같은 `volatile` 구조체로 두고, *그 구조체가 어디에 있는지*만 타입으로 만듭니다. 그러면 실제 보드에서는 MMIO(Memory-Mapped I/O) 주소를, 호스트 테스트에서는 평범한 전역 변수를 같은 코드에 넘길 수 있습니다.
 
 아래 블록은 공통 오류 타입, 두 레지스터 블록, 주소를 타입으로 바꾸는 `Mmio`를 정의합니다.
 
@@ -434,6 +434,8 @@ concept I2cBus = requires(std::uint8_t a, std::span<const std::byte> tx, std::sp
 
 `write_read()`는 센서 레지스터를 읽을 때 흔히 쓰는 "레지스터 번호를 쓰고, repeated START 뒤 값을 읽는" 순서를 구현합니다. 마지막으로 읽는 바이트에 NACK를 보내 상대에게 그만 보내라고 알립니다. 실패하면 `guard`가 버스를 소유한 경우에만 STOP을 보냅니다. 중재에서 진 포트는 `owns_bus()`가 거짓이므로 STOP 없이 `ArbitrationLost`만 돌려줍니다. 다시 시도할지는 호출자가 정합니다.
 
+이 `I2cBus`는 타입의 static 함수를 요구합니다. 상태를 가진 객체나 가상 함수 인터페이스도 끼우려면 객체를 받는 concept이 필요하며, [Part 5-04](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns)가 그렇게 바꿉니다. 여기서 만든 `I2cMaster<P>`도 객체로 만들어 넘기면 그 concept을 만족합니다.
+
 ## 실제 주소에 묶기
 
 지금까지의 템플릿은 주소를 모릅니다. 보드 파일 하나에서 실제 주소를 정하면 됩니다. 주소는 CMSIS의 `USART2_BASE`(APB1 + 0x4400)와 `SPI1_BASE`(APB2 + 0x3000)입니다.
@@ -632,7 +634,7 @@ arm-none-eabi-g++ -std=c++20 -mcpu=cortex-m4 -mthumb -Os -Wall -Wextra -Werror \
 
 ## 관련 항목
 
-- [Part 5-01: Register 추상화](/blog/embedded/embedded-cpp/part5-01-register-abstraction) — `volatile` 구조체와 read-modify-write 주의점
+- [Part 5-01: Register 추상화](/blog/embedded/embedded-cpp/part5-01-register-abstraction) — 레지스터마다 할 수 있는 일을 타입으로 나누고, 남는 실수를 가려내는 방법
 - [Part 5-02: GPIO 추상화](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) — 이 글의 CS로 쓴 `Gpio<Port, Pin>`
 - [Part 2-10: Concepts](/blog/embedded/embedded-cpp/part2-10-concepts) — `requires` 식과 concept 문법
 - [Modern Recipes 4-07: UART 드라이버](/blog/embedded/modern-recipes/part4-07-uart-driver) — 폴링·인터럽트·DMA를 C로 구현하고 측정한 글

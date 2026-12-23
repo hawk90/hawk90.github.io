@@ -1,0 +1,48 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, anchor=east, text=inkc},
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% points: the table printed by inversion.c. 1 cm = 40 ticks upwards
+\newcommand{\axes}[1]{%
+  \foreach \v in {0,40,80,120,160} {
+    \draw[draw=gridc] (0,\v/40) -- (5,\v/40);
+    \node[lab] at (-0.12,\v/40) {\v}; }
+  \draw[draw=edgesc] (0,4.2) -- (0,0) -- (5.1,0);
+  \node[txt] at (2.5,-0.85) {#1};}
+
+\begin{scope}
+\node[head] at (-0.7,5.15) {M의 일을 늘리면 (보호 구간 10 tick)};
+\node[head, font=\sffamily\footnotesize] at (-0.7,4.6) {H의 대기, tick};
+\axes{M들이 쓰는 CPU, tick}
+\foreach \v in {0,50,100,150} \node[txt] at (\v/30,-0.32) {\v};
+\draw[draw=conbord, line width=1.2pt] (10/30,20/40) -- (50/30,60/40) -- (100/30,110/40) -- (150/30,160/40);
+\foreach \x/\y in {10/20,50/60,100/110,150/160} \fill[conbord] (\x/30,\y/40) circle (2pt);
+\draw[draw=impbord, line width=1.2pt, dashed] (10/30,10/40) -- (150/30,10/40);
+\foreach \x in {10,50,100,150} \fill[impbord] (\x/30-0.06,10/40-0.06) rectangle +(0.12,0.12);
+\node[txt, anchor=south east] at (2.75,2.3) {semaphore};
+\node[txt, anchor=south] at (4.2,0.33) {mutex};
+\end{scope}
+
+\begin{scope}[xshift=7.6cm]
+\node[head] at (-0.7,5.15) {L의 보호 구간을 늘리면 (M의 일 50 tick)};
+\node[head, font=\sffamily\footnotesize] at (-0.7,4.6) {H의 대기, tick};
+\axes{보호 구간, tick}
+\foreach \v in {0,5,10,20} \node[txt] at (\v/4.4,-0.32) {\v};
+\draw[draw=conbord, line width=1.2pt] (5/4.4,55/40) -- (10/4.4,60/40) -- (20/4.4,70/40);
+\foreach \x/\y in {5/55,10/60,20/70} \fill[conbord] (\x/4.4,\y/40) circle (2pt);
+\draw[draw=impbord, line width=1.2pt, dashed] (5/4.4,5/40) -- (10/4.4,10/40) -- (20/4.4,20/40);
+\foreach \x/\y in {5/5,10/10,20/20} \fill[impbord] (\x/4.4-0.06,\y/40-0.06) rectangle +(0.12,0.12);
+\node[txt, anchor=south] at (2.3,1.65) {semaphore};
+\node[txt, anchor=south] at (2.3,0.4) {mutex};
+\end{scope}
+\end{tikzpicture}
+\end{document}

@@ -387,5 +387,5 @@ exit 0
 - [7-12: sysfs·configfs 활용](/blog/embedded/modern-recipes/part7-12-sysfs)
 - [PE 6-01: 실전 사례 — ISR Latency 100µs Deadline Miss 추적](/blog/embedded/performance-engineering/part6-01-case-isr-latency)
 - [PE 3-06: Interrupt Storm 처리 — NAPI·Rate-Limit·Polling 전환](/blog/embedded/performance-engineering/part3-06-interrupt-storm)
-- [RTOS 5-07: PREEMPT_RT Linux — Mainline 6.12·Xenomai 4·EVL](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux) — IRQ thread의 CPU는 `taskset`으로 옮길 수 없습니다. 이 글의 "PREEMPT_RT — threaded IRQ의 affinity와 priority" 절을 함께 봅니다.
+- [RTOS 5-07: PREEMPT_RT Linux — Mainline 6.12·Xenomai 4·EVL](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux) — 핸들러가 thread가 되면 무엇을 빼앗을 수 있고 무엇이 남는지 시험합니다. priority를 정하는 기준은 그 글에, thread의 CPU를 옮기는 방법은 이 글에 있습니다.
 - [Industrial Ethernet 11: 리눅스 실시간 산업 통신 — PREEMPT_RT·EtherCAT Master 운영](/blog/embedded/protocols/industrial-ethernet/chapter11-linux-realtime) — `irqaffinity=`는 boot CPU를 항상 포함하고 managed IRQ는 옮기지 않습니다. 이 글의 "부팅 시 기본값 — irqaffinity와 isolcpus" 절을 함께 봅니다.

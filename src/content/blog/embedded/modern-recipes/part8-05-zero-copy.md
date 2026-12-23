@@ -300,11 +300,9 @@ XDP는 실행 mode에 따라 경로가 다르며 일반 XDP 프로그램이 NIC�
 
 빈 성능 표와 실측하지 않은 개선 배수 대신, 전송 byte·offset·남은 길이·참조와 FD 정리를 먼저 검증합니다. 제품 성능은 kernel·filesystem·driver·format·buffer 수·동시 부하·암호화 여부와 분포를 기록해서 비교합니다.
 
-### 이번 예제 검증 결과
+### 직접 돌려 본 범위
 
-QEMU ARM64의 실제 Linux 6.12.116 환경에서 sendfile과 file→pipe→socket splice로 각각 131101 byte의 내용·offset·잔여 길이를 대조했습니다. 요청보다 파일이 23 byte 짧은 경우의 EOF와 진행 상태, 잘못된 FD, 주입한 EINTR/EAGAIN·짧은 전송·pipe 정리도 확인했습니다. liburing 2.9의 실제 registered read에서는 64-byte 요청에 대한 5-byte CQE와 잘못된 FD의 음수 CQE를 처리했습니다.
-
-V4L2 경로는 실제 vivid 가상 video driver에서 검사하며, 물리 camera·GPU·encoder는 사용하지 않습니다. MMAP capture queue·plane export·mmap·CPU sync·해제 흐름과 잘못된 plane 거부를 확인했습니다. 이 결과는 실제 camera→encoder→network 전체의 무복사·성능 보장이 아닙니다.
+`sendfile`과 `splice`는 QEMU의 arm64 Linux 6.12.116에서 131,101 byte를 보내 내용과 남은 길이를 대조했고, 파일이 요청보다 짧은 경우와 `EINTR`, `EAGAIN`도 처리되는지 봤습니다. io_uring은 liburing 2.9로 짧은 read와 잘못된 FD를 확인했습니다. V4L2는 가상 드라이버 vivid로 돌렸으므로, 실제 카메라와 인코더에서 복사가 없는지는 제품에서 확인합니다.
 
 ## 정리
 
@@ -320,7 +318,7 @@ V4L2 경로는 실제 vivid 가상 video driver에서 검사하며, 물리 camer
 ## 관련 항목
 
 - [8-04: DMA Allocator](/blog/embedded/modern-recipes/part8-04-dma-allocator)
-- [8-06: NUMA Memory Topology](/blog/embedded/modern-recipes/part8-06-numa)
+- [8-06: NUMA Memory Topology](/blog/embedded/modern-recipes/part8-06-numa) — 다음 편. 버퍼가 어느 노드의 메모리에 놓였는지 세고 옮기기
 - [12-10: Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera)
 - [PE 3-03: DMA Performance](/blog/embedded/performance-engineering/part3-03-dma-performance)
 - [RTOS: Stream/Message Buffer](/blog/embedded/rtos/practical-internals/part3-11-stream-message-buffer)

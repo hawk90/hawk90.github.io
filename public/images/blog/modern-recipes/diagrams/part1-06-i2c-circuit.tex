@@ -1,45 +1,34 @@
-\documentclass[tikz,border=2mm]{standalone}
-\input{../../_design.tex}
-
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds,decorations.pathreplacing}
 \begin{document}
-\begin{tikzpicture}[blog]
-
-% VDD rail
-\draw[thick] (0, 4) -- (8, 4);
-\node[text=inkc, above] at (4, 4) {VDD};
-
-% Pull-up resistors
-\draw[thick] (3, 4) -- (3, 3.5);
-\draw[thick] (2.8, 3.5) -- (2.8, 3) -- (3.2, 3) -- (3.2, 2.5);
-\node[text=inkc, right=2mm] at (3, 3) {Rp};
-\draw[thick] (3, 2.5) -- (3, 2);
-
-\draw[thick] (5, 4) -- (5, 3.5);
-\draw[thick] (4.8, 3.5) -- (4.8, 3) -- (5.2, 3) -- (5.2, 2.5);
-\node[text=inkc, right=2mm] at (5, 3) {Rp};
-\draw[thick] (5, 2.5) -- (5, 2);
-
-% Bus lines
-\draw[ultra thick, draw=focusc] (1, 2) -- (7, 2);
-\node[text=inkc, above] at (3, 2.1) {SDA};
-\node[circle, fill=focusc, inner sep=1.5pt] at (3, 2) {};
-
-\draw[ultra thick, draw=focusc] (1, 1) -- (7, 1);
-\node[text=inkc, above] at (5, 1.1) {SCL};
-\node[circle, fill=focusc, inner sep=1.5pt] at (5, 1) {};
-
-% Master device
-\draw[thick, fill=nodefill] (1, 0) rectangle (2.5, 3);
-\node[text=inkc, align=center] at (1.75, 1.5) {Master};
-\draw[thick] (2.5, 2) -- (3, 2);
-\draw[thick] (2.5, 1) -- (5, 1);
-
-% Slave device
-\draw[thick, fill=nodefill] (5.5, 0) rectangle (7, 3);
-\node[text=inkc, align=center] at (6.25, 1.5) {Slave};
-\draw[thick] (5, 2) -- (5, 2);
-\draw[thick] (5.5, 2) -- (5, 2);
-\draw[thick] (5.5, 1) -- (5, 1);
-
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ lab/.style={font=\sffamily\small,text=inkc},w/.style={line width=0.8pt,draw=edgec},
+ box/.style={draw=nodebord,fill=nodefill,rounded corners=2pt,line width=0.6pt}]
+\newcommand{\gnd}[2]{\draw[w] (#1-0.18,#2) -- (#1+0.18,#2) (#1-0.11,#2-0.08) -- (#1+0.11,#2-0.08) (#1-0.04,#2-0.16) -- (#1+0.04,#2-0.16);}
+% open-drain switch: pin at (x, 0), ground below
+\newcommand{\sw}[1]{\draw[w] (#1,0) -- (#1,-0.75) (#1,-1.35) -- (#1,-1.75); \draw[w] (#1,-1.35) -- (#1-0.32,-0.82); \fill[edgec] (#1,-0.75) circle (1.3pt) (#1,-1.35) circle (1.3pt); \gnd{#1}{-1.75}}
+\draw[w] (0.2,4.6) -- (2.6,4.6); \node[lab,anchor=south] at (1.4,4.6) {VDD 3.3 V};
+\foreach \x/\y/\s in {0.7/3.0/SDA,2.1/2.2/SCL}{
+  \draw[w] (\x,4.6) -- (\x,4.35); \draw[w,fill=clifill,draw=clibord] (\x-0.14,3.55) rectangle (\x+0.14,4.35); \draw[w] (\x,3.55) -- (\x,\y); \fill[edgec] (\x,\y) circle (2pt);
+  \node[lab,anchor=west] at (\x+0.2,3.95) {Rp};
+}
+\draw[draw=absbord,line width=1.6pt] (0.2,3.0) -- (13.6,3.0); \node[lab,text=absbord,anchor=east] at (0.1,3.0) {SDA};
+\draw[draw=impbord,line width=1.6pt] (0.2,2.2) -- (13.6,2.2); \node[lab,text=impbord,anchor=east] at (0.1,2.2) {SCL};
+\foreach \x/\n/\f in {3.2/{controller\\[2pt]STM32F407}/clifill,6.5/{target 0x68\\[2pt]MPU-6050}/nodefill,9.8/{target 0x48\\[2pt]TMP105}/nodefill}{
+  \draw[box,fill=\f] (\x,-2.95) rectangle (\x+2.4,0.75);
+  \node[lab,align=center] at (\x+1.2,-2.45) {\n};
+  \draw[w] (\x+0.7,0) -- (\x+0.7,3.0); \fill[absbord] (\x+0.7,3.0) circle (2.2pt);
+  \draw[w] (\x+1.8,0) -- (\x+1.8,2.2); \fill[impbord] (\x+1.8,2.2) circle (2.2pt);
+}
+\foreach \x in {3.9,5.0,7.2,8.3,10.5,11.6}{\sw{\x}}
+% bus capacitance
+\draw[w,dashed] (13.2,3.0) -- (13.2,1.05); \draw[w] (12.95,1.05) -- (13.45,1.05) (12.95,0.88) -- (13.45,0.88); \draw[w,dashed] (13.2,0.88) -- (13.2,0.35); \gnd{13.2}{0.35}
+\fill[absbord] (13.2,3.0) circle (2.2pt);
+\node[lab,anchor=west,align=left] at (13.55,0.95) {Cb};
 \end{tikzpicture}
 \end{document}

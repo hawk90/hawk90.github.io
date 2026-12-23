@@ -149,7 +149,7 @@ int copy_bytes(void *dst, size_t capacity, const void *src, size_t length)
 | Side-channel test | ChipWhisperer 기본 측정 ([Ch 7](/blog/embedded/embedded-security/chapter07-side-channel)) |
 | Firmware analysis | binwalk + Ghidra 자체 점검 ([Ch 9](/blog/embedded/embedded-security/chapter09-firmware-analysis)) |
 
-검증 범위는 threat model과 변경 영향으로 정합니다. Pen test 기간·finding 수에 보편적인 기본값을 두지 않습니다. OTA 서명 검증 성공뿐 아니라 [Ch 6](/blog/embedded/embedded-security/chapter06-ota-update)의 변조·구버전·복구 조건을 구분합니다.
+검증 범위는 threat model과 변경 영향으로 정합니다. Pen test 기간·finding 수에 보편적인 기본값을 두지 않습니다. OTA는 서명 검증 성공만 보지 않고 [Ch 6](/blog/embedded/embedded-security/chapter06-ota-update)의 실패 시험(변조, 옛 버전, 다른 제품용, 전원 차단, 복구)을 나눠 돌립니다.
 
 OWASP IoT Top10(2018)은 조사 주제를 정리하는 참고 목록이며 각 항목을 한 번씩 실행했다고 표준 적합성이나 보안 범위가 완성되지는 않습니다. Test plan에 관찰 결과와 장비·운영 조건이 빠진 항목을 따로 표시합니다.
 
@@ -159,11 +159,7 @@ OWASP IoT Top10(2018)은 조사 주제를 정리하는 참고 목록이며 각 �
 
 SBOM은 component identity·version·관계와 배포 artifact를 연결해야 합니다. SPDX와 CycloneDX가 대표 형식이며, 만든 도구의 schema version을 함께 기록해야 받는 쪽 도구가 읽을 수 있습니다.
 
-[Yocto 5.0.6 SBOM 문서](https://docs.yoctoproject.org/5.0.6/dev-manual/sbom.html)는 OpenEmbedded가 이 정보를 기본으로 만들지 않으며, configuration 파일에서 `create-spdx` class를 상속해야 한다고 적습니다.
-
-```bitbake
-INHERIT += "create-spdx"
-```
+Yocto 5.0은 `create-spdx` class를 기본으로 켭니다([`defaultsetup.conf`](https://git.openembedded.org/openembedded-core/tree/meta/conf/distro/defaultsetup.conf?h=yocto-5.0.17#n17)의 `INHERIT_DISTRO`). [5.0.6 문서](https://docs.yoctoproject.org/5.0.6/dev-manual/sbom.html)는 직접 상속해야 한다고 적지만, 같은 5.0.6 소스에도 이미 켜져 있습니다.
 
 이후 image build가 image·recipe SPDX JSON과 index 등을 만듭니다. 단일 deploy directory에 scanner를 돌린 것과 recipe dependency·변경 source가 포함된 build-time SBOM을 같다고 보지 않습니다. Buildroot의 `make legal-info`는 license/source 관련 산출물이며 취약점·모든 runtime component를 완전하게 식별하는 SBOM의 동의어가 아닙니다.
 

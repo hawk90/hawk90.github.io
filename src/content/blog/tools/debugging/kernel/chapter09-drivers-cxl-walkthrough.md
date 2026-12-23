@@ -326,7 +326,7 @@ Kernel Debugging 시리즈의 CXL 챕터는 여기까지입니다. 더 깊은 �
 ## 관련 항목
 
 - [Ch 8: CXL 커널 드라이버 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)
-- [Modern Embedded Recipes Ch 151: Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver)
+- [Modern Embedded Recipes 11-17: Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver)
 - [Memory Diagnostics Ch 6: CXL 메모리 진단](/blog/tools/debugging/memory/chapter06-cxl-memory-diagnostics)
 - [Postmortem Debugging Ch 5: CXL 디바이스 Core Dump 분석](/blog/tools/debugging/postmortem/chapter05-cxl-device-postmortem)
 - [Linux v6.12 drivers/cxl/ (elixir)](https://elixir.bootlin.com/linux/v6.12/source/drivers/cxl)

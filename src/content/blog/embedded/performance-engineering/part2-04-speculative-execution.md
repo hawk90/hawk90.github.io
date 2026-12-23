@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Speculation = 미래 예측 실행"**입니다. 결과가 맞으면 *commit*하고 틀리면 *rollback*합니다.
+> "**Speculation = 미래 예측 실행**"입니다. 결과가 맞으면 *commit*하고 틀리면 *rollback*합니다.
 
 ## In-Order vs Out-of-Order
 

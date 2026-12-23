@@ -3,28 +3,41 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog]
-
-\node[font=\sffamily\bfseries\large] at (6,2.0) {PROFINET RT Frame (Ethernet II + VLAN + PN RT)};
-
-% Frame fields with proportional widths
-% Each cell shows the field name; widths approximate byte counts visually
-\node[cls, minimum width=14mm, minimum height=12mm, anchor=west] (da)   at (0.0,0)  {DA};
-\node[cls, minimum width=14mm, minimum height=12mm, anchor=west] (sa)   at (1.4,0)  {SA};
-\node[abs, minimum width=24mm, minimum height=12mm, anchor=west] (tpid) at (2.8,0)  {VLAN 0x8100};
-\node[abs, minimum width=18mm, minimum height=12mm, anchor=west] (tci)  at (5.2,0)  {TCI};
-\node[hi,  minimum width=30mm, minimum height=12mm, anchor=west] (et)   at (7.0,0)  {EtherType\\0x8892};
-\node[cls, minimum width=18mm, minimum height=12mm, anchor=west] (rest) at (10.0,0) {payload …};
-
-% Annotations under TCI and EtherType
-\draw[arr, line width=0.4pt] (6.1,0.0)  -- (6.1,-1.4);
-\node[caption, anchor=north] at (6.1,-1.4) {PCP = 6 (high)};
-
-\draw[arr, line width=0.4pt] (8.5,0.0) -- (8.5,-1.4);
-\node[caption, anchor=north] at (8.5,-1.4) {PROFINET RT};
-
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  fld/.style={draw=nodebord, fill=nodefill}
+]
+% name / left x / width / bytes / fill / border
+\foreach \n/\x/\w/\b/\f/\d in {
+  preamble/0/1.7/8/neutfill/neutbord,
+  목적지/1.7/1.3/6/nodefill/nodebord,
+  출발지/3.0/1.3/6/nodefill/nodebord,
+  VLAN 태그/4.3/1.9/4/confill/conbord,
+  종류/6.2/1.3/2/absfill/absbord,
+  FrameID/7.5/1.5/2/absfill/absbord,
+  IO 데이터/9.0/3.0/40 이상/impfill/impbord,
+  상태/12.0/1.2/4/absfill/absbord,
+  FCS/13.2/1.1/4/nodefill/nodebord,
+  빈 간격/14.3/1.6/12/neutfill/neutbord} {
+  \draw[fill=\f, draw=\d] (\x,0) rectangle ++(\w,0.9);
+  \node[small] at (\x+\w/2,0.45) {\n};
+  \node[small, anchor=north, text=mutec] at (\x+\w/2,-0.08) {\b};
+}
+\node[small, anchor=east, text=mutec] at (-0.1,-0.3) {바이트};
+% ---- VLAN tag opened
+\draw[draw=conbord, dashed] (4.3,0.9) -- (2.4,2.1);
+\draw[draw=conbord, dashed] (6.2,0.9) -- (9.4,2.1);
+\foreach \n/\x/\w in {{0x8100 (태그 표시)}/2.4/3.0, {우선순위 = 6}/5.4/2.2, {DEI}/7.6/0.7, {VLAN ID}/8.3/1.5}
+  { \draw[fill=confill, draw=conbord] (\x,2.1) rectangle ++(\w,0.8); \node[small] at (\x+\w/2,2.5) {\n}; }
+\foreach \n/\x in {16비트/3.9, 3비트/6.5, 1/7.95, 12비트/9.05}
+  \node[small, anchor=south, text=mutec] at (\x,2.95) {\n};
+% ---- EtherType and total
+\draw[draw=absbord, line width=0.6pt] (6.85,-0.62) -- (6.85,-0.95);
+\node[small, anchor=north, text=absbord] at (6.85,-0.98) {0x8892 = PROFINET};
+\draw[draw=inkc, line width=0.6pt, {Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (0,-1.95) -- (15.9,-1.95);
+\node[small, fill=white, inner sep=3pt] at (7.95,-1.95) {케이블을 차지하는 길이 = IO 데이터 + 48바이트};
 \end{tikzpicture}
 \end{document}

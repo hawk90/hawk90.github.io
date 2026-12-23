@@ -138,7 +138,7 @@ void shared_function() {
 - 소멸자에서 `osMutexRelease`를 호출합니다.
 - 복사를 금지해 자원은 한 객체만 소유하도록 합니다.
 
-C++17의 `std::scoped_lock`이 표준 라이브러리에서 제공하는 같은 패턴입니다. 자세한 내용은 [Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns)에서 다룹니다.
+C++17의 `std::scoped_lock`은 스레드를 지원하는 표준 라이브러리에 있는 같은 패턴입니다. Arm GNU Toolchain 14.2.Rel1에는 없으므로 `std::lock_guard`를 씁니다. RTOS mutex에 연결하는 방법은 [Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#stdmutex가-없는-툴체인에서-rtos-잠금-쓰기)에서 다룹니다.
 
 ## RAII 패턴 2 — Peripheral
 
@@ -486,10 +486,10 @@ int main() {
 
 ## 관련 항목
 
-- [Part 2-02: RAII 실전 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) — `std::scoped_lock`, Handle 패턴, ScopedXxx
+- [Part 2-02: RAII 실전 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) — 정리 순서, RTOS 잠금, `unique_ptr` deleter, DMA 멈추기
 - [Part 3-05: No-Exception 설계](/blog/embedded/embedded-cpp/part3-05-no-exception-design) — 예외 없는 환경의 RAII
 - [Part 3-09: 스마트 포인터 선택](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice) — `unique_ptr`의 RAII
 
 ## 다음 글
 
-[Part 2-02: RAII 실전 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) — `std::scoped_lock`, `std::unique_ptr` 커스텀 deleter, ScopedXxx 패턴.
+[Part 2-02: RAII 실전 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) — 자원이 모두 풀리는데도 순서가 틀리는 함수를 고치면서 `std::lock_guard`, `std::unique_ptr` 커스텀 deleter, `ScopeGuard`를 씁니다.

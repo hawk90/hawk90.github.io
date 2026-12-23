@@ -548,7 +548,7 @@ SPI 모드는 기본으로 CRC OFF 상태이고(7.2.2절), 이 글 코드는 CMD
 ## 정리
 
 - 주소 단위는 CMD58의 **CCS** 하나로 갈리므로, 블록·바이트 변환은 `sd_read_block`·`sd_write_blocks`의 인자 계산 한 곳에 둡니다.
-- 쓰기 완료 확인은 `0xFD` 직후 대기가 아니라 `CTRL_SYNC`에서 카드를 다시 선택해 ready를 기다리는 **`sd_sync()`**에 맡깁니다.
+- 쓰기 완료 확인은 `0xFD` 직후 대기가 아니라 `CTRL_SYNC`에서 카드를 다시 선택해 ready를 기다리는 **`sd_sync()`에** 맡깁니다.
 - 애플리케이션은 **클러스터 단위**로 `f_write`해야 `disk_write`의 CMD25 경로가 실제로 쓰입니다.
 - 로거의 `f_sync` 주기는 잃어도 되는 양 ÷ 데이터율로 구합니다. 이 손실은 critical section 밖에서 끊긴 경우이고, `f_sync`는 critical section을 줄일 뿐 없애지 않습니다. 줄마다 sync하면 위 예에서 단일 섹터 쓰기가 초당 20회가 됩니다.
 

@@ -225,5 +225,5 @@ NuLink는 *Flexi 계열의 정신*을 따르지만, *세부 사양은 다릅니�
 - [Ch 4: BoW Memory](/blog/embedded/hardware/bow/chapter04-bow-memory)
 - [Ch 6: 패키징 요구사항](/blog/embedded/hardware/bow/chapter06-packaging)
 - [UCIe Ch 1: 개요](/blog/embedded/hardware/ucie/chapter01-overview)
-- [HBM Ch 1: 메모리 스택](/blog/embedded/hardware/hbm/chapter01-overview)
+- [HBM Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
 - [원문 — OCP ODSA BoW Specification](https://www.opencompute.org/projects/ocp-server/odsa)

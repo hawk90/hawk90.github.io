@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+% ~Tcie as a plain bit complement and limited to the six named flags of DmaOption.
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bit/.style={rectangle, draw=neutbord, fill=nodefill, line width=0.4pt, minimum width=9.4mm, minimum height=8mm, inner sep=0pt, font=\ttfamily\small, text=mutec},
+  on/.style={bit, draw=impbord, fill=impfill, text=inkc},
+  bad/.style={bit, draw=conbord, fill=confill, text=inkc},
+  num/.style={font=\sffamily\scriptsize, text=mutec},
+  lbl/.style={font=\sffamily\small, text=inkc, anchor=east},
+  val/.style={font=\ttfamily\small, text=inkc, anchor=west}
+]
+\newcommand{\X}[1]{((10-#1)*0.94)}
+\foreach \b in {10,...,0} { \node[num] at ({\X{\b}}, 3.6) {\b}; }
+\node[num] at (-1.65, 3.6) {31\,--\,11};
+\foreach \b/\n in {10/Minc, 8/Circ, 4/Tcie, 3/Htie, 2/Teie, 1/Dmeie} { \node[font=\ttfamily\scriptsize, text=inkc] at ({\X{\b}}, 3.2) {\n}; }
+% row 1: every bit but 4
+\node[lbl] at (-3.0, 2.4) {32비트를 모두 뒤집음};
+\node[bad, minimum width=20mm] at (-1.65, 2.4) {1 \ldots 1};
+\foreach \b in {9,7,6,5,0} { \node[bad] at ({\X{\b}}, 2.4) {1}; }
+\foreach \b in {10,8,3,2,1} { \node[on] at ({\X{\b}}, 2.4) {1}; }
+\node[bit] at ({\X{4}}, 2.4) {0};
+\node[val] at (10.1, 2.4) {0xffffffef};
+% row 2: named bits only
+\node[lbl] at (-3.0, 1.2) {목록에 있는 비트만};
+\node[bit, minimum width=20mm] at (-1.65, 1.2) {0 \ldots 0};
+\foreach \b in {9,7,6,5,4,0} { \node[bit] at ({\X{\b}}, 1.2) {0}; }
+\foreach \b in {10,8,3,2,1} { \node[on] at ({\X{\b}}, 1.2) {1}; }
+\node[val] at (10.1, 1.2) {0x50e};
+\node[font=\sffamily\footnotesize, text=inkc] at ({\X{6.5}}, 0.45) {방향(7:6)은 0으로 남음};
+\end{tikzpicture}
+\end{document}

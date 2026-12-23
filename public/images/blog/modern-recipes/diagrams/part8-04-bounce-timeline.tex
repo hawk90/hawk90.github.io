@@ -1,0 +1,41 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={rounded corners=2pt,minimum width=2.6cm,minimum height=8mm,inner sep=2pt,align=center,line width=0.5pt,font=\sffamily\small},
+ org/.style={cell,draw=absbord,fill=absfill}, bnc/.style={cell,draw=hibord,fill=hifill}, dev/.style={cell,draw=impbord,fill=impfill},
+ hd/.style={font=\sffamily\bfseries\small,text=inkc}, st/.style={font=\sffamily\small,text=inkc,anchor=east,align=right},
+ cp/.style={-{Stealth[length=2.2mm]},line width=0.9pt,draw=hibord}, no/.style={font=\sffamily\footnotesize,text=mutec}]
+\foreach \y/\t in {0/{송신, sync 없음},-6.4/{수신, sync 전에 읽음}}{
+  \node[hd,anchor=east] at (-2.2,\y) {\t};
+  \node[hd] at (0,\y) {드라이버의 버퍼};
+  \node[hd] at (5,\y) {bounce 버퍼};
+  \node[hd] at (10,\y) {장치};
+}
+% transmit
+\node[st] at (-2.2,-1.0) {1. A로 채움};
+\node[org] at (0,-1.0) {A};
+\node[st] at (-2.2,-2.2) {2. map};
+\node[org] (a) at (0,-2.2) {A}; \node[bnc] (b) at (5,-2.2) {A};
+\draw[cp] (a) -- node[above,no] {복사} (b);
+\node[st] at (-2.2,-3.4) {3. B로 고침};
+\node[org] at (0,-3.4) {B}; \node[bnc] at (5,-3.4) {A};
+\node[st] at (-2.2,-4.6) {4. 장치가 읽음};
+\node[org] at (0,-4.6) {B}; \node[bnc] (c) at (5,-4.6) {A}; \node[dev] (d) at (10,-4.6) {옛 값 A를 받음};
+\draw[cp] (c) -- node[above,no] {DMA} (d);
+% receive
+\node[st] at (-2.2,-7.4) {1. 장치가 씀};
+\node[org] at (0,-7.4) {x}; \node[bnc] (e) at (5,-7.4) {D}; \node[dev] (f) at (10,-7.4) {D를 보냄};
+\draw[cp] (f) -- node[above,no] {DMA} (e);
+\node[st] at (-2.2,-8.6) {2. CPU가 읽음};
+\node[org] at (0,-8.6) {옛 값 x}; \node[bnc] at (5,-8.6) {D};
+\node[st] at (-2.2,-9.8) {3. sync};
+\node[org] (g) at (0,-9.8) {D}; \node[bnc] (h) at (5,-9.8) {D};
+\draw[cp] (h) -- node[above,no] {복사} (g);
+\end{tikzpicture}
+\end{document}

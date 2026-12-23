@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc, align=center},
+  bx/.style={rectangle, rounded corners=3pt, line width=0.5pt, align=center, font=\sffamily\small, minimum height=11mm},
+  app/.style={bx, draw=absbord, fill=absfill, text width=19mm},
+  ker/.style={bx, draw=clibord, fill=clifill, text width=45mm},
+  wall/.style={draw=warnbord, line width=1.6pt},
+  desc/.style={font=\sffamily\small, text=inkc, align=center, text width=50mm}
+]
+\foreach \x/\ttl in {0/Flat, 6.2/Protected, 12.4/Kernel}
+  \node[hdr] at (\x, 1.2) {\ttl};
+
+\foreach \x/\nm in {0/f, 6.2/p, 12.4/k} {
+  \node[app] (\nm-a) at (\x-1.3, 0) {logger};
+  \node[app] (\nm-b) at (\x+1.3, 0) {probe};
+  \node[ker] (\nm-k) at (\x, -2.2) {커널};
+}
+\draw[wall] (3.8, -1.1) -- (8.6, -1.1);
+\draw[wall] (10.0, -1.1) -- (14.8, -1.1);
+\draw[wall] (12.4, -1.1) -- (12.4, 0.75);
+
+\node[desc] at (0, -3.75) {경계 없음\\[2pt] image 하나};
+\node[desc] at (6.2, -3.75) {PMP나 MPU로 커널만 보호\\[2pt] image 둘};
+\node[desc] at (12.4, -3.75) {MMU로 앱마다 주소 공간\\[2pt] 앱마다 ELF 파일};
+\end{tikzpicture}
+\end{document}

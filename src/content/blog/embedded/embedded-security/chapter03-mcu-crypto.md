@@ -157,7 +157,7 @@ MCU에서 가속 전후를 비교한다면 같은 입력 크기와 메모리 영
 
 ## 관련 항목
 
-- [Ch 2: Secure Boot — 부트 체인 검증](/blog/embedded/embedded-security/chapter02-secure-boot)
+- [Ch 2: Secure Boot 분석 — 부트 체인 서명 검증과 RoT 구축](/blog/embedded/embedded-security/chapter02-secure-boot)
 - [Ch 4: TrustZone — Cortex-A / Cortex-M](/blog/embedded/embedded-security/chapter04-trustzone)
 - [Ch 5: TEE — OP-TEE / ARM CCA](/blog/embedded/embedded-security/chapter05-tee)
 - [Ch 7: 사이드채널 공격](/blog/embedded/embedded-security/chapter07-side-channel)
