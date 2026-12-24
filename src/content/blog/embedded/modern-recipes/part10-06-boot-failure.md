@@ -94,7 +94,9 @@ option byte의 RDP 레벨 2는 HAL v1.8.6 주석대로 되돌릴 수 없습니�
 
 ## Step 7 — Reset_Handler와 SystemInit
 
-startup 코드는 `.data`·`.bss`를 준비하고, 클럭을 설정하고, `main()`으로 갑니다. 1-02의 168 MHz 설정 코드는 HSE를 켠 뒤 `HSERDY`를 기다립니다. HSE가 발진하지 않으면 여기서 멈추는데, 같은 상황을 QEMU에서 만들었습니다. QEMU의 이 머신은 RCC ready 비트를 세우지 않으므로 HSE가 영원히 준비되지 않은 보드와 같습니다. 실행 중인 QEMU에 LLDB를 붙여 멈춘 곳을 봤습니다.
+startup 코드는 `.data`·`.bss`를 준비하고, 클럭을 설정하고, `main()`으로 갑니다. 클럭 설정 코드는 HSE를 켠 뒤 `HSERDY`를 기다리는데, HSE가 발진하지 않으면 여기서 멈춥니다.
+
+HSE부터 켜는 짧은 예제로 같은 상황을 QEMU 11.1.3에서 만들었습니다. 이 버전의 STM32F405 머신은 RCC ready 비트를 세우지 않으므로 HSE가 영원히 준비되지 않은 보드와 같습니다. QEMU 11.2부터는 `HSEON`을 쓰는 즉시 `HSERDY`도 1이 되어 이 방법으로는 재현되지 않습니다. 실행 중인 QEMU에 LLDB를 붙여 멈춘 곳을 봤습니다.
 
 ```bash
 qemu-system-arm -M netduinoplus2 -nographic -semihosting-config enable=on,target=native \
@@ -116,7 +118,7 @@ lldb --batch -o "target create clock.elf" -o "gdb-remote 3344" -o "bt" \
 0x40023800: 0x00010000
 ```
 
-0x40023800은 `RCC->CR`이고 0x00010000은 bit 16 `HSEON`만 선 값입니다. bit 17 `HSERDY`가 0이라 루프를 벗어나지 못합니다(비트 위치는 `cmsis_device_f4`의 `RCC_CR_HSEON_Pos`·`RCC_CR_HSERDY_Pos`). 보드에서 같은 모습이 나오면 Step 3의 크리스털로 돌아갑니다. 이런 대기 루프에 timeout을 두고, 실패하면 HSI로 계속 동작하며 오류를 알리게 하면 부팅이 멈추지 않습니다.
+0x40023800은 `RCC->CR`이고 0x00010000은 bit 16 `HSEON`만 선 값입니다. bit 17 `HSERDY`가 0이라 루프를 벗어나지 못합니다(비트 위치는 `cmsis_device_f4`의 `RCC_CR_HSEON_Pos`·`RCC_CR_HSERDY_Pos`). 실제 칩은 리셋 값이 0x0000XX83이라(RM0090 7.3.1절) 0x0001XX83처럼 보입니다. 보드에서 bit 16만 서고 bit 17이 0이면 Step 3의 크리스털로 돌아갑니다. 이런 대기 루프에 timeout을 두고, 실패하면 HSI로 계속 동작하며 오류를 알리게 하면 부팅이 멈추지 않습니다.
 
 ## Step 8 — main()까지
 
@@ -174,7 +176,7 @@ PA13·PA14는 reset 직후 SWDIO·SWCLK입니다(DS8626 Table 7). 여기에 LED�
 
 - 전원 → reset → 클럭 → 디버거 → flash → boot 핀 → SystemInit → main 순으로 좁힙니다.
 - vector table 첫 두 word가 0xFFFFFFFF면 빈 flash입니다. QEMU에서 첫 fetch부터 IACCVIOL과 STKERR가 났습니다.
-- HSE를 기다리는 루프에서 멈추면 `RCC->CR`이 0x00010000(HSEON만)입니다. QEMU + LLDB로 그 위치를 직접 봤습니다.
+- HSE를 기다리는 루프에서 멈추면 `RCC->CR`의 bit 16(HSEON)은 1, bit 17(HSERDY)은 0입니다. QEMU 11.1.3 + LLDB로 그 위치를 직접 봤습니다.
 - STM32F405/407의 boot loader는 USART1·USART3·CAN2·USB DFU로 flash를 다시 씁니다(DS8626 2.2.13).
 - reset 반복은 `RCC->CSR`로 원인을 보고, IWDG timeout은 LSI 17~47 kHz 편차까지 넣어 잡습니다.
 

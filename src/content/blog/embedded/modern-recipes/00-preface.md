@@ -116,7 +116,7 @@ C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트�
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
 | 1-01 | [디지털 신호 기초](/blog/embedded/modern-recipes/part1-01-digital-signal-basics) | TTL/CMOS·noise margin·signal integrity |
-| 1-02 | [클록과 타이밍](/blog/embedded/modern-recipes/part1-02-clock-timing) | PLL·jitter·skew·setup/hold |
+| 1-02 | [클록과 타이밍](/blog/embedded/modern-recipes/part1-02-clock-timing) | 틀린 배수로 클록 오류 찾기·PLL·jitter·skew |
 | 1-03 | [GPIO 내부 구조](/blog/embedded/modern-recipes/part1-03-gpio-internals) | push-pull·open-drain·pull·drive strength |
 | 1-04 | [UART 하드웨어 동작](/blog/embedded/modern-recipes/part1-04-uart-hardware) | framing·샘플링·허용 오차·BRR·FIFO |
 | 1-05 | [SPI 하드웨어](/blog/embedded/modern-recipes/part1-05-spi-hardware) | MOSI/MISO/SCK/CS·mode 0~3·daisy-chain |

@@ -145,13 +145,13 @@ serial: 00000000: 4865 6c6c 6f0d 0a                        Hello..
 
 ## Step 6: Baud 계산 검증
 
-여기서는 STM32F4 USART의 OVER8=0인 16배 oversampling과 USART source clock=PCLK 조건에서 BRR≈PCLK/baud를 계산합니다. OVER8=1의 bit 배치, 다른 계열의 PRESC·clock mux·LPUART 공식은 다릅니다(HAL `UART_BRR_SAMPLING16` 매크로, [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing)). 84 MHz에서 115200을 내면 다음과 같습니다.
+여기서는 STM32F4 USART의 OVER8=0인 16배 oversampling과 USART source clock=PCLK 조건에서 BRR≈PCLK/baud를 계산합니다. OVER8=1의 bit 배치, 다른 계열의 PRESC·clock mux·LPUART 공식은 다릅니다. HAL의 `UART_BRR_SAMPLING16` 매크로가 클록별로 만드는 값은 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing)에 있습니다. 84 MHz에서 115200을 내면 다음과 같습니다.
 
 ```text
 84 MHz, 115200: USARTDIV*16 = 729.1666666666666 -> BRR 729 actual 115226.34 err +0.023%
 ```
 
-이 오차와 양쪽 클럭 오차의 합이 수신기 허용 오차 안에 있어야 합니다. STM32H743 USART의 형식별 허용 오차(8N1에서 3.33%)와 내부 RC로 통신할 때의 판정은 [1-04](/blog/embedded/modern-recipes/part1-04-uart-hardware)에, AVR 수신기 식은 1-02에 있습니다.
+이 오차와 양쪽 클럭 오차의 합이 수신기 허용 오차 안에 있어야 합니다. STM32H743 USART의 형식별 허용 오차(8N1에서 3.33%)와 내부 RC로 통신할 때의 판정은 [1-04](/blog/embedded/modern-recipes/part1-04-uart-hardware)에, STM32F4의 허용 오차와 클록이 몇 배로 틀렸을 때의 진단은 1-02에 있습니다.
 
 ## Step 7: Logic analyzer로 캡처
 

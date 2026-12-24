@@ -206,7 +206,7 @@ python3 line.py spi
 
 MOSI도 똑같이 출렁였지만 괜찮았습니다. 위 실험에서 MOSI는 클록이 내려갈 때 바뀌고, flash는 다음 클록이 올라갈 때 읽습니다. 21 MHz라면 그사이가 23.8 ns이고 출렁임은 그 전에 V_IH 위에서 잦아듭니다. 데이터 선에서 중요한 것은 **읽는 순간보다 먼저 V_IH를 넘어 머무는가**입니다.
 
-그래서 데이터 선에서는 반대쪽 고장을 조심합니다. 엣지가 너무 느리면 1이 되기 전에 읽힙니다. 얼마나 일찍 와 있어야 하는지는 setup time이라는 값으로 정해지고 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing#4-setup-time--hold-time)에서 다룹니다. SPI의 시간 예산은 [1-05](/blog/embedded/modern-recipes/part1-05-spi-hardware#sck-상한--네-제약-중-가장-낮은-값)에 있습니다. 두 고장을 나란히 놓으면 이렇습니다.
+그래서 데이터 선에서는 반대쪽 고장을 조심합니다. 엣지가 너무 느리면 1이 되기 전에 읽힙니다. 얼마나 일찍 와 있어야 하는지는 setup time이라는 값으로 정해지고 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing#setup-time과-hold-time)에서 다룹니다. SPI의 시간 예산은 [1-05](/blog/embedded/modern-recipes/part1-05-spi-hardware#sck-상한--네-제약-중-가장-낮은-값)에 있습니다. 두 고장을 나란히 놓으면 이렇습니다.
 
 | | 가짜 엣지 | 늦은 엣지 |
 |---|---|---|
