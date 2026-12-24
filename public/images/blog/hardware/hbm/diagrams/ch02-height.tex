@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% Scale: 1 cm = 90 um. Values from hbm-stack-height.mjs with fixed = 100 um.
+\begin{tikzpicture}[blog,
+  top/.style={font=\sffamily\bfseries\footnotesize, anchor=south},
+  sub/.style={font=\sffamily\footnotesize, anchor=north, align=center}
+]
+% \column{x}{count}{die um}{gap um}
+\newcommand{\hbmcolumn}[4]{%
+  \draw[draw=conbord, fill=confill, line width=0.4pt] (#1, 0) rectangle ({#1+3.2}, {100/90});
+  \pgfmathsetmacro{\pitch}{(#3+#4)/90}
+  \foreach \i in {1,...,#2} {
+    \pgfmathsetmacro{\lo}{100/90 + (\i-1)*\pitch + #4/90}
+    \pgfmathsetmacro{\hi}{100/90 + \i*\pitch}
+    \fill[neutbord] (#1, {\lo-#4/90}) rectangle ({#1+3.2}, \lo);
+    \fill[absbord!55] (#1, \lo) rectangle ({#1+3.2}, \hi);
+  }
+}
+\hbmcolumn{0}{8}{68.1}{9.4}
+\hbmcolumn{4.4}{12}{40.9}{10.8}
+\hbmcolumn{8.8}{16}{36.8}{5.4}
+\draw[draw=focusc, dashed, line width=0.7pt] (-0.5, 8.0) -- (12.5, 8.0);
+\node[font=\sffamily\footnotesize, text=focusc, anchor=east] at (-0.6, 8.0) {720 $\mu$m};
+\draw[draw=focusc, dashed, line width=0.7pt] (8.4, 8.611) -- (12.5, 8.611);
+\node[font=\sffamily\footnotesize, text=focusc, anchor=west] at (12.6, 8.611) {775 $\mu$m};
+\node[top] at (1.6, 8.85) {8-Hi};
+\node[top] at (6.0, 8.85) {12-Hi};
+\node[top] at (10.4, 8.85) {16-Hi};
+\node[sub] at (1.6, -0.15) {die 68 $\mu$m\\[2pt]틈 9 $\mu$m};
+\node[sub] at (6.0, -0.15) {die 41 $\mu$m\\[2pt]틈 11 $\mu$m};
+\node[sub] at (10.4, -0.15) {die 37 $\mu$m\\[2pt]틈 5 $\mu$m};
+\node[font=\sffamily\footnotesize, anchor=east, text=mutec] at (-0.6, 4.5) {파랑: DRAM die};
+\node[font=\sffamily\footnotesize, anchor=east, text=mutec] at (-0.6, 3.9) {회색: 틈};
+\node[font=\sffamily\footnotesize, anchor=east, text=mutec] at (-0.6, 0.55) {빨강: fixed 100 $\mu$m};
+\end{tikzpicture}
+\end{document}

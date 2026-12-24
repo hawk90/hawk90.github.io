@@ -1,0 +1,26 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  die/.style={rectangle, draw=#1bord, fill=#1fill, line width=0.4pt, minimum width=62mm, minimum height=4.6mm, inner sep=0pt, font=\sffamily\scriptsize},
+  lab/.style={font=\sffamily\footnotesize, anchor=east},
+  note/.style={font=\sffamily\footnotesize, text=mutec, anchor=west, align=left}
+]
+\foreach \r/\c in {0/abs, 1/imp, 2/prp, 3/teal} {
+  \foreach \s/\t in {0/{channel 0\,--\,3}, 1/{channel 4\,--\,7}, 2/{channel 8\,--\,11}, 3/{channel 12\,--\,15}} {
+    \node[die=\c] at (0, {2.55*\r + 0.52*\s}) {\t};
+  }
+  \node[lab] at (-3.4, {2.55*\r + 0.78}) {rank \r};
+  \draw[draw=edgec, line width=1.1pt] (3.1, {2.55*\r + 0.78}) -- (4.3, {2.55*\r + 0.78});
+}
+\draw[draw=focusc, line width=2.6pt, -{Stealth[length=3.4mm]}] (4.3, 8.9) -- (4.3, -1.05);
+\node[note, text=focusc] at (4.6, 5.6) {데이터 선 1,024개\\[2pt]네 rank가 함께 씀};
+\node[note] at (4.6, 0.78) {die 4장이면\\[2pt]channel 16개가 모두 참};
+\node[rectangle, draw=conbord, fill=confill, line width=0.6pt, minimum width=86mm, minimum height=7mm, inner sep=0pt, font=\sffamily\footnotesize] at (1.2, -1.45) {base die};
+\end{tikzpicture}
+\end{document}
