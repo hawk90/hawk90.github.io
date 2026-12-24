@@ -39,7 +39,7 @@ CXL(Compute Express Link)은 CPU가 PCIe(Peripheral Component Interconnect Expre
 | 장치의 이벤트 레코드 | 장치가 스스로 오류를 보고했나 | 실제 출력. 오류는 QEMU로 주입 |
 | FM 로그 | 메모리를 누구에게서 떼어 누구에게 붙였나 | **합성**. 시각은 실험 스크립트가 그 단계에서 잰 값 |
 
-장애는 QEMU 11.2.0에서 재현했습니다. x86-64 가상 머신 두 대(Debian 13, Linux 6.12)가 같은 파일 두 개를 CXL 메모리로 씁니다. 그래서 한 host가 쓴 바이트가 다른 host에 실제로 보입니다. Ch 5의 arm64 커널에서는 CXL 메모리를 켤 수 없어서 이번에는 x86-64를 씁니다.
+장애는 QEMU 11.2.0에서 재현했습니다. x86-64 가상 머신 두 대(Debian 13, Linux 6.12)가 같은 파일 두 개를 CXL 메모리로 씁니다. 그래서 한 host가 쓴 바이트가 다른 host에 실제로 보입니다. Ch 5의 arm64 커널에서는 사용자 공간에서 만든 region을 commit할 수 없어서 이번에는 x86-64를 씁니다.
 
 FM이 메모리를 붙이고 떼는 부분은 실행하지 못했습니다. QEMU 11.2.0에는 host 하나에 용량을 붙이고 떼는 [시험용 명령](https://github.com/qemu/qemu/blob/v11.2.0/qapi/cxl.json#L533)이 있지만, 장치 모델은 [연결된 host를 하나로 고정해](https://github.com/qemu/qemu/blob/v11.2.0/hw/cxl/cxl-mailbox-utils.c#L3987) 두었고 [구간을 직접 지정하는 방식만](https://github.com/qemu/qemu/blob/v11.2.0/hw/mem/cxl_type3.c#L2450-L2470) 받습니다. Linux 6.12의 CXL 드라이버에도 이렇게 붙는 용량을 처리하는 코드가 없습니다. 그래서 FM 로그의 줄은 QEMU 소스에 있는 명령 번호와 필드로 만들었습니다. 실제 제품의 로그가 아니며, 결론이 이 줄에 기댈 때는 그 자리에서 밝히겠습니다.
 
