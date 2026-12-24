@@ -494,7 +494,7 @@ dap.configurations.cpp = {
 
 ## 다음 장 예고
 
-[Ch 6](/blog/tools/debugging/gdb-extension/chapter06-frontends)(마지막) — 프런트엔드 비교. TUI / cgdb / dashboard / gef / VS Code / nvim-dap / Cortex-Debug.
+[Ch 6](/blog/tools/debugging/gdb-extension/chapter06-frontends)(마지막) — 터미널에서 되던 명령, printer, 정지 이벤트가 편집기에서 안 보일 때 끊긴 곳을 찾습니다. VS Code, Cortex-Debug, nvim-dap의 설정도 다룹니다.
 
 ## 관련 항목
 

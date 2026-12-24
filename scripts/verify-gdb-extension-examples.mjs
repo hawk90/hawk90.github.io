@@ -14,10 +14,10 @@ const log='reports/adsense-audit/fixes/gdb-extension-2026-10-23.log';
 function run(cmd,args,options={}) {const r=spawnSync(cmd,args,{encoding:'utf8',timeout:60000,...options});if(r.error)throw r.error;assert.equal(r.status,0,`${cmd}: ${r.stderr}\n${r.stdout}`);return r.stdout;}
 function fence(i,title){const blocks=[...articles[i].matchAll(/^```\w+ title="([^"]+)"[^\n]*\n([\s\S]*?)^```\s*$/gm)];const m=blocks.find(m=>m[1]===title);assert.ok(m,title);writeFileSync(join(temp,title),m[2]);return m[2];}
 try {
- const files=['whereami.py','findstr.py','hello-command.py','verbosity-parameter.py','string-length-function.py','session-hooks.py','return-watch.py','debug-queue-printer.py','argument-decorator.py','toy-unwinder.py','view-rgb.py'];
- for(const [i,titles] of [[0,files.slice(0,2)],[1,files.slice(2,7)],[2,[files[7]]],[3,files.slice(8,10)],[5,[files[10]]]]) for(const title of titles)fence(i,title);
+ const files=['whereami.py','findstr.py','hello-command.py','verbosity-parameter.py','string-length-function.py','session-hooks.py','return-watch.py','debug-queue-printer.py','argument-decorator.py','toy-unwinder.py','view-rgb.py','fbtools.py'];
+ for(const [i,titles] of [[0,files.slice(0,2)],[1,files.slice(2,7)],[2,[files[7]]],[3,files.slice(8,10)],[5,files.slice(10)]]) for(const title of titles)fence(i,title);
  run('python3',['-c',`import pathlib\nfor p in pathlib.Path(${JSON.stringify(temp)}).glob('*.py'): compile(p.read_text(),str(p),'exec')\nprint('named Python fences compile')`]);
- report.checks.push({name:'11 named Python fences compile',status:'PASS'});
+ report.checks.push({name:'12 named Python fences compile',status:'PASS'});
  for(let i=0;i<articles.length;i++)for(const m of articles[i].matchAll(/^```json[^\n]*\n([\s\S]*?)^```\s*$/gm))JSON.parse(m[1]);
  report.checks.push({name:'all JSON configuration fences parse',status:'PASS',scope:'JSON syntax, not adapter schema or editor startup'});
  fence(4,'dap-framing.mjs');
