@@ -338,7 +338,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 12-05 | [TensorRT](/blog/embedded/modern-recipes/part12-05-tensorrt) | 엔진 빌드·출력 비교·실행 시간 분리 |
 | 12-06 | [TFLite Micro](/blog/embedded/modern-recipes/part12-06-tflite-micro) | op resolver·tensor arena·MCU |
 | 12-07 | [ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime) | EP·CUDA/TensorRT/DML·minimal |
-| 12-08 | [Thermal Management](/blog/embedded/modern-recipes/part12-08-thermal) | trip point·throttling·nvpmodel·fan |
+| 12-08 | [Thermal Management](/blog/embedded/modern-recipes/part12-08-thermal) | 10분 뒤의 처리량·trip point·전력 한도 고르기·nvpmodel·fan |
 | 12-09 | [Jetson](/blog/embedded/modern-recipes/part12-09-jetson) | Orin 가속기 유무·GPU/DLA 비교·공유 메모리 |
 | 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import |
 | 12-11 | [온디바이스 LLM](/blog/embedded/modern-recipes/part12-11-on-device-llm) | llama.cpp·GGUF·KV cache·MLX |

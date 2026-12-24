@@ -99,7 +99,7 @@ Processor
 ls: cannot access '/sys/devices/system/cpu/cpu0/cpufreq': No such file or directory
 ```
 
-`Processor`라는 이름은 `drivers/acpi/processor_thermal.c:314`의 `thermal_cooling_device_register("Processor", ...)`에서 옵니다. 가상 CPU에는 cpufreq도 없으니 `max_state`가 0입니다. 그래서 **VM 안에서는 thermal throttling을 관찰할 수 없습니다.** 온도 영향은 실제 보드에서 재야 합니다.
+`Processor`라는 이름은 `drivers/acpi/processor_thermal.c:314`의 `thermal_cooling_device_register("Processor", ...)`에서 옵니다. 가상 CPU에는 cpufreq도 없으니 `max_state`가 0입니다. **이 VM에는 온도 센서도 클록 조절도 없어 thermal throttling이 일어나지 않습니다.** 커널의 판단만 보려면 [Modern Recipes 12-08](/blog/embedded/modern-recipes/part12-08-thermal)처럼 가상 zone을 만들어 볼 수 있고, 제품의 온도 영향은 실제 보드에서 재야 합니다.
 
 ## Trip Point — 종류마다 하는 일이 다르다
 
@@ -118,7 +118,7 @@ trip point는 온도계의 눈금에 붙인 행동 지침입니다. 다만 종�
 
 cpufreq cooling device의 단계 수는 고정 숫자가 아닙니다. v6.12 `drivers/thermal/cpufreq_cooling.c:561`은 `max_level`을 해당 policy의 유효한 cpufreq 표 항목 수에서 1을 뺀 값으로 정합니다(주석: "max_level is an index, not a counter"). 단계를 바꾸면 `get_state_freq()`로 그 단계의 주파수를 찾아 `freq_qos_update_request()`로 상한을 겁니다(`cpufreq_cooling.c:491-493`). 엘리베이터 층수가 건물마다 다르듯, 한 단계에 몇 MHz가 깎이는지는 그 SoC의 OPP 표가 정합니다.
 
-v6.12 `drivers/thermal/Kconfig`의 기본 governor는 `THERMAL_DEFAULT_GOV_STEP_WISE`이고, 위 Debian 게스트 커널도 `CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y`였습니다. `step_wise`는 이름 그대로 한 번에 한 단계씩 움직입니다. `drivers/thermal/gov_step_wise.c` 머리 주석은 온도가 trip 위에서 오르는 추세면 단계를 올리고, trip 아래로 내려가며 떨어지는 추세면 단계를 내린다고 적습니다.
+v6.12 `drivers/thermal/Kconfig`의 기본 governor는 `THERMAL_DEFAULT_GOV_STEP_WISE`이고, 위 Debian 게스트 커널도 `CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y`였습니다. `step_wise`는 이름 그대로 한 번에 한 단계씩 움직입니다. `drivers/thermal/gov_step_wise.c` 머리 주석은 온도가 trip 위에서 오르는 추세면 단계를 올리고, trip 아래로 내려가며 떨어지는 추세면 단계를 내린다고 적습니다. v6.18과 안정판 6.12.58부터는 trip 위에서도 온도가 떨어지기 시작하면 단계를 하나 내립니다([커밋 2e82368359f6](https://github.com/torvalds/linux/commit/2e82368359f6)).
 
 throttle이 실제로 걸렸는지는 tracepoint로 확인합니다. 위 게스트의 `/sys/kernel/tracing/available_events`에는 `thermal:thermal_zone_trip`, `thermal:cdev_update`, `thermal:thermal_temperature`가 있었고, `cdev_update`는 `drivers/thermal/thermal_helpers.c:192`에서 cooling device에 새 단계를 적용할 때마다 그 단계(`target`)와 함께 찍힙니다.
 
