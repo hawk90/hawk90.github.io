@@ -37,7 +37,7 @@ FPGA로 카메라 프레임을 stream으로 처리하거나, 필터 하나를 �
 
 **PIPELINE은 아래 loop를 모두 펼칩니다.** "Working with Variable Loop Bounds" 절의 문장 그대로 "When a loop or function is pipelined, Vitis HLS unrolls all loops in the hierarchy below"입니다. 그래서 아래 FIR처럼 바깥 loop에 PIPELINE을 주면 안쪽 shift·MAC loop에는 UNROLL을 따로 달지 않아도 펼쳐지고, 안쪽 loop 경계가 변수면 펼칠 수 없어 pipelining 자체가 막힙니다.
 
-**배열 포트가 II를 정합니다.** "Array Accesses and Performance" 절의 예제는 한 iteration에서 배열을 세 번 읽는 loop를 single-port RAM으로 두면 II=1을 못 맞추고 `Final II: 2`로 물러나는 로그를 보여 주고, dual-port RAM도 한 사이클에 두 번만 접근할 수 있다고 설명합니다. 인터페이스 배열은 따로 지정하지 않으면 single-port RAM이고, dual-port가 II나 지연을 줄일 때만 dual-port가 됩니다("Array Interfaces" 절). 한 사이클에 더 많이 읽어야 한다면 ARRAY_PARTITION으로 배열을 쪼개 포트를 늘립니다.
+**배열 포트가 II를 정합니다.** "Array Partitioning" 절의 예제는 한 iteration에서 배열을 세 번 읽는 loop가 RAM의 두 포트를 모두 쓰고도 II=1을 못 맞춰 `Final II: 2`로 물러나는 로그를 보여 줍니다. dual-port RAM도 한 사이클에 두 번만 접근할 수 있기 때문입니다. 인터페이스 배열은 따로 지정하지 않으면 single-port RAM이고, dual-port가 II나 지연을 줄일 때만 dual-port가 됩니다("Array Interfaces" 절). 한 사이클에 더 많이 읽어야 한다면 ARRAY_PARTITION으로 배열을 쪼개 포트를 늘립니다.
 
 **DATAFLOW의 채널은 FIFO 또는 PIPO입니다.** "Configuring Dataflow Memory Channels" 절에 따르면 스칼라는 FIFO로, 배열은 사용자가 PIPO(ping-pong)나 FIFO를 고르며, 임의 순서로 접근하는 배열은 PIPO여야 합니다(기본 크기는 원래 배열의 두 배). 그리고 canonical dataflow에서 배열과 stream 채널은 쓰는 프로세스와 읽는 프로세스가 각각 하나여야 하고, 쓰는 쪽이 소스에서 먼저 나와야 합니다("WYSIWYG Coding Style" 절).
 
@@ -270,6 +270,10 @@ printf("%d\n", x);                            /* ignored by synthesis */
 ```
 
 UG1399 "Unsupported C/C++ Constructs" 계열 절은 `malloc()`·`free()` 같은 메모리 할당 호출을 합성 전에 제거해야 하고, 재귀 함수(꼬리 재귀 포함)는 합성되지 않으며, `printf()`·`fprintf(stdout, …)`처럼 값을 출력만 하는 호출은 무시된다고 적습니다. 합성 대상 함수 안의 시뮬레이션 전용 코드(파일 출력 등)는 `#ifndef __SYNTHESIS__`로 제외할 수 있고, 같은 절은 이 매크로를 testbench에는 쓰지 말라고 적습니다.
+
+> `cmath` 함수를 합성 코드에 쓰기
+
+`sqrt`나 `sin`처럼 `cmath`에 있는 함수는 `hls_math.h`를 넣고 씁니다. UG1399의 HLS Math Library 절과 Fixed-Point Math Functions 절은 이 헤더가 `cmath` 함수를 C 시뮬레이션과 합성 모두에서 쓸 수 있게 제공하고(`hls` namespace), float·double·half와 대부분 함수의 고정소수점 버전을 지원한다고 적습니다. 고정소수점 버전은 `ap_fixed<W,I>`에서 I ≤ 33, W−I ≤ 32 같은 비트폭 조건이 있습니다. 비용이 얼마인지는 합성 보고서에서 확인합니다.
 
 > float을 그대로 쓰고 II=1을 기대
 

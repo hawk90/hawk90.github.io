@@ -317,7 +317,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 11-08 | [DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) | interrupt·polling·completion ring |
 | 11-09 | [PCIe Streaming](/blog/embedded/modern-recipes/part11-09-pcie-streaming) | BAR type·MSI-X·kernel bypass |
 | 11-10 | [Vitis HLS](/blog/embedded/modern-recipes/part11-10-hls) | pragma·pipeline II·dataflow |
-| 11-11 | [HLS 최적화](/blog/embedded/modern-recipes/part11-11-hls-optimization) | PIPELINE 위치·array partition·line buffer |
+| 11-11 | [HLS 최적화](/blog/embedded/modern-recipes/part11-11-hls-optimization) | II를 막는 포트·의존성 가려내기, DEPENDENCE의 위험 |
 | 11-12 | [Vitis AI](/blog/embedded/modern-recipes/part11-12-vitis-ai) | DPU·xmodel·VART |
 | 11-13 | [OpenCL on FPGA](/blog/embedded/modern-recipes/part11-13-opencl-fpga) | single work-item kernel·channel·ivdep |
 | 11-14 | [Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus) | 리셋 시험·QSF·SDC 연결 |
