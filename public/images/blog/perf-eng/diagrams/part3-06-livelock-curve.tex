@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc,decorations.pathreplacing,decorations.pathmorphing}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog]
+\foreach \y/\v in {0/0, 1/60, 2/120, 3/180, 4/240, 5/300} {
+  \draw[draw=gridc, line width=0.3pt] (0,\y) -- (10,\y);
+  \node[font=\sffamily\scriptsize, anchor=east] at (-0.1,\y) {\v};
+}
+\foreach \x/\v in {0/0, 2/250, 4/500, 6/750, 8/1000, 10/1250} {
+  \draw[line width=0.3pt] (\x,0) -- (\x,-0.1);
+  \node[font=\sffamily\scriptsize, anchor=north] at (\x,-0.15) {\v};
+}
+\draw[arr] (0,0) -- (10.6,0);
+\draw[arr] (0,0) -- (0,5.6);
+\node[font=\sffamily\footnotesize, anchor=north] at (5,-0.6) {들어온 이벤트 (천 건/초)};
+\node[font=\sffamily\footnotesize, anchor=south west] at (-0.6,5.65) {처리를 끝낸 이벤트 (천 건/초)};
+\draw[draw=okbord, line width=1.2pt] plot coordinates {(0,0) (0.400,0.817) (0.800,1.650) (1.600,3.317) (2.000,4.150) (2.500,4.683) (3.333,4.667) (4.000,4.667) (5.000,4.667) (6.667,4.667) (8.000,4.667) (10.000,4.667)};
+\draw[draw=clibord, line width=1.2pt, dash pattern=on 6pt off 2pt] plot coordinates {(0,0) (0.400,0.817) (0.800,1.650) (1.600,3.267) (2.000,3.317) (2.500,3.317) (3.333,3.317) (4.000,3.333) (5.000,3.317) (6.667,3.317) (8.000,3.317) (10.000,3.317)};
+\draw[draw=absbord, line width=1.2pt, dash pattern=on 2pt off 1.5pt] plot coordinates {(0,0) (0.400,0.817) (0.800,1.650) (1.600,3.317) (2.000,4.150) (2.500,3.900) (3.333,3.133) (4.000,2.533) (5.000,1.667) (6.667,0.250) (8.000,0.000) (10.000,0.000)};
+\draw[draw=conbord, line width=1.4pt] plot coordinates {(0,0) (0.400,0.817) (0.800,1.650) (1.600,3.317) (2.000,3.650) (2.500,3.017) (3.333,1.967) (4.000,1.133) (5.000,0.067) (6.667,0.000) (8.000,0.000) (10.000,0.000)};
+\node[font=\sffamily\footnotesize, text=okbord, anchor=south east] at (10,4.75) {마스크 + poll (budget 8)};
+\node[font=\sffamily\footnotesize, text=clibord, anchor=north east] at (10,3.25) {횟수 제한 (0.25 ms에 50번)};
+\node[font=\sffamily\footnotesize, text=absbord, anchor=west] at (5.15,2.05) {8건마다 인터럽트};
+\node[font=\sffamily\footnotesize, text=conbord, anchor=east] at (3.0,1.35) {ISR에서 다 받기};
+\end{tikzpicture}
+\end{document}
