@@ -42,7 +42,7 @@ topics: ["embedded"]
 | CPU가 한가한데 느립니다 | [off-CPU 분석](/blog/embedded/performance-engineering/part5-05-flamegraph) → [사례: DMA](/blog/embedded/performance-engineering/part6-04-case-dma-tuning) | 기다리는 시간, 다음 전송이 미리 준비돼 있는지 |
 | 스레드를 늘려도 빨라지지 않습니다 | [잠금 경합](/blog/embedded/performance-engineering/part4-03-lock-contention) → [False Sharing](/blog/embedded/performance-engineering/part4-02-false-sharing) | 변수 간격만 바꿨을 때 처리량이 달라지는지 |
 | 데이터가 커지면 갑자기 느려집니다 | [캐시 미스](/blog/embedded/performance-engineering/part2-06-cache-miss) → [메모리 대역폭](/blog/embedded/performance-engineering/part2-08-memory-bandwidth) | 크기와 접근 간격을 따로 바꿨을 때의 변화 |
-| 평소에는 괜찮은데 가끔 늦습니다 | [통계](/blog/embedded/performance-engineering/part1-04-statistics) → [인터럽트 지연](/blog/embedded/performance-engineering/part3-05-interrupt-latency) → [사례](/blog/embedded/performance-engineering/part6-01-case-isr-latency) | 평균이 아니라 분포의 꼬리와, 그때 돈 인터럽트 |
+| 평소에는 괜찮은데 가끔 늦습니다 | [통계](/blog/embedded/performance-engineering/part1-04-statistics) → [실시간 성능](/blog/embedded/performance-engineering/part1-05-realtime) → [인터럽트 지연](/blog/embedded/performance-engineering/part3-05-interrupt-latency) → [사례](/blog/embedded/performance-engineering/part6-01-case-isr-latency) | 평균이 아니라 분포의 꼬리와, 그때 돈 인터럽트 |
 | 인터럽트가 몰리면 본 작업이 멈춥니다 | [Interrupt Storm](/blog/embedded/performance-engineering/part3-06-interrupt-storm) | 인터럽트 처리에 쓰는 CPU 비율 |
 | 버스나 DMA가 의심됩니다 | [버스 구조](/blog/embedded/performance-engineering/part3-01-bus-architecture) → [버스 경합](/blog/embedded/performance-engineering/part3-02-bus-contention) → [DMA와 CPU 복사](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu) | 다른 버스 사용자를 켜고 껐을 때 읽기 한 번의 시간 |
 | 처음에는 빠르다가 느려집니다 | [온도와 성능](/blog/embedded/performance-engineering/part3-10-thermal) | 시간에 따른 클록과 온도 |
@@ -104,7 +104,7 @@ M2 Pro의 성능 코어는 L1 데이터 캐시 128 KB, 네 코어가 나눠 쓰�
 | 1-02 | [성능 지표 정의](/blog/embedded/performance-engineering/part1-02-metrics) | Latency, throughput, utilization |
 | 1-03 | [측정의 기본](/blog/embedded/performance-engineering/part1-03-measurement) | wall-clock, CPU cycle, instruction |
 | 1-04 | [통계적 분석](/blog/embedded/performance-engineering/part1-04-statistics) | 평균, 분산, 백분위수, 히스토그램 |
-| 1-05 | [실시간 성능 분석](/blog/embedded/performance-engineering/part1-05-realtime) | WCET, jitter, deadline miss |
+| 1-05 | [실시간 성능 분석](/blog/embedded/performance-engineering/part1-05-realtime) | 데드라인을 가끔 놓칠 때 기록할 것, 최악을 만들어 재고 계산과 맞추기 |
 | 1-06 | [벤치마킹 기초](/blog/embedded/performance-engineering/part1-06-benchmark) | 재현성·warmup·노이즈 제거 |
 | 1-07 | [성능 모델링](/blog/embedded/performance-engineering/part1-07-modeling) | Amdahl의 법칙, roofline model |
 | 1-08 | [프로파일링 개요](/blog/embedded/performance-engineering/part1-08-profiling-overview) | Sampling vs instrumentation |
