@@ -1,0 +1,59 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% y = percent of peak * 0.055. Lines: hbm-controller.mjs / 14.4 GB/s. Hollow marks: Ramulator 2 (commit 7bead6cb), HBM2_2Gb, 2.0 Gb/s. Filled mark: Shuhai Fig. 6 (1.2 of 14.4 GB/s).
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec},
+  pt/.style={circle, draw=#1, fill=white, line width=0.9pt, minimum size=2.4mm, inner sep=0pt}
+]
+\draw[draw=gridc] (0,0.000) -- (11.2,0.000);
+\node[ax, anchor=east] at (-0.1,0.000) {0\%};
+\draw[draw=gridc] (0,1.100) -- (11.2,1.100);
+\node[ax, anchor=east] at (-0.1,1.100) {20\%};
+\draw[draw=gridc] (0,2.200) -- (11.2,2.200);
+\node[ax, anchor=east] at (-0.1,2.200) {40\%};
+\draw[draw=gridc] (0,3.300) -- (11.2,3.300);
+\node[ax, anchor=east] at (-0.1,3.300) {60\%};
+\draw[draw=gridc] (0,4.400) -- (11.2,4.400);
+\node[ax, anchor=east] at (-0.1,4.400) {80\%};
+\draw[draw=gridc] (0,5.500) -- (11.2,5.500);
+\node[ax, anchor=east] at (-0.1,5.500) {100\%};
+\node[ax, anchor=north] at (0.8,-0.1) {순서대로};
+\node[ax, anchor=north] at (4.0,-0.1) {12개};
+\node[ax, anchor=north] at (7.2,-0.1) {32개};
+\node[ax, anchor=north] at (10.4,-0.1) {64개};
+\draw[draw=inkc, line width=0.7pt] (0,5.7) -- (0,0) -- (11.2,0);
+\node[lab, anchor=north] at (5.6,-0.6) {컨트롤러가 순서를 바꿀 수 있는 32 B 요청 수};
+\node[lab, anchor=south west] at (-0.6,5.85) {공칭 대비};
+\draw[draw=clibord, line width=1.1pt] (0.8,4.950) -- (4.0,5.060) -- (7.2,5.115) -- (10.4,5.115);
+\node[pt=clibord] at (4.0,5.060) {};
+\node[pt=clibord] at (7.2,5.005) {};
+\node[pt=clibord] at (10.4,5.005) {};
+\node[lab, text=clibord, anchor=west] at (11.3,5.115) {8개, 2 KB씩 어긋남};
+\draw[draw=absbord, line width=1.1pt] (0.8,0.495) -- (4.0,3.245) -- (7.2,4.235) -- (10.4,4.620);
+\node[pt=absbord] at (4.0,3.025) {};
+\node[pt=absbord] at (7.2,4.070) {};
+\node[pt=absbord] at (10.4,4.675) {};
+\node[lab, text=absbord, anchor=west] at (11.3,4.620) {2개};
+\draw[draw=impbord, line width=1.1pt] (0.8,0.495) -- (4.0,1.815) -- (7.2,3.080) -- (10.4,4.125);
+\node[pt=impbord] at (4.0,1.540) {};
+\node[pt=impbord] at (7.2,2.970) {};
+\node[pt=impbord] at (10.4,3.740) {};
+\node[lab, text=impbord, anchor=west] at (11.3,4.125) {4개};
+\draw[draw=conbord, line width=1.1pt] (0.8,0.495) -- (4.0,0.495) -- (7.2,2.090) -- (10.4,3.080);
+\node[pt=conbord] at (4.0,0.440) {};
+\node[pt=conbord] at (7.2,1.870) {};
+\node[pt=conbord] at (10.4,2.860) {};
+\node[lab, text=conbord, anchor=west] at (11.3,3.080) {8개};
+\node[rectangle, fill=inkc, minimum size=2.2mm, inner sep=0pt] at (0.8,0.457) {};
+\draw[draw=inkc, line width=1.1pt] (1.2,7.0) -- (1.8,7.0);\node[lab, anchor=west] at (1.9,7.0) {이 글의 계산};
+\node[pt=inkc] at (5.0,7.0) {};\node[lab, anchor=west] at (5.2,7.0) {Ramulator 2};
+\node[rectangle, fill=inkc, minimum size=2.2mm, inner sep=0pt] at (8.2,7.0) {};\node[lab, anchor=west] at (8.4,7.0) {U280 실측};
+\end{tikzpicture}
+\end{document}
