@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% Horizontal scale: 0.042 cm per ps. Vertical scale: 3.6 cm for the full swing.
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ttl/.style={font=\sffamily\bfseries\small, text=inkc},
+  dim/.style={draw=mutec, line width=0.6pt, {Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}}
+]
+% x0 / ps / number of eyes / title / rate / line / fill / step text / wires per byte lane
+\foreach \xo/\ps/\n/\name/\rate/\cb/\cf/\pct/\wn in {
+  0/71.4/1/{RTX 3070 (GDDR6, NRZ)}/14/absbord/absfill/100/10,
+  5.6/95.2/3/{RTX 4070 (GDDR6X, PAM4)}/21/conbord/confill/33/10,
+  12.2/71.4/2/{RTX 5070 (GDDR7, PAM3)}/28/hibord/hifill/50/11} {
+  \pgfmathsetmacro{\w}{\ps*0.042}
+  \pgfmathsetmacro{\h}{3.6/\n}
+  \foreach \i in {0,...,\n} \draw[draw=mutec, line width=0.5pt] (\xo,{\i*\h}) -- ({\xo+\w},{\i*\h});
+  \foreach \i in {1,...,\n}
+    \draw[draw=\cb, fill=\cf, line width=0.8pt]
+      ({\xo+0.06*\w},{(\i-0.5)*\h}) -- ({\xo+0.3*\w},{(\i-0.06)*\h}) -- ({\xo+0.7*\w},{(\i-0.06)*\h})
+      -- ({\xo+0.94*\w},{(\i-0.5)*\h}) -- ({\xo+0.7*\w},{(\i-0.94)*\h}) -- ({\xo+0.3*\w},{(\i-0.94)*\h}) -- cycle;
+  \draw[dim] (\xo,-0.35) -- ({\xo+\w},-0.35);
+  \node[lab, anchor=north] at ({\xo+0.5*\w},-0.5) {\ps\ ps};
+  \draw[dim] ({\xo+\w+0.25},0) -- ({\xo+\w+0.25},\h);
+  \node[lab, anchor=west] at ({\xo+\w+0.35},{0.5*\h}) {\pct\%};
+  \node[lab, anchor=north] at ({\xo+0.5*\w},-0.95) {8-bit 묶음에 선 \wn 개};
+  \node[ttl, anchor=south] at ({\xo+0.5*\w},4.25) {\name};
+  \node[lab, anchor=south] at ({\xo+0.5*\w},3.75) {\rate\ Gbps};
+}
+\end{tikzpicture}
+\end{document}

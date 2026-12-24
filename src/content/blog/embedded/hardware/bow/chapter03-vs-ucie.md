@@ -49,7 +49,7 @@ D2D 표준을 고를 때 *가장 결정적인 변수*는 패키징입니다.
 
 silicon interposer는 *대당 200달러 이상*이 들 수 있습니다. 양산 SoC에서는 *BoM의 30% 이상*을 차지하기도 합니다. 게다가 *CoWoS 라인 capacity 부족*은 2023년 이후 만성적 문제입니다. NVIDIA·AMD가 *대부분의 라인을 선점*하면서 중소 fabless는 *공급 부족*에 시달립니다.
 
-BoW Flexi는 *organic substrate*만 있으면 됩니다. 기존 BGA 라인 그대로 양산 가능합니다. *공급 부족 위험이 거의 없습니다*. 한국의 *SK Hynix HBM4 hybrid bonding*은 advanced packaging의 또 다른 축이지만, 모든 SoC가 *그 수준의 packaging*을 감당하지 못합니다.
+BoW Flexi는 *organic substrate*만 있으면 됩니다. 기존 BGA 라인 그대로 양산 가능합니다. *공급 부족 위험이 거의 없습니다*. die를 구리끼리 직접 붙이는 *hybrid bonding*은 advanced packaging의 또 다른 축이지만, 모든 SoC가 *그 수준의 packaging*을 감당하지 못합니다.
 
 ## 2. Bandwidth density 비교
 

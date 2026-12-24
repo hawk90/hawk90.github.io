@@ -242,7 +242,7 @@ pseudo channel과 온도 알림, on-die ECC, 전압, DRFM은 앞에서 링크한
 
 ## 다음 편
 
-[Ch 4: GDDR6·GDDR6X·GDDR7](/blog/embedded/hardware/hbm/chapter04-gddr)에서는 반대편으로 갑니다. HBM이 선을 2,048개로 늘리는 동안 GDDR은 chip당 선 32개를 두고 신호 방식을 바꿔 pin rate를 올렸습니다. 그 대가로 전압 여유가 얼마나 줄어드는지 계산합니다.
+[Ch 4: GDDR6·GDDR6X·GDDR7](/blog/embedded/hardware/hbm/chapter04-gddr)에서는 반대편으로 갑니다. HBM이 선을 2,048개로 늘리는 동안 GDDR은 chip당 폭을 32-bit로 두고 신호 방식을 바꿔 pin rate를 올렸습니다. 그 대가로 전압 여유가 얼마나 줄어드는지 계산합니다.
 
 ## 참고 자료
 
