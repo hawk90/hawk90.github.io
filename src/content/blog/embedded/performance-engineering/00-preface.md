@@ -2,7 +2,7 @@
 title: "Embedded Performance Engineering — 임베디드 성능 엔지니어링 시리즈 소개"
 slug: "embedded/performance-engineering/00-preface"
 date: 2026-04-23T09:00:00
-description: "왜 느린가? Cache miss, pipeline stall, bus contention부터 profiling 도구 활용까지. 임베디드 시스템 성능 분석의 모든 것."
+description: "느린 원인을 짐작하지 않고 측정으로 가르는 방법을 다룹니다. mutex를 atomic으로 바꿨더니 더 느려진 것처럼 짐작이 빗나간 측정 여섯 건과, 캐시·버스·잠금·인터럽트를 다루는 본문 56편을 증상별로 안내합니다."
 series: "Embedded Performance Engineering"
 seriesOrder: 0
 tags: [performance, profiling, cache, optimization, perf, embedded, arm, risc-v]
@@ -11,268 +11,194 @@ featured: true
 topics: ["embedded"]
 ---
 
-## 이 시리즈를 쓰는 이유
+"느려요"라는 버그 보고에는 원인이 들어 있지 않습니다. CPU가 바쁜지, 메모리를 기다리는지, 잠금을 기다리는지, 전송이 제때 시작되지 않는지에 따라 고칠 곳이 다릅니다. 서버라면 인스턴스를 늘려 넘어갈 수 있지만, 임베디드에서는 정해진 하드웨어 안에서 답을 찾아야 합니다.
 
-"느려요."
+이 시리즈는 **짐작한 원인을 측정으로 확인하거나 버리는 방법**을 다룹니다. 본문은 6개 Part 56편입니다. 이 소개 글에서는 증상에 맞는 글을 고르고, 짐작이 빗나간 사례로 왜 재야 하는지 확인합니다.
 
-개발자가 가장 듣기 싫어하는 말 중 하나입니다. 특히 임베디드 시스템에서는 더욱 그렇습니다. 서버라면 인스턴스를 늘리면 되지만, 임베디드는 **주어진 하드웨어 안에서** 해결해야 합니다.
+## 짐작과 측정이 달랐던 여섯 번
 
-문제는 "느리다"는 증상만으로는 **원인을 알 수 없다**는 것입니다:
+시리즈를 쓰며 잰 결과 가운데, 흔한 짐작과 다르게 나온 것을 모았습니다. Mpps는 1초에 처리한 패킷, Mops/s는 1초에 끝낸 연산을 백만 개 단위로 센 값이라 클수록 빠릅니다. mutex는 한 번에 한 스레드만 들여보내는 잠금이고, reader-writer lock은 읽는 스레드끼리는 함께 들여보냅니다. atomic은 잠금 없이 변수 하나를 안전하게 고치는 연산입니다.
 
-- CPU가 바쁜 건가? I/O를 기다리는 건가?
-- Cache miss가 많은 건가? Branch misprediction인가?
-- Lock contention인가? False sharing인가?
-- 메모리 bandwidth가 부족한가? Bus가 포화 상태인가?
-
-이 시리즈는 "**왜 느린가?**"에 답하는 방법을 다룹니다.
-
-## 왜 이 시리즈가 필요한가
-
-성능 관련 서적은 많습니다. Brendan Gregg의 *Systems Performance*는 훌륭한 책입니다. 다만 2판(Addison-Wesley, 2020)의 정식 제목은 *Systems Performance: Enterprise and the Cloud*이고, 저자 페이지에 실린 목차를 보면 겨냥하는 대상이 분명합니다.
-
-1. **서버·클라우드 중심**: 11장이 Cloud Computing이고, 나머지 장도 CPUs·Memory·File Systems·Disks·Network처럼 서버 자원 단위로 나뉩니다.
-2. **Linux 도구 중심**: 13~15장이 perf·Ftrace·BPF입니다.
-3. **임베디드 장이 없음**: 목차에 bare-metal·RTOS·JTAG trace를 다루는 장이 없습니다.
-
-임베디드에서는 출발점이 다릅니다.
-
-- bare-metal이나 RTOS에는 perf·ftrace가 없습니다. 코어의 cycle counter를 직접 읽거나 GPIO를 토글해 오실로스코프로 봅니다. Armv7-M의 cycle counter는 DWT의 `CYCCNT`이고, ARMv7-M Architecture Reference Manual(DDI 0403E) C1.8.3은 이 32비트 카운터를 *선택 사항*으로 정의합니다. 구현 여부는 `DWT_CTRL.NOCYCCNT`로 확인합니다.
-- 실시간 요구사항은 평균 처리량이 아니라 deadline으로 주어집니다. 그래서 최악값과 jitter를 따로 봅니다(1-05).
-- 같은 일을 더 낮은 클럭으로 끝내는 것이 곧 전력 절감이라 성능과 전력을 함께 봅니다(3-08, 3-09).
-
-## 이 시리즈의 실행 환경
-
-글에 실린 측정값은 아래 환경에서 직접 돌린 결과이고, 글마다 명령과 반복 횟수를 함께 적습니다. 돌리지 못한 내용은 그렇다고 밝히고 TRM·사양서의 절 번호를 인용합니다.
-
-| 환경 | 내용 | 할 수 있는 것과 없는 것 |
+| 흔한 짐작 | 재 보니 | 글 |
 |---|---|---|
-| Mac (Apple M2 Pro) | macOS 27.2.1, Apple clang 21. `sysctl` 기준 P코어 8개·E코어 4개, P코어 L1D 128 KiB·L2 16 MiB, E코어 L1D 64 KiB·L2 4 MiB, `hw.cachelinesize` 128 | 실제 하드웨어 시간 측정. `/usr/bin/time -l`이 instructions retired와 cycles elapsed를 보여 줍니다 |
-| Debian 13 arm64 게스트 | QEMU HVF(`-cpu host`), 커널 6.12, GCC 14.2, perf 6.12, Valgrind 3.24 | perf의 소프트웨어 이벤트와 Cachegrind는 동작합니다. 게스트 부팅 로그에 `armv8_pmuv3_0 PMU driver, 1 (0,80000000) counters available`가 찍히고, `perf stat -e cycles,instructions`는 `<not supported>`를 돌려줍니다. 하드웨어 카운터 수치는 이 환경에서 얻지 못합니다 |
-| arm-none-eabi-gcc 16.2 + QEMU 11.1 | `mps2-an386`(Cortex-M4) 등 | 코드 크기와 명령어 열은 확인할 수 있습니다. QEMU의 실행 시간은 하드웨어 타이밍이 아닙니다 |
+| 스레드를 늘리면 빨라진다 | 가상 머신에서 일을 전부 잠금 안에 두자 스레드 8개가 1개보다 느렸습니다 | [잠금 경합](/blog/embedded/performance-engineering/part4-03-lock-contention) |
+| mutex를 atomic으로 바꾸면 빨라진다 | Mac에서 스레드 8개일 때 46.0 → 17.5 Mpps로 느려졌고, 가상 머신에서는 24.5 → 38.9 Mpps로 빨라졌습니다. 여전히 스레드 1개보다는 느립니다 | [사례: 잠금 경합](/blog/embedded/performance-engineering/part6-03-case-lock-contention) |
+| 읽기만 한다면 reader-writer lock이 유리하다 | 가상 머신에서 짧게 읽자, 읽기 100%에서도 처리량이 mutex의 3분의 1 아래였습니다(스레드 4개, 9.70 대 34.50 Mops/s) | [Reader-Writer Lock](/blog/embedded/performance-engineering/part4-06-rw-lock) |
+| 대역폭을 거의 안 쓰는 스레드는 옆 스레드의 영향을 안 받는다 | 다른 스레드 여섯이 `memcpy`를 돌리자 읽기 한 번이 121 ns에서 300~559 ns가 됐습니다 | [버스 경합](/blog/embedded/performance-engineering/part3-02-bus-contention) |
+| 행렬 곱이 느린 것은 캐시 미스 때문이다 | 미스만 줄이자 가상 머신에서는 1,244 → 1,236 ms로 거의 그대로였고, Mac에서는 1.6배 빨라졌습니다. 앞 결과를 기다리는 덧셈까지 나누자 두 곳 모두 약 255 ms가 됐습니다. 병목은 둘이었습니다 | [사례: 행렬 곱](/blog/embedded/performance-engineering/part6-02-case-cache-thrashing) |
+| 평균 지연 시간이 비슷하면 데드라인도 비슷하게 지킨다 | 평균은 32 µs와 38.5 µs였는데 데드라인을 넘긴 횟수는 두 배 가까이 차이 났습니다 | [사례: 인터럽트 지연](/blog/embedded/performance-engineering/part6-01-case-isr-latency) |
 
-## 대상 독자
+두 번째 줄을 보면 같은 M2 Pro인데도 macOS에서 바로 돌렸는지 Linux 가상 머신에서 돌렸는지에 따라, 같은 코드 변경이 반대 결과를 냈습니다. 그래서 이 시리즈의 수치를 자기 보드에 그대로 옮기면 안 됩니다. 옮길 수 있는 것은 **무엇을 고정하고 무엇 하나만 바꿔서 재는가**입니다.
 
-1. **"느려요" 버그를 자주 받는 분**
-   - 어디서부터 봐야 할지 모르겠는 분
-   - printf 찍어보는 것 외에 방법이 없는 분
+위 값은 모두 Apple M2 Pro나 그 위의 arm64 Linux 가상 머신에서 잰 것입니다. 실행 조건과 반복 횟수는 연결한 글에 있습니다.
 
-2. **perf, ftrace를 들어봤지만 써본 적 없는 분**
-   - 도구는 알지만 실전 적용이 어려운 분
-   - 출력 결과를 어떻게 해석해야 할지 모르는 분
+## 지금 겪는 문제에서 시작합니다
 
-3. **하드웨어 성능 특성을 이해하고 싶은 분**
-   - Cache hierarchy, memory bandwidth
-   - Pipeline, branch prediction
-   - Bus architecture, DMA
+원인을 아직 모르면 [분석 방법론](/blog/embedded/performance-engineering/part1-01-methodology)과 [측정의 기본](/blog/embedded/performance-engineering/part1-03-measurement)부터 봅니다. 짐작 가는 곳이 있으면 아래에서 고릅니다. 마지막 칸은 그 짐작을 확인하거나 버리는 측정입니다.
 
-## 시리즈 구성
+| 증상 | 읽을 순서 | 짐작을 가르는 측정 |
+|---|---|---|
+| CPU 사용률이 100%입니다 | [perf 기초](/blog/embedded/performance-engineering/part5-01-perf-basics) → [Flamegraph](/blog/embedded/performance-engineering/part5-05-flamegraph) | 시간을 쓰는 함수가 한두 개로 모이는지 |
+| CPU가 한가한데 느립니다 | [off-CPU 분석](/blog/embedded/performance-engineering/part5-05-flamegraph) → [사례: DMA](/blog/embedded/performance-engineering/part6-04-case-dma-tuning) | 기다리는 시간, 다음 전송이 미리 준비돼 있는지 |
+| 스레드를 늘려도 빨라지지 않습니다 | [잠금 경합](/blog/embedded/performance-engineering/part4-03-lock-contention) → [False Sharing](/blog/embedded/performance-engineering/part4-02-false-sharing) | 변수 간격만 바꿨을 때 처리량이 달라지는지 |
+| 데이터가 커지면 갑자기 느려집니다 | [캐시 미스](/blog/embedded/performance-engineering/part2-06-cache-miss) → [메모리 대역폭](/blog/embedded/performance-engineering/part2-08-memory-bandwidth) | 크기와 접근 간격을 따로 바꿨을 때의 변화 |
+| 평소에는 괜찮은데 가끔 늦습니다 | [통계](/blog/embedded/performance-engineering/part1-04-statistics) → [인터럽트 지연](/blog/embedded/performance-engineering/part3-05-interrupt-latency) → [사례](/blog/embedded/performance-engineering/part6-01-case-isr-latency) | 평균이 아니라 분포의 꼬리와, 그때 돈 인터럽트 |
+| 인터럽트가 몰리면 본 작업이 멈춥니다 | [Interrupt Storm](/blog/embedded/performance-engineering/part3-06-interrupt-storm) | 인터럽트 처리에 쓰는 CPU 비율 |
+| 버스나 DMA가 의심됩니다 | [버스 구조](/blog/embedded/performance-engineering/part3-01-bus-architecture) → [버스 경합](/blog/embedded/performance-engineering/part3-02-bus-contention) → [DMA와 CPU 복사](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu) | 다른 버스 사용자를 켜고 껐을 때 읽기 한 번의 시간 |
+| 처음에는 빠르다가 느려집니다 | [온도와 성능](/blog/embedded/performance-engineering/part3-10-thermal) | 시간에 따른 클록과 온도 |
+| 운영체제가 없어 perf를 못 씁니다 | [Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling) | GPIO 파형이나 코어 안의 cycle 카운터 |
 
-**총 6개 Part, 56개 글**로 구성됩니다. 소개 글을 포함하면 이 시리즈는 57편입니다.
+## 서버용 성능 책과 다른 점
 
-성능 분석의 기초부터 마이크로아키텍처, 시스템 레벨, 병렬 처리, 도구 활용, 실전 사례까지 체계적으로 다룹니다.
+Brendan Gregg의 [*Systems Performance*](https://www.brendangregg.com/systems-performance-2nd-edition-book.html) 2판(Addison-Wesley, 2020)은 이 분야의 표준 같은 책입니다. 다만 부제가 *Enterprise and the Cloud*이고, 목차도 서버 자원과 Linux 도구(13~15장 perf·Ftrace·BPF)를 중심으로 나뉩니다. 임베디드에서는 세 가지가 달라집니다.
 
----
+- **도구가 없을 수 있습니다.** bare-metal이나 RTOS에서는 perf를 쓸 수 없습니다. Cortex-M에는 디버그 블록 DWT(Data Watchpoint and Trace)에 cycle 카운터가 들어 있기도 하지만, 없는 칩도 있어서 있는지부터 확인합니다([1-03](/blog/embedded/performance-engineering/part1-03-measurement)).
+- **평균이 답이 아닐 수 있습니다.** 데드라인이 있는 일은 평균 처리량보다 가장 늦은 한 번이 중요합니다([1-05](/blog/embedded/performance-engineering/part1-05-realtime)).
+- **빠른 것이 전력도 아낀다고 단정할 수 없습니다.** 일을 빨리 끝내고 쉬는 쪽과 낮은 클록으로 천천히 하는 쪽 가운데 무엇이 적게 쓰는지는 계산해 봐야 합니다([3-09](/blog/embedded/performance-engineering/part3-09-power-vs-performance)).
 
-### Part 1: Performance Analysis Fundamentals (8개)
+## 읽기 전에 알아 둘 것
 
-성능 분석의 기본 개념과 방법론을 다룹니다.
+C를 읽을 수 있고 CPU·메모리·캐시가 무엇인지 들어 본 정도면 시작할 수 있습니다. Part 5의 perf·ftrace·eBPF 글은 Linux 명령에 익숙해야 하고, Part 2에는 짧은 어셈블리가 나오지만 읽는 법을 함께 설명합니다. 레지스터와 빌드 과정이 낯설다면 [Modern Embedded Recipes](/blog/embedded/modern-recipes/00-preface)의 Part 2·3을 먼저 봅니다.
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 1-01 | 성능 분석 방법론 | 측정 → 분석 → 최적화 사이클 |
-| 1-02 | 성능 지표 정의 | Latency, throughput, utilization |
-| 1-03 | 측정의 기본 | wall-clock, CPU cycle, instruction |
-| 1-04 | 통계적 분석 | 평균, 분산, 백분위수, 히스토그램 |
-| 1-05 | 실시간 성능 분석 | WCET, jitter, deadline miss |
-| 1-06 | 벤치마킹 기초 | 재현성, 워밍업, 노이즈 제거 |
-| 1-07 | 성능 모델링 | Amdahl의 법칙, roofline model |
-| 1-08 | 프로파일링 개요 | Sampling vs instrumentation |
+글에 반복해서 나오는 말 네 개만 먼저 정리합니다.
 
----
+| 말 | 뜻 | 재는 방법 |
+|---|---|---|
+| 지연 시간(latency) | 일 하나가 시작해서 끝날 때까지의 시간 | 타이머, GPIO 파형 |
+| 처리량(throughput) | 단위 시간에 끝낸 일의 수 | 끝낸 개수 ÷ 시간 |
+| jitter | 같은 일의 지연 시간이 매번 달라지는 폭 | 여러 번 잰 값의 분포 |
+| WCET(Worst-Case Execution Time) | 최악 실행 시간. 잰 값 중 최댓값과는 다릅니다 | 측정만으로는 증명할 수 없습니다([1-05](/blog/embedded/performance-engineering/part1-05-realtime)) |
 
-### Part 2: CPU & Microarchitecture (10개)
+CPU 안을 들여다볼 때는 PMU(Performance Monitoring Unit)를 씁니다. 캐시 미스, 분기 예측 실패, 실행한 명령 수를 세는 하드웨어 카운터입니다([2-10](/blog/embedded/performance-engineering/part2-10-pmu)).
 
-마이크로아키텍처 수준의 성능 분석을 다룹니다.
+## 어디서 잰 값인가
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 2-01 | CPU 파이프라인 기초 | Fetch, decode, execute, writeback |
-| 2-02 | Pipeline Stall 분석 | 데이터 해저드, 구조적 해저드 |
-| 2-03 | Branch Prediction | 예측기 구조, misprediction 비용 |
-| 2-04 | Speculative Execution | Out-of-order, 추측 실행 |
-| 2-05 | Cache 기초 | L1/L2/L3, inclusive vs exclusive |
-| 2-06 | Cache Miss 분석 | Compulsory, capacity, conflict |
-| 2-07 | Cache Line 최적화 | 정렬, 프리페치, 패딩 |
-| 2-08 | Memory Bandwidth | 대역폭 측정, 병목 진단 |
-| 2-09 | SIMD/NEON 최적화 | 벡터화, intrinsics |
-| 2-10 | PMU와 하드웨어 카운터 | ARM PMU, RISC-V HPM |
+직접 돌린 결과는 대부분 아래 세 환경에서 얻었고, 환경마다 할 수 있는 말이 다릅니다. 다른 QEMU 보드나 캐시 시뮬레이터, 공개된 측정값을 쓴 글은 그 글에 환경과 출처를 적었습니다.
 
----
+| 환경 | 할 수 있는 말 | 할 수 없는 말 |
+|---|---|---|
+| Mac (Apple M2 Pro) | 실제 하드웨어에서 걸린 시간과 두 방법의 차이 | 임베디드 보드에서 걸릴 시간 |
+| Debian 13 arm64 가상 머신 (같은 Mac, QEMU HVF) | Linux 도구의 사용법과 출력, 소프트웨어 이벤트 | 하드웨어 카운터 값. 이 가상 머신의 `perf stat -e cycles`는 `<not supported>`를 돌려줍니다 |
+| `arm-none-eabi-gcc`와 QEMU Cortex-M 보드 | 만들어진 명령과 코드 크기, 레지스터 동작 | 실행 시간. QEMU의 시간은 하드웨어 타이밍이 아닙니다 |
 
-### Part 3: System Level Performance (12개)
+M2 Pro의 성능 코어는 L1 데이터 캐시 128 KB, 네 코어가 나눠 쓰는 L2 16 MB이고 캐시 라인이 128바이트입니다. 캐시 라인이 64바이트이고 L2가 1 MB 안팎인 보드에서는 같은 코드의 순위가 바뀔 수 있습니다. 돌리지 못한 내용은 글에서 그렇다고 밝히고 TRM(Technical Reference Manual)이나 논문의 위치를 적습니다.
 
-시스템 수준의 병목을 분석합니다.
+보드에서 직접 잴 때는 결과와 함께 다음을 남겨 두면 나중에 비교할 수 있습니다. 칩과 클록, 컴파일러와 옵션, 입력 크기, 반복 횟수, 그리고 요약하기 전의 원래 값입니다.
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 3-01 | Bus Architecture | AHB, AXI, 버스 대역폭 |
-| 3-02 | Bus Contention | Arbitration, 우선순위, starvation |
-| 3-03 | DMA 성능 분석 | 채널, 버스트, CPU overlap |
-| 3-04 | DMA vs CPU Copy | 언제 DMA가 유리한가 |
-| 3-05 | Interrupt Latency | ISR 진입 시간, tail-chaining |
-| 3-06 | Interrupt Storm | 원인 진단, rate limiting |
-| 3-07 | Memory-Mapped I/O | MMIO 성능, 캐시 정책 |
-| 3-08 | Peripheral Clock | 클럭 소스 선택, 통신 속도와 전류 |
-| 3-09 | [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance) | 같은 작업의 완료 기한·총 에너지·전환 비용 |
-| 3-10 | Thermal Throttling | 온도 모니터링, 성능 저하 |
-| 3-11 | CXL·Interconnect | CXL 2.0/3.1, Neoverse V2, AI 메모리 대역폭 |
-| 3-12 | CXL 메모리 지연 | 지연 시간 측정과 메모리 계층 |
+## 본문 56편
 
----
-
-### Part 4: Concurrency & Synchronization (10개)
-
-병렬 처리와 동기화의 성능을 분석합니다.
-
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 4-01 | Concurrency 기초 | 병렬성 vs 동시성 |
-| 4-02 | False Sharing | 캐시라인 충돌, 패딩 해결 |
-| 4-03 | Lock Contention 측정 | 대기 시간, 경합률 |
-| 4-04 | Spinlock 성능 | 언제 spinlock이 유리한가 |
-| 4-05 | Mutex 성능 | 컨텍스트 스위치 비용 |
-| 4-06 | Reader-Writer Lock | 읽기 우선, 쓰기 우선 |
-| 4-07 | Lock-free 기초 | CAS, ABA 문제 |
-| 4-08 | Memory Ordering | Acquire-release, barrier |
-| 4-09 | Cache Coherency | MESI, 멀티코어 동기화 |
-| 4-10 | SMP 성능 분석 | 코어별 부하, affinity |
-
----
-
-### Part 5: Profiling Tools (11개)
-
-도구별 실전 가이드를 제공합니다.
-
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 5-01 | perf 기초 | stat, record, report |
-| 5-02 | perf 고급 | 이벤트, 필터, 스크립트 |
-| 5-03 | ftrace 활용 | function tracer, latency tracer |
-| 5-04 | eBPF/bpftrace | 동적 추적, 커스텀 분석 |
-| 5-05 | Flamegraph 분석 | CPU flamegraph, off-cpu |
-| 5-06 | ARM DS / Lauterbach | 임베디드 전용 도구 |
-| 5-07 | Bare-metal 프로파일링 | GPIO, DWT, cycle counter |
-| 5-08 | Nsight Systems | GPU/NPU 포함 시스템 |
-| 5-09 | Tracy·Hotspot·uftrace | 저오버헤드 모던 프로파일러 |
-| 5-10 | Parca·Pixie·Cilium | eBPF 연속 프로파일링 |
-| 5-11 | CXL 프로파일링 도구 | CXL 메모리 계층 관측 도구 |
-
----
-
-### Part 6: Real-World Case Studies (5개)
-
-분석 시나리오를 통해 가설과 검증 절차를 보여줍니다. Part 6의 가정·계산 예를 실제 보드에서 수집한 성능 보고서로 인용하지 않습니다.
-
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 6-01 | 사례: ISR Latency 문제 | 원인 추적, 해결 과정 |
-| 6-02 | 사례: Cache Thrashing | 메모리 레이아웃 최적화 |
-| 6-03 | 사례: Lock Contention | 동기화 구조 개선 |
-| 6-04 | 사례: DMA 성능 튜닝 | 버스 최적화 |
-| 6-05 | 사례: CXL LLM KV cache | 대용량 메모리 계층 분석 |
-
----
-
-## 학습 로드맵
-
-- **성능 분석 입문자** — Part 1 (기초) → Part 2 (CPU) → Part 5 (도구)
-- **마이크로아키텍처 최적화** — Part 2 (CPU) → Part 3 (시스템) → Part 6 (사례)
-- **멀티코어/동시성** — Part 4 (동시성) → Part 3-09/10 → Part 6 (사례)
-
-## 핵심 원칙
-
-### 측정 없이 최적화하지 않는다
-
-"왠지 여기일 것 같다"는 감으로 코드를 바꾸지 않습니다.
-
-### 평균값만 보지 않는다
-
-서비스 지연은 percentile과 관측 기간을 함께 보고, hard real-time은 deadline·WCET 근거와 jitter를 검토합니다. 표본 최대값은 WCET의 증명이 아닙니다.
-
-### CPU 사용률만 보지 않는다
-
-CPU 사용률이 낮아도 memory, bus, lock, interrupt를 기다리는 시간이 병목이 됩니다. 3-02에서는 CPU를 거의 쓰지 않는 thread가 다른 thread의 메모리 traffic 때문에 2.5배 이상 느려졌습니다.
-
-### 관측 → 가설 → 검증
-
-항상 **관측 지표 → 원인 후보 → 검증 실험** 순서로 진행합니다.
-
-## 무엇을 측정할 것인가
-
-| 지표 | 의미 | 측정 방법 |
-|-----|-----|----------|
-| wall-clock latency | 실제 경과 시간 | 타이머, GPIO toggle |
-| CPU cycle | 명령어 실행 시간 | DWT, PMU |
-| instruction count | 실행된 명령어 수 | PMU |
-| cache miss | 캐시 적중 실패 | PMU counter |
-| branch miss | 분기 예측 실패 | PMU counter |
-| IRQ frequency | 인터럽트 빈도 | 카운터 |
-| lock wait time | 락 대기 시간 | instrumentation |
-| memory bandwidth | 메모리 대역폭 | PMU, 벤치마크 |
-
-## 예제와 측정 근거를 읽는 방법
-
-| 근거 | 확인할 수 있는 범위 |
+| 목적 | 읽는 순서 |
 |---|---|
-| 수식·합성 입력 | 단위와 계산, 알고리즘의 설명 |
-| 호스트 기능 검사·cross compile | 검사한 입력에서의 결과 또는 타깃 문법; 타깃 성능은 미확인 |
-| 외부 연구 측정 | 인용한 장비·조건에서의 결과 |
-| 타깃 실측 | 원자료와 실행 조건이 있는 해당 환경의 결과 |
+| 성능 분석이 처음입니다 | Part 1 → [5-01](/blog/embedded/performance-engineering/part5-01-perf-basics) → [6-02](/blog/embedded/performance-engineering/part6-02-case-cache-thrashing) → Part 2 |
+| 코드 한 덩어리를 빠르게 만들어야 합니다 | Part 2 → [6-02](/blog/embedded/performance-engineering/part6-02-case-cache-thrashing) |
+| 멀티코어에서 확장이 안 됩니다 | [4-01](/blog/embedded/performance-engineering/part4-01-concurrency-basics)~[4-03](/blog/embedded/performance-engineering/part4-03-lock-contention) → [4-09](/blog/embedded/performance-engineering/part4-09-cache-coherency) → [6-03](/blog/embedded/performance-engineering/part6-03-case-lock-contention) |
+| MCU에서 데드라인을 지켜야 합니다 | [1-05](/blog/embedded/performance-engineering/part1-05-realtime) → [5-07](/blog/embedded/performance-engineering/part5-07-baremetal-profiling) → [3-05](/blog/embedded/performance-engineering/part3-05-interrupt-latency) → [3-02](/blog/embedded/performance-engineering/part3-02-bus-contention) |
 
-재현 기록에는 보드·CPU, OS/kernel, compiler와 옵션, binary revision, 입력과 작업량, affinity·clock·cache 상태, 측정 구간, PMU 이벤트와 원자료를 남깁니다. 편집용 컴퓨터나 에뮬레이터의 시간 값을 실제 임베디드 타깃의 성능으로 대체하지 않습니다.
+### Part 1: Performance Analysis Fundamentals (8편)
 
-## 사전 지식
+무엇을 재고 어떻게 요약할지 정합니다. 뒤 Part의 측정값을 읽을 때 필요한 기준입니다.
 
-- C 프로그래밍
-- 컴퓨터 구조 기초 (CPU, 메모리, 캐시)
-- Linux 기초 (선택사항)
-- 어셈블리 기초 (선택사항)
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 1-01 | [성능 분석 방법론](/blog/embedded/performance-engineering/part1-01-methodology) | 측정 → 분석 → 최적화 사이클 |
+| 1-02 | [성능 지표 정의](/blog/embedded/performance-engineering/part1-02-metrics) | Latency, throughput, utilization |
+| 1-03 | [측정의 기본](/blog/embedded/performance-engineering/part1-03-measurement) | wall-clock, CPU cycle, instruction |
+| 1-04 | [통계적 분석](/blog/embedded/performance-engineering/part1-04-statistics) | 평균, 분산, 백분위수, 히스토그램 |
+| 1-05 | [실시간 성능 분석](/blog/embedded/performance-engineering/part1-05-realtime) | WCET, jitter, deadline miss |
+| 1-06 | [벤치마킹 기초](/blog/embedded/performance-engineering/part1-06-benchmark) | 재현성·warmup·노이즈 제거 |
+| 1-07 | [성능 모델링](/blog/embedded/performance-engineering/part1-07-modeling) | Amdahl의 법칙, roofline model |
+| 1-08 | [프로파일링 개요](/blog/embedded/performance-engineering/part1-08-profiling-overview) | Sampling vs instrumentation |
+
+### Part 2: CPU & Microarchitecture (10편)
+
+명령 수가 같은데 시간이 다른 이유를 CPU 안에서 찾습니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 2-01 | [CPU 파이프라인 기초](/blog/embedded/performance-engineering/part2-01-pipeline) | Fetch, decode, execute, writeback |
+| 2-02 | [Pipeline Stall 분석](/blog/embedded/performance-engineering/part2-02-pipeline-stall) | data·structural·control hazard |
+| 2-03 | [Branch Prediction](/blog/embedded/performance-engineering/part2-03-branch-prediction) | 예측기 구조, misprediction 비용 |
+| 2-04 | [Speculative Execution](/blog/embedded/performance-engineering/part2-04-speculative-execution) | Out-of-order, 추측 실행 |
+| 2-05 | [Cache 기초](/blog/embedded/performance-engineering/part2-05-cache-basics) | L1/L2/L3, inclusive vs exclusive |
+| 2-06 | [Cache Miss 분석](/blog/embedded/performance-engineering/part2-06-cache-miss) | Compulsory, capacity, conflict |
+| 2-07 | [Cache Line 최적화](/blog/embedded/performance-engineering/part2-07-cache-line) | 정렬·prefetch·false sharing |
+| 2-08 | [Memory Bandwidth](/blog/embedded/performance-engineering/part2-08-memory-bandwidth) | 대역폭 측정, 병목 진단 |
+| 2-09 | [SIMD/NEON 최적화](/blog/embedded/performance-engineering/part2-09-simd-neon) | 벡터화, intrinsics |
+| 2-10 | [PMU와 하드웨어 카운터](/blog/embedded/performance-engineering/part2-10-pmu) | ARM PMU, RISC-V HPM |
+
+### Part 3: System Level Performance (12편)
+
+CPU 바깥의 병목인 버스, DMA, 인터럽트, 클록, 온도를 봅니다. 마지막 두 편은 메모리를 확장하는 CXL(Compute Express Link)입니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 3-01 | [Bus Architecture](/blog/embedded/performance-engineering/part3-01-bus-architecture) | AHB, AXI, 버스 대역폭 |
+| 3-02 | [Bus Contention](/blog/embedded/performance-engineering/part3-02-bus-contention) | Arbitration, 우선순위, starvation |
+| 3-03 | [DMA 전송 설계](/blog/embedded/performance-engineering/part3-03-dma-performance) | 버스트·연결 목록·버퍼 재사용 |
+| 3-04 | [DMA vs CPU Copy](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu) | 언제 DMA가 유리한가 |
+| 3-05 | [Interrupt Latency](/blog/embedded/performance-engineering/part3-05-interrupt-latency) | ISR 진입 시간, tail-chaining |
+| 3-06 | [Interrupt Storm](/blog/embedded/performance-engineering/part3-06-interrupt-storm) | 원인 진단, rate limiting |
+| 3-07 | [Memory-Mapped I/O](/blog/embedded/performance-engineering/part3-07-mmio) | 읽기 부작용·W1C·순서와 완료 |
+| 3-08 | [Peripheral Clock](/blog/embedded/performance-engineering/part3-08-peripheral-clock) | 클록 소스·통신 속도·전류 |
+| 3-09 | [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance) | 같은 작업의 완료 기한·총 에너지·전환 비용 |
+| 3-10 | [Thermal Throttling](/blog/embedded/performance-engineering/part3-10-thermal) | trip point·냉각·클록 제한 |
+| 3-11 | [CXL·Interconnect](/blog/embedded/performance-engineering/part3-11-cxl-interconnect) | CXL 프로토콜·메모리 대역폭 확장 |
+| 3-12 | [CXL 메모리 지연](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency) | 기다리는 시간의 비율로 감속 계산 |
+
+### Part 4: Concurrency & Synchronization (10편)
+
+코어를 늘려도 빨라지지 않는 이유를 잠금과 캐시 라인에서 찾습니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 4-01 | [Concurrency 기초](/blog/embedded/performance-engineering/part4-01-concurrency-basics) | 병렬성 vs 동시성 |
+| 4-02 | [False Sharing](/blog/embedded/performance-engineering/part4-02-false-sharing) | 캐시라인 충돌, 패딩 해결 |
+| 4-03 | [Lock Contention 측정](/blog/embedded/performance-engineering/part4-03-lock-contention) | 대기 시간·보유 시간·handoff |
+| 4-04 | [Spinlock 성능](/blog/embedded/performance-engineering/part4-04-spinlock) | 언제 spinlock이 유리한가 |
+| 4-05 | [Mutex 성능](/blog/embedded/performance-engineering/part4-05-mutex) | 컨텍스트 스위치 비용 |
+| 4-06 | [Reader-Writer Lock](/blog/embedded/performance-engineering/part4-06-rw-lock) | 읽기 우선, 쓰기 우선 |
+| 4-07 | [Lock-free 기초](/blog/embedded/performance-engineering/part4-07-lock-free) | CAS, ABA 문제 |
+| 4-08 | [Memory Ordering](/blog/embedded/performance-engineering/part4-08-memory-ordering) | Acquire-release, barrier |
+| 4-09 | [Cache Coherency](/blog/embedded/performance-engineering/part4-09-cache-coherency) | MESI, 멀티코어 동기화 |
+| 4-10 | [SMP 성능 분석](/blog/embedded/performance-engineering/part4-10-smp-analysis) | 코어별 부하, affinity |
+
+### Part 5: Profiling Tools (11편)
+
+도구마다 답할 수 있는 질문과 답하지 못하는 질문을 나눕니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 5-01 | [perf 기초](/blog/embedded/performance-engineering/part5-01-perf-basics) | stat, record, report |
+| 5-02 | [perf 고급](/blog/embedded/performance-engineering/part5-02-perf-advanced) | 이벤트, 필터, 스크립트 |
+| 5-03 | [ftrace 활용](/blog/embedded/performance-engineering/part5-03-ftrace) | function tracer, latency tracer |
+| 5-04 | [eBPF/bpftrace](/blog/embedded/performance-engineering/part5-04-ebpf) | 커널 안에서 집계·동적 추적 |
+| 5-05 | [Flamegraph 분석](/blog/embedded/performance-engineering/part5-05-flamegraph) | CPU flamegraph, off-cpu |
+| 5-06 | [ARM DS / Lauterbach](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach) | ETM·PTM 하드웨어 trace |
+| 5-07 | [Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling) | GPIO, DWT, cycle counter |
+| 5-08 | [Nsight Systems](/blog/embedded/performance-engineering/part5-08-nsight) | CUDA 호출·GPU kernel·NVTX timeline |
+| 5-09 | [Tracy·Hotspot·uftrace](/blog/embedded/performance-engineering/part5-09-tracy-hotspot) | zone 측정·함수 trace·Coz |
+| 5-10 | [Parca·Pixie·Pyroscope](/blog/embedded/performance-engineering/part5-10-ebpf-continuous) | 낮은 주기의 연속 프로파일링 |
+| 5-11 | [CXL 프로파일링 도구](/blog/embedded/performance-engineering/part5-11-cxl-profiling-tools) | cxl-cli·DAMON·perf-mem·numastat |
+
+### Part 6: Real-World Case Studies (5편)
+
+증상에서 시작해 가설을 하나씩 확인하거나 버립니다. 6-01~6-03은 증상을 직접 만들어 잰 기록이고, 6-04는 계산과 시뮬레이션을, 6-05는 공개 자료의 숫자로 한 계산을 씁니다. 제품 보드에서 모은 보고서는 아닙니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 6-01 | [사례: ISR Latency 문제](/blog/embedded/performance-engineering/part6-01-case-isr-latency) | 꼬리 분포·IRQ가 도는 CPU |
+| 6-02 | [사례: 행렬 곱의 메모리 접근](/blog/embedded/performance-engineering/part6-02-case-cache-thrashing) | 가설마다 하나만 바꾼 변형 |
+| 6-03 | [사례: Lock Contention](/blog/embedded/performance-engineering/part6-03-case-lock-contention) | 공유 쓰기 찾기·스레드별 합산 |
+| 6-04 | [사례: DMA 성능 튜닝](/blog/embedded/performance-engineering/part6-04-case-dma-tuning) | 전송 크기·다음 descriptor 준비 |
+| 6-05 | [사례: CXL LLM KV cache](/blog/embedded/performance-engineering/part6-05-case-cxl-llm-kv-cache) | 용량·전송 시간 계산(설계 시나리오) |
 
 ## 레퍼런스
 
-**서적·문서**
-- Brendan Gregg, *Systems Performance: Enterprise and the Cloud*, 2nd ed., Addison-Wesley, 2020 ([목차](https://www.brendangregg.com/systems-performance-2nd-edition-book.html))
-- John L. Hennessy, David A. Patterson, *Computer Architecture: A Quantitative Approach*, 6th ed., 2017 ([Elsevier](https://shop.elsevier.com/books/computer-architecture/hennessy/978-0-12-811905-1))
-- Ulrich Drepper, [*What Every Programmer Should Know About Memory*](https://www.akkadia.org/drepper/cpumemory.pdf), Red Hat, 2007-11-21
-- Denis Bakhvalov 외, [*Performance Analysis and Tuning on Modern CPUs*](https://github.com/dendibakh/perf-book)
-
-**도구**
-- [perf Wiki](https://perf.wiki.kernel.org/)
-- [Brendan Gregg's perf](https://www.brendangregg.com/perf.html)
-- [eBPF](https://www.brendangregg.com/ebpf.html)
-- [Flamegraphs](https://www.brendangregg.com/flamegraphs.html)
-
-**블로그**
-- [Brendan Gregg's Blog](https://www.brendangregg.com/)
-- [Denis Bakhvalov's Blog](https://easyperf.net/)
-- [Daniel Lemire's Blog](https://lemire.me/blog/)
-
-**임베디드 특화**
-- **ARM PMU**: Performance Monitoring Unit
-- **Lauterbach Trace32**: 하드웨어 트레이스
-- **SEGGER SystemView**: RTOS 분석
-- **Nsight Systems**: NVIDIA edge AI
-
-## 이 시리즈의 목표
-
-이 시리즈를 완주하면:
-
-- **"느리다"를 숫자로 정의**할 수 있다
-- **병목을 분류**할 수 있다 (CPU, 메모리, 버스, 동기화)
-- **가설을 세우고 검증**할 수 있다
-- **도구를 선택하고 해석**할 수 있다
-- **최적화 trade-off를 설명**할 수 있다
-- **실시간 성능 요구사항을 분석**할 수 있다
+- Brendan Gregg, *Systems Performance: Enterprise and the Cloud*, 2nd ed., Addison-Wesley, 2020 ([목차](https://www.brendangregg.com/systems-performance-2nd-edition-book.html)). 저자 사이트의 [perf](https://www.brendangregg.com/perf.html)·[eBPF](https://www.brendangregg.com/ebpf.html)·[Flame Graphs](https://www.brendangregg.com/flamegraphs.html) 페이지는 Part 5와 함께 봅니다
+- Denis Bakhvalov 외, [*Performance Analysis and Tuning on Modern CPUs*](https://github.com/dendibakh/perf-book) — Part 2. 저자 블로그는 [easyperf.net](https://easyperf.net/)입니다
+- John L. Hennessy, David A. Patterson, *Computer Architecture: A Quantitative Approach*, 6th ed., Morgan Kaufmann, 2017 — Part 2, 4
+- Ulrich Drepper, [*What Every Programmer Should Know About Memory*](https://www.akkadia.org/drepper/cpumemory.pdf), 2007 — 캐시와 메모리(Part 2)
+- [perf Wiki](https://perfwiki.github.io/), [Daniel Lemire의 블로그](https://lemire.me/blog/) — 도구 사용법과 작은 벤치마크 사례
 
 ---
 
