@@ -2,7 +2,7 @@
 title: "HBM2·HBM2E·HBM3·HBM3E 세대 비교 — JEDEC 표준 진화 흐름"
 slug: "embedded/hardware/hbm/chapter03-hbm-generations"
 date: 2026-05-16T09:03:00
-description: "세대별 bandwidth·capacity·signaling — JEDEC 표준의 진화 흐름."
+description: "GPU 12종의 공개 대역폭을 stack 수·선 수·pin rate로 나눠, 세대가 올라갈 때 무엇이 빨라졌고 사양표의 세대 이름이 무엇을 알려 주지 않는지 계산합니다."
 series: "HBM·GDDR 심화"
 seriesOrder: 3
 tags: [hbm, hbm2, hbm3, hbm3e, hbm4]
@@ -12,206 +12,255 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"표준의 상한과 벤더 제품의 속도 등급을 구별해야 합니다."** — HBM2(2.4 Gbps) → HBM2E(3.6) → HBM3(6.4) → HBM3E(9.6) 순으로 *pin rate*가 뛰었습니다. *stack당 bandwidth*는 JESD235B의 *307 GB/s(2018)*에서 SK hynix HBM3E의 `9.6 × 1024 ÷ 8 = 1,228.8 GB/s(2024)`로 *6년 만에 4배*가 됐습니다. HBM4는 *bus width를 2배(2048-bit)*로 늘려, 2025년 최초 표준 발표의 *8 Gb/s* 기준으로도 대역폭을 *최대 2 TB/s*로 올렸습니다.
+> **HBM의 세대 이름은 메모리가 어느 정도까지 빨라졌는지를 짐작하게 할 뿐, 카드가 실제로 쓰는 속도는 알려 주지 않습니다.** HBM3E를 단 H200의 pin은 HBM3 규격의 6.4 Gbps와 비슷한 속도로 돕니다. 카드의 대역폭은 stack 수, stack당 선 수, pin rate의 곱으로 나눠 봐야 어디에서 늘었는지 보입니다.
 
-[Ch 2](/blog/embedded/hardware/hbm/chapter02-hbm-stack)에서 *물리적 구조*를 봤습니다. 이번 장은 *시간 축*입니다. 같은 *base die + DRAM die* 골격이 *세대마다 어떻게 진화*했는지, JEDEC 표준이 *어떤 새 기능*을 더했는지를 봅니다.
+## 어떤 문제를 푸는가
 
-## 한눈에 보는 표
+H100에는 HBM3가, H200에는 HBM3E가 붙어 있습니다. 대역폭은 3,350 GB/s에서 4,800 GB/s로 43% 늘었습니다. HBM3E의 속도 등급은 9.6 Gbps로 HBM3의 6.4 Gbps보다 50% 높으니, 메모리 세대가 바뀐 만큼 빨라졌다고 읽기 쉽습니다.
 
-이 표는 각 세대의 기준 문서·발표값입니다. 최신 제품 카탈로그가 아니며, HBM2E·HBM3E 행은 JEDEC revision이 아닌 벤더 제품 발표값입니다.
+계산해 보면 다릅니다. H200의 메모리는 pin마다 6.25 Gbps쯤으로 돕니다. HBM3의 등급과 비슷합니다. 늘어난 43%의 절반은 H100에서 비어 있던 여섯 번째 stack 자리를 채운 데서 왔습니다.
 
-| 세대 | 기준 (발표일) | per-pin | Stack BW | Stack capacity | I/O |
-|------|-----------|---------|----------|----------------|-----|
-| HBM2 | JESD235A (2016-01-12) · JESD235B (2018-12-17) | 2.0 (산술) · 2.4 Gbps | 256 · 307 GB/s | 최대 8 · 24 GB | 1024-bit |
-| HBM2E | Samsung (2020-02-04) · SK hynix (2020-07-02) | 3.2 · 3.6 Gbps | 410 · 460 GB/s | 16 GB | 1024-bit |
-| HBM3 | JESD238 (2022-01-27) | 6.4 Gbps | 819 GB/s | 4~64 GB | 1024-bit |
-| HBM3E | Micron (2024-02-26) · SK hynix (2024-09-26) | 9.2 초과 · 9.6 Gbps | 1.2 TB/s 초과 · 1,228.8 GB/s (산술) | 24 · 36 GB | 1024-bit |
-| HBM4 | JESD270-4 (2025-04 발표) | 최대 8 Gb/s | 최대 2 TB/s | 최대 64 GB | 2048-bit |
+이 글은 사양표의 대역폭을 세 숫자로 나누는 방법을 다룹니다. 먼저 세대마다 규격이 무엇을 허용했는지 보고, 2015년부터 2026년까지 나온 GPU 12종을 같은 식으로 나눠 비교합니다. 그다음 대역폭 숫자에는 나타나지 않는 변화와, 새 카드의 사양표를 읽는 순서를 정리합니다.
 
-1세대 HBM은 인용한 자료 중 [Samsung의 2016년 1월 19일 HBM2 발표](https://news.samsung.com/global/samsung-begins-mass-producing-worlds-fastest-dram-based-on-newest-high-bandwidth-memory-hbm-interface)가 *자사 4 GB HBM2의 256 GB/s는 HBM1 패키지의 두 배*라고 쓴 비교 문장(곧 128 GB/s)에만 나와, 다른 칸을 채울 수 없어 표에서 뺐습니다. 전압은 JEDEC 발표 중 HBM3(동작 1.1 V, host 인터페이스 0.4 V low-swing)와 HBM4(VDDC 1.0·1.05 V, VDDQ 0.7·0.75·0.8·0.9 V)에만 나옵니다.
+[Ch 2](/blog/embedded/hardware/hbm/chapter02-hbm-stack)에서 본 stack, die, channel, interposer의 뜻과 12-Hi 같은 표기를 알고 있으면 충분합니다. 이 시리즈의 GB와 TB는 십진 단위입니다. 여기서 쓰는 대역폭은 모두 제조사가 밝힌 공칭값이고, 프로그램이 받는 값은 [Ch 5](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)에서 다룹니다.
 
-(산술) 표시는 발표문의 다른 값에서 계산한 칸입니다. HBM2의 2.0 Gbps는 [JESD235A 발표](https://www.jedec.org/news/pressreleases/jedec-updates-groundbreaking-high-bandwidth-memory-hbm-standard)의 256 GB/s를 `256 × 8 ÷ 1024`로 환산한 값입니다. HBM2E의 3.2 Gbps 기준을 JEDEC이 어느 revision에서 정했는지는 JEDEC 발표문을 찾지 못해 표에 적지 않았습니다. JEDEC의 [JESD235 문서 페이지](https://www.jedec.org/standards-documents/docs/jesd235a)는 현재 2021년 3월판 JESD235D를 보여 주고, [Synopsys의 2022년 4월 16일 HBM3 설명](https://www.synopsys.com/articles/hbm3-ip-dwtb.html)은 JESD235D를 *HBM2E 표준*으로 부릅니다.
+## 세대마다 무엇이 커졌나
 
-HBM4 행은 [2025년 4월 발표](https://www.storagenewsletter.com/2025/04/17/jedec-and-industry-leaders-collaborate-to-release-jesd270-4-hbm4-standard/)의 범위입니다. JESD235 계열이 아니라 *새 번호 체계*를 쓰며, [JEDEC 문서 페이지](https://www.jedec.org/standards-documents/docs/jesd270-4)에는 2025년 12월판 JESD270-4A(Version 1.1)가 올라와 있습니다.
+stack 하나의 대역폭은 `데이터 선 수 × pin rate ÷ 8`입니다. pin rate는 선 하나가 초당 보내는 bit 수입니다. 세대마다 규격이나 제조사 발표에서 대표 등급을 골라 모으면 다음과 같습니다.
 
-각 세대의 *변곡점*을 짚어 가겠습니다.
+| 세대 | 나온 해 | 선 수 | pin rate | stack당 대역폭 | stack당 용량 |
+|------|------|-----:|-----:|-----:|------|
+| HBM | 2013 | 1,024 | 1.0 Gbps | 128 GB/s | 1 GB |
+| HBM2 | 2016, 2018 | 1,024 | 2.0, 2.4 Gbps | 256, 307 GB/s | 최대 8, 24 GB |
+| HBM2E | 2020 | 1,024 | 3.6 Gbps | 461 GB/s | 16 GB |
+| HBM3 | 2022 | 1,024 | 6.4 Gbps | 819 GB/s | 최대 64 GB |
+| HBM3E | 2024 | 1,024 | 9.6 Gbps | 1,229 GB/s | 24, 36 GB |
+| HBM4 규격 | 2025 | 2,048 | 8 Gbps | 2,048 GB/s | 최대 64 GB |
+| HBM4 제품 | 2026 | 2,048 | 11.7 Gbps | 2,995 GB/s | 24~36 GB |
 
-## HBM — 시작
+이 표에는 성격이 다른 두 가지 값이 섞여 있습니다. HBM2, HBM3, HBM4 규격은 표준을 정하는 단체 JEDEC이 발표한 값입니다. 용량의 "최대"는 규격이 허용하는 조합이지 살 수 있는 제품이 아닙니다. HBM, HBM2E, HBM3E, HBM4 제품은 제조사가 발표한 값입니다.
 
-1세대 HBM의 수치는 이 글에서 연 1차 자료 중 위 Samsung 발표의 비교 문장 하나에만 나옵니다. HBM2 package의 256 GB/s가 HBM1 package의 두 배라는 문장이라, 1세대 stack 대역폭은 128 GB/s입니다. 인용한 자료에는 1세대의 bus 폭·channel 구성·적층 수가 없습니다. JESD235A·B 발표의 1024-bit·8 channel은 HBM2 update의 설명이라 1세대에 옮기지 않았습니다. 같은 1024-bit였다고 두면 pin rate는 `128 × 8 ÷ 1024 = 1.0 Gbps`가 됩니다.
+가장 빠른 값만 모은 표도 아닙니다. Samsung은 HBM3E에서 [최대 1,280 GB/s](https://news.samsung.com/global/samsung-develops-industry-first-36gb-hbm3e-12h-dram)(계산하면 10 Gbps), HBM4에서 최대 13 Gbps까지 된다고 발표했습니다.
 
-같은 Samsung 발표는 비교 대상으로 *4 Gb GDDR5 chip 하나가 9 Gbps에서 36 GB/s*라고 적습니다. HBM2 stack 하나(256 GB/s)는 그 chip의 `256 ÷ 36 ≈ 7.1`배입니다.
+- **HBM:** 2013년에 처음 나왔고, 표의 값은 SK hynix의 [2014년 Hot Chips 자료](https://old.hotchips.org/wp-content/uploads/hc_archives/hc26/HC26-11-day1-epub/HC26.11-3-Technology-epub/HC26.11.310-HBM-Bandwidth-Kim-Hynix-Hot%20Chips%20HBM%202014%20v7.pdf)에서 가져왔습니다. 2 Gb die 네 장을 쌓아 1 GB이고, 전압은 1.2 V입니다.
+- **HBM2:** JEDEC의 [2016년 발표](https://www.jedec.org/news/pressreleases/jedec-updates-groundbreaking-high-bandwidth-memory-hbm-standard)가 256 GB/s를, [2018년 개정(JESD235B) 발표](https://www.design-reuse.com/news/45324/jedec-high-bandwidth-memory-hbm-standard.html)가 2.4 Gbps와 12-Hi를 넣었습니다. 2.0 Gbps는 256 GB/s에서 계산한 값입니다.
+- **HBM2E:** [SK hynix의 2020년 양산 발표](https://news.skhynix.com/sk-hynix-starts-mass-production-of-high-speed-dram-hbm2e/)입니다. 같은 해 [Samsung 제품](https://news.samsung.com/global/samsung-to-advance-high-performance-computing-systems-with-launch-of-industrys-first-3rd-generation-16gb-hbm2e)은 3.2 Gbps였습니다.
+- **HBM3:** [JEDEC의 2022년 발표](https://www.jedec.org/news/pressreleases/jedec-publishes-hbm3-update-high-bandwidth-memory-hbm-standard)입니다.
+- **HBM3E:** [SK hynix의 2024년 12-Hi 발표](https://news.skhynix.com/en/sk-hynix-begins-volume-production-of-the-world-first-12-layer-hbm3e/)입니다. 24 Gb(3 GB) die 8장이면 24 GB, 12장이면 36 GB입니다.
+- **HBM4:** 규격은 [JEDEC의 2025년 발표](https://www.storagenewsletter.com/2025/04/17/jedec-and-industry-leaders-collaborate-to-release-jesd270-4-hbm4-standard/), 제품은 [Samsung의 2026년 2월 양산 발표](https://news.samsung.com/global/samsung-ships-industry-first-commercial-hbm4-with-ultimate-performance-for-ai-computing)입니다. [Micron](https://micron.gcs-web.com/node/50236)도 2026년 1분기에 11 Gbps가 넘는 36 GB 제품의 양산 출하를 시작했습니다.
 
-## HBM2 (2016) — 본격화
+13년 동안 선 수는 한 번 늘었습니다. HBM부터 HBM3E까지 1,024개를 그대로 두고 pin rate만 9.6배로 올렸고, HBM4에서 처음으로 선을 두 배로 늘렸습니다. HBM4 규격의 8 Gbps는 HBM3E 제품보다 오히려 느립니다. 선이 두 배이므로 느리게 돌려도 stack당 대역폭은 1.7배입니다. 제품은 여기서 그치지 않고 pin rate까지 HBM3E 위로 올렸습니다.
 
-JESD235A(2016-01-12)가 256 GB/s를, JESD235B(2018-12-17)가 2.4 Gbps·307 GB/s와 12-Hi·16 Gb layer 구성을 정의했습니다.
+## 카드의 대역폭을 세 숫자로 나누기
 
-**HBM2:**
+이제 카드를 봅니다. 카드의 대역폭은 stack의 대역폭에 stack 수를 곱한 값입니다.
 
-| 항목 | JESD235A | JESD235B |
-|------|-----|-----|
-| per-pin | 2.0 Gbps (산술) | 2.4 Gbps |
-| stack BW | 256 GB/s | 307 GB/s |
-| channel | 8 × 128-bit | 8 × 128-bit |
-| stack 높이 | 2·4·8-Hi | 2·4·8·12-Hi |
-| capacity | stack당 1~8 GB | stack당 1~24 GB |
+$$
+\text{카드 대역폭} = \text{stack 수} \times \text{stack당 선 수} \times \text{pin rate} \div 8
+$$
 
-**대표 카드** — [Volta 백서](https://images.nvidia.com/content/volta-architecture/pdf/volta-architecture-whitepaper.pdf)의 V100은 *stack당 die 4장, stack 4개, 16 GB, 900 GB/s*입니다. [Ampere 백서](https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf)의 A100 40GB는 *활성 HBM2 stack 5개, stack당 die 8장, 1215 MHz(DDR), 1555 GB/sec*입니다. 1215 MHz DDR은 `1.215 × 2 = 2.43 Gb/s`이고, `2.43 × 5 × 1024 ÷ 8 = 1,555.2 GB/s`로 백서 값과 맞습니다.
+사양표에는 보통 왼쪽 값과 용량만 나옵니다. stack 수를 찾으면 pin rate는 거꾸로 구할 수 있습니다. 다음 코드는 12종을 그렇게 나누고, 카드 두 장 사이에서 세 숫자가 각각 몇 배가 됐는지 계산합니다. 마지막 열의 ms는 메모리 전체를 한 번 읽는 데 걸리는 시간으로, 뒤에서 씁니다.
 
-핵심 변화는 *Pseudo Channel*입니다. JESD235A 발표는 이것을 *유효 대역폭을 높이는 새 pseudo channel 구조*로 소개합니다. [AMD PG276](https://docs.amd.com/r/en-US/pg276-axi-hbm/Features)은 HBM2 stack을 channel 8개로, 각 channel을 *64-bit pseudo channel 2개*로 나누고 pseudo channel마다 *stack 용량의 1/16*을 맡긴다고 설명합니다.
+```js title="hbm-card-split.mjs"
+// Split each card's published bandwidth into stacks x width x pin rate.
+export const CARDS = [
+  // name, HBM, stacks, data pins per stack, GB/s, usable GB
+  ["R9 Fury X",   "HBM",    4, 1024,   512,   4],
+  ["V100 16GB",   "HBM2",   4, 1024,   900,  16],
+  ["A100 40GB",   "HBM2",   5, 1024,  1555,  40],
+  ["A100 80GB",   "HBM2E",  5, 1024,  2039,  80],
+  ["H100 SXM",    "HBM3",   5, 1024,  3350,  80],
+  ["MI300X",      "HBM3",   8, 1024,  5300, 192],
+  ["H200",        "HBM3E",  6, 1024,  4800, 141],
+  ["MI325X",      "HBM3E",  8, 1024,  6000, 256],
+  ["B200",        "HBM3E",  8, 1024,  8000, 180],
+  ["MI355X",      "HBM3E",  8, 1024,  8000, 288],
+  ["MI455X",      "HBM4",  12, 2048, 23300, 432],
+  ["Rubin",       "HBM4",   8, 2048, 19200, 288],
+].map(([name, hbm, stacks, width, gbs, gb]) => ({
+  name, hbm, stacks, width, gbs, gb,
+  pin: gbs * 8 / (stacks * width),            // Gbps per data pin
+  sweepMs: gb / gbs * 1000,                   // read all of it once
+}));
 
-| 단위 | 폭 | 개수 (stack당) |
-|------|----|----|
-| channel | 128-bit | 8 |
-| pseudo channel | 64-bit | 16 (channel당 2) |
+const card = name => CARDS.find(c => c.name === name);
+export function growth(from, to) {
+  const [a, b] = [card(from), card(to)];
+  return { total: b.gbs / a.gbs, stacks: b.stacks / a.stacks,
+           width: b.width / a.width, pin: b.pin / a.pin };
+}
 
-## HBM2E (2020) — 중간 단계
+if (import.meta.main) {
+  for (const c of CARDS)
+    console.log(c.name.padEnd(10), c.hbm.padEnd(6), `${String(c.stacks).padStart(2)} x ${c.width}`,
+      `${c.pin.toFixed(2).padStart(6)} Gbps`, `${c.sweepMs.toFixed(1).padStart(6)} ms`);
+  console.log("\nfrom -> to                total = stacks x width x  pin");
+  for (const [a, b] of [["V100 16GB", "A100 40GB"], ["A100 40GB", "A100 80GB"], ["A100 80GB", "H100 SXM"],
+                        ["H100 SXM", "H200"], ["H200", "B200"], ["B200", "Rubin"],
+                        ["MI355X", "MI455X"], ["V100 16GB", "Rubin"]]) {
+    const g = growth(a, b);
+    console.log(`${a} -> ${b}`.padEnd(25), [g.total, g.stacks, g.width, g.pin]
+      .map(x => x.toFixed(2).padStart(5)).join("   "));
+  }
+}
+```
 
-HBM2E의 수치는 벤더 발표에서 나옵니다.
+```text
+$ node hbm-card-split.mjs
+R9 Fury X  HBM     4 x 1024   1.00 Gbps    7.8 ms
+V100 16GB  HBM2    4 x 1024   1.76 Gbps   17.8 ms
+A100 40GB  HBM2    5 x 1024   2.43 Gbps   25.7 ms
+A100 80GB  HBM2E   5 x 1024   3.19 Gbps   39.2 ms
+H100 SXM   HBM3    5 x 1024   5.23 Gbps   23.9 ms
+MI300X     HBM3    8 x 1024   5.18 Gbps   36.2 ms
+H200       HBM3E   6 x 1024   6.25 Gbps   29.4 ms
+MI325X     HBM3E   8 x 1024   5.86 Gbps   42.7 ms
+B200       HBM3E   8 x 1024   7.81 Gbps   22.5 ms
+MI355X     HBM3E   8 x 1024   7.81 Gbps   36.0 ms
+MI455X     HBM4   12 x 2048   7.58 Gbps   18.5 ms
+Rubin      HBM4    8 x 2048   9.38 Gbps   15.0 ms
 
-**HBM2E (2020):**
+from -> to                total = stacks x width x  pin
+V100 16GB -> A100 40GB     1.73    1.25    1.00    1.38
+A100 40GB -> A100 80GB     1.31    1.00    1.00    1.31
+A100 80GB -> H100 SXM      1.64    1.00    1.00    1.64
+H100 SXM -> H200           1.43    1.20    1.00    1.19
+H200 -> B200               1.67    1.33    1.00    1.25
+B200 -> Rubin              2.40    1.00    2.00    1.20
+MI355X -> MI455X           2.91    1.50    2.00    0.97
+V100 16GB -> Rubin        21.33    2.00    2.00    5.33
+```
 
-| 항목 | Samsung Flashbolt | SK hynix |
-|------|-----|-----|
-| 발표 | [2020-02-04](https://news.samsung.com/global/samsung-to-advance-high-performance-computing-systems-with-launch-of-industrys-first-3rd-generation-16gb-hbm2e) | [2020-07-02 양산](https://news.skhynix.com/sk-hynix-starts-mass-production-of-high-speed-dram-hbm2e/) |
-| per-pin | 3.2 Gbps | 3.6 Gbps |
-| stack BW | 410 GB/s | 460 GB/s (`3.6 × 1024 ÷ 8 = 460.8`) |
-| 구성 | 16 Gb die 8장 = 16 GB | 16 Gb die 8장 = 16 GB |
+Node.js v24.23.0에서 실행했습니다. 넣은 값의 출처는 [글 끝](#참고-자료)에 있습니다. 이렇게 거꾸로 구한 pin rate에는 두 가지 오차가 있습니다.
 
-Samsung은 같은 발표에서 Flashbolt가 *4.2 Gbps까지 시험됐고 그때 stack당 538 GB/s*라고도 밝혔지만, 이는 시험 최고값이며 위 표의 제품 속도가 아닙니다. Synopsys 설명은 HBM2E에서 clock과 data strobe가 *최대 1.8 GHz*로 같아 CA·데이터 모두 3.6 Gbps라고 적습니다.
+- **반올림.** 6 TB/s나 8 TB/s처럼 한 자리로 적힌 값에서 구하면 소수 첫째 자리도 달라집니다. MI325X는 5.86으로 나왔지만 제품 페이지의 값은 6이고, B200은 7.81로 나왔지만 AnandTech의 표에는 8 Gbps로 적혀 있습니다.
+- **쓰지 않는 용량.** H200은 달린 144 GB 가운데 141 GB만 씁니다. 용량을 막은 만큼 선도 덜 쓴다면 실제 pin rate는 `6.25 × 144 ÷ 141 ≈ 6.4 Gbps`입니다. AnandTech는 약 6.5 Gbps로 봤습니다.
 
-**대표 카드** — [NVIDIA A100 80GB](https://www.nvidia.com/en-us/data-center/a100/)는 *80 GB HBM2e*, 1,935 GB/s(PCIe)·2,039 GB/s(SXM)입니다. H100 PCIe는 [Hopper 구조 설명](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)에서 *80 GB HBM2e, HBM2e stack 5개*입니다.
+어느 값을 넣어도 아래의 결론은 바뀌지 않습니다.
 
-per-pin이 *2.4 → 3.6 Gbps*로 `3.6 ÷ 2.4 = 1.5`배가 됐고, DRAM die가 *16 Gb*로 커져 8-Hi stack 하나가 *16 GB*가 됐습니다.
+### 새 세대를 달고 앞 세대의 속도로 돌기도 합니다
 
-## HBM3 (2022) — 세대 변곡
+구한 pin rate를 그 세대의 대표 등급과 함께 그리면 다음과 같습니다.
 
-[JEDEC의 2022년 1월 27일 최초 발표](https://www.jedec.org/news/pressreleases/jedec-publishes-hbm3-update-high-bandwidth-memory-hbm-standard)를 기준으로 channel·적층 수·밀도·on-die ECC를 정리합니다.
+![GPU 12종이 쓰는 pin rate를 점으로, 그 세대의 대표 등급을 막대로 그린 그림. H200과 MI325X는 HBM3E 등급 9.6 Gbps보다 훨씬 낮은 6.25와 5.86 Gbps로 HBM3 등급 6.4 근처에 있고, Rubin은 9.38 Gbps로 HBM3E 등급보다 낮음](/images/blog/hardware/hbm/diagrams/ch03-pin-rate-used.svg)
 
-**HBM3 (JESD238, 2022년 1월):**
+막대의 끝이 앞 표에 적은 그 세대의 등급이고, 점이 계산한 카드의 속도입니다. HBM4의 막대는 규격의 8 Gbps가 아니라 제품의 11.7 Gbps로 그렸습니다. 점선은 바로 앞 세대의 등급입니다. A100 40GB의 점이 막대를 조금 넘는 것은 2.4 등급보다 1%쯤 빠른 2.43 Gbps로 쓰기 때문입니다. HBM3부터는 점이 모두 막대 끝보다 뚜렷하게 왼쪽에 있습니다. 세 가지를 읽을 수 있습니다.
 
-| 항목 | 값 |
-|------|-----|
-| per-pin | 6.4 Gb/s |
-| stack BW | 819 GB/s |
-| channel | 16 (HBM2의 8에서 두 배) |
-| pseudo channel | channel당 2개 (가상 32 channel) |
-| max stack | 12-Hi (16-Hi 확장 조항) |
-| capacity | 4 GB(8 Gb × 4-Hi) ~ 64 GB(32 Gb × 16-Hi), 1세대 제품은 16 Gb layer 예상 |
-| 전압 | 동작 1.1 V, host 인터페이스 0.4 V low-swing |
-| ECC | on-die ECC (symbol 기반), 실시간 오류 보고 |
+- **새 세대를 달았어도 pin은 앞 세대의 등급에 머물 수 있습니다.** H200과 MI325X는 HBM3E를 달고도 HBM3의 6.4 Gbps 근처로 돕니다. Rubin도 HBM4를 쓰지만 HBM3E의 9.6 Gbps보다 조금 느립니다.
+- **같은 HBM3E인데도 카드마다 다릅니다.** 약 6 Gbps(MI325X)부터 약 8 Gbps(B200, MI355X)까지 33% 차이가 납니다.
+- **HBM4끼리는 순서가 뒤집힙니다.** pin은 Rubin이 24% 빠른데 대역폭은 MI455X가 21% 큽니다. MI455X가 stack을 12개 달았기 때문입니다.
 
-**대표 카드** — NVIDIA H100 SXM5 (HBM3 stack 5개, 80 GB, 3.35 TB/s), [AMD Instinct MI300X](https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html) (192 GB HBM3, 5.3 TB/s). AMD는 MI300X의 값을 `8,192-bit × 5.2 Gbps ÷ 8 = 5.325 TB/s`로 각주에 밝힙니다. 8,192-bit는 1024-bit 인터페이스 `8,192 ÷ 1024 = 8`개 분량입니다.
+메모리가 9.6 Gbps를 낼 수 있어도 GPU 쪽 회로가 그 속도로 주고받지 못하면 소용이 없습니다. pin rate는 둘 중 느린 쪽에 맞춥니다. H200은 H100과 같은 GPU 설계에 메모리만 바꾼 제품이라, [AnandTech](https://web.archive.org/web/2023/https://www.anandtech.com/show/21136/nvidia-at-sc23-h200-accelerator-with-hbm3e-and-jupiter-supercomputer-for-2024)는 GPU의 메모리 컨트롤러가 HBM3E의 속도 범위를 따라가지 못한다고 봤습니다. NVIDIA가 밝힌 이유는 아닙니다.
 
-**채널 수 두 배.** 독립 channel이 8개에서 *16개*로 늘었고, channel마다 pseudo channel이 2개라 JEDEC 표현으로 *가상 32 channel*을 지원합니다.
+그래도 HBM3E를 달 이유는 있습니다. 용량입니다. H200은 stack 하나가 16 GB에서 24 GB로 커졌습니다. MI325X도 MI300X와 pin rate는 15%밖에 차이가 나지 않지만(제품 페이지의 5.2와 6 Gbps) 용량은 192 GB에서 256 GB로 늘었습니다.
 
-**on-die ECC 표준화.** JEDEC은 HBM3에 *강력한 symbol 기반 on-die ECC*와 *실시간 오류 보고*를 넣었다고 밝힙니다.
+### 늘어난 대역폭은 어디에서 왔나
 
-**clock 구조 변경.** Synopsys 설명에 따르면 command clock(CK)과 data strobe(WDQS·RDQS)가 분리됐습니다. 6.4 Gbps에서 data strobe는 3.2 GHz, CK는 최대 1.6 GHz라 CA bus의 최대 전송률은 3.2 Gbps입니다.
+출력의 아래쪽 표가 이 질문의 답입니다. 세 숫자를 곱하면 `total`이 되고, 1.00은 바뀌지 않았다는 뜻입니다.
 
-## HBM3E (2024)
+H100에서 H200으로 갈 때 stack이 늘어난 몫과 pin이 빨라진 몫은 거의 같습니다. H100의 GPU인 GH100에는 원래 stack 자리가 [여섯 개](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/) 있었고, H100은 그 가운데 다섯 개만 썼습니다. H200은 여섯 개를 모두 씁니다.
 
-[NVIDIA H200](https://www.nvidia.com/en-us/data-center/h200/)(141 GB HBM3e, 4.8 TB/s)과 [DGX B200](https://www.nvidia.com/en-eu/data-center/dgx-b200/)의 B200이 HBM3e를 씁니다. DGX B200은 GPU 8개에 *총 1,440 GB, 64 TB/s HBM3e*이므로 GPU 하나는 `1,440 ÷ 8 = 180 GB`, `64 ÷ 8 = 8 TB/s`입니다.
+HBM4로 넘어가는 두 줄에서는 선 수가 가장 큰 몫입니다. AMD는 pin rate를 조금 낮추고도 선 2배와 stack 1.5배로 2.91배를 만들었습니다. NVIDIA는 stack 수를 그대로 두고 선 2배와 pin rate 1.2배로 2.40배를 만들었습니다. **같은 HBM4라도 대역폭을 늘리는 길이 둘**이라는 뜻입니다.
 
-**HBM3E — 벤더별 양산 제품:**
+처음부터 끝까지 보면, V100에서 Rubin까지 21배는 stack 2배, 선 2배, pin rate 5.3배를 곱한 값입니다. 9년 동안 가장 많이 자란 것은 pin rate입니다.
 
-| 벤더 | per-pin | stack BW | 구성 | 양산 발표 |
-|------|---------|----------------------|------|-----------|
-| [Micron](https://micron.gcs-web.com/news-releases/news-release-details/micron-commences-volume-production-industry-leading-hbm3e) | 9.2 Gb/s 초과 | 1.2 TB/s 초과 (발표값) | 8-Hi, 24 GB | 2024-02-26 |
-| [SK hynix](https://news.skhynix.com/en/sk-hynix-begins-volume-production-of-the-world-first-12-layer-hbm3e/) | 9.6 Gbps | 1,228.8 GB/s (`9.6 × 1024 ÷ 8`) | 12-Hi, 36 GB | 2024-09-26 |
+## 대역폭이 늘어도 메모리를 한 번 읽는 시간은 그만큼 줄지 않습니다
 
-SK hynix는 12-Hi 36 GB를 *3 GB(24 Gb) DRAM chip 12장*으로 만들었다고 밝힙니다. Micron은 같은 2024년 2월 발표에서 36 GB 12-High HBM3E를 *2024년 3월에 샘플링*한다고 적었습니다.
+출력의 ms 열은 용량을 대역폭으로 나눈 값입니다. 메모리를 가득 채우고 전부 한 번 읽는 데 걸리는 최소 시간입니다. [Ch 1](/blog/embedded/hardware/hbm/chapter01-overview)에서는 GDDR 카드와 비교하려고 이 값을 썼습니다. 여기서는 세대가 바뀌며 어떻게 달라졌는지 봅니다.
 
-## HBM4 (2025) — 광폭 인터페이스로
+| 카드 | 용량 | 대역폭 | 전체를 한 번 읽는 시간 |
+|------|-----:|-----:|-----:|
+| V100 16GB | 16 GB | 900 GB/s | 17.8 ms |
+| A100 80GB | 80 GB | 2,039 GB/s | 39.2 ms |
+| H100 SXM | 80 GB | 3,350 GB/s | 23.9 ms |
+| H200 | 141 GB | 4,800 GB/s | 29.4 ms |
+| B200 | 180 GB | 8,000 GB/s | 22.5 ms |
+| MI355X | 288 GB | 8,000 GB/s | 36.0 ms |
+| Rubin | 288 GB | 19,200 GB/s | 15.0 ms |
 
-아래는 JEDEC이 2025년 4월 발표한 JESD270-4의 범위입니다. 이후 제품 등급의 최고 속도나 양산 상태를 정리한 표가 아닙니다. `8 × 2048 ÷ 8 = 2,048 GB/s`이며, 발표문의 2 TB/s는 이를 요약한 표현입니다.
+V100 16GB와 비교하면, 그 뒤에 나온 HBM2E, HBM3, HBM3E 카드는 대역폭이 두 배에서 아홉 배인데도 모두 더 오래 걸립니다. 용량이 더 많이 늘었기 때문입니다.
 
-HBM4는 *흐름을 바꿉니다*. pin rate는 HBM3E 제품(9.6 Gbps)보다 낮은 8 Gb/s를 기준으로 두고, *bus width를 2배(2048-bit)*로 늘렸습니다.
+다만 V100에는 대역폭이 같은 [32 GB 제품](https://images.nvidia.com/content/technologies/volta/pdf/volta-v100-datasheet-update-us-1165301-r5.pdf)도 있고, 그 카드는 35.6 ms라 H100, H200, B200보다 깁니다. 대역폭이 같은 B200과 MI355X도 22.5 ms와 36.0 ms로 갈립니다. **이 시간은 세대가 아니라 용량과 대역폭의 비로 정해집니다.**
 
-**HBM4 (JESD270-4, 2025년 4월):**
+die를 더 큰 것으로 바꾸고 더 높이 쌓으면 용량은 커지지만, [Ch 2](/blog/embedded/hardware/hbm/chapter02-hbm-stack)에서 본 것처럼 선 수는 그대로라 대역폭은 따라오지 않습니다.
 
-| 항목 | 값 |
-|------|-----|
-| per-pin | 최대 8 Gb/s |
-| bus | 2048-bit (1024-bit에서 2배) |
-| stack BW | 최대 2 TB/s |
-| channel | 32 (HBM3의 16에서 두 배), channel당 pseudo channel 2개 |
-| stack | 4·8·12·16-Hi |
-| DRAM die | 24 Gb 또는 32 Gb |
-| max capacity | 64 GB / stack (32 Gb × 16) |
-| VDDC / VDDQ | 1.0·1.05 V / 0.7·0.75·0.8·0.9 V (벤더 선택) |
-| RAS | DRFM(directed refresh management), row hammer 완화 |
-| 호환 | 하나의 controller로 HBM3·HBM4를 함께 지원할 수 있도록 인터페이스 정의 |
+이 시간이 중요한 까닭은 메모리 전체를 되풀이해 읽는 작업이 많아서입니다. 언어 모델이 token(글자 조각)을 하나 만들 때 weight(학습된 계수)를 모두 한 번 읽는다고 하면, 카드를 weight로 가득 채웠을 때의 속도는 이 시간의 역수를 넘지 못합니다. 요청이 하나일 때 H100은 초당 `1000 ÷ 23.9 ≈ 42` token, H200은 34 token입니다. **더 큰 카드로 바꾸고 그만큼 더 큰 모델을 올리면, 대역폭이 늘었는데도 답은 더 느리게 나올 수 있습니다.** 같은 모델을 그대로 올린다면 H200이 1.43배 빠릅니다.
 
-## RAS — 신뢰성 기능
+HBM4 카드에서 이 시간이 15.0 ms와 18.5 ms로 줄어든 것은 stack당 용량이 HBM3E와 같은 36 GB인데 선이 두 배가 됐기 때문입니다. [Micron이 고객에게 표본을 보낸 16-Hi 48 GB](https://micron.gcs-web.com/node/50236) 같은 stack이 쓰이기 시작하면 다시 늘어납니다. pin rate가 같다면 `15.0 × 48 ÷ 36 = 20 ms`입니다.
 
-세대마다 JEDEC 발표문이 새로 적은 *Reliability·Availability·Serviceability* 기능입니다.
+## 대역폭 숫자에 나타나지 않는 변화
 
-| 세대 | RAS 기능 (발표문 표현) |
-|------|---------|
-| HBM2 (JESD235A) | DRAM 온도가 신뢰 동작 수준을 넘으면 controller에 알리는 기능 |
-| HBM2E (Synopsys 설명) | DM 신호를 ECC 저장 위치로 바꿔 쓰는 host 측 sideband ECC 옵션(64-bit data + 8-bit ECC) |
-| HBM3 | symbol 기반 on-die ECC, 실시간 오류 보고·투명성 |
-| HBM4 | DRFM으로 row hammer 완화 |
+세대가 바뀔 때 규격은 속도 말고도 바뀝니다. 아래 항목은 사양표의 GB/s에는 보이지 않지만, 실제로 받는 대역폭이나 고장 처리에 영향을 줍니다.
 
-JEDEC은 HBM3의 ECC 도입 이유를 *플랫폼 수준의 높은 RAS에 대한 시장 요구*로 적습니다. Synopsys 설명에 따르면 HBM3는 DM 신호를 없애고 pseudo channel마다 ECC 신호 2개를 더했으며, 그래서 32 byte보다 작은 write는 read-modify-write가 필요합니다.
+| 세대 | 바뀐 것 | 쓰는 쪽에 생기는 일 |
+|------|---------|--------------------|
+| HBM2 | 128-bit channel을 64-bit pseudo channel 둘로 나눔 | 작은 데이터를 읽을 때 버리는 전송이 줄어듦 |
+| HBM2 | DRAM이 뜨거워지면 컨트롤러에 알림 | 온도에 따라 refresh를 늘리거나 속도를 낮춤([Ch 6](/blog/embedded/hardware/hbm/chapter06-thermal-power)) |
+| HBM3 | channel 8개 → 16개(pseudo channel 32개) | 서로 다른 주소를 더 많이 동시에 읽음 |
+| HBM3 | DRAM die 안에서 오류를 고치는 on-die ECC(Error-Correcting Code), 오류 보고 | bit 오류 일부가 밖으로 나오기 전에 고쳐짐 |
+| HBM3 | 쓰지 않을 byte를 가리는 DM(Data Mask) 신호를 없앰 | 32 B보다 작은 쓰기는 읽고, 고치고, 다시 써야 해서 느려짐 |
+| HBM3 | 동작 전압 1.1 V, 신호 진폭 0.4 V | bit당 전력이 줄어듦 |
+| HBM4 | channel 16개 → 32개 | 선이 두 배가 된 만큼 channel도 두 배. channel 하나의 폭은 64-bit 그대로 |
+| HBM4 | DRFM(Directed Refresh Management) | DRAM 셀의 한 줄(row)을 반복해서 열면 이웃한 줄의 값이 바뀌는 row hammer 현상을 막기 쉬워짐 |
 
-## bandwidth 그래프
+이 가운데 작은 쓰기가 많은 코드에 바로 영향을 주는 것은 DM이 없어진 것입니다. HBM3의 pseudo channel은 폭이 4 B이고 한 번에 여덟 번 이어 보내므로, 한 번에 옮기는 양이 `4 × 8 = 32 B`입니다.
 
-세대별 stack 1개의 기준 대역폭 비교입니다. HBM3E는 SK hynix 2024년 제품, HBM4는 2025년 최초 표준 발표 기준입니다. 막대는 동일한 선형 축을 사용하며 최신 제품 최고 속도를 뜻하지 않습니다.
+HBM2E까지는 4 B만 고쳐 쓸 때 나머지를 DM으로 가리고 보낼 수 있었습니다. HBM3에서는 컨트롤러가 32 B를 읽어 4 B를 바꾸고 다시 씁니다. ECC를 켠 HBM2 컨트롤러도 같은 일을 하는 경우가 있습니다([Ch 7](/blog/embedded/hardware/hbm/chapter07-memory-controller)). 흩어진 작은 쓰기가 많은 코드라면, 공칭 대역폭이 오른 만큼 빨라지지 않을 수 있습니다. 쓰기를 캐시에서 모아 32 B를 채워 보내면 이 비용은 사라집니다.
 
-![HBM 세대별 기준 대역폭 — 선형 GB/s 축, 표준 발표와 제품 예 구분](/images/blog/hardware/hbm/diagrams/ch03-stack-bw.svg)
+clock의 뜻도 HBM3에서 갈라졌습니다. HBM2E까지는 명령을 맞추는 clock과 데이터를 맞추는 strobe가 같은 속도였습니다. [Synopsys의 설명](https://www.synopsys.com/articles/hbm3-ip-dwtb.html)에 따르면 HBM3에서 6.4 Gbps를 낼 때 데이터 strobe는 3.2 GHz, 명령 clock은 최대 1.6 GHz입니다. strobe 한 번에 데이터를 두 번 보내므로 `3.2 × 2 = 6.4 Gbps`입니다. 6.4에 이미 두 배가 들어 있으니 DDR(Double Data Rate)이라고 다시 두 배로 세면 안 됩니다.
 
-NVIDIA 백서와 제품 사양에 기초한 카드 비교입니다. 마지막 열은 공개 peak를 stack 수로 나눈 산술 평균입니다. sustained 대역폭의 관측값이나 효율이 아닙니다.
+pseudo channel과 온도 알림, on-die ECC, 전압, DRFM은 앞에서 링크한 JEDEC 발표에, DM과 32 B 쓰기는 Synopsys의 설명에 나옵니다. channel과 pseudo channel의 구조는 [Ch 2](/blog/embedded/hardware/hbm/chapter02-hbm-stack)에, 컨트롤러가 이것을 쓰는 방법은 [Ch 7](/blog/embedded/hardware/hbm/chapter07-memory-controller)에 있습니다.
 
-| 카드 | HBM | stack 수 | 총 BW | stack당 공칭 평균 BW |
-|------|-----|---------|--------|----------------|
-| V100 (16 GB) | HBM2 | 4 | 900 GB/s | `900 ÷ 4 = 225 GB/s` |
-| A100 (40 GB) | HBM2 | 5 | 1,555 GB/s | `1,555 ÷ 5 = 311 GB/s` |
-| H100 SXM5 | HBM3 | 5 | 3.35 TB/s | `3,350 ÷ 5 = 670 GB/s` |
-| H200 | HBM3e | — | 4.8 TB/s | — |
-| B200 | HBM3e | — | 8 TB/s | — |
+## 새 카드의 사양표를 읽는 순서
 
-A100 40GB의 311 GB/s가 위 JESD235B 기준 307 GB/s보다 높은 것은 백서의 1215 MHz(2.43 Gb/s)가 2.4 Gbps보다 조금 빠르기 때문입니다. H200·B200의 stack 수는 이 글에서 연 NVIDIA 자료에 나오지 않아 비워 두었습니다.
+1. **카드 한 장의 값인지 확인합니다.** 시스템 사양은 여러 장을 더해 적습니다. [DGX B200](https://www.nvidia.com/en-us/data-center/dgx-b200/)의 64 TB/s와 1,440 GB는 GPU 8장의 합이라, 한 장은 8 TB/s와 180 GB입니다.
+2. **stack 수를 찾습니다.** 백서의 블록도나 메모리 폭에 나옵니다. 폭이 8,192-bit이고 HBM3E라면 `8,192 ÷ 1,024 = 8`개입니다. 일부를 막아 둔 카드에서는 나누어떨어지지 않을 수 있으므로 올림합니다.
+3. **pin rate를 거꾸로 구합니다.** `GB/s × 8 ÷ 전체 선 수`입니다. 앞 카드와 비교해 stack, 선, pin 가운데 무엇이 늘었는지 봅니다.
+4. **용량을 대역폭으로 나눕니다.** 지금 쓰는 카드보다 이 시간이 길어졌다면, 메모리를 채워 쓰는 작업은 대역폭이 늘어도 한 번 도는 시간이 길어집니다.
+5. **값이 확정된 것인지 봅니다.** 출시 전 값은 바뀝니다. Rubin은 [NVIDIA의 구조 설명 글](https://developer.nvidia.com/blog/inside-the-nvidia-rubin-platform-six-new-chips-one-ai-supercomputer/)에 최대 22 TB/s로 나왔는데, 2026년 12월에 확인한 [제품 페이지](https://www.nvidia.com/en-us/data-center/vera-rubin-nvl72/)에는 19.2 TB/s로 적혀 있습니다. 앞의 계산은 제품 페이지의 값입니다. pin rate로는 약 10.7 Gbps에서 9.4 Gbps로 내려갔습니다.
 
-연산과 메모리의 증가율 비교는 [Ch 5](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)에서 V100·H100의 공개 사양으로 직접 계산합니다.
+   NVIDIA는 [Wccftech에](https://wccftech.com/nvidia-official-statement-on-vera-rubin-spec-change/) 앞의 값은 개발 중의 목표였고, 새 값은 양산 시스템이 유지하는 값이라고 밝혔습니다. 같은 회사의 [HGX 페이지](https://www.nvidia.com/en-us/data-center/hgx/)에는 아직 22 TB/s가 남아 있습니다. 페이지 하나만 보고 정하면 안 됩니다.
+
+용량도 그대로 믿지 않습니다. 24 GB stack 6개면 144 GB인데 H200은 141 GB로, 24 GB stack 8개면 192 GB인데 DGX B200의 GPU는 180 GB로 적혀 있습니다. 달린 용량의 일부를 쓰지 않는 것입니다. 용량으로 stack 수를 짐작할 때 `141 ÷ 24 = 5.9`라면 올림한 6개를 후보로만 두고, 블록도나 메모리 폭이 나온 자료로 확인합니다.
+
+작은 쓰기가 많은 작업이라면 HBM3부터 DM이 없다는 점도 봅니다. 쓰기를 모으도록 코드를 바꾼 뒤 재 봅니다. 용량과 대역폭 가운데 무엇이 먼저 모자라는지 정하는 방법은 [Ch 1](/blog/embedded/hardware/hbm/chapter01-overview)에 있습니다.
 
 ## 자주 하는 실수
 
-### "HBM3E와 HBM3가 *같은 슬롯*에 호환된다"
-
-HBM은 DIMM 슬롯이 아니라 패키지 안에 통합됩니다([Ch 2](/blog/embedded/hardware/hbm/chapter02-hbm-stack)). 세대를 고르는 곳은 *패키지 설계 단계*입니다. NVIDIA GH100 die가 좋은 예입니다. Hopper 구조 설명에서 GH100 전체 구성은 *HBM3 또는 HBM2e stack 6개*를 지원하지만, H100 SXM5는 *HBM3 stack 5개*, H100 PCIe는 *HBM2e stack 5개*로 *패키지를 따로* 만들었습니다. H200은 같은 Hopper 세대 GPU에 *HBM3e*를 붙인 제품입니다.
-
-### per-pin rate를 *channel rate*와 혼동
-
-HBM3 *per-pin*은 6.4 Gb/s입니다. 그런데 *DDR이라서 effective rate는 12.8 Gbps* 같은 식의 *오해*가 있습니다. JEDEC 발표의 6.4 Gb/s는 *data rate*이고, [JESD238B.01 문서 페이지](https://www.jedec.org/standards-documents/docs/jesd238a)는 channel의 데이터 bus가 *double data rate로 동작*한다고 적습니다. Synopsys 설명대로 이 속도에서 data strobe(WDQS·RDQS)는 *3.2 GHz*로 돌고, host가 보내는 CK는 *최대 1.6 GHz*입니다. `3.2 GHz × 2 = 6.4 Gb/s`가 이미 DDR을 포함한 값입니다.
-
-### "Samsung·SK·Micron이 *같은 9.6 Gbps*다"
-
-같은 HBM3E라도 발표된 속도가 다릅니다. Micron은 *9.2 Gb/s 초과*, SK hynix는 *9.6 Gbps*를 발표했습니다. 세대 이름만으로 같은 속도 등급이라고 가정하면 안 됩니다.
-
-### HBM4를 *HBM3E의 단순한 클럭 업그레이드*로 가정
-
-HBM4는 *bus width 자체가 2배*입니다. JEDEC은 하나의 controller가 *HBM3와 HBM4를 함께* 다룰 수 있도록 인터페이스를 정의했다고 밝혔지만, 데이터 신호는 1024개에서 2048개로 늘었습니다. 대역폭 증가는 pin rate가 아니라 이 폭에서 나옵니다.
+- **"HBM3E 카드니까 HBM3 카드보다 빠르다."** MI300X(HBM3)는 5.3 TB/s이고 H200(HBM3E)은 4.8 TB/s입니다. stack이 8개와 6개로 다릅니다.
+- **"HBM3E를 HBM3 자리에 꽂으면 된다."** HBM은 꽂는 부품이 아닙니다. GPU와 한 패키지에 납땜하므로 세대는 패키지를 설계할 때 정해집니다. 같은 GH100 GPU로 만든 H100도 SXM 제품은 HBM3, 2022년에 나온 PCIe 80 GB 제품은 [HBM2E](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)를 달아 따로 만들었습니다. 뒤에 나온 PCIe 카드 H100 NVL은 HBM3입니다.
+- **"HBM3E는 모두 9.6 Gbps다."** SK hynix는 9.6 Gbps, [Micron](https://micron.gcs-web.com/node/50236)은 자사 HBM3E의 비교 기준으로 9.2 Gbps를 적습니다. 카드에 달리면 더 느리게 씁니다.
+- **"HBM4는 clock을 올린 HBM3E다."** 선 수가 두 배입니다. JEDEC은 컨트롤러 하나로 HBM3와 HBM4를 함께 지원할 수 있게 했다고 하지만, 배선까지 그대로 쓸 수 있다는 뜻은 아닙니다. interposer에 깔 선이 1,024개에서 2,048개로 늘어납니다.
 
 ## 정리
 
-- HBM은 1세대 128 GB/s에서 9.6 Gbps HBM3E의 1,228.8 GB/s까지 stack BW가 `1,228.8 ÷ 128 = 9.6`배로 늘었습니다.
-- 세대 간 *변곡점*은 HBM2(PC 도입), HBM3(channel 16개·1.1 V·on-die ECC), HBM4(2048-bit bus)입니다.
-- *per-pin rate*는 HBM2의 *2.0 Gbps*(JESD235A 산술)에서 HBM3E의 *9.6 Gbps*까지 올라갔습니다.
-- *DRAM die 밀도*는 Samsung HBM2 *8 Gb*, HBM2E *16 Gb*, SK hynix HBM3E *24 Gb*로 늘어 *stack capacity*를 *36 GB*까지 끌어올렸습니다.
-- HBM3에서 *on-die ECC*가 표준에 들어갔습니다.
-- HBM4는 pin rate 대신 *bus width(2048-bit)*를 늘려 대역폭을 올렸습니다.
-- 벤더별 *pin rate*가 다르므로 *세대 이름만으로 같은 속도를 가정*하면 안 됩니다.
-- 다음 장에서 *반대편의 GDDR*을 봅니다. PAM 신호의 symbol rate와 데이터 전송률을 구별하는 것이 핵심입니다.
+- HBM부터 HBM3E까지는 선 1,024개를 그대로 두고 pin rate를 1.0에서 9.6 Gbps로 올렸습니다. HBM4는 선을 2,048개로 늘렸습니다.
+- 카드의 대역폭은 stack 수 × 선 수 × pin rate입니다. 셋으로 나누면 세대 이름으로는 보이지 않는 것이 보입니다.
+- H200은 HBM3E를 달고 HBM3 등급과 비슷한 6.25~6.5 Gbps로 돕니다. H100보다 늘어난 43%는 여섯 번째 stack과 pin rate가 거의 반씩 만들었습니다.
+- 메모리를 한 번 읽는 시간은 용량 ÷ 대역폭입니다. HBM2E부터 HBM3E까지의 카드는 V100 16GB보다 길고, HBM4의 Rubin은 짧습니다.
+- HBM3부터는 32 B보다 작은 쓰기가 비쌉니다. 이런 변화는 GB/s에 나타나지 않습니다.
 
 ## 다음 편
 
-[Ch 4: GDDR6·GDDR6X·GDDR7](/blog/embedded/hardware/hbm/chapter04-gddr)에서는 *PAM4·PAM3* 같은 *멀티 레벨 signaling*이 symbol당 bit 수와 전압 여유를 어떻게 바꾸는지 봅니다. *PCB 라우팅*과 *signal integrity* 부담도 같이 다룹니다.
+[Ch 4: GDDR6·GDDR6X·GDDR7](/blog/embedded/hardware/hbm/chapter04-gddr)에서는 반대편으로 갑니다. HBM이 선을 2,048개로 늘리는 동안 GDDR은 chip당 선 32개를 두고 신호 방식을 바꿔 pin rate를 올렸습니다. 그 대가로 전압 여유가 얼마나 줄어드는지 계산합니다.
+
+## 참고 자료
+
+계산에 넣은 카드의 값은 다음 자료에서 가져왔습니다. 표의 pin rate는 따로 적은 것을 빼면 모두 계산한 값입니다.
+
+- **R9 Fury X:** [AMD의 Hot Chips 2015 자료](https://old.hotchips.org/wp-content/uploads/hc_archives/hc27/HC27.25-Tuesday-Epub/HC27.25.50-GPU-Epub/HC27.25.520-Fury-Macri-AMD-GPU2.pdf). 4 GB, 4,096-bit, 512 GB/s
+- **V100:** [NVIDIA Volta 백서](https://images.nvidia.com/content/volta-architecture/pdf/volta-architecture-whitepaper.pdf). stack 4개, 900 GB/s
+- **A100:** 40 GB는 [Ampere 백서](https://images.nvidia.com/aem-dam/en-zz/Solutions/data-center/nvidia-ampere-architecture-whitepaper.pdf)로, 1,215 MHz DDR이라고 적혀 있어 계산한 2.43 Gbps와 맞습니다. 80 GB(SXM)는 [제품 페이지](https://www.nvidia.com/en-us/data-center/a100/)의 값이고, stack 5개는 [AnandTech](https://web.archive.org/web/2023/https://www.anandtech.com/show/16250/nvidia-announces-a100-80gb-ampere-gets-hbm2e-memory-upgrade)가 적은 값입니다.
+- **H100 SXM:** [Hopper 구조 설명](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)(stack 5개), [제품 페이지](https://www.nvidia.com/en-us/data-center/h100/)(3.35 TB/s)
+- **H200:** [제품 페이지](https://www.nvidia.com/en-us/data-center/h200/)(141 GB, 4.8 TB/s). stack 6개는 앞에서 링크한 AnandTech 기사
+- **B200:** DGX B200 제품 페이지(8로 나눔). stack 8개는 [AnandTech의 Blackwell 기사](https://web.archive.org/web/2024/https://www.anandtech.com/show/21310/nvidia-blackwell-architecture-and-b200b100-accelerators-announced-going-bigger-with-smaller-data)로, 출시 때 용량은 최대 192 GB로 발표됐습니다. NVIDIA의 [HGX B200 자료](https://images.nvidia.com/aem-dam/Solutions/documents/HGX-B200-PCF-Summary.pdf)에는 8장 합계가 최대 62 TB/s, 한 장에 약 7.75 TB/s로 적혀 있습니다.
+- **Rubin:** 앞에서 링크한 제품 페이지. stack 8개는 ServeTheHome 기사
+- **MI300X, MI325X:** [MI300X](https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html)와 [MI325X](https://www.amd.com/en/products/accelerators/instinct/mi300/mi325x.html) 제품 페이지. 둘 다 8,192-bit이고, 페이지에는 memory clock이 5.2 GHz와 6 GHz로 적혀 있습니다. `8,192 × 5.2 ÷ 8 = 5,325 GB/s`로 대역폭과 맞으므로 이 값은 이미 pin rate이고, 두 배로 세면 안 됩니다. 위에서 구한 5.18과 5.86 Gbps가 이보다 조금 낮은 것은 대역폭을 5.3과 6 TB/s로 반올림했기 때문입니다.
+- **MI355X, MI455X:** [MI355X 제품 페이지](https://www.amd.com/en/products/accelerators/instinct/mi350/mi355x.html), [AMD CDNA 5 백서](https://www.amd.com/content/dam/amd/en/documents/products/technologies/cdna/amd-cdna5-whitepaper.pdf). 백서에 stack이 8개에서 12개로, stack당 1,024-bit에서 2,048-bit로 늘었다고 적혀 있습니다.
 
 ## 관련 항목
 
-- [Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
-- [Ch 2: HBM 스택 구조와 TSV](/blog/embedded/hardware/hbm/chapter02-hbm-stack)
-- [Ch 4: GDDR6·GDDR6X·GDDR7](/blog/embedded/hardware/hbm/chapter04-gddr)
-- [Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
+- [Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview) — 선 수와 pin rate 가운데 무엇을 늘릴지 갈린 이유
+- [Ch 2: HBM 스택 구조와 TSV](/blog/embedded/hardware/hbm/chapter02-hbm-stack) — 층을 쌓아도 대역폭이 그대로인 이유와 16-Hi의 비용
+- [Ch 5: 메모리 대역폭 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck) — 공칭 대역폭 가운데 실제로 받는 몫
+- [Ch 8: NPU·GPU에서의 활용](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage) — 용량을 weight와 KV cache로 나눠 쓰는 계산

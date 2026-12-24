@@ -178,10 +178,10 @@ Ada 백서 부록 D의 NVIDIA L4는 *24 GB GDDR6 w/ ECC, 300 GB/s*, [L40 페이�
 
 ## 다음 편
 
-[Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)에서는 *공칭 대역폭과 실제 대역폭*의 차이, *roofline model*, *memory wall*을 봅니다. AI workload에서 *왜 대역폭이 늘 부족한지* 정량적으로 풉니다.
+[Ch 5: 메모리 대역폭 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)에서는 *공칭 대역폭과 실제 대역폭*의 차이, *roofline model*, *memory wall*을 봅니다. AI workload에서 *왜 대역폭이 늘 부족한지* 정량적으로 풉니다.
 
 ## 관련 항목
 
 - [Ch 3: HBM 세대 비교](/blog/embedded/hardware/hbm/chapter03-hbm-generations)
-- [Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
+- [Ch 5: 메모리 대역폭 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
 - [Ch 6: HBM의 열과 냉각](/blog/embedded/hardware/hbm/chapter06-thermal-power)
