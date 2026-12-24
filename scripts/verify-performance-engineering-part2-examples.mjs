@@ -82,11 +82,7 @@ assert.ok(5 > 4, 'five same-set lines exceed a four-way set');
 assert.match(miss, /random access가 매번 cache miss를 일으키는 것은 아니며/);
 console.log('PASS part2-06 extracted conflict example and associativity positive/negative model');
 
-const layout = readFileSync(path.join(dir, 'part2-07-cache-line.md'), 'utf8');
-assert.match(fenceAfterHeading(layout, '## False Sharing 방지', 'c'), /atomic_int producer_count/);
-assert.match(layout, /penalty 또는 fault 여부는 target core/);
-assert.match(layout, /non-temporal hint/);
-console.log('PASS part2-07 extracted false-sharing fence and target-dependent claims');
+// part2-07 has its own check: scripts/verify-performance-engineering-cache-line.mjs
 
 const bandwidth = readFileSync(path.join(dir, 'part2-08-memory-bandwidth.md'), 'utf8');
 const roofline = fenceAfterHeading(bandwidth, '## Roofline Model', 'c');
