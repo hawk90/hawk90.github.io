@@ -193,7 +193,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 |---|---|---|
 | 5-01 | [PWM 출력](/blog/embedded/modern-recipes/part5-01-pwm-output) | LED 밝기·complementary 출력·dead-time |
 | 5-02 | [DC 모터 제어](/blog/embedded/modern-recipes/part5-02-dc-motor) | H-bridge·PWM·encoder 속도 제어 |
-| 5-03 | [스테퍼 모터](/blog/embedded/modern-recipes/part5-03-stepper-motor) | full/half/micro-step·ramp |
+| 5-03 | [스테퍼 모터](/blog/embedded/modern-recipes/part5-03-stepper-motor) | 시작 속도·가속도 계산, 펄스를 놓치지 않는 타이머 드라이버, 1/2~1/32 스텝 |
 | 5-04 | [서보 모터](/blog/embedded/modern-recipes/part5-04-servo-motor) | 50 Hz·펄스 폭·calibration |
 | 5-05 | [Character LCD (HD44780)](/blog/embedded/modern-recipes/part5-05-character-lcd) | 4-bit 배선·초기화 순서·custom char |
 | 5-06 | [SPI OLED (SSD1306)](/blog/embedded/modern-recipes/part5-06-spi-oled) | 128×64·framebuffer·page mode |
