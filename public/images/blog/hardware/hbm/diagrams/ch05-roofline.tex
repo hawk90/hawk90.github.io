@@ -6,35 +6,48 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../../_design.tex}
+% log10 axes: x = log10(FLOP/B) + 1 (times 2.3), y = log10(TFLOPS) + 1 (times 1.35)
 \begin{tikzpicture}[blog,
-  axisLine/.style={draw=inkc, line width=0.6pt, -{Stealth[length=2.2mm]}},
-  ticklabel/.style={font=\sffamily\footnotesize, text=mutec},
-  ttl/.style={font=\sffamily\bfseries\small, text=inkc}
+  declare function={X(\i)=(ln(\i)/ln(10)+1)*2.3; Y(\t)=(ln(\t)/ln(10)+1)*1.35;},
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec}
 ]
-
-% Axes
-\draw[axisLine] (0,0) -- (11,0) node[ticklabel, below=4pt, midway, yshift=-12pt] {Arithmetic Intensity (FLOPS / Byte)};
-\draw[axisLine] (0,0) -- (0,6) node[ticklabel, left=4pt, midway, xshift=-22pt, rotate=90] {Performance (FLOPS, log)};
-
-% Memory-bound diagonal (BW limit)
-\draw[draw=absbord, line width=1.2pt] (0,0) -- (5, 4.5);
-
-% Compute-bound plateau
-\draw[draw=conbord, line width=1.2pt] (5, 4.5) -- (11, 4.5);
-
-% Knee point dot
-\fill[hibord] (5, 4.5) circle (3pt);
-\node[font=\sffamily\footnotesize\bfseries, text=hibord, anchor=south west] at (5.1, 4.5) {knee point};
-\node[font=\sffamily\footnotesize, text=hibord, anchor=west] at (5.5, 4.0) {Intensity = peak / BW};
-
-% Region labels
-\node[font=\sffamily\footnotesize\bfseries, text=absbord, rotate=42, anchor=south] at (2.0, 2.0) {memory bound};
-\node[font=\sffamily\footnotesize\bfseries, text=conbord, anchor=south] at (8.0, 4.55) {compute bound};
-
-% Peak compute label
-\node[ticklabel, anchor=east] at (-0.1, 4.5) {peak compute};
-
-\node[ttl] at (5.5, 6.6) {Roofline 모델 (log-log)};
-
+\draw[draw=gridc] ({X(0.1)},0) -- ({X(0.1)},{Y(2000)});
+\node[ax, anchor=north] at ({X(0.1)},-0.1) {0.1};
+\draw[draw=gridc] ({X(1)},0) -- ({X(1)},{Y(2000)});
+\node[ax, anchor=north] at ({X(1)},-0.1) {1};
+\draw[draw=gridc] ({X(10)},0) -- ({X(10)},{Y(2000)});
+\node[ax, anchor=north] at ({X(10)},-0.1) {10};
+\draw[draw=gridc] ({X(100)},0) -- ({X(100)},{Y(2000)});
+\node[ax, anchor=north] at ({X(100)},-0.1) {100};
+\draw[draw=gridc] ({X(1000)},0) -- ({X(1000)},{Y(2000)});
+\node[ax, anchor=north] at ({X(1000)},-0.1) {1,000};
+\draw[draw=gridc] (0,{Y(0.1)}) -- ({X(8000)},{Y(0.1)});
+\node[ax, anchor=east] at (-0.1,{Y(0.1)}) {0.1};
+\draw[draw=gridc] (0,{Y(1)}) -- ({X(8000)},{Y(1)});
+\node[ax, anchor=east] at (-0.1,{Y(1)}) {1};
+\draw[draw=gridc] (0,{Y(10)}) -- ({X(8000)},{Y(10)});
+\node[ax, anchor=east] at (-0.1,{Y(10)}) {10};
+\draw[draw=gridc] (0,{Y(100)}) -- ({X(8000)},{Y(100)});
+\node[ax, anchor=east] at (-0.1,{Y(100)}) {100};
+\draw[draw=gridc] (0,{Y(1000)}) -- ({X(8000)},{Y(1000)});
+\node[ax, anchor=east] at (-0.1,{Y(1000)}) {1,000};
+\draw[draw=inkc, line width=0.7pt] (0,{Y(2000)}) -- (0,0) -- ({X(8000)},0);
+\node[lab, anchor=north] at ({X(28)},-0.7) {byte당 연산 수, FLOP/B(로그 눈금)};
+\node[lab, anchor=south west] at (-0.7,{Y(2000)+0.1}) {TFLOPS(로그 눈금)};
+\draw[draw=conbord, line width=1.2pt] ({X(295.5)},{Y(990)}) -- ({X(8000)},{Y(990)});
+\node[lab, text=conbord, anchor=south] at ({X(3000)},{Y(1050)}) {연산 상한 990};
+\draw[draw=absbord, line width=1.2pt] ({X(0.1)},{Y(0.335)}) -- ({X(295.5)},{Y(990)});
+\draw[draw=hibord, dashed, line width=1.1pt] ({X(0.1492)},{Y(0.1)}) -- ({X(1477.6)},{Y(990)});
+\node[lab, text=absbord, rotate=30.4, anchor=south] at ({X(6)},{Y(22)}) {공칭 3,350 GB/s};
+\node[lab, text=hibord, rotate=30.4, anchor=north] at ({X(14)},{Y(8.6)}) {20\%만 쓰는 접근};
+\draw[draw=mutec, dotted, line width=0.8pt] ({X(295.5)},0) -- ({X(295.5)},{Y(990)});
+\node[lab, fill=white, inner sep=1.5pt, anchor=west] at ({X(295.5)+0.05},{Y(0.25)}) {knee 약 296};
+\foreach \i/\t in {1/3.015,64/193,341/990} \node[circle, draw=inkc, fill=white, line width=0.9pt, minimum size=2.6mm, inner sep=0pt] at ({X(\i)},{Y(\t)}) {};
+\node[rectangle, draw=hibord, fill=white, line width=0.9pt, minimum size=2.6mm, inner sep=0pt] at ({X(1)},{Y(0.67)}) {};
+\node[lab, anchor=south east] at ({X(0.95)},{Y(3.3)}) {decode, batch 1};
+\node[lab, anchor=south east] at ({X(60)},{Y(210)}) {decode, batch 64};
+\node[lab, anchor=north west] at ({X(1.1)},{Y(0.62)}) {흩어진 읽기};
+\node[lab, anchor=south] at ({X(341)},{Y(1180)}) {행렬곱};
 \end{tikzpicture}
 \end{document}
