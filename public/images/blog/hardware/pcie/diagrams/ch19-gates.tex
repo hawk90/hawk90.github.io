@@ -1,0 +1,36 @@
+% What has to be true before an advertised PCIe feature is really used (Ch 19).
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  gate/.style={rectangle, rounded corners=3pt, draw=clibord, fill=clifill, minimum width=2.7cm, minimum height=1.7cm, align=center},
+  seen/.style={gate, draw=neutbord, fill=neutfill},
+  used/.style={gate, draw=okbord, fill=okfill},
+  go/.style={-{Stealth[length=2.6mm]}, draw=okbord, line width=1.2pt},
+  see/.style={font=\sffamily\footnotesize, align=center, anchor=north, inner sep=2pt},
+  head/.style={font=\sffamily\footnotesize, anchor=south, inner sep=2pt}]
+\node[seen] (dev) at (0,0) {장치\\[2pt]기능이 있다};
+\node[gate] (ker) at (3.4,0) {커널\\[2pt]켜는 코드가 있다};
+\node[gate] (plat) at (6.8,0) {플랫폼\\[2pt]IOMMU·펌웨어가\\[2pt]받쳐 준다};
+\node[gate] (path) at (10.2,0) {경로\\[2pt]위쪽 포트가\\[2pt]처리한다};
+\node[seen] (on) at (13.6,0) {켜짐\\[2pt]enable 비트가 1};
+\node[used] (use) at (17.0,0) {쓰임\\[2pt]실제로 동작한다};
+\draw[go] (dev) -- (ker);
+\draw[go] (ker) -- (plat);
+\draw[go] (plat) -- (path);
+\draw[go] (path) -- (on);
+\draw[go] (on) -- (use);
+\node[see] at (0,-1.05) {lspci의\\[2pt]Cap 줄};
+\node[see] at (3.4,-1.05) {커널 설정\\[2pt]부팅 인자};
+\node[see] at (6.8,-1.05) {dmesg};
+\node[see] at (10.2,-1.05) {위쪽 포트의\\[2pt]lspci};
+\node[see] at (13.6,-1.05) {lspci의\\[2pt]Ctl 줄};
+\node[see] at (17.0,-1.05) {커널 추적\\[2pt]장치 카운터};
+\node[head] at (6.8,1.1) {lspci의 Cap 줄에는 나오지 않는 세 관문};
+\end{tikzpicture}
+\end{document}
