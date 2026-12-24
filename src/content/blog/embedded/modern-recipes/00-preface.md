@@ -308,7 +308,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
 | 11-01 | [FPGA 기초](/blog/embedded/modern-recipes/part11-01-fpga-basics) | LUT·FF·BRAM·DSP slice |
-| 11-02 | [Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage) | XDC·synth/impl·bitstream |
+| 11-02 | [Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage) | 빠진 클록 제약·비동기 입력·build.tcl |
 | 11-03 | [PCIe BAR 매핑](/blog/embedded/modern-recipes/part11-03-pcie-bar) | config space·enumeration·MMIO |
 | 11-04 | [AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi) | AXI4·AXI4-Lite·AXI-Stream |
 | 11-05 | [PS-PL 통신 (Zynq)](/blog/embedded/modern-recipes/part11-05-ps-pl-communication) | GP/HP/ACP·coherent vs non-coherent |

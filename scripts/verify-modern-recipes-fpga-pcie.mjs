@@ -1,4 +1,4 @@
-// Exact article RTL, Tcl control-flow doubles, and Linux guest PCI fixtures.
+// Exact article RTL and Linux guest PCI fixtures. Part 11-02 has verify-modern-recipes-vivado.mjs.
 import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync,copyFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -12,7 +12,7 @@ function run(cmd,args,{status=0,env={},cwd=work}={}){
  if(r.error)throw r.error;assert.equal(r.status,status,out);return out;
 }
 const root='src/content/blog/embedded/modern-recipes/';const articles={};
-for(const f of ['part11-01-fpga-basics.md','part11-02-vivado-usage.md','part11-03-pcie-bar.md']){
+for(const f of ['part11-01-fpga-basics.md','part11-03-pcie-bar.md']){
  const s=articles[f]=readFileSync(root+f,'utf8');
  const old=spawnSync('git',['show','HEAD:'+root+f],{encoding:'utf8'});assert.equal(old.status,0);
  assert.equal(s.split('---')[1],old.stdout.split('---')[1],f+' metadata');
@@ -59,53 +59,6 @@ for(const name of modules){
 }
 assert.match(run('verilator',['--lint-only','-Wall','loop_demo.v'],{status:1}),/UNOPTFLAT/);
 console.log('PASS exact RTL simulation and targeted Verilator lint');
-const vivado=articles['part11-02-vivado-usage.md'];
-const build=[...vivado.matchAll(/^```tcl\n([\s\S]*?)^```/gm)].map(m=>m[1]).find(s=>s.startsWith('# build.tcl'));
-assert.ok(build);put('build.tcl',build);
-put('tcl-double.tcl',`set mode $::env(CASE)
-set step ""
-proc create_project {args} {file mkdir build/arty_blink.runs/impl_1}
-proc add_files {args} {}
-proc current_fileset {} {return sources_1}
-proc set_property {args} {}
-proc get_runs {name} {return $name}
-proc launch_runs {name args} {
- global step;set step $args
- if {[lsearch $args write_bitstream]>=0} {
-  set f [open build/arty_blink.runs/impl_1/top.bit w];puts $f fixture;close $f
- }
-}
-proc wait_on_run {args} {}
-proc get_property {name obj} {
- global mode step
- if {$name eq "PROGRESS"} {
-  if {$mode eq "synthfail" && $obj eq "synth_1"} {return "50%"}
-  if {$mode eq "routefail" && [lsearch $step route_design]>=0} {return "80%"}
-  if {$mode eq "bitfail" && [lsearch $step write_bitstream]>=0} {return "90%"}
-  return "100%"
- }
- if {$name eq "SLACK"} {if {$mode eq $obj} {return -0.01};return 0.1}
- return FAILED
-}
-proc open_run {args} {}
-proc close_design {} {}
-proc report_utilization {args} {}
-proc report_timing_summary {args} {}
-proc check_timing {args} {}
-proc report_cdc {args} {}
-proc get_clocks {args} {if {$::mode eq "noclock"} {return {}};return sys_clk_pin}
-proc get_timing_paths {args} {
- if {$::mode eq "nopath"} {return {}}
- return [lindex $args [expr {[lsearch $args -delay_type]+1}]]
-}
-source [file join $::env(FIXTURE) build.tcl]
-`);
-for(const mode of ['pass','synthfail','routefail','max','min','noclock','nopath','bitfail']){
- const cwd=join(work,'tcl-'+mode);mkdirSync(cwd,{recursive:true});
- run('tclsh',[join(work,'tcl-double.tcl')],{cwd,env:{CASE:mode,FIXTURE:work},status:mode==='pass'?0:1});
- assert.equal(spawnSync('test',['-f',join(cwd,'build/top.bit')]).status===0,mode==='pass',mode+' artifact');
-}
-console.log('PASS Tcl success and seven failure controls; artifacts gated');
 const cblocks=[...articles['part11-03-pcie-bar.md'].matchAll(/^```c\n([\s\S]*?)^```/gm)].map(m=>m[1]);
 put('edu_bar.c',cblocks.find(s=>s.includes('module_pci_driver')));
 put('barmap.c',cblocks.find(s=>s.includes('// barmap.c')));
@@ -180,9 +133,3 @@ const share='/private/tmp/recipes-linux-guest-20261129/share/fpga-pcie';mkdirSyn
 for(const f of [...modules.map(n=>n+'.v'),'bram_async.v','tb.v','edu_bar.c','barmap.c','bad_deref.c','Makefile','guest-run.sh','guest-check.py','pci-check.py'])copyFileSync(join(work,f),join(share,f));
 console.log('Guest fixtures: '+share+'; evidence: '+work);
 
-// Board pin assignments are checked against the manufacturer's pinned XDC when available.
-const xdc=readFileSync(join(work,'Arty-A7-35-Master.xdc'),'utf8');
-for(const [pin,port] of [['E3','CLK100MHZ'],['H5','led[0]'],['J5','led[1]'],['A9','uart_txd_in'],['D10','uart_rxd_out'],['C2','ck_rst']]) {
- assert.ok(xdc.split('\n').some(line=>line.includes('PACKAGE_PIN '+pin)&&line.includes(port)),pin+' '+port);
-}
-console.log('PASS six XDC pins against Digilent c8644a9');
