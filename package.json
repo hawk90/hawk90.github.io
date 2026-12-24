@@ -169,8 +169,6 @@
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.5.1",
     "astro-expressive-code": "^0.44.4",
-    "cheerio": "^1.2.0",
-    "htmlparser2": "^10.1.0",
     "marked": "^18.4.0",
     "rehype-autolink-headings": "^7.1.0",
     "rehype-katex": "^7.0.1",
@@ -185,6 +183,8 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
+    "cheerio": "^1.2.0",
+    "htmlparser2": "^12.0.0",
     "js-yaml": "^5.5.0",
     "typescript": "^5.9.3"
   },
@@ -199,6 +199,10 @@
     "postcss-nested": {
       "postcss-selector-parser": "7.2.1"
     },
-    "katex": "0.19.1"
+    "katex": "0.19.1",
+    "svgo": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
+    }
   }
 }
