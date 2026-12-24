@@ -1,0 +1,61 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  cell/.style={draw=absbord, line width=0.4pt, font=\sffamily\small, text=inkc, minimum width=0.8cm, minimum height=0.7cm, inner sep=0pt},
+  lbl/.style={font=\sffamily\small, text=inkc, anchor=east},
+  note/.style={font=\sffamily\footnotesize, text=mutec},
+  word/.style={font=\ttfamily\small, text=inkc, anchor=west}
+]
+\node[note] at (1.2, 1.0) {ACK 3비트};
+\node[note] at (4.2, 1.0) {데이터 첫 4비트};
+\node[note, anchor=west] at (7.2, 1.0) {읽힌 32비트 값};
+\node[lbl] at (0.0,-0.0) {정상};
+\node[cell, fill=absfill] at (0.4,-0.0) {1};
+\node[cell, fill=absfill] at (1.2,-0.0) {0};
+\node[cell, fill=absfill] at (2.0,-0.0) {0};
+\node[cell, fill=white] at (3.0,-0.0) {1};
+\node[cell, fill=white] at (3.8,-0.0) {1};
+\node[cell, fill=white] at (4.6,-0.0) {1};
+\node[cell, fill=white] at (5.4,-0.0) {0};
+\node[note] at (6.35,-0.0) {$\cdots$};
+\node[word] at (7.2,-0.0) {0x2ba01477};
+\node[lbl] at (0.0,-1.05) {선이 높게 머묾};
+\node[cell, fill=confill] at (0.4,-1.05) {1};
+\node[cell, fill=confill] at (1.2,-1.05) {1};
+\node[cell, fill=confill] at (2.0,-1.05) {1};
+\node[cell, fill=confill] at (3.0,-1.05) {1};
+\node[cell, fill=confill] at (3.8,-1.05) {1};
+\node[cell, fill=confill] at (4.6,-1.05) {1};
+\node[cell, fill=confill] at (5.4,-1.05) {1};
+\node[note] at (6.35,-1.05) {$\cdots$};
+\node[word] at (7.2,-1.05) {0xffffffff};
+\node[lbl] at (0.0,-2.1) {선이 낮게 머묾};
+\node[cell, fill=confill] at (0.4,-2.1) {0};
+\node[cell, fill=confill] at (1.2,-2.1) {0};
+\node[cell, fill=confill] at (2.0,-2.1) {0};
+\node[cell, fill=confill] at (3.0,-2.1) {0};
+\node[cell, fill=confill] at (3.8,-2.1) {0};
+\node[cell, fill=confill] at (4.6,-2.1) {0};
+\node[cell, fill=confill] at (5.4,-2.1) {0};
+\node[note] at (6.35,-2.1) {$\cdots$};
+\node[word] at (7.2,-2.1) {0x00000000};
+\node[lbl] at (0.0,-3.1500000000000004) {한 클록 늦음};
+\node[cell, fill=clifill] at (0.4,-3.1500000000000004) {1};
+\node[cell, fill=clifill] at (1.2,-3.1500000000000004) {1};
+\node[cell, fill=clifill] at (2.0,-3.1500000000000004) {0};
+\node[cell, fill=clifill] at (3.0,-3.1500000000000004) {0};
+\node[cell, fill=clifill] at (3.8,-3.1500000000000004) {1};
+\node[cell, fill=clifill] at (4.6,-3.1500000000000004) {1};
+\node[cell, fill=clifill] at (5.4,-3.1500000000000004) {1};
+\node[note] at (6.35,-3.1500000000000004) {$\cdots$};
+\node[word] at (7.2,-3.1500000000000004) {0x574028ee};
+\draw[-{Stealth[length=2.2mm]}, draw=mutec, line width=0.6pt] (0.0,-3.95) -- (6.6,-3.95) node[right, font=\sffamily\footnotesize, text=mutec] {먼저 읽은 비트부터};
+\end{tikzpicture}
+\end{document}
