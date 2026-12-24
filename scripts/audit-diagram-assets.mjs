@@ -6,7 +6,7 @@
 
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { load } from 'cheerio';
+import { $, parseXml } from '../src/lib/html-dom.mjs';
 
 const root = 'public/images/blog';
 const texFiles = [];
@@ -38,10 +38,10 @@ const orphanSvg = svgFiles
 for (const file of svgFiles) {
   const rel = relative('.', file);
   const source = await readFile(file, 'utf8');
-  const $ = load(source, { xmlMode: true });
-  const svg = $('svg').first();
-  if (!svg.length) findings.push(`${rel}: missing root <svg>`);
-  if (!svg.attr('viewBox')) findings.push(`${rel}: missing viewBox`);
+  const tree = parseXml(source);
+  const svg = $('svg', tree, { xmlMode: true });
+  if (!svg) findings.push(`${rel}: missing root <svg>`);
+  if (!svg?.attribs.viewBox) findings.push(`${rel}: missing viewBox`);
   if (!source.includes('xmlns="http://www.w3.org/2000/svg"')) findings.push(`${rel}: missing SVG namespace`);
 }
 for (const file of missingGenerated) findings.push(`${file}: missing generated SVG`);
