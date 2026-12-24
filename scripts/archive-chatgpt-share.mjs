@@ -8,9 +8,9 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { basename, extname, join } from 'node:path';
-import * as cheerio from 'cheerio';
 import TurndownService from 'turndown';
 import { gfm } from 'turndown-plugin-gfm';
+import { $, $$, innerHtml, parseHtml, remove, textOf } from '../src/lib/html-dom.mjs';
 
 const args = process.argv.slice(2);
 const option = (name) => {
@@ -55,26 +55,27 @@ const html = input
     });
 
 await writeFile(join(archiveDir, 'page.html'), html);
-const $ = cheerio.load(html, { decodeEntities: false });
+const tree = parseHtml(html);
+// Turndown parses its input itself, so rule callbacks get its own DOM nodes.
 const turndown = new TurndownService({ codeBlockStyle: 'fenced', emDelimiter: '_', bulletListMarker: '-' });
 turndown.use(gfm);
 turndown.addRule('katex', {
-  filter: (node) => node.type === 'tag' && ($(node).hasClass('katex') || $(node).hasClass('katex-display')),
+  filter: (node) => node.classList.contains('katex') || node.classList.contains('katex-display'),
   replacement: (_content, node) => {
-    const latex = $(node).find('annotation[encoding="application/x-tex"]').first().text();
-    const display = $(node).hasClass('katex-display');
-    return latex ? (display ? `\n\n$$\n${latex}\n$$\n\n` : `$${latex}$`) : $(node).toString();
+    const latex = node.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+    const display = node.classList.contains('katex-display');
+    return latex ? (display ? `\n\n$$\n${latex}\n$$\n\n` : `$${latex}$`) : node.outerHTML;
   },
 });
 turndown.addRule('unknownRichBlock', {
   filter: ['details', 'dialog', 'canvas'],
-  replacement: (_content, node) => `\n\n${$(node).toString()}\n\n`,
+  replacement: (_content, node) => `\n\n${node.outerHTML}\n\n`,
 });
 
 const downloaded = new Map();
 let assetNumber = 0;
 async function localizeImage(element) {
-  const original = $(element).attr('src');
+  const original = element.attribs.src;
   if (!original || original.startsWith('data:')) return;
   let remote;
   try { remote = new URL(original, sourceUrl || `file://${input}`); } catch { return; }
@@ -98,7 +99,7 @@ async function localizeImage(element) {
       downloaded.set(remote.href, remote.href);
     }
   }
-  $(element).attr('src', downloaded.get(remote.href));
+  element.attribs.src = downloaded.get(remote.href);
 }
 
 // Public share pages currently put the conversation in a React Router/devalue
@@ -106,8 +107,8 @@ async function localizeImage(element) {
 // extracts only text parts; page.html remains the lossless original for every
 // unsupported field in that private transport format.
 function messagesFromRouterStream() {
-  const stream = $('script').toArray()
-    .map((script) => $(script).text())
+  const stream = $$('script', tree)
+    .map(textOf)
     .find((text) => text.includes('window.__reactRouterContext.streamController.enqueue('));
   if (!stream) return [];
   const match = stream.match(/enqueue\((.*)\);?$/s);
@@ -164,29 +165,29 @@ function messagesFromRouterStream() {
 // only a fallback for ordinary browser-saved HTML, where no stream is present.
 const messages = messagesFromRouterStream();
 if (!messages.length) {
-  const roleNodes = $('[data-message-author-role]').toArray();
+  const roleNodes = $$('[data-message-author-role]', tree);
   const candidates = roleNodes.length
     ? roleNodes
-    : $('main article, main .markdown, main [class*="prose"], article').toArray();
+    : $$('main article, main .markdown, main [class*="prose"], article', tree);
   const seen = new Set();
-  for (const node of candidates) {
-    const element = $(node);
-    const content = element.find('.markdown, [class*="markdown"], [class*="prose"]').first();
-    const body = content.length ? content : element;
-    const key = body.html();
+  for (const element of candidates) {
+    const body = $$('.markdown, [class*="markdown"], [class*="prose"]', element).find((node) => node !== element) ?? element;
+    const key = innerHtml(body);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    body.find('button, script, style, noscript, [aria-hidden="true"]').remove();
-    for (const image of body.find('img').toArray()) await localizeImage(image);
-    const role = element.attr('data-message-author-role') || 'unknown';
-    const blockHtml = body.html();
+    for (const node of $$('button, script, style, noscript, [aria-hidden="true"]', body)) {
+      if (node !== body) remove(node);
+    }
+    for (const image of $$('img', body)) await localizeImage(image);
+    const role = element.attribs['data-message-author-role'] || 'unknown';
+    const blockHtml = innerHtml(body);
     const markdown = turndown.turndown(blockHtml).trim();
     messages.push({ index: messages.length + 1, role, html: blockHtml, markdown });
   }
 }
 if (!messages.length) throw new Error('No conversation blocks found. page.html was saved; pass a browser-saved HTML file with rendered messages using --input.');
 
-const title = $('title').text().trim() || $('meta[property="og:title"]').attr('content') || 'ChatGPT conversation';
+const title = textOf($('title', tree)).trim() || $('meta[property="og:title"]', tree)?.attribs.content || 'ChatGPT conversation';
 const capturedAt = new Date().toISOString();
 const fingerprint = ({ role, markdown: content }) => createHash('sha256').update(`${role}\0${content}`, 'utf8').digest('hex');
 const retained = new Map();

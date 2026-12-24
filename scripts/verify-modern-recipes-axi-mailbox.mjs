@@ -160,7 +160,7 @@ endmodule
 run('iverilog',['-g2012','-s','tb','-o','axil','tb_axil.v','axil_regs.v']);
 assert.match(run('vvp',['axil']),/PASS AXI-Lite/);
 run('verilator',['--lint-only','-Wall','-Wno-UNUSEDSIGNAL','axil_regs.v']);
-put('axil_bad.v',readFileSync(join(work,'axil_regs.v'),'utf8').replace('s_rdata <= regs[s_araddr[3:2]];',"s_rdata <= regs[s_araddr[3:2]];").replace('        end else begin\n            if (s_arvalid',"        end else begin\n            if(s_rvalid && !s_rready) s_rdata <= 32'hbad;\n            if (s_arvalid"));
+put('axil_bad.v',readFileSync(join(work,'axil_regs.v'),'utf8').replace('        end else begin\n            if (s_arvalid',"        end else begin\n            if(s_rvalid && !s_rready) s_rdata <= 32'hbad;\n            if (s_arvalid"));
 run('iverilog',['-g2012','-s','tb','-o','axil-bad','tb_axil.v','axil_bad.v']);
 assert.match(run('vvp',['axil-bad'],{status:1}),/R protocol stability/);
 console.log('PASS host ASan/UBSan, channel TSan, AXI-Lite simulation/lint and checker negative control');

@@ -159,19 +159,17 @@ export async function scanPage(html) {
 }
 
 /**
- * Inline-script hashes from a full HTML5 parse (parse5 via cheerio), for the
+ * Inline-script hashes from a full HTML5 parse (parse5), for the
  * pages htmlparser2 cannot read the way a browser does. Loaded on demand.
  * @param {string} html
  * @returns {Promise<Set<string>>}
  */
 async function exactScriptHashes(html) {
-  const { load } = await import('cheerio');
-  const $ = load(html);
+  const { $$, parseHtml, textOf } = await import('./html-dom.mjs');
   return new Set(
-    $('script')
-      .toArray()
+    $$('script', parseHtml(html))
       .filter((el) => el.attribs.src === undefined && isExecutableType(el.attribs.type ?? ''))
-      .map((el) => sha256Source(el.children.map((child) => ('data' in child ? child.data : '')).join(''))),
+      .map((el) => sha256Source(textOf(el))),
   );
 }
 
