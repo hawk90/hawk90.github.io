@@ -1,0 +1,48 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc},
+  ho/.style={box, draw=absbord, fill=absfill, minimum width=2.2cm, minimum height=0.8cm},
+  hb/.style={box, draw=prpbord, fill=prpfill, minimum width=2.2cm, minimum height=0.8cm},
+  va/.style={box, draw=absbord, fill=white, minimum width=1.3cm, minimum height=0.7cm},
+  vb/.style={box, draw=prpbord, fill=white, minimum width=1.3cm, minimum height=0.7cm},
+  em/.style={box, draw=neutbord, dashed, fill=white, text=mutec, minimum width=1.3cm, minimum height=0.7cm},
+  dv/.style={box, draw=impbord, fill=impfill, minimum width=1.3cm, minimum height=0.8cm},
+  ln/.style={draw=edgec, line width=1pt},
+  mv/.style={draw=hibord, line width=2pt},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc}
+]
+\foreach \k/\o/\t in {L/0/{바꾸기 전}, R/9.6/{unbind한 뒤 bind}} {
+  \node[ttl] at (\o+3.6, 7.4) {\t};
+  \draw[draw=neutbord, fill=nodefill, rounded corners=3pt] (\o-0.4, 1.5) rectangle (\o+7.6, 5.6);
+  \draw[draw=absbord, dashed, fill=white, rounded corners=3pt] (\o, 1.9) rectangle (\o+3.4, 4.9);
+  \draw[draw=prpbord, dashed, fill=white, rounded corners=3pt] (\o+3.8, 1.9) rectangle (\o+7.2, 4.9);
+  \node[font=\sffamily\footnotesize, text=inkc] at (\o+3.6, 5.25) {물리 switch 하나};
+  \node[ho] (h1) at (\o+1.7, 6.5) {host 1};
+  \node[hb] (h2) at (\o+5.5, 6.5) {host 2};
+  \node[va] (u1) at (\o+1.7, 4.4) {vPPB};
+  \node[vb] (u2) at (\o+5.5, 4.4) {vPPB};
+  \node[font=\sffamily\footnotesize, text=inkc] at (\o+1.7, 3.5) {VCS 1};
+  \node[font=\sffamily\footnotesize, text=inkc] at (\o+5.5, 3.5) {VCS 2};
+  \draw[ln] (h1) -- (u1); \draw[ln] (h2) -- (u2);
+  \node[va] (a\k) at (\o+0.85, 2.5) {vPPB};
+  \node[vb] (d\k) at (\o+6.35, 2.5) {vPPB};
+  \node[dv] (Da\k) at (\o+0.85, 0.2) {D1};
+  \node[dv] (Db\k) at (\o+6.35, 0.2) {D2};
+  \node[dv, draw=hibord, fill=hifill] (Dd\k) at (\o+3.6, 0.2) {D4};
+  \draw[ln] (a\k) -- (Da\k); \draw[ln] (d\k) -- (Db\k);
+}
+\node[em] (b0) at (2.55, 2.5) {빈 vPPB};
+\node[vb] (c0) at (4.65, 2.5) {vPPB};
+\draw[mv] (c0.south) -- (DdL.north);
+\node[va] (b1) at (12.15, 2.5) {vPPB};
+\node[em] (c1) at (14.25, 2.5) {빈 vPPB};
+\draw[mv] (b1.south) -- (DdR.north);
+\end{tikzpicture}
+\end{document}

@@ -26,7 +26,7 @@ QEMU 소스 트리의 CXL 관련 장치 모델과 소스는 다음과 같습니�
 | root port | `cxl-rp` | `hw/pci-bridge/cxl_root_port.c` |
 | switch | `cxl-upstream`, `cxl-downstream` | `hw/pci-bridge/cxl_upstream.c`, `cxl_downstream.c` |
 | Type 3 | `cxl-type3` | `hw/mem/cxl_type3.c` |
-| switch mailbox CCI | `cxl-switch-mailbox-cci` | `hw/cxl/switch-mailbox-cci.c` (FM API 명령 처리, 이 시리즈에서는 쓰지 않음) |
+| switch mailbox CCI | `cxl-switch-mailbox-cci` | `hw/cxl/switch-mailbox-cci.c` (FM API 명령 처리, [Ch 13](/blog/embedded/hardware/cxl/chapter13-switching-fabric)에서 사용) |
 | fixed memory window | `-M cxl-fmw.N.*` | `hw/cxl/cxl-host.c` |
 | CEDT·`_OSC` | ACPI 표 생성 | `hw/acpi/cxl.c` |
 
