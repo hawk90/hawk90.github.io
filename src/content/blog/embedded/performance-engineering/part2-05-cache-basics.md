@@ -29,7 +29,7 @@ topics: ["embedded"]
 | 24 MiB | 48.83 ns | 117.42 ns |
 | 32 MiB ~ 512 MiB | 107.94 ~ 122.38 ns | 122.02 ~ 135.17 ns |
 
-계단이 세 개 보입니다. 128 KiB까지는 1 ns 안쪽이고, 이 크기는 `sysctl hw.perflevel0.l1dcachesize`가 보고하는 P코어 L1D 128 KiB와 같습니다. 256 KiB부터 4 MiB까지는 6 ns 근처의 두 번째 계단입니다. 32 MiB 이상은 120 ns 안팎으로, 2-04의 독립 사슬 측정에서 본 메모리 왕복 시간과 같습니다. 8~24 MiB 구간은 실행마다 값이 다르고, `hw.perflevel0.l2cachesize`가 보고하는 16 MiB보다 작은 8 MiB에서 이미 올라가기 시작합니다. 이 구간의 원인(L2를 다른 코어와 나눠 쓰는 것, TLB 등)은 이 측정으로 가려내지 않았습니다.
+계단이 세 개 보입니다. 128 KiB까지는 1 ns 안쪽이고, 이 크기는 `sysctl hw.perflevel0.l1dcachesize`가 보고하는 P코어 L1D 128 KiB와 같습니다. 256 KiB부터 4 MiB까지는 6 ns 근처의 두 번째 계단입니다. 32 MiB 이상은 120 ns 안팎으로, 2-04에서 리스트를 따라가며 잰 메모리 왕복 시간과 비슷합니다. 8~24 MiB 구간은 실행마다 값이 다르고, `hw.perflevel0.l2cachesize`가 보고하는 16 MiB보다 작은 8 MiB에서 이미 올라가기 시작합니다. 이 구간의 원인(L2를 다른 코어와 나눠 쓰는 것, TLB 등)은 이 측정으로 가려내지 않았습니다.
 
 ![L1/L2/L3/DRAM 메모리 hierarchy — 계층별 용량과 지연은 구현에 따라 달라진다](/images/blog/perf-eng/diagrams/part2-05-cache-hierarchy.svg)
 
@@ -43,7 +43,7 @@ topics: ["embedded"]
 | L2 | 선택 사항. 128 KB~2 MB, 16-way, 64 B line (2.1.7) | 없음 |
 | TCM | — | I-TCM, D-TCM 각각 없음 또는 4 KB~16 MB(2의 거듭제곱) (1.1.3) |
 
-M7의 line 크기는 CCSIDR의 `LineSize` 필드에서 나옵니다. M7 TRM 3.3.4는 이 필드가 "line의 word 수의 log2 − 2"로 인코딩되며 값 0x1이 8 word, 즉 32 byte라고 적습니다. A53의 L1 D-cache는 동시에 처리할 수 있는 miss가 3개라고 6.1절이 적습니다. 2-04의 M2 Pro 측정에서 독립 사슬 16개까지 겹쳐졌던 것과 비교하면, 같은 코드라도 A53에서는 겹칠 수 있는 miss가 훨씬 적습니다.
+M7의 line 크기는 CCSIDR의 `LineSize` 필드에서 나옵니다. M7 TRM 3.3.4는 이 필드가 "line의 word 수의 log2 − 2"로 인코딩되며 값 0x1이 8 word, 즉 32 byte라고 적습니다. A53의 L1 D-cache는 동시에 처리할 수 있는 miss가 3개라고 6.1절이 적습니다. 2-04의 M2 Pro 측정에서 16개로 나눈 리스트까지 겹쳐졌던 것과 비교하면, 같은 코드라도 A53에서는 겹칠 수 있는 miss가 훨씬 적습니다.
 
 ## L1 — Split I/D (Harvard)
 

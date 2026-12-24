@@ -14,7 +14,7 @@ topics: ["embedded"]
 
 > **메모리 대역폭은 버스 폭만으로 정해지지 않습니다.** 응답을 기다리는 동안 요청을 몇 개나 더 보낼 수 있는지가 함께 정합니다.
 
-[2-04](/blog/embedded/performance-engineering/part2-04-speculative-execution)에서 서로 독립인 load 16개를 겹치자 load당 시간이 13분의 1이 됐습니다. 그 요청들이 코어 밖으로 나가는 길이 버스입니다. 버스가 한 번에 요청 하나만 받는다면 코어가 아무리 많은 load를 겹쳐도 소용이 없습니다.
+[2-04](/blog/embedded/performance-engineering/part2-04-speculative-execution)에서 서로 독립인 load 16개를 겹치자 load당 시간이 16분의 1이 됐습니다. 그 요청들이 코어 밖으로 나가는 길이 버스입니다. 버스가 한 번에 요청 하나만 받는다면 코어가 아무리 많은 load를 겹쳐도 소용이 없습니다.
 
 이 글은 먼저 버스의 종류를 짧게 정리하고, AXI(고성능 버스) 읽기를 시뮬레이션해 동시 요청 수가 대역폭을 어떻게 바꾸는지 셉니다. 그다음 Cortex-M7의 실제 값을 넣어, 버스 폭·clock·지연 중 무엇을 바꿔야 빨라지는지 비교합니다.
 

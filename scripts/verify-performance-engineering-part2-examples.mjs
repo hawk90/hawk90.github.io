@@ -58,12 +58,7 @@ assert.match(branch, /CVE-2017-5753\/5715/);
 assert.doesNotMatch(branch, /256 entry × 4-way set associative 구조/);
 console.log('PASS part2-03 extracted predictor-state fence and CVE distinction');
 
-const rob = fenceAfterHeading(
-  readFileSync(path.join(dir, 'part2-04-speculative-execution.md'), 'utf8'),
-  '## Reorder Buffer (ROB)', 'text',
-);
-assert.ok(rob.indexOf('[ldr ⏳') < rob.indexOf('[add ✓') && rob.indexOf('[add ✓') < rob.indexOf('[sub ✓'));
-console.log('PASS part2-04 extracted ROB example preserves program order');
+// 2-04 has its own check: verify-performance-engineering-overlap.mjs
 
 const cache = readFileSync(path.join(dir, 'part2-05-cache-basics.md'), 'utf8');
 assert.match(cache, /20\s+10\s+6\s+\(가정: 64 KiB direct-mapped cache/);

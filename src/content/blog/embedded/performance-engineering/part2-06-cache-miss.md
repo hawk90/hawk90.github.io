@@ -189,7 +189,7 @@ M2 Pro에서 256 MiB 표를 무작위 인덱스로 약 1,680만 번(2²⁴) 읽�
 | 256 | 4.62, 5.89, 5.49 ns |
 | 1024 | 6.63, 5.41, 5.63 ns |
 
-prefetch 없이도 원소당 4.7 ns로, 2-05에서 잰 메모리 왕복 120 ns보다 훨씬 짧습니다. 각 원소의 load가 서로 독립이라 out-of-order 코어가 이미 수십 개를 겹쳐 기다리고 있기 때문입니다(2-04). 그래서 software prefetch의 이득은 D = 64에서 7% 정도였고, 거리가 맞지 않으면 명령만 늘어 오히려 느려졌습니다. software prefetch가 효과를 보는 곳은 코어가 스스로 겹치지 못하는 경우, 즉 in-order 코어(A53은 L1 data miss를 동시에 3개까지 처리, TRM 6.1)나 앞 load의 결과로 다음 주소가 정해지는 경우입니다. 거리는 이렇게 재서 정합니다.
+prefetch 없이도 원소당 4.7 ns로, 2-05에서 잰 메모리 왕복 120 ns보다 훨씬 짧습니다. 각 원소의 load가 서로 독립이라 out-of-order 코어가 이미 수십 개를 겹쳐 기다리고 있기 때문입니다(2-04). 그래서 software prefetch의 이득은 D = 64에서 7% 정도였고, 거리가 맞지 않으면 명령만 늘어 오히려 느려졌습니다. software prefetch가 효과를 보는 곳은 코어가 스스로 겹치지 못하는 경우, 즉 in-order 코어(A53은 L1 data miss를 동시에 3개까지 처리, TRM 6.1)나, 항목마다 할 일이 길어 코어가 다음 miss까지 미리 보지 못하는 경우입니다([2-04](/blog/embedded/performance-engineering/part2-04-speculative-execution)). 거리는 이렇게 재서 정합니다.
 
 ## 자주 하는 실수
 
