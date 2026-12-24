@@ -71,7 +71,7 @@ DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff);
 
 ### 1. 명령 전송과 초기화
 
-SPI 바이트 전송은 4-08의 "Polling transfer" 절에 있는 `spi_xfer8()`을 쓰고, SPI1과 GPIOA 클럭 enable과 핀 설정도 그 글의 `spi_init_master()`가 이미 했다고 봅니다. SCLK 분주는 SPI_CR1의 BR[2:0]으로 바꿉니다. 4-08이 HAL의 `SPI_BAUDRATEPRESCALER_*` 값으로 보였듯 BR = n이 PCLK/2^(n+1)이므로 `111` = /256, `001` = /4입니다. PCLK2 = 84 MHz에서 저속은 328.125 kHz, 고속은 21 MHz로 Default Speed 25 MHz 이하입니다. 전송 중에 분주가 바뀌지 않도록 BSY가 내려간 뒤 씁니다.
+SPI 바이트 전송은 [4-08의 `spi-byte.c`](/blog/embedded/modern-recipes/part4-08-spi-driver#화면과-센서-글이-쓰는-한-바이트-함수)에 있는 `spi_xfer8()`을 쓰고, SPI1과 GPIOA 클럭 enable과 핀 설정도 그 글의 `spi_init_master()`가 이미 했다고 봅니다. SCLK 분주는 SPI_CR1의 BR[2:0]으로 바꿉니다. BR = n이 PCLK/2^(n+1)이므로 `111` = /256, `001` = /4입니다. PCLK2 = 84 MHz에서 저속은 328.125 kHz, 고속은 21 MHz로 Default Speed 25 MHz 이하입니다. 전송 중에 분주가 바뀌지 않도록 BSY가 내려간 뒤 씁니다.
 
 ```c
 #include <stdint.h>

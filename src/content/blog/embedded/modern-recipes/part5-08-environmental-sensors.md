@@ -89,7 +89,7 @@ clock stretching을 끈 command에서는 "the sensor responds to a read header w
 
 ## 코드 예제
 
-`spi_init_master()`·`spi_xfer8()`은 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver), `i2c_write()`·`i2c_read()`는 [4-09](/blog/embedded/modern-recipes/part4-09-i2c-driver), `delay_ms()`는 [4-06](/blog/embedded/modern-recipes/part4-06-systick-timer)의 것입니다. 4-08의 SPI1은 BR = 3(5.25 MHz)이면 BME280의 10 MHz 상한 안이고, 4-09의 400 kHz는 SHT3x의 1000 kHz 안입니다.
+`spi_init_master()`·`spi_xfer8()`은 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver#화면과-센서-글이-쓰는-한-바이트-함수), `i2c_write()`·`i2c_read()`는 [4-09](/blog/embedded/modern-recipes/part4-09-i2c-driver), `delay_ms()`는 [4-06](/blog/embedded/modern-recipes/part4-06-systick-timer)의 것입니다. 4-08의 SPI1은 BR = 3(5.25 MHz)이면 BME280의 10 MHz 상한 안이고, 4-09의 400 kHz는 SHT3x의 1000 kHz 안입니다.
 
 ### 1. BME280 SPI register 접근
 
