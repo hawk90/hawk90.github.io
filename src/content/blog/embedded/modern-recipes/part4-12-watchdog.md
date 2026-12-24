@@ -251,7 +251,7 @@ window를 넓히려면 W를 *올립니다*. HAL 식대로 refresh 가능 구간�
 - breakpoint를 쓰는 debug 빌드는 freeze 비트를 set합니다.
 - reset 원인은 IWDG·WWDG·SW·LPWR → POR → PIN → BOR 순으로 보고, flag가 없으면 `RESET_UNKNOWN`으로 남깁니다.
 
-다음 편은 **Flash 프로그래밍**입니다. erase·program, dual bank, EEPROM emulation을 다룹니다.
+다음 편은 **Flash 프로그래밍**입니다. 내부 flash에 설정을 저장하다 전원이 꺼져도 옛 값이나 새 값을 지키는 순서를 다룹니다.
 
 ## 관련 항목
 
