@@ -2,7 +2,7 @@
 title: "Modern Embedded Recipes — 모던 임베디드 실전 레시피 시리즈 소개"
 slug: "embedded/modern-recipes/00-preface"
 date: 2026-04-10T09:00:00
-description: "HW interface 기초부터 ARM·빌드·드라이버·peripheral·RTOS·Linux·메모리·동시성·디버깅·FPGA·Edge AI까지 임베디드 12 Part 종합 cookbook 152편."
+description: "UART가 깨지거나, 빌드는 됐는데 보드가 멈추거나, 급한 태스크가 가끔 늦을 때 읽을 글을 증상에서 찾습니다. 회로 신호부터 RTOS·Linux·FPGA·Edge AI까지 레시피 152편의 목차와 읽는 순서입니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 0
 tags: [embedded, recipes, cookbook, arm, linux, rtos, fpga, edge-ai]
@@ -11,424 +11,392 @@ featured: true
 topics: ["embedded"]
 ---
 
-## 이 시리즈가 다루는 것
+보드에서 UART 글자가 깨집니다. 원인은 배선일 수도, 클록 설정일 수도, 인터럽트 핸들러일 수도 있습니다. 증상은 하나인데 봐야 할 층이 여럿인 것이 임베디드 문제의 특징입니다.
 
-임베디드 분야는 *기초 튜토리얼*과 *심화 internals* 사이에 큰 골이 있습니다. GPIO 깜빡이기는 어디나 있고, 커널 내부와 RTOS 스케줄러 분석도 좋은 자료가 있습니다. 그런데 그 사이, *현장에서 실제로 부딪히는* 문제 전반을 한자리에 모은 자료는 드뭅니다.
+이 시리즈는 층을 오가며 원인을 좁히는 레시피 152편입니다. 레시피 하나가 문제 하나를 풀고, 회로 신호에서 드라이버, RTOS(Real-Time Operating System), Linux, 가속기까지 12개 Part로 이어집니다. 이 소개 글에서는 지금 겪는 문제에 맞는 레시피를 고르고, 처음부터 읽는다면 어떤 순서가 좋은지 정합니다.
 
-이 시리즈는 그 사이를 채웁니다. **HW 인터페이스 동작 원리부터 Edge AI 배포까지** 임베디드 12개 영역을 *cookbook 형태*로 정리합니다. 한 레시피가 한 문제를 풀고, 다음 레시피로 자연스럽게 이어집니다.
+## 읽기 전에 알아 둘 것
 
-- "GPIO의 push-pull과 open-drain은 회로상 무엇이 다른가?"
-- "ARM Cortex-M의 vector table은 어떻게 구성하고, MPU region은 어떻게 잡는가?"
-- "링커 스크립트의 LMA·VMA는 .data 복사와 어떻게 연결되는가?"
-- "Bare-metal에서 UART 드라이버를 polling·interrupt·DMA로 각각 작성하면 무엇이 달라지는가?"
-- "RTOS에서 priority inversion이 발생할 때 어떻게 진단하고 inheritance를 적용하는가?"
-- "Linux kernel 모듈을 작성해 PCIe FPGA를 user space로 mmap하려면?"
-- "Jetson Orin에서 카메라부터 NPU까지 zero-copy 파이프라인을 어떻게 묶는가?"
+C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트와 플립플롭이 무엇인지 아는 독자를 대상으로 합니다. Part 7부터는 Linux 셸 명령에 익숙해야 합니다. 어셈블리는 몰라도 시작할 수 있고, 필요한 명령은 나올 때 설명합니다.
 
-## 대상 독자
+저항과 커패시터로 회로를 설계하는 법은 다루지 않습니다. 신호가 왜 늦거나 깨지는지 펌웨어 개발자가 판단하는 데 필요한 만큼만 Part 1에서 계산합니다.
 
-이 시리즈는 *임베디드 입문~중급* 모두를 대상으로 합니다.
+## 지금 겪는 문제에서 시작합니다
 
-1. **임베디드 입문자** — Part 1~5 (HW interface·ARM·toolchain·bare-metal·peripheral)
-2. **임베디드 중급** — Part 6~9 (RTOS·Linux embedded·memory/perf·concurrency)
-3. **임베디드 전문 영역** — Part 10~12 (debugging·FPGA·Edge AI)
+아래에서 증상과 가까운 행을 찾아 왼쪽 글부터 읽습니다. 마지막 칸은 그 글에서 가장 먼저 확인할 것입니다.
 
-각 Part는 비교적 독립적이라 *관심 있는 Part부터* 선택해 읽어도 무리가 없습니다. 다만 Part 1~5는 입문자라면 순서대로 보는 편이 학습에 좋습니다.
+### 신호와 버스
 
-## 시리즈 구성
+| 증상 | 읽을 순서 | 먼저 확인할 것 |
+|---|---|---|
+| 배선을 늘리거나 GPIO 속도를 올린 뒤 SPI가 깨집니다 | [신호와 반사](/blog/embedded/modern-recipes/part1-01-digital-signal-basics) → [SPI 타이밍](/blog/embedded/modern-recipes/part1-05-spi-hardware) | SCK를 10분의 1로 낮춰 봅니다. 나아지면 1-05의 타이밍을, 그대로면 신호가 변하는 시간과 배선 길이를 봅니다 |
+| I2C 센서를 더 달자 값이 틀리거나 버스가 멈춥니다 | [I2C 하드웨어](/blog/embedded/modern-recipes/part1-06-i2c-hardware) → [I2C 드라이버](/blog/embedded/modern-recipes/part4-09-i2c-driver) | 풀업 저항과 버스 용량이 정하는 상승 시간 |
+| UART가 안 나오거나 글자가 깨집니다 | [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing) → [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup) → [수신 허용 오차](/blog/embedded/modern-recipes/part1-04-uart-hardware) | 안 나오면 접지·TX/RX 교차·핀 설정, 깨지면 선로에서 잰 비트 하나의 폭 |
+| 인터럽트가 안 들어오거나 두 번 들어옵니다 | [인터럽트 진단](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) → [인터럽트 핸들링](/blog/embedded/modern-recipes/part4-05-interrupt-handling) | 주변장치 플래그, NVIC, CPU 마스크 가운데 막힌 단계. 두 번 들어오면 핸들러가 플래그를 지웠는지 |
+| DMA로 바꾼 뒤 끝부분이 안 오거나 데이터가 섞입니다 | [DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics) → [캐시와 DMA](/blog/embedded/modern-recipes/part2-06-arm-cache) | 그 순간 버퍼의 주인이 CPU인지 DMA인지. 데이터 캐시를 켠 Cortex-M7이면 캐시도 봅니다 |
 
-**총 12 Parts, 152 레시피**로 구성됩니다. 아래 편수와 seriesOrder는 실제 레시피 152편을 센 값입니다. 도입부인 이 글을 포함하면 시리즈 문서는 153편입니다.
+### 빌드·부팅·메모리
 
-### 한눈에 보는 12 Parts
+| 증상 | 읽을 순서 | 먼저 확인할 것 |
+|---|---|---|
+| 빌드는 됐는데 보드가 멈추거나 전역 변수의 초기값이 틀립니다 | [ELF 검사](/blog/embedded/modern-recipes/part3-03-elf-format) → [스타트업 코드](/blog/embedded/modern-recipes/part3-06-startup-code) → [부팅 실패](/blog/embedded/modern-recipes/part10-06-boot-failure) | ELF 파일의 벡터 테이블과 `.data` 적재 주소 |
+| 펌웨어가 플래시에 들어가지 않습니다 | [맵 파일](/blog/embedded/modern-recipes/part3-10-map-file-analysis) → [용량 줄이기](/blog/embedded/modern-recipes/part8-10-code-size-optimization) | 어느 오브젝트가 무엇 때문에 링크됐는지 |
+| 릴리스 빌드나 다른 코어에서만 HardFault가 납니다 | [하드폴트](/blog/embedded/modern-recipes/part10-04-hardfault-analysis) → [메모리 정렬](/blog/embedded/modern-recipes/part8-02-memory-alignment) | fault 원인 레지스터와, 수신 버퍼를 구조체 포인터로 읽는 코드 |
+| 건드리지 않은 변수가 바뀝니다 | [메모리 오염](/blog/embedded/modern-recipes/part10-08-memory-corruption) → [스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis) | 값을 쓴 주소를 잡는 watchpoint나 MPU 영역 |
 
-| Part | 영역 | 편수 | seriesOrder |
-|------|------|------|-------------|
-| 1 | HW Interface 동작 원리 | 12 | 1~12 |
-| 2 | ARM 아키텍처 실용 관점 | 10 | 13~22 |
-| 3 | 빌드 toolchain 깊이 | 12 | 23~34 |
-| 4 | Bare-Metal 드라이버 작성 | 14 | 35~48 |
-| 5 | Peripheral 제어 | 14 | 49~62 |
-| 6 | RTOS 실전 활용 | 12 | 63~74 |
-| 7 | Linux Embedded 기초 | 14 | 75~88 |
-| 8 | Memory & 성능 실전 | 12 | 89~100 |
-| 9 | Concurrency 응용 | 10 | 101~110 |
-| 10 | 디버깅 & 트러블슈팅 | 12 | 111~122 |
-| 11 | FPGA & 가속기 | 17 | 123~136, 150~152 |
-| 12 | Edge AI & 보안 | 13 | 137~149 |
-| **합** |  | **152** |  |
+### 동시성과 RTOS
 
----
+| 증상 | 읽을 순서 | 먼저 확인할 것 |
+|---|---|---|
+| 급한 태스크가 가끔 늦습니다 | [우선순위 역전](/blog/embedded/modern-recipes/part6-10-priority-inversion) → [Mutex](/blog/embedded/modern-recipes/part6-05-mutex-usage) | 기다리는 동안 실제로 CPU를 쓴 태스크 |
+| `printf`를 넣으면 버그가 사라집니다 | [race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) → [로깅](/blog/embedded/modern-recipes/part10-11-logging-system) | 공유 변수에 `volatile`이 빠졌는지, ISR과 `main`이 같은 변수를 읽고 고쳐 쓰는지 |
+| 스레드를 늘렸더니 더 느려집니다 | [false sharing](/blog/embedded/modern-recipes/part9-09-false-sharing) → [캐시 정렬](/blog/embedded/modern-recipes/part8-03-cache-alignment) | 서로 다른 변수가 같은 캐시 라인에 있는지 |
 
-### Part 1 — HW Interface 동작 원리 (12편)
+### Linux와 가속기
 
-디지털 신호·클럭·GPIO·통신 버스의 *전기적 동작*을 정리합니다. 소프트웨어로 driver를 쓰기 전에 *왜 그렇게 동작하는가*를 이해합니다.
+| 증상 | 읽을 순서 | 먼저 확인할 것 |
+|---|---|---|
+| 부팅이 중간에 멈춥니다 | [부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) → [U-Boot](/blog/embedded/modern-recipes/part7-02-uboot-usage) | 콘솔에 마지막으로 나온 줄이 어느 단계의 것인지 |
+| Device Tree에 노드를 넣었는데 드라이버가 붙지 않습니다 | [Device Tree](/blog/embedded/modern-recipes/part7-03-device-tree-basics) → [Platform 드라이버](/blog/embedded/modern-recipes/part7-08-platform-driver) | `compatible` 문자열과 `status` |
+| `smp_affinity`에 쓴 값이 거부되거나 되돌아갑니다 | [IRQ affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity) | irqbalance와, 커널이 직접 관리하는 IRQ인지 여부 |
+| CXL 장치가 메모리로 보이지 않습니다 | [CXL 드라이버](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) → [QEMU 환경](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation) | PCI, 모듈, CXL 등록, region, NUMA 노드 가운데 끊긴 층 |
+| 같은 모델인데 추론이 예상보다 느립니다 | [ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime) → [단계별 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement) | 연산이 실제로 어느 실행 장치에 배치됐는지 |
+| 처음에는 빠르다가 몇 분 뒤 느려집니다 | [온도 관리](/blog/embedded/modern-recipes/part12-08-thermal) | 온도가 안정된 뒤의 처리량 |
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 1-01 | 디지털 신호 기초 | TTL/CMOS·noise margin·signal integrity |
-| 1-02 | 클럭과 타이밍 | PLL·jitter·skew·setup/hold |
-| 1-03 | GPIO 내부 구조 | push-pull·open-drain·pull·drive strength |
-| 1-04 | UART 하드웨어 동작 | framing·샘플링·허용 오차·BRR·FIFO |
-| 1-05 | SPI 하드웨어 | MOSI/MISO/SCK/CS·mode 0~3·daisy-chain |
-| 1-06 | I2C 하드웨어 | open-drain·addressing·clock stretching |
-| 1-07 | ADC 동작 원리 | sampling·SAR vs Σ-Δ·ENOB |
-| 1-08 | DAC 동작 원리 | 출력 범위·계단과 필터·부하·단조성 |
-| 1-09 | PWM 신호 생성 | duty·frequency·dead-time |
-| 1-10 | CAN 버스 전기적 특성 | differential·termination·bit timing |
-| 1-11 | RS-485 / RS-422 | multi-drop·fail-safe biasing |
-| 1-12 | LVDS / 차동 신호 | LVDS·LVPECL·impedance matching |
+### 한 증상을 따라가는 예
 
-### Part 2 — ARM 아키텍처 실용 관점 (10편)
+깨진 UART 글자를 표의 순서대로 따라가 보겠습니다. STM32F407의 USART1을 115200 baud로 쓰고, 펌웨어는 주변장치 클록 PCLK2가 84 MHz라고 믿고 분주비 `BRR`에 729를 넣었습니다. 글자가 나오기는 하므로, [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 앞 단계를 건너뛰고 Step 7의 캡처로 비트 하나의 폭부터 잽니다.
 
-Cortex-M/A 코어를 소프트웨어 관점에서 다룹니다. 레지스터·exception·메모리 맵·캐시·MPU·MMU·TrustZone·memory barrier.
+| 잰 비트 폭 | 계산으로 알 수 있는 것 | 다음에 볼 글 |
+|---|---|---|
+| 8.68 µs 근처 | 84 MHz ÷ 729 = 115,226 baud. 보내는 쪽의 속도는 맞습니다 | 양쪽의 패리티·데이터 길이, 접지, 받는 쪽 속도와 [허용 오차](/blog/embedded/modern-recipes/part1-04-uart-hardware) |
+| 45.6 µs 근처 | 16 MHz ÷ 729 = 21,948 baud. PCLK2가 리셋 직후의 내부 발진기(HSI) 16 MHz 그대로일 때 나오는 값입니다 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)에서 클록을 높이는 회로인 PLL(Phase-Locked Loop)로 바꾸는 코드가 불렸는지 |
+| 그 밖의 폭 | 729 ÷ 폭(µs) = 실제 PCLK2(MHz). 91.1 µs라면 8 MHz입니다 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)의 분주비와 크리스털 값 |
+| 변화 없음 | 이때는 글자가 깨지는 것이 아니라 아예 안 나옵니다 | [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 핀·클록·코드 실행 단계 |
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 2-01 | Cortex-M 시리즈 비교 | M0/M3/M4/M7/M33/M55/M85 |
-| 2-02 | Cortex-A 시리즈 비교 | A53/A72/A78/Neoverse |
-| 2-03 | ARM 레지스터 구조 | R0-R15·xPSR·CONTROL·PRIMASK |
-| 2-04 | Cortex-M 예외 처리 | NVIC·vector table·tail-chaining |
-| 2-05 | ARM 메모리 맵 | bitband·strongly-ordered/device/normal |
-| 2-06 | ARM 캐시 (L1/L2) | write-through vs write-back·DMA coherency |
-| 2-07 | MPU 활용 | region·attributes·fault analysis |
-| 2-08 | MMU 기초 | page table·TLB·virtual address |
-| 2-09 | TrustZone-M 기초 | Secure/Non-Secure·SAU·NSC |
-| 2-10 | Memory Barrier 실전 | DMB·DSB·ISB |
+같은 "글자가 깨진다"가 폭 하나로 갈립니다. 폭이 5.25배로 늘었다면 배선을 바꾸거나 수신 코드를 고쳐도 소용이 없습니다. 원인을 찾을 때는 이렇게 **한 번 재서 층 하나를 지우는** 순서로 좁힙니다. 표의 baud와 폭은 식으로 계산한 값이고, 보드에서 잰 값이 아닙니다.
 
-### Part 3 — 빌드 toolchain 깊이 (12편)
+## 처음부터 읽는다면
 
-크로스 컴파일러·ELF·링커 스크립트·startup·C 런타임·메모리 레이아웃·맵 파일·CMake·bootloader 체인.
+앞 Part가 뒤 Part의 전제가 되는 곳이 있어, 입문자에게는 아래 순서를 권합니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 3-01 | 크로스 컴파일러 | arm-none-eabi·sysroot·multilib |
-| 3-02 | 컴파일 4단계 | preprocess·compile·assemble·link |
-| 3-03 | ELF 파일 구조 | header·section·segment·symbol, 플래시에 쓰기 전 검사 |
-| 3-04 | 링커 스크립트 기초 | MEMORY·SECTIONS·alignment |
-| 3-05 | 링커 스크립트 고급 | LMA vs VMA·KEEP·AT>·overlay |
-| 3-06 | 스타트업 코드 분석 | Reset_Handler·vector table·main 진입 |
-| 3-07 | C 런타임 (crt0) | .data 복사·.bss·ctors·atexit |
-| 3-08 | 메모리 레이아웃 | stack/heap/static |
-| 3-09 | 컴파일러 최적화 | -O0~-O3·-Os·-Og·LTO |
-| 3-10 | 맵 파일 분석 | memory usage·dead code |
-| 3-11 | Make와 CMake (cross-compile) | toolchain file·preset |
-| 3-12 | Bootloader 체인 | BootROM·SPL·U-Boot·Kernel·Secure Boot |
+| 단계 | Part | 이 순서인 이유 |
+|---|---|---|
+| 1. 보드 하나를 켠다 | 1 → 2 → 3 → 4 | 드라이버(4)는 신호(1), 예외와 메모리 맵(2), 시작 코드와 링커(3)를 안다고 보고 씁니다 |
+| 2. 장치를 붙인다 | 5 | 4에서 만든 클록·GPIO·I2C·지연 함수를 불러 씁니다 |
+| 3. 일을 나눈다 | 6 → 9 | 태스크와 인터럽트가 데이터를 나누는 법(6)을 본 뒤에 잠금 없는 구조(9)로 갑니다. 커널 모듈을 쓰는 9-03은 7-06 뒤로 미뤄도 됩니다 |
+| 4. Linux로 옮긴다 | 7 → 8 | 드라이버와 `mmap`(7)을 알아야 DMA 버퍼와 zero-copy(8)가 읽힙니다 |
+| 5. 가속기를 쓴다 | 11 또는 12 | 서로 독립입니다. FPGA와 PCIe 장치를 다루면 11, 모델을 장치에서 돌리면 12로 갑니다 |
 
-### Part 4 — Bare-Metal 드라이버 작성 (14편)
+디버깅을 다루는 Part 10은 순서와 상관없이, 문제가 생겼을 때 꺼내 봅니다. 다 읽기 부담스러우면 1단계의 48편까지만 읽어도 제조사 라이브러리인 HAL(Hardware Abstraction Layer) 없이 드라이버를 쓰고 문제를 좁힐 수 있습니다.
 
-CMSIS 헤더만 들고 driver를 작성합니다. GPIO·clock·NVIC·SysTick·UART·SPI·I2C·DMA·low-power·watchdog·flash·DDR.
+## 레시피 152편
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 4-01 | 첫 bare-metal 프로그램 | LED toggle |
-| 4-02 | 레지스터 직접 접근 | volatile·MMIO·packed struct |
-| 4-03 | GPIO 드라이버 작성 | MODER/OTYPER/OSPEEDR/PUPDR/AFR |
-| 4-04 | 클럭 설정 | HSE/HSI·PLL·peripheral clock enable |
-| 4-05 | 인터럽트 핸들링 | NVIC·ISR·priority |
-| 4-06 | SysTick 타이머 | 1ms tick·delay·jiffies |
-| 4-07 | UART 드라이버 | polling·interrupt·DMA |
+이 소개 글을 포함하면 시리즈는 153편입니다.
+
+| Part | 영역 | 편수 |
+|---|---|---:|
+| 1 | 하드웨어 인터페이스 동작 원리 | 12 |
+| 2 | ARM 아키텍처 실용 관점 | 10 |
+| 3 | 빌드 툴체인 | 12 |
+| 4 | bare-metal 드라이버 작성 | 14 |
+| 5 | 주변장치 제어 | 14 |
+| 6 | RTOS 실전 활용 | 12 |
+| 7 | Linux 임베디드 기초 | 14 |
+| 8 | 메모리와 성능 | 12 |
+| 9 | 동시성 응용 | 10 |
+| 10 | 디버깅 | 12 |
+| 11 | FPGA와 가속기 | 17 |
+| 12 | Edge AI와 보안 | 13 |
+
+### Part 1: 하드웨어 인터페이스 동작 원리 (12편)
+
+드라이버를 쓰기 전에 신호가 왜 그렇게 움직이는지를 봅니다. 데이터시트 숫자로 속도와 배선의 한계를 계산합니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 1-01 | [디지털 신호 기초](/blog/embedded/modern-recipes/part1-01-digital-signal-basics) | TTL/CMOS·noise margin·signal integrity |
+| 1-02 | [클록과 타이밍](/blog/embedded/modern-recipes/part1-02-clock-timing) | PLL·jitter·skew·setup/hold |
+| 1-03 | [GPIO 내부 구조](/blog/embedded/modern-recipes/part1-03-gpio-internals) | push-pull·open-drain·pull·drive strength |
+| 1-04 | [UART 하드웨어 동작](/blog/embedded/modern-recipes/part1-04-uart-hardware) | framing·샘플링·허용 오차·BRR·FIFO |
+| 1-05 | [SPI 하드웨어](/blog/embedded/modern-recipes/part1-05-spi-hardware) | MOSI/MISO/SCK/CS·mode 0~3·daisy-chain |
+| 1-06 | [I2C 하드웨어](/blog/embedded/modern-recipes/part1-06-i2c-hardware) | open-drain·풀업 계산·clock stretching |
+| 1-07 | [ADC 동작 원리](/blog/embedded/modern-recipes/part1-07-adc-principles) | sampling·SAR vs Σ-Δ·ENOB |
+| 1-08 | [DAC 동작 원리](/blog/embedded/modern-recipes/part1-08-dac-principles) | 출력 범위·계단과 필터·부하·단조성 |
+| 1-09 | [PWM 신호 생성](/blog/embedded/modern-recipes/part1-09-pwm-signal) | duty·frequency·dead-time |
+| 1-10 | [CAN 버스 전기적 특성](/blog/embedded/modern-recipes/part1-10-can-electrical) | differential·termination·bit timing |
+| 1-11 | [RS-485 / RS-422](/blog/embedded/modern-recipes/part1-11-rs485-rs422) | multi-drop·fail-safe biasing |
+| 1-12 | [LVDS / 차동 신호](/blog/embedded/modern-recipes/part1-12-lvds-differential) | LVDS·LVPECL·impedance matching |
+
+### Part 2: ARM 아키텍처 실용 관점 (10편)
+
+레지스터, 예외, 메모리 맵, 캐시, 보호 장치를 소프트웨어가 만지는 순서대로 봅니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 2-01 | [Cortex-M 시리즈 비교](/blog/embedded/modern-recipes/part2-01-cortex-m-comparison) | M0·M3·M4·M7·M33·M55·M85 |
+| 2-02 | [Cortex-A 시리즈 비교](/blog/embedded/modern-recipes/part2-02-cortex-a-comparison) | A53·A72·A78·Neoverse V1 |
+| 2-03 | [ARM 레지스터 구조](/blog/embedded/modern-recipes/part2-03-arm-registers) | R0-R15·xPSR·CONTROL·PRIMASK |
+| 2-04 | [Cortex-M 예외 처리](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions) | NVIC·vector table·tail-chaining |
+| 2-05 | [ARM 메모리 맵](/blog/embedded/modern-recipes/part2-05-arm-memory-map) | bit-band·Normal·Device·Strongly-ordered |
+| 2-06 | [Cortex-M7 캐시와 DMA](/blog/embedded/modern-recipes/part2-06-arm-cache) | write-back·clean·invalidate 순서 |
+| 2-07 | [MPU 활용](/blog/embedded/modern-recipes/part2-07-arm-mpu) | region·attributes·fault analysis |
+| 2-08 | [MMU 기초](/blog/embedded/modern-recipes/part2-08-arm-mmu) | page table·TLB·virtual address |
+| 2-09 | [TrustZone-M 기초](/blog/embedded/modern-recipes/part2-09-trustzone-m) | Secure/Non-Secure·SAU·NSC |
+| 2-10 | [Memory Barrier 실전](/blog/embedded/modern-recipes/part2-10-memory-barrier) | DMB·DSB·ISB |
+
+### Part 3: 빌드 툴체인 (12편)
+
+소스가 플래시에 올라갈 이미지가 되기까지를 따라가며, 어느 단계에서 무엇이 잘못될 수 있는지 봅니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 3-01 | [크로스 컴파일러](/blog/embedded/modern-recipes/part3-01-cross-compiler) | arm-none-eabi·sysroot·multilib |
+| 3-02 | [컴파일 4단계](/blog/embedded/modern-recipes/part3-02-compile-pipeline) | preprocess·compile·assemble·link |
+| 3-03 | [ELF 파일 구조](/blog/embedded/modern-recipes/part3-03-elf-format) | header·section·segment·symbol, 플래시에 쓰기 전 검사 |
+| 3-04 | [링커 스크립트 기초](/blog/embedded/modern-recipes/part3-04-linker-script-basics) | MEMORY·SECTIONS·alignment |
+| 3-05 | [링커 스크립트 고급](/blog/embedded/modern-recipes/part3-05-linker-script-advanced) | LMA vs VMA·KEEP·AT>·overlay |
+| 3-06 | [스타트업 코드 분석](/blog/embedded/modern-recipes/part3-06-startup-code) | Reset_Handler·vector table·main 진입 |
+| 3-07 | [C 런타임 (crt0)](/blog/embedded/modern-recipes/part3-07-c-runtime) | .data 복사·.bss·ctors·atexit |
+| 3-08 | [메모리 레이아웃](/blog/embedded/modern-recipes/part3-08-memory-layout) | stack/heap/static |
+| 3-09 | [컴파일러 최적화](/blog/embedded/modern-recipes/part3-09-compiler-optimization) | -O0~-O3·-Os·-Og·LTO |
+| 3-10 | [맵 파일 분석](/blog/embedded/modern-recipes/part3-10-map-file-analysis) | 링크된 이유·버려진 섹션·SRAM 사용처 |
+| 3-11 | [Make와 CMake (cross-compile)](/blog/embedded/modern-recipes/part3-11-make-cmake-cross) | toolchain file·preset |
+| 3-12 | [Bootloader 체인](/blog/embedded/modern-recipes/part3-12-bootloader-chain) | BootROM·SPL·U-Boot·Kernel·Secure Boot |
+
+### Part 4: bare-metal 드라이버 작성 (14편)
+
+CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터 이름만 쓰고 HAL 없이 드라이버를 작성합니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 4-01 | [첫 bare-metal 프로그램](/blog/embedded/modern-recipes/part4-01-first-baremetal) | LED toggle |
+| 4-02 | [레지스터 직접 접근](/blog/embedded/modern-recipes/part4-02-mmio-access) | volatile·접근 폭·read-modify-write |
+| 4-03 | [GPIO 드라이버 작성](/blog/embedded/modern-recipes/part4-03-gpio-driver) | MODER/OTYPER/OSPEEDR/PUPDR/AFR |
+| 4-04 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup) | HSE/HSI·PLL·peripheral clock enable |
+| 4-05 | [인터럽트 핸들링](/blog/embedded/modern-recipes/part4-05-interrupt-handling) | NVIC·ISR·priority |
+| 4-06 | [SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer) | 1 ms tick·delay·timeout |
+| 4-07 | [UART 드라이버](/blog/embedded/modern-recipes/part4-07-uart-driver) | polling·interrupt·DMA |
 | 4-08 | [SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver) | 8비트 폴링·CS 경계·대기 한도·실패 처리 |
-| 4-09 | I2C 드라이버 | repeated start·NACK·timeout |
-| 4-10 | DMA 기초 | channel·trigger·HT/TC·circular |
-| 4-11 | 저전력 모드 | Sleep/Stop/Standby·wake-up |
-| 4-12 | 워치독 (IWDG/WWDG) | refresh 전략·debug freeze |
-| 4-13 | Flash 프로그래밍 | erase/write·dual bank·EEPROM emul |
-| 4-14 | DDR 초기화 실패 | timing·calibration·walking bit |
+| 4-09 | [I2C 드라이버](/blog/embedded/modern-recipes/part4-09-i2c-driver) | repeated start·NACK·timeout |
+| 4-10 | [DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics) | 버퍼의 주인·끝나지 않은 수신·덮어쓰기 감지 |
+| 4-11 | [저전력 모드](/blog/embedded/modern-recipes/part4-11-low-power-modes) | Sleep/Stop/Standby·wake-up |
+| 4-12 | [워치독 (IWDG/WWDG)](/blog/embedded/modern-recipes/part4-12-watchdog) | refresh 전략·debug freeze |
+| 4-13 | [Flash 프로그래밍](/blog/embedded/modern-recipes/part4-13-flash-programming) | erase/write·dual bank·EEPROM emul |
+| 4-14 | [DDR 초기화 실패](/blog/embedded/modern-recipes/part4-14-ddr-init-failure) | timing·calibration·walking bit |
 
-### Part 5 — Peripheral 제어 (14편)
+### Part 5: 주변장치 제어 (14편)
 
-DC/스테퍼/서보 모터·LCD/OLED/TFT·환경 센서·IMU·CAN·USB·Ethernet·SD·RTC.
+모터, 화면, 센서, 통신 칩을 Part 4의 드라이버 위에 붙입니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 5-01 | PWM 출력 | LED 밝기·모터 속도 |
-| 5-02 | DC 모터 제어 | H-bridge·PWM·encoder 속도 제어 |
-| 5-03 | 스테퍼 모터 | full/half/micro-step·ramp |
-| 5-04 | 서보 모터 | 50Hz·1~2ms duty |
-| 5-05 | Character LCD (HD44780) | 4/8-bit·custom char |
-| 5-06 | SPI OLED (SSD1306) | 128×64·framebuffer·page mode |
-| 5-07 | TFT 디스플레이 | RGB parallel·LTDC·vsync |
-| 5-08 | 환경 센서 | BME280·SHT3x·calibration |
-| 5-09 | IMU | MPU6050·BMI270·sensor fusion 입력 |
-| 5-10 | CAN 통신 | frame·filter·bit timing·CAN-FD |
-| 5-11 | USB Device | CDC·HID·TinyUSB |
-| 5-12 | Ethernet MAC + PHY | RMII·MDIO·lwIP·DHCP |
-| 5-13 | SD 카드 SPI 모드 + FatFs | SPI 모드 초기화·diskio 포팅·f_sync |
-| 5-14 | RTC 활용 | VBAT backup·alarm·tamper |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 5-01 | [PWM 출력](/blog/embedded/modern-recipes/part5-01-pwm-output) | LED 밝기·complementary 출력·dead-time |
+| 5-02 | [DC 모터 제어](/blog/embedded/modern-recipes/part5-02-dc-motor) | H-bridge·PWM·encoder 속도 제어 |
+| 5-03 | [스테퍼 모터](/blog/embedded/modern-recipes/part5-03-stepper-motor) | full/half/micro-step·ramp |
+| 5-04 | [서보 모터](/blog/embedded/modern-recipes/part5-04-servo-motor) | 50 Hz·펄스 폭·calibration |
+| 5-05 | [Character LCD (HD44780)](/blog/embedded/modern-recipes/part5-05-character-lcd) | 4-bit 배선·초기화 순서·custom char |
+| 5-06 | [SPI OLED (SSD1306)](/blog/embedded/modern-recipes/part5-06-spi-oled) | 128×64·framebuffer·page mode |
+| 5-07 | [TFT 디스플레이](/blog/embedded/modern-recipes/part5-07-tft-display) | ILI9341 SPI·LTDC·이중 버퍼 |
+| 5-08 | [환경 센서](/blog/embedded/modern-recipes/part5-08-environmental-sensors) | BME280·SHT3x·calibration |
+| 5-09 | [IMU](/blog/embedded/modern-recipes/part5-09-imu-sensor) | MPU-6050·Data Ready·complementary filter |
+| 5-10 | [CAN 통신](/blog/embedded/modern-recipes/part5-10-can-communication) | bxCAN·bit timing·filter·error 상태 |
+| 5-11 | [USB Device](/blog/embedded/modern-recipes/part5-11-usb-device) | TinyUSB·CDC·descriptor |
+| 5-12 | [Ethernet MAC + PHY](/blog/embedded/modern-recipes/part5-12-ethernet-mac-phy) | RMII·MDIO·lwIP |
+| 5-13 | [SD 카드 SPI 모드 + FatFs](/blog/embedded/modern-recipes/part5-13-sd-card-fatfs) | SPI 모드 초기화·diskio 포팅·f_sync |
+| 5-14 | [RTC 활용](/blog/embedded/modern-recipes/part5-14-rtc-utilization) | VBAT backup·alarm·tamper |
 
-### Part 6 — RTOS 실전 활용 (12편)
+### Part 6: RTOS 실전 활용 (12편)
 
-Super-loop를 넘어 RTOS로 갑니다. Task·scheduler·semaphore·mutex·queue·event·timer·ISR-safe·priority inversion·디버깅.
+슈퍼루프로 버티기 어려운 때가 언제인지 정하고, FreeRTOS의 태스크와 동기화 도구를 고르는 기준을 봅니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 6-01 | RTOS 도입 결정 | super-loop vs RTOS |
-| 6-02 | Task 설계 패턴 | periodic·event-driven·state machine |
-| 6-03 | Scheduler 동작 이해 | preemptive·time-slice·priority |
-| 6-04 | Semaphore 활용 | binary·counting·resource pool |
-| 6-05 | Mutex 활용 | priority inheritance·recursive |
-| 6-06 | Queue 활용 | producer-consumer·backpressure |
-| 6-07 | Event Group | AND/OR 조건·multi-task sync |
-| 6-08 | Software Timer | 디바운스·타임아웃·주기 점검·안전한 해제 |
-| 6-09 | ISR-Safe API | reentrant·atomic·defer |
-| 6-10 | Priority Inversion 진단 | 리셋 뒤에 읽는 잠금 기록·우선순위 상속·대기 상한 |
-| 6-11 | Timer Wheel | hashed·hierarchical·O(1) tick |
-| 6-12 | RTOS 디버깅 | stack overflow·deadlock·heap |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 6-01 | [RTOS 도입 결정](/blog/embedded/modern-recipes/part6-01-rtos-decision) | super-loop vs RTOS |
+| 6-02 | [Task 설계 패턴](/blog/embedded/modern-recipes/part6-02-task-design) | periodic·event-driven·state machine |
+| 6-03 | [Scheduler 동작 이해](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | preemptive·time-slice·priority |
+| 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | binary·counting·알림 포화 |
+| 6-05 | [Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) | priority inheritance·recursive |
+| 6-06 | [Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) | 포인터 큐·풀 크기·반환 책임 |
+| 6-07 | [Event Group](/blog/embedded/modern-recipes/part6-07-event-group) | AND/OR 조건·multi-task sync |
+| 6-08 | [Software Timer](/blog/embedded/modern-recipes/part6-08-software-timer) | 디바운스·타임아웃·주기 점검·안전한 해제 |
+| 6-09 | [ISR-Safe API](/blog/embedded/modern-recipes/part6-09-isr-api) | reentrant·atomic·defer |
+| 6-10 | [Priority Inversion 진단](/blog/embedded/modern-recipes/part6-10-priority-inversion) | 리셋 뒤에 읽는 잠금 기록·우선순위 상속·대기 상한 |
+| 6-11 | [Timer Wheel](/blog/embedded/modern-recipes/part6-11-timer-services) | hashed·hierarchical·O(1) tick |
+| 6-12 | [RTOS 디버깅](/blog/embedded/modern-recipes/part6-12-rtos-debugging) | stack overflow·deadlock·heap |
 
-### Part 7 — Linux Embedded 기초 (14편)
+### Part 7: Linux 임베디드 기초 (14편)
 
-부팅·U-Boot·Device Tree·커널 빌드·모듈·캐릭터/플랫폼 드라이버·mmap·epoll·UIO/VFIO·sysfs·IRQ affinity·Buildroot.
+부팅부터 드라이버, 사용자 공간 인터페이스, 루트 파일시스템까지 Linux 보드 하나를 이루는 조각을 차례로 만듭니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 7-01 | 임베디드 Linux 부팅 흐름 | BootROM → Kernel → Init |
-| 7-02 | U-Boot 활용 | env·script·net boot·fastboot |
-| 7-03 | Device Tree 실전 | DTS·DTB·phandle |
-| 7-04 | Device Tree overlay | symbol·fragment·동적 로딩 |
-| 7-05 | 커널 빌드 | menuconfig·defconfig·deb-pkg |
-| 7-06 | Kernel module 기초 | init/exit·param·KBuild·DKMS |
-| 7-07 | 캐릭터 드라이버 작성 | cdev·file_operations·copy_to/from_user |
-| 7-08 | Platform 드라이버 | DT match·probe·resource 획득 |
-| 7-09 | mmap 네 가지 모드 | anonymous·file-backed·shared·huge page |
-| 7-10 | epoll 실전 | LT vs ET·ONESHOT·EXCLUSIVE |
-| 7-11 | UIO·VFIO | user-space driver·IOMMU |
-| 7-12 | sysfs·configfs | kobject 기반 user 인터페이스 |
-| 7-13 | IRQ Affinity | smp_affinity·isolcpus·irqbalance |
-| 7-14 | 루트 파일시스템 (Buildroot) | BR2_*·post-build·Yocto와 비교 |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 7-01 | [임베디드 Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) | BootROM → Kernel → Init |
+| 7-02 | [U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) | env·script·net boot·fastboot |
+| 7-03 | [Device Tree 실전](/blog/embedded/modern-recipes/part7-03-device-tree-basics) | DTS·DTB·phandle |
+| 7-04 | [Device Tree overlay](/blog/embedded/modern-recipes/part7-04-device-tree-overlay) | symbol·fragment·동적 로딩 |
+| 7-05 | [커널 빌드](/blog/embedded/modern-recipes/part7-05-kernel-build) | menuconfig·defconfig·deb-pkg |
+| 7-06 | [커널 모듈 기초](/blog/embedded/modern-recipes/part7-06-kernel-module) | init/exit·param·Kbuild·modprobe |
+| 7-07 | [캐릭터 드라이버 작성](/blog/embedded/modern-recipes/part7-07-char-driver) | cdev·file_operations·copy_to/from_user |
+| 7-08 | [Platform 드라이버](/blog/embedded/modern-recipes/part7-08-platform-driver) | DT match·probe·resource 획득 |
+| 7-09 | [mmap 네 가지 모드](/blog/embedded/modern-recipes/part7-09-mmap) | anonymous·file-backed·shared·huge page |
+| 7-10 | [epoll 실전](/blog/embedded/modern-recipes/part7-10-epoll) | LT vs ET·ONESHOT·EXCLUSIVE |
+| 7-11 | [UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) | user-space driver·IOMMU |
+| 7-12 | [sysfs·configfs](/blog/embedded/modern-recipes/part7-12-sysfs) | kobject·attribute·configfs |
+| 7-13 | [IRQ Affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity) | smp_affinity·isolcpus·irqbalance |
+| 7-14 | [루트 파일시스템 (Buildroot)](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot) | BR2_*·overlay·post-build·QEMU 부팅 확인 |
 
-### Part 8 — Memory & 성능 실전 (12편)
+### Part 8: 메모리와 성능 (12편)
 
-동적 메모리·정렬·캐시·DMA·zero-copy·NUMA·SIMD·NEON·스택·코드 크기·전력·WCET.
+메모리를 어디에 어떻게 놓을지, 그 배치가 속도·용량·전력에 무엇을 바꾸는지 봅니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 8-01 | 동적 메모리 (malloc 위험) | fragmentation·pool·arena |
-| 8-02 | 메모리 정렬과 패딩 | alignment·packed·unaligned penalty |
-| 8-03 | Cache Line Alignment | alignas·padding·SoA |
-| 8-04 | DMA-Friendly Allocator | coherent vs streaming·IOMMU |
-| 8-05 | Zero-Copy Pipeline | DMA-BUF·sendfile·io_uring·splice |
-| 8-06 | NUMA Memory Topology | numactl·libnuma·HBM·CXL |
-| 8-07 | SIMD 활용 | intrinsics·auto-vectorization·OpenMP SIMD |
-| 8-08 | ARM NEON 심화 | matmul·FFT·image filter·MVE |
-| 8-09 | Cortex-M3 스택 분석 | 패턴 잔여량·SP·함수별 프레임 |
-| 8-10 | 펌웨어 용량 줄이기 | -Os·LTO·section gc |
-| 8-11 | 전력 최적화 | WFI 경합·절전 전환 비용·전하 예산 |
-| 8-12 | WCET 분석 준비 | 입력 상한·오류 경로·실행시간 기록 |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 8-01 | [동적 메모리 (malloc 위험)](/blog/embedded/modern-recipes/part8-01-dynamic-memory) | fragmentation·pool·arena |
+| 8-02 | [메모리 정렬과 패딩](/blog/embedded/modern-recipes/part8-02-memory-alignment) | alignment·packed·unaligned penalty |
+| 8-03 | [캐시 라인 정렬](/blog/embedded/modern-recipes/part8-03-cache-alignment) | alignas·padding·line 크기 |
+| 8-04 | [DMA-Friendly Allocator](/blog/embedded/modern-recipes/part8-04-dma-allocator) | coherent vs streaming·IOMMU |
+| 8-05 | [Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy) | DMA-BUF·sendfile·io_uring·splice |
+| 8-06 | [NUMA Memory Topology](/blog/embedded/modern-recipes/part8-06-numa) | first touch·membind·페이지 옮기기 |
+| 8-07 | [SIMD 활용](/blog/embedded/modern-recipes/part8-07-simd) | vectorizer 보고·tail 처리·MVE·OpenMP SIMD |
+| 8-08 | [ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon) | 4×4 행렬 곱·회색조·Sobel·CMSIS-DSP FFT |
+| 8-09 | [Cortex-M3 스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis) | 패턴 잔여량·SP·함수별 프레임 |
+| 8-10 | [펌웨어 용량 줄이기](/blog/embedded/modern-recipes/part8-10-code-size-optimization) | -Os·LTO·section gc |
+| 8-11 | [전력 최적화](/blog/embedded/modern-recipes/part8-11-power-optimization) | WFI 경합·절전 전환 비용·전하 예산 |
+| 8-12 | [WCET 분석 준비](/blog/embedded/modern-recipes/part8-12-wcet-analysis) | 입력 상한·오류 경로·실행시간 기록 |
 
-### Part 9 — Concurrency 응용 (10편)
+### Part 9: 동시성 응용 (10편)
 
-Lock-free·wait-free·RCU·hazard pointer·CAS·atomic 비용·spinlock vs mutex·ABA·false sharing·MPMC.
+여러 코어가 데이터를 나눌 때 잠금 없이 되는 것과 안 되는 것을 실행으로 가릅니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 9-01 | Lock-Free Ring Buffer | SPSC·power-of-2·memory order |
-| 9-02 | Wait-Free Signaling | atomic flag·sequence·latest-value |
-| 9-03 | RCU 기초 | grace period·reader 비용 |
-| 9-04 | Hazard Pointer | 메모리 회수·ABA 회피 |
-| 9-05 | Compare-And-Swap 패턴 | strong vs weak·exponential backoff |
-| 9-06 | Atomic operation 비용 | memory order별 비용·LSE 명령어 |
-| 9-07 | Spinlock vs Mutex 결정 | hold time·UP vs SMP·MCS lock |
-| 9-08 | ABA 문제 회피 | tagged pointer·version counter |
-| 9-09 | False sharing 해결 | alignas·padding·per-CPU |
-| 9-10 | MPMC 큐 | Vyukov·Disruptor·bounded vs unbounded |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 9-01 | [Lock-Free Ring Buffer](/blog/embedded/modern-recipes/part9-01-lock-free-ring) | SPSC·power-of-2·memory order |
+| 9-02 | [Wait-Free Signaling](/blog/embedded/modern-recipes/part9-02-wait-free) | atomic flag·sequence·latest-value |
+| 9-03 | [RCU 기초](/blog/embedded/modern-recipes/part9-03-rcu-basics) | grace period·reader 비용 |
+| 9-04 | [Hazard Pointer](/blog/embedded/modern-recipes/part9-04-hazard-pointer) | 메모리 회수·ABA 회피 |
+| 9-05 | [Compare-And-Swap 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns) | strong vs weak·exponential backoff |
+| 9-06 | [Atomic operation 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost) | memory order별 비용·LSE 명령어 |
+| 9-07 | [Spinlock vs Mutex 결정](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) | hold time·UP vs SMP·MCS lock |
+| 9-08 | [ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem) | tagged pointer·hazard pointer |
+| 9-09 | [False sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing) | alignas·padding·per-CPU |
+| 9-10 | [MPMC 큐](/blog/embedded/modern-recipes/part9-10-mpmc-queue) | Vyukov bounded 큐·slot sequence·처리량 비교 |
 
-### Part 10 — 디버깅 & 트러블슈팅 (12편)
+### Part 10: 디버깅 (12편)
 
-체계적 hypothesis-driven 진단·JTAG/SWD·GDB·hardfault·UART 진단·부팅 실패·인터럽트·메모리 오염·race·로직 애널라이저·로깅·포스트모템.
+증상마다 점검 순서를 정해 두고 한 단계씩 지웁니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 10-01 | 디버깅 마인드셋 | hypothesis·이분탐색·rubber duck |
-| 10-02 | JTAG·SWD 안 붙을 때 | 핀·전압·속도·session |
-| 10-03 | GDB 원격 디버깅 | OpenOCD·pyOCD·script |
-| 10-04 | 하드폴트 분석 | xPSR·stacked PC·CFSR·HFSR |
-| 10-05 | UART 안 찍힐 때 | 전기·핀·클럭·baud·코드 |
-| 10-06 | 부팅 안 될 때 | 전원·reset·vector·entry point |
-| 10-07 | 인터럽트 누락/중복 진단 | pending·priority·level vs edge |
-| 10-08 | 메모리 오염 진단 | canary·MPU guard·watchpoint·asan |
-| 10-09 | 타이밍/race 진단 | Heisenbug·SWO·DWT·non-intrusive |
-| 10-10 | 통신 프로토콜 분석 | Saleae·DSO·protocol decoder |
-| 10-11 | 로깅 시스템 설계 | level·circular buffer·SWO·deferred |
-| 10-12 | 포스트모템 분석 | core dump·MCU mini-dump·Memfault |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 10-01 | [디버깅 마인드셋](/blog/embedded/modern-recipes/part10-01-debug-mindset) | hypothesis·이분탐색·rubber duck |
+| 10-02 | [JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) | 핀·VTref·속도·리셋·보호 설정 |
+| 10-03 | [GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) | OpenOCD·pyOCD·script |
+| 10-04 | [하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis) | xPSR·stacked PC·CFSR·HFSR |
+| 10-05 | [UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) | 전기·핀·클록·baud·코드 |
+| 10-06 | [부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure) | 전원·reset·vector·entry point |
+| 10-07 | [인터럽트 누락/중복 진단](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) | pending·priority·level vs edge |
+| 10-08 | [메모리 오염 진단](/blog/embedded/modern-recipes/part10-08-memory-corruption) | canary·MPU guard·watchpoint·asan |
+| 10-09 | [타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) | Heisenbug·SWO·DWT·non-intrusive |
+| 10-10 | [통신 프로토콜 분석](/blog/embedded/modern-recipes/part10-10-protocol-analyzer) | logic analyzer·protocol decoder·SPI mode |
+| 10-11 | [로깅 시스템 설계](/blog/embedded/modern-recipes/part10-11-logging-system) | level·circular buffer·SWO·deferred |
+| 10-12 | [포스트모템 분석](/blog/embedded/modern-recipes/part10-12-postmortem-analysis) | core dump·MCU mini-dump·addr2line |
 
-### Part 11 — FPGA & 가속기 (17편)
+### Part 11: FPGA와 가속기 (17편)
 
-FPGA 기초·Vivado/Quartus·AXI·PCIe·Zynq PS-PL·mailbox·CQ/SQ·DMA·HLS·Vitis AI·OpenCL, 그리고 PCIe에서 CXL로 넘어가는 세 편. 11-15~11-17은 나중에 추가되어 seriesOrder가 150~152입니다.
+FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세 편은 PCIe 위에서 메모리를 확장하는 CXL(Compute Express Link)입니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 11-01 | FPGA 기초 | LUT·FF·BRAM·DSP slice |
-| 11-02 | Vivado 사용법 | XDC·synth/impl·bitstream |
-| 11-03 | PCIe BAR 매핑 | config space·enumeration·MMIO |
-| 11-04 | AXI 인터페이스 | AXI4·AXI4-Lite·AXI-Stream |
-| 11-05 | PS-PL 통신 (Zynq) | GP/HP/ACP·coherent vs non-coherent |
-| 11-06 | Mailbox Protocol | host·accelerator doorbell 채널 |
-| 11-07 | Command Queue·SQ | NVMe·XDMA 공통 패턴·multi-queue |
-| 11-08 | DMA Completion | interrupt·polling·completion ring |
-| 11-09 | PCIe Streaming | BAR type·MSI-X·kernel bypass |
-| 11-10 | Vitis HLS | pragma·pipeline II·dataflow |
-| 11-11 | HLS 최적화 | array partition·resource trade-off |
-| 11-12 | Vitis AI | DPU·xmodel·VART·throughput vs latency |
-| 11-13 | OpenCL on FPGA | kernel·channel·burst memory |
-| 11-14 | Quartus 프로젝트 준비 | 리셋 시험·QSF·SDC 연결 |
-| 11-15 | PCIe에서 CXL로 | 같은 PHY 위 CXL.io·CXL.cache·CXL.mem |
-| 11-16 | QEMU CXL Type 3 에뮬레이션 | 노트북에서 CXL 개발 환경 |
-| 11-17 | Linux CXL 드라이버 | cxl_pci·cxl_core·region·DAX |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 11-01 | [FPGA 기초](/blog/embedded/modern-recipes/part11-01-fpga-basics) | LUT·FF·BRAM·DSP slice |
+| 11-02 | [Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage) | XDC·synth/impl·bitstream |
+| 11-03 | [PCIe BAR 매핑](/blog/embedded/modern-recipes/part11-03-pcie-bar) | config space·enumeration·MMIO |
+| 11-04 | [AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi) | AXI4·AXI4-Lite·AXI-Stream |
+| 11-05 | [PS-PL 통신 (Zynq)](/blog/embedded/modern-recipes/part11-05-ps-pl-communication) | GP/HP/ACP·coherent vs non-coherent |
+| 11-06 | [Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox) | doorbell·ack·sequence 검사 |
+| 11-07 | [Command Queue·SQ](/blog/embedded/modern-recipes/part11-07-cq-sq) | NVMe·io_uring·XDMA와의 차이 |
+| 11-08 | [DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) | interrupt·polling·completion ring |
+| 11-09 | [PCIe Streaming](/blog/embedded/modern-recipes/part11-09-pcie-streaming) | BAR type·MSI-X·kernel bypass |
+| 11-10 | [Vitis HLS](/blog/embedded/modern-recipes/part11-10-hls) | pragma·pipeline II·dataflow |
+| 11-11 | [HLS 최적화](/blog/embedded/modern-recipes/part11-11-hls-optimization) | PIPELINE 위치·array partition·line buffer |
+| 11-12 | [Vitis AI](/blog/embedded/modern-recipes/part11-12-vitis-ai) | DPU·xmodel·VART |
+| 11-13 | [OpenCL on FPGA](/blog/embedded/modern-recipes/part11-13-opencl-fpga) | single work-item kernel·channel·ivdep |
+| 11-14 | [Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus) | 리셋 시험·QSF·SDC 연결 |
+| 11-15 | [PCIe에서 CXL로](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl) | CXL.io·CXL.cache·CXL.mem·Flex Bus |
+| 11-16 | [QEMU CXL Type 3 에뮬레이션](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation) | 노트북에서 CXL 개발 환경 |
+| 11-17 | [Linux CXL 드라이버](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) | cxl_pci·cxl_core·region·DAX |
 
-### Part 12 — Edge AI & 보안 (13편)
+### Part 12: Edge AI와 보안 (13편)
 
-Edge inference·NPU·quantization·TensorRT·TFLite Micro·ONNX·thermal·Jetson·zero-copy camera·LLM·TF-M·Matter.
+모델을 장치에서 돌릴 때의 시간·메모리·온도와, 장치를 지키는 펌웨어·통신 표준을 다룹니다.
 
-| # | 레시피 | 핵심 |
-|---|--------|------|
-| 12-01 | Edge Inference 개요 | cloud vs edge·latency·privacy |
-| 12-02 | Edge 추론 Pipeline 측정 | stage latency·mailbox·buffer 수 |
-| 12-03 | NPU 구성 비교 | Vela MAC 구성·메모리 설정 민감도·CSV 검산 |
-| 12-04 | Quantization | PTQ·QAT·INT8·INT4·calibration |
-| 12-05 | TensorRT | 엔진 빌드·출력 비교·실행 시간 분리 |
-| 12-06 | TFLite Micro | op resolver·tensor arena·MCU |
-| 12-07 | ONNX Runtime | EP·CUDA/TensorRT/DML·minimal |
-| 12-08 | Thermal Management | throttling·DVFS·fan curve |
-| 12-09 | Jetson | Orin 가속기 유무·GPU/DLA 비교·공유 메모리 |
-| 12-10 | Zero-Copy Camera | V4L2·DMA-BUF·GPU·NPU |
-| 12-11 | 온디바이스 LLM | llama.cpp·GGUF·MLX·NPU backend |
-| 12-12 | TF-M·TrustZone | Cortex-M33 secure·PSA·MCUboot |
-| 12-13 | Matter·Thread | IoT 통합·commissioning·multi-fabric |
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 12-01 | [Edge Inference 개요](/blog/embedded/modern-recipes/part12-01-edge-inference) | cloud vs edge·latency·privacy |
+| 12-02 | [Edge 추론 Pipeline 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement) | stage latency·mailbox·buffer 수 |
+| 12-03 | [NPU 구성 비교](/blog/embedded/modern-recipes/part12-03-npu-architecture) | Vela MAC 구성·메모리 설정 민감도·CSV 검산 |
+| 12-04 | [Quantization](/blog/embedded/modern-recipes/part12-04-quantization) | PTQ·per-channel·calibration·LLM 4-bit |
+| 12-05 | [TensorRT](/blog/embedded/modern-recipes/part12-05-tensorrt) | 엔진 빌드·출력 비교·실행 시간 분리 |
+| 12-06 | [TFLite Micro](/blog/embedded/modern-recipes/part12-06-tflite-micro) | op resolver·tensor arena·MCU |
+| 12-07 | [ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime) | EP·CUDA/TensorRT/DML·minimal |
+| 12-08 | [Thermal Management](/blog/embedded/modern-recipes/part12-08-thermal) | trip point·throttling·nvpmodel·fan |
+| 12-09 | [Jetson](/blog/embedded/modern-recipes/part12-09-jetson) | Orin 가속기 유무·GPU/DLA 비교·공유 메모리 |
+| 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import |
+| 12-11 | [온디바이스 LLM](/blog/embedded/modern-recipes/part12-11-on-device-llm) | llama.cpp·GGUF·KV cache·MLX |
+| 12-12 | [TF-M·TrustZone](/blog/embedded/modern-recipes/part12-12-tfm-trustzone) | Cortex-M33 secure·PSA·MCUboot |
+| 12-13 | [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread) | IoT 통합·commissioning·multi-fabric |
 
----
+## 글에 나오는 수치를 읽는 법
 
-## 학습 로드맵
+임베디드 글에서는 같은 "12 µs"라도 어디서 나온 값인지에 따라 쓸 수 있는 곳이 다릅니다. 수치를 만나면 그 글이 적은 출처를 먼저 보고, 아래 표로 자기 보드에 옮겨도 되는지 판단합니다.
 
-152편이 부담스러우면 단계별로 접근하세요.
+| 수치의 출처 | 믿어도 되는 것 | 내 보드에서 다시 재야 하는 것 |
+|---|---|---|
+| 데이터시트·레퍼런스 매뉴얼 | 그 부품의 보장 범위 | 배선·전원·온도가 더해진 실제 여유 |
+| QEMU·Renode 실행 | 명령과 레지스터의 동작 순서 | 시간, 클록 게이팅처럼 모델이 빼놓은 동작 |
+| 개발용 컴퓨터나 가상 머신 측정 | 그 컴퓨터에서 두 방법의 차이 | 배수와 절대값 전부 |
+| 식으로 계산한 값 | 식에 넣은 조건 아래의 결과 | 넣지 않은 조건 |
 
-### 입문 (Part 1~5, 62편)
+예를 들어 QEMU의 STM32 USART 모델은 클록을 켜지 않아도 글자를 내보냅니다. 에뮬레이터에서 된다는 사실이 보드에서 된다는 뜻은 아닙니다. 실행하지 못한 내용은 글에서 그렇다고 밝히고 근거 문서를 적습니다.
 
-처음 임베디드를 시작하거나 Bare-metal 기초가 약하다면 여기서 시작하세요.
+예제 코드는 주로 아래 칩을 기준으로 씁니다. 칩이 다르면 레지스터 이름과 숫자는 달라지지만 확인 순서는 그대로 쓸 수 있습니다.
 
-- **Part 1** — 디지털 신호·GPIO·UART/SPI/I2C 회로 동작
-- **Part 2** — Cortex-M 레지스터·NVIC·MPU
-- **Part 3** — 컴파일러·링커 스크립트·startup·C 런타임
-- **Part 4** — Bare-metal driver 작성 (GPIO·clock·interrupt·UART·SPI·I2C·DMA·flash)
-- **Part 5** — 모터·LCD/OLED·센서·CAN·USB·Ethernet·SD·RTC
+| 플랫폼 | 코어 | 주로 나오는 곳 |
+|---|---|---|
+| STM32F405/407 | Cortex-M4 | Part 1~5, 10 |
+| STM32H743·STM32F746 | Cortex-M7 | UART 허용 오차(1-04), LTDC 화면(5-07) |
+| QEMU `mps2-an385`·`mps2-an386` | Cortex-M3·M4 | Part 2, 6, 8~10 |
+| QEMU `netduinoplus2` | STM32F405 모델(Cortex-M4) | Part 1, 3, 4, 10 일부 |
+| i.MX8M Mini EVK, QEMU `virt` | Cortex-A53, 가상 보드 | Part 7 |
+| Debian 13 arm64 가상 머신 | 호스트 CPU | Part 3, 7~9, 11, 12 |
+| Apple M2 Pro | 측정에 쓴 개발 컴퓨터 | Part 9, 12 일부 |
+| Zynq-7000, Artix-7 | FPGA | Part 11 |
+| Jetson Orin | GPU·DLA | Part 12. 문서로 정리했고 보드에서 돌리지는 않았습니다 |
 
-### 응용 (Part 6~9, 48편)
+Arm 코드는 주로 `arm-none-eabi-gcc`와 QEMU로 빌드해 돌리고, HDL은 Icarus Verilog나 Yosys로 확인합니다. 버전에 따라 출력이 달라지므로 재현할 때는 각 글이 적은 버전에 맞춥니다.
 
-기초가 잡힌 뒤 RTOS·Linux·메모리·동시성으로 넓혀 갑니다.
+## 더 깊이 들어갈 때
 
-- **Part 6** — RTOS task·sync·디버깅
-- **Part 7** — Linux 부팅·Device Tree·커널 모듈·driver·mmap·epoll·UIO/VFIO
-- **Part 8** — 메모리 정렬·캐시·DMA·SIMD·NEON·전력
-- **Part 9** — Lock-free·wait-free·RCU·CAS·MPMC
+레시피는 문제를 푸는 데 필요한 깊이에서 멈춥니다. 내부 구조가 궁금해지면 아래 시리즈로 갑니다.
 
-### 전문 (Part 10~12, 42편)
-
-현장 트러블슈팅과 modern 영역을 다룹니다.
-
-- **Part 10** — 체계적 디버깅 방법론
-- **Part 11** — FPGA·AXI·PCIe·HLS·Vitis AI
-- **Part 12** — Edge AI·TensorRT·TFLite·LLM·TF-M·Matter
-
-## 다른 시리즈와의 관계
-
-이 시리즈는 *cookbook (실전 통합)*에 집중합니다. *deep internals*는 자매 시리즈에서 더 깊이 다룹니다.
-
-| 주제 | 이 시리즈 (cookbook) | 깊이 있는 시리즈 (internals) |
-|------|---------------------|----------------------------|
-| RTOS scheduler·sync internals | Part 6 (12편 응용) | [Practical RTOS Internals](/blog/embedded/rtos/practical-internals/00-preface) |
-| 성능 측정·프로파일링 방법론 | Part 8 (12편 적용) | [Embedded Performance Engineering](/blog/embedded/performance-engineering/00-preface) |
-| C++ on MCU (template·RAII·constexpr) | 일부 코드 예시 | [Embedded C++ for Real Systems](/blog/embedded/embedded-cpp/00-preface) |
-| 보안 인증·표준 | Part 12 (TF-M·Matter) | (Practical RTOS Part 4-11 + Modern Recipes 12-12) |
-
-**조합 예**:
-
-- *RTOS 깊이 학습* — Modern Recipes Part 6 (실전) + Practical RTOS Internals (이론·소스 분석)
-- *고성능 코드* — Modern Recipes Part 8 (cookbook) + Performance Engineering (측정 방법론)
-- *Cortex-M에서 C++ 쓰기* — Modern Recipes Part 4·Part 6 (C 기반) + Embedded C++ (C++ 적용)
-
-## 사전 지식
-
-- C 중급 (포인터·구조체·매크로 자유롭게)
-- 기초 디지털 논리 (AND/OR/Flip-Flop 이해)
-- Linux 기본 명령 (Part 7 이후)
-- ARM 또는 RISC-V 어셈블리 기초 (선택)
-
-순수 전자회로 이론(R·L·C·op-amp)은 다루지 않습니다. 디지털 인터페이스 동작에 필요한 *최소한*만 Part 1에서 정리합니다.
-
-## 집필 원칙
-
-1. **원리 + 한 가지 구체 예** — 추상 개념과 실제 코드를 같이.
-2. **수치의 조건과 출처 표시** — 보드 실측·호스트 실행·에뮬레이션·문서 수치·계산값을 구분하고, 실제로 실행한 환경과 한계를 함께 적습니다.
-3. **trade-off 명시** — 어떤 상황에서 안 좋은지도 같이.
-4. **cross-link** — 깊이 들어가야 하면 자매 시리즈로.
-5. **draft 우선** — 본문이 완성되지 않은 stub은 `draft: true`로 두고 단계적으로 채웁니다.
-
-## 예제 환경
-
-본문이 예로 드는 플랫폼은 다음과 같습니다. 본문에 이 보드에서 직접 쟀다고 적은 수치만 보드 측정값입니다.
-
-| 플랫폼 | 용도 |
-|--------|------|
-| STM32F4·STM32H7·STM32U5 | Cortex-M4/M7/M33 — Part 2~6의 주력 |
-| RP2040 / RP2350 | dual-core·hardware spinlock — 동시성 데모 |
-| NXP i.MX 8M Mini | Cortex-A53 ×4 + Cortex-M4 heterogeneous — Part 7·11 |
-| Raspberry Pi 4·5 | Cortex-A 가벼운 server — Part 7~9 |
-| NVIDIA Jetson Orin | edge AI — Part 12 |
-| Xilinx Zynq UltraScale+ | PS+PL·AXI — Part 11 |
-
-특정 보드에 종속되지 않게 *원리 + 한 가지 구체 예*를 함께 보입니다.
-
-아래는 초기 예제 작성에 사용한 도구 버전입니다. 이후 재검토에서는 다른 패치 버전이나 Linux 게스트도 사용하므로 각 글의 실행 기록을 기준으로 합니다. 빌드·명령 실행·시뮬레이터 통과가 실제 회로의 전기적 특성이나 deadline을 보장하지는 않습니다. 글마다 명령과 출력을 함께 적습니다. 보드나 벤더 툴이 있어야 하는 내용(Vivado·Quartus 합성 결과, 오실로스코프 파형 등)은 실행하지 않았다고 밝히고 벤더 문서의 절 번호로 근거를 답니다.
-
-| 도구 | 버전 | 용도 |
-|------|------|------|
-| `arm-none-eabi-gcc` | 16.2.0 | Cortex-M 코드 빌드·디스어셈블 |
-| QEMU | 11.1.3 | `mps2-an385`(Cortex-M3)·`mps2-an386`(Cortex-M4)·`virt` |
-| Verilator / Icarus Verilog | 5.054 / 13.0 | HDL 시뮬레이션 |
-| CMake / GNU Make (`gmake`) | 4.5.0 / 4.4.1 | 빌드 |
+| 궁금한 것 | 이 시리즈 | 깊이 다루는 시리즈 |
+|---|---|---|
+| 스케줄러와 동기화가 안에서 어떻게 도는지 | Part 6 | [Practical RTOS Internals](/blog/embedded/rtos/practical-internals/00-preface) |
+| 왜 느린지 측정으로 밝히는 방법 | Part 8, 9 | [Embedded Performance Engineering](/blog/embedded/performance-engineering/00-preface) |
+| 같은 일을 C++로 하는 법 | 대부분 C 코드(Part 9는 C++도 씀) | [Embedded C++ for Real Systems](/blog/embedded/embedded-cpp/00-preface) |
+| TrustZone을 RTOS와 함께 쓰는 법 | [12-12 TF-M·TrustZone](/blog/embedded/modern-recipes/part12-12-tfm-trustzone) | [Practical RTOS Internals 4-11](/blog/embedded/rtos/practical-internals/part4-11-trustzone-tfm) |
 
 ## 레퍼런스
 
-**서적**
+각 레시피의 근거 문서와 판은 그 글 안에 적혀 있습니다. 아래는 시리즈 전체에 걸쳐 곁에 두기 좋은 자료입니다.
 
-- *Linux Device Drivers* (3rd ed) — Corbet, Rubini, Kroah-Hartman
-- *Understanding the Linux Kernel* — Bovet, Cesati
-- *Modern Embedded Systems Programming* — Quantum Leaps (Miro Samek)
-- *Making Embedded Systems* — Elecia White
-- *The Art of Multiprocessor Programming* — Herlihy, Shavit
-- *Programming with POSIX Threads* — Butenhof
-- *FPGA Prototyping by SystemVerilog Examples* — Pong P. Chu
-
-**공식 문서**
-
-- Arm Architecture Reference Manual (ARMv7-M·ARMv8-M·ARMv8-A)
-- Linux Kernel Documentation
-- ARM AMBA AXI Specification
-- PCIe Base Specification 6.0
-- NVIDIA Jetson Documentation
-- Vitis HLS / Vitis AI User Guide
-- Matter Specification 1.4
-
-**커뮤니티**
-
-- [LWN.net](https://lwn.net) — Linux 커널 변경 추적
-- [Interrupt Blog (Memfault)](https://interrupt.memfault.com) — embedded debugging
-- [Embedded Artistry](https://embeddedartistry.com) — embedded best practice
-- [Hackaday](https://hackaday.com) — HW 프로젝트
-
-## 이 시리즈를 완주하면
-
-- HW interface (GPIO·UART·SPI·I2C·CAN)의 *동작 원리*를 회로 수준에서 설명할 수 있습니다.
-- ARM Cortex-M/A 아키텍처의 *레지스터·exception·캐시·MPU·MMU·TrustZone*을 활용할 수 있습니다.
-- 링커 스크립트·startup·C 런타임을 *수정해서 custom layout*을 만들 수 있습니다.
-- Bare-metal에서 *driver*를 polling·interrupt·DMA 어느 방식으로도 작성할 수 있습니다.
-- RTOS의 *task·sync·priority·timer*를 정확하게 사용할 수 있습니다.
-- Linux 커널 모듈·캐릭터/플랫폼 driver·mmap·UIO/VFIO를 *현장 수준*으로 작성할 수 있습니다.
-- 메모리·캐시·DMA·SIMD를 활용한 *성능 최적화*를 할 수 있습니다.
-- Lock-free·wait-free·RCU·CAS 패턴을 *정확하게* 적용할 수 있습니다.
-- HW를 디버깅할 때 *가설을 세우고 검증하는 체계적인 진단*을 할 수 있습니다.
-- FPGA의 PCIe·AXI 연결과 NPU 추론 파이프라인을 다루고, NVMe와의 큐·완료 처리 공통점도 비교할 수 있습니다.
-- Edge AI inference를 *zero-copy + INT8 quantization*까지 최적화할 수 있습니다.
-- TrustZone·Matter 같은 *modern 보안·IoT 표준*을 도입할 수 있습니다.
+- Elecia White, *Making Embedded Systems*, 2nd ed., O'Reilly, 2024 — Part 4~6의 배경
+- Jonathan Corbet, Alessandro Rubini, Greg Kroah-Hartman, [*Linux Device Drivers*](https://lwn.net/Kernel/LDD3/), 3rd ed., O'Reilly, 2005 — Part 7. 커널 2.6 기준이라 API는 [현행 커널 문서](https://docs.kernel.org/)와 함께 봅니다
+- Maurice Herlihy, Nir Shavit, Victor Luchangco, Michael Spear, *The Art of Multiprocessor Programming*, 2nd ed., Morgan Kaufmann, 2020 — Part 9
+- David R. Butenhof, *Programming with POSIX Threads*, Addison-Wesley, 1997 — Part 9
+- Pong P. Chu, *FPGA Prototyping by SystemVerilog Examples: Xilinx MicroBlaze MCS SoC Edition*, 2nd ed., Wiley, 2018 — Part 11
+- Miro Samek, [*Modern Embedded Systems Programming*](https://www.state-machine.com/video-course/) — Cortex-M을 다루는 공개 영상 강의. Part 2~6
+- [LWN.net](https://lwn.net) — Linux 커널 변경을 따라갈 때
+- [Interrupt](https://interrupt.nordicsemi.com/) — Memfault 블로그로 시작해 지금은 Nordic Semiconductor가 운영하는 임베디드 펌웨어 글 모음
 
 ---
 
