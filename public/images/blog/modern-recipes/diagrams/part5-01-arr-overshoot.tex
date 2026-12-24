@@ -1,0 +1,48 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  sig/.style={thick, draw=absbord},
+  arr/.style={thick, draw=focusc, dashed},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc},
+  sub/.style={font=\sffamily\scriptsize, text=mutec}
+]
+% x: 1000 ticks = 0.9 cm, y: 1000 counts = 0.6 cm. CNT 3000 in the second period is x = 6.48.
+% ---- ARPE = 0
+\node[lbl, anchor=west] at (0, 9.2) {ARPE = 0};
+\node[sub, anchor=east] at (-0.2, 6.6) {CNT};
+\draw[draw=mutec, line width=0.4pt] (0,5.4) -- (14.9,5.4);
+\draw[sig] (0,5.4) -- (3.78,7.92) -- (3.78,5.4) -- (8.4,8.48);
+\draw[sig] (9.6,8.3) -- (10.4,8.83) -- (10.4,5.4) -- (12.29,6.66) -- (12.29,5.4) -- (14.18,6.66) -- (14.18,5.4) -- (14.9,5.88);
+\node[lbl] at (9.0, 8.4) {$\cdots$};
+\node[sub, anchor=west] at (10.55, 8.83) {65535};
+\draw[arr] (0,7.92) -- (6.48,7.92) -- (6.48,6.66) -- (14.9,6.66);
+\node[sub, text=focusc, anchor=south west] at (0.1, 7.95) {ARR 4199};
+\node[sub, text=focusc, anchor=south] at (8.9, 6.7) {ARR 2099};
+\fill[focusc] (6.48,7.2) circle (0.07);
+\node[sub, text=focusc, anchor=north west] at (6.6, 7.55) {CNT 3000에서 씀};
+\node[sub, anchor=east] at (-0.2, 4.65) {출력};
+\draw[sig] (0,4.9) -- (1.89,4.9) -- (1.89,4.4) -- (3.78,4.4) -- (3.78,4.9) -- (5.67,4.9) -- (5.67,4.4) -- (10.4,4.4)
+  -- (10.4,4.9) -- (13.235,4.9) -- (13.235,4.4) -- (14.18,4.4) -- (14.18,4.9) -- (14.9,4.9);
+\node[sub, text=focusc] at (8.0, 4.1) {63436 tick = 755 $\mu$s 동안 꺼짐};
+% ---- ARPE = 1
+\node[lbl, anchor=west] at (0, 3.3) {ARPE = 1};
+\node[sub, anchor=east] at (-0.2, 1.4) {CNT};
+\draw[draw=mutec, line width=0.4pt] (0,0.2) -- (14.9,0.2);
+\draw[sig] (0,0.2) -- (3.78,2.72) -- (3.78,0.2) -- (7.56,2.72) -- (7.56,0.2) -- (9.45,1.46) -- (9.45,0.2)
+  -- (11.34,1.46) -- (11.34,0.2) -- (13.23,1.46) -- (13.23,0.2) -- (14.9,1.31);
+\draw[arr] (0,2.72) -- (7.56,2.72) -- (7.56,1.46) -- (14.9,1.46);
+\node[sub, text=focusc, anchor=south west] at (7.7, 1.55) {주기가 끝난 뒤 새 ARR};
+\fill[focusc] (6.48,2.0) circle (0.07);
+\node[sub, anchor=east] at (-0.2, -0.55) {출력};
+\draw[sig] (0,-0.3) -- (1.89,-0.3) -- (1.89,-0.8) -- (3.78,-0.8) -- (3.78,-0.3) -- (5.67,-0.3) -- (5.67,-0.8) -- (7.56,-0.8)
+  -- (7.56,-0.3) -- (8.505,-0.3) -- (8.505,-0.8) -- (9.45,-0.8) -- (9.45,-0.3) -- (10.395,-0.3) -- (10.395,-0.8) -- (11.34,-0.8)
+  -- (11.34,-0.3) -- (12.285,-0.3) -- (12.285,-0.8) -- (13.23,-0.8) -- (13.23,-0.3) -- (14.175,-0.3) -- (14.175,-0.8) -- (14.9,-0.8);
+\end{tikzpicture}
+\end{document}
