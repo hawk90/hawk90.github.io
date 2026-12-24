@@ -9,7 +9,9 @@ const source=process.env.UBOOT_REVIEW_SOURCE??'/Users/hawk/Workspaces/code-revie
 const build=join(work,'imx8mm-full'),lab=join(work,'ch23-25/imx');mkdirSync(lab,{recursive:true});
 const put=(n,v)=>writeFileSync(join(lab,n),v);put('results.log','');put('commands.log','');
 const pass=s=>{console.log('PASS '+s);writeFileSync(join(lab,'results.log'),'PASS '+s+'\n',{flag:'a'});};
-function run(c,a,{cwd=lab,expected=0,env={}}={}){const r=spawnSync(c,a,{cwd,env:{...process.env,...env},encoding:'utf8',timeout:120000,maxBuffer:5_000_000});writeFileSync(join(lab,'commands.log'),c+' '+a.join(' ')+'\n'+(r.stdout??'')+(r.stderr??'')+'\n',{flag:'a'});assert.equal(r.status,expected,r.stderr??r.error?.message);return(r.stdout??'')+(r.stderr??'');}
+const spawnOptions={encoding:'utf8',timeout:120000,maxBuffer:5_000_000};
+function finish(r,c,a,expected){writeFileSync(join(lab,'commands.log'),c+' '+a.join(' ')+'\n'+(r.stdout??'')+(r.stderr??'')+'\n',{flag:'a'});assert.equal(r.status,expected,r.stderr??r.error?.message);return(r.stdout??'')+(r.stderr??'');}
+function run(c,a,{cwd=lab,expected=0}={}){return finish(spawnSync(c,a,{...spawnOptions,cwd}),c,a,expected);}
 const config=readFileSync(join(build,'.config'),'utf8');
 const cfg=n=>{const m=config.match(new RegExp('^CONFIG_'+n+'=(.+)$','m'));assert.ok(m,n);return Number(m[1]);};
 const flash=readFileSync(join(build,'flash.bin')),map=readFileSync(join(build,'imx-boot.map'),'utf8');
@@ -35,7 +37,9 @@ const lds=readFileSync(join(build,'spl/u-boot-spl.lds'),'utf8');assert.match(lds
 // The lab paths reach the shell through the environment, never as part of the command text.
 const original=readFileSync(join(build,'spl/.u-boot-spl.cmd'),'utf8').split('\n')[0].split(' := ')[1];assert.ok(original);
 const command=original.replace('-Wl,u-boot-spl.lds','-Wl,"$OVERFLOW_LDS"').replace('-Wl,-Map,u-boot-spl.map','-Wl,-Map,"$OVERFLOW_MAP"').replace(' -o u-boot-spl )',' -o "$OVERFLOW_ELF" )');assert.notEqual(command,original);assert.ok(['$OVERFLOW_LDS','$OVERFLOW_MAP','$OVERFLOW_ELF'].every(s=>command.includes(s)));put('negative-link-command.txt',command);
-const failure=run('/bin/sh',['-c',command],{cwd:build,expected:1,env:{OVERFLOW_LDS:join(lab,'overflow.lds'),OVERFLOW_MAP:join(lab,'overflow.map'),OVERFLOW_ELF:join(lab,'overflow.elf')}});put('overflow.log',failure);assert.match(failure,/region.*\.sram.*overflowed/);assert.ok(failure.includes('overflowed by '+(codeBytes-0x20000)+' bytes'));assert.equal(createHash('sha256').update(readFileSync(join(build,'spl/u-boot-spl'))).digest('hex'),before);
+// The only shell call. It stays out of run() so that no path passed to run() can reach a shell.
+const overflowEnv={...process.env,OVERFLOW_LDS:join(lab,'overflow.lds'),OVERFLOW_MAP:join(lab,'overflow.map'),OVERFLOW_ELF:join(lab,'overflow.elf')};
+const failure=finish(spawnSync('/bin/sh',['-c',command],{...spawnOptions,cwd:build,env:overflowEnv}),'/bin/sh',['-c',command],1);put('overflow.log',failure);assert.match(failure,/region.*\.sram.*overflowed/);assert.ok(failure.includes('overflowed by '+(codeBytes-0x20000)+' bytes'));assert.equal(createHash('sha256').update(readFileSync(join(build,'spl/u-boot-spl'))).digest('hex'),before);
 pass('actual original LTO link command with smaller SRAM rejects overflow; normal ELF and source remain untouched');
 const fit=run(join(build,'tools/mkimage'),['-l',join(build,'u-boot.itb')]);put('fit-info.log',fit);assert.match(fit,/ARM Trusted Firmware/);assert.match(fit,/Data Size:\s+0 Bytes/);
 // Compile real ROM-log/status function bodies with only physical/API access shimmed.
