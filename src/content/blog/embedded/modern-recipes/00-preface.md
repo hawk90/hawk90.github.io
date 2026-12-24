@@ -218,7 +218,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | binary·counting·알림 포화 |
 | 6-05 | [Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) | priority inheritance·recursive |
 | 6-06 | [Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) | 포인터 큐·풀 크기·반환 책임 |
-| 6-07 | [Event Group](/blog/embedded/modern-recipes/part6-07-event-group) | AND/OR 조건·multi-task sync |
+| 6-07 | [Event Group](/blog/embedded/modern-recipes/part6-07-event-group) | 놓치는 알림과 헛도는 태스크·상태와 사건 bit |
 | 6-08 | [Software Timer](/blog/embedded/modern-recipes/part6-08-software-timer) | 디바운스·타임아웃·주기 점검·안전한 해제 |
 | 6-09 | [ISR-Safe API](/blog/embedded/modern-recipes/part6-09-isr-api) | reentrant·atomic·defer |
 | 6-10 | [Priority Inversion 진단](/blog/embedded/modern-recipes/part6-10-priority-inversion) | 리셋 뒤에 읽는 잠금 기록·우선순위 상속·대기 상한 |

@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{kotex}
+
+\begin{document}
+\input{../../_design.tex}
+
+% 1 ms = 0.5 cm, x = 0 at tick 48
+\begin{tikzpicture}[blog,
+    name/.style={font=\sffamily\small, anchor=east},
+    bar/.style={draw=absbord, fill=absfill, rounded corners=2pt},
+    busy/.style={draw=edgec, fill=black!8, rounded corners=2pt},
+    lbl/.style={font=\sffamily\footnotesize}
+]
+\foreach \t/\x/\y in {50/1/-4.75, 53/2.5/-4.75, 55/3.5/-4.75, 60/6/-1.75, 70/11/-4.75} {
+  \draw[edgec, dashed, line width=0.3pt] (\x, 0.5) -- (\x, \y);
+  \node[lbl] at (\x, 0.75) {\t};
+}
+\node[lbl, anchor=west] at (11.6, 0.75) {tick};
+
+\node[name] at (-0.4, 0) {bit};
+\draw[draw=conbord, line width=0.9pt] (0,-0.25) -- (1,-0.25) -- (1,0.25) -- (1.06,0.25) -- (1.06,-0.25)
+  -- (2.5,-0.25) -- (2.5,0.25) -- (3.5,0.25) -- (3.5,-0.25) -- (13.5,-0.25);
+
+\node[name] at (-0.4, -1.4) {display};
+\draw[bar] (1,-1.7) rectangle (3.5,-1.1) node[midway, lbl] {버전 2};
+\draw[bar] (3.5,-1.7) rectangle (6,-1.1) node[midway, lbl] {버전 3};
+\node[lbl, anchor=west] at (6.15,-1.4) {버전 3으로 끝남};
+
+\node[name] at (-0.4, -2.8) {network};
+\draw[bar] (1,-3.1) rectangle (3.5,-2.5) node[midway, lbl] {버전 2};
+\node[lbl, anchor=west, text=conbord] at (3.65,-2.8) {bit가 이미 꺼짐: 버전 2로 끝남};
+
+\node[name] at (-0.4, -4.2) {logger};
+\draw[busy] (0,-4.5) rectangle (11,-3.9) node[midway, lbl] {flash에 기록 중};
+\node[lbl, anchor=west, text=conbord] at (11.15,-4.2) {버전 1로 끝남};
+\end{tikzpicture}
+\end{document}
