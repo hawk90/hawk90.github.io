@@ -1,0 +1,23 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  cell/.style={rectangle, draw=neutbord, line width=0.4pt, minimum width=25mm, minimum height=9mm, inner sep=0pt, font=\sffamily\footnotesize, text=inkc},
+  go/.style={cell, draw=absbord, fill=absfill},
+  no/.style={cell, fill=nodefill, text=mutec},
+  bad/.style={cell, draw=focusc, fill=confill, line width=1pt},
+  hd/.style={font=\sffamily\small, text=inkc}]
+\foreach \e/\x in {Play/0, Pause/1, Resume/2, Stop/3, Ready/4} \node[hd] at (\x*2.6,0.9) {\e};
+\foreach \s/\y in {Stopped/0, Buffering/1, Playing/2, Paused/3} \node[hd, anchor=east] at (-1.5,-\y) {\s};
+\foreach \x/\y/\t in {0/0/Buffering, 4/1/Playing, 1/2/Paused, 3/2/Stopped, 2/3/Playing, 3/3/Stopped}
+  \node[go] at (\x*2.6,-\y) {→ \t};
+\foreach \x/\y in {1/0, 2/0, 3/0, 4/0, 0/1, 1/1, 2/1, 0/2, 2/2, 4/2, 0/3, 1/3, 4/3}
+  \node[no] at (\x*2.6,-\y) {무시};
+\node[bad] at (3*2.6,-1) {정하지 않음};
+\end{tikzpicture}
+\end{document}

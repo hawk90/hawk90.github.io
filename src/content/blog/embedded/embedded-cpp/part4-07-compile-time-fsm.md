@@ -16,9 +16,9 @@ topics: ["embedded"]
 
 ## 어떤 문제를 푸는가
 
-[Part 4-06](/blog/embedded/embedded-cpp/part4-06-state-machine)의 런타임 FSM은 유연하지만 다음과 같은 단점이 있습니다.
+[Part 4-06](/blog/embedded/embedded-cpp/part4-06-state-machine)의 런타임 FSM은 상태와 이벤트의 짝이 모두 적혔는지를 빌드에서 확인합니다. 그래도 다음은 남습니다.
 
-- Invalid 전이가 런타임에야 발견됩니다.
+- 허용하지 않은 전이를 호출하거나 갈 수 없는 상태를 남겨도 빌드가 알려 주지 않습니다.
 - 런타임에 조회하는 전이 table은 읽기 전용 데이터로 이미지에 남습니다.
 
 **Compile-time FSM**은 `constexpr`과 template을 활용해 다음을 얻습니다.
@@ -114,7 +114,7 @@ constexpr State s1 = transition<State::Idle, Event::Start>();   // OK
 
 ## Type-based state — 각 state가 type
 
-[Part 4-06](/blog/embedded/embedded-cpp/part4-06-state-machine)의 variant 기반 접근입니다.
+[Part 4-06](/blog/embedded/embedded-cpp/part4-06-state-machine)처럼 `std::variant`를 쓰되, 적지 않은 짝은 현재 상태를 유지하는 템플릿으로 받습니다. 이 템플릿이 있으면 짝을 빠뜨려도 빌드가 알려 주지 않습니다. 빠뜨린 짝을 찾으려면 4-06처럼 짝마다 함수를 둡니다.
 
 ```cpp
 struct Idle {};

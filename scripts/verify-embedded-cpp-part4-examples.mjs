@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 const names = { '01': 'intrusive-containers', '02': 'etl-library', '03': 'lock-free-basics', '04': 'lock-free-container', '05': 'type-safe-flags', '06': 'state-machine', '07': 'compile-time-fsm', '08': 'singleton-alternatives' };
@@ -13,7 +13,7 @@ const blocks = [...source.matchAll(/^```[\w+]+ title="([^"]+)"\n([\s\S]*?)^```/g
 assert.ok(blocks.length); assert.equal(blocks.length, new Set(blocks.map(b => b[1])).size);
 for (const [, name, content] of blocks) { mkdirSync(dirname(join(work, name)), { recursive: true }); writeFileSync(join(work, name), content); }
 function run(command, args, { fail } = {}) {
-  const r = spawnSync(command, args, { cwd: work, encoding: 'utf8', timeout: 30000 });
+  const r = spawnSync(command, args, { cwd: work, encoding: 'utf8', timeout: 120000 });
   const out = (r.stdout ?? '') + (r.stderr ?? '');
   console.log(`$ ${command} ${args.join(' ')}\n${out.trim()}\nstatus=${r.status} signal=${r.signal}`);
   if (r.error) throw r.error;
@@ -42,7 +42,21 @@ if (chapter === '03') {
 }
 if (chapter === '04') { assert.match(build('spsc-check.cpp', 'spsc-check'), /count=100000/); fail('spsc-check.cpp', 'BAD_CAPACITY', /static assertion failed/); }
 if (chapter === '05') { assert.match(build('flags-check.cpp', 'flags-check'), /flags compound\/any\/all\/field\/tag checks passed/); fail('flags-check.cpp', 'BAD_ENUM_MIX', /invalid operands|no viable overloaded/); fail('flags-check.cpp', 'BAD_TAG_MIX', /no viable overloaded|no viable conversion/); }
-if (chapter === '06') { assert.match(build('media-table.cpp', 'media-table'), /table media sequence/); assert.match(build('etl-media.cpp', 'etl-media', etl()), /etl media play\/pause\/resume\/stop/); }
+if (chapter === '06') {
+  // Arm GNU 14.2 and QEMU: put the toolchain's bin directory first in PATH.
+  etl(); mkdirSync(join(work, 'etl')); symlinkSync(resolve(process.env.ETL_INCLUDE), join(work, 'etl/include'));
+  for (const [post, files] of [['part1-03-runtime-requirements', ['board.h', 'board.cpp', 'port.cpp', 'run.sh']], ['part1-07-linker-scripts', ['memory.ld']]])
+    for (const [, name, content] of readFileSync(`src/content/blog/embedded/embedded-cpp/${post}.md`, 'utf8').matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```/gm))
+      if (files.includes(name)) writeFileSync(join(work, name), content);
+  assert.match(run('arm-none-eabi-g++', ['--version']), /14\.2\.1/);
+  const compact = text => text.replace(/[ \t]+$/gm, '').trim();
+  const printed = command => compact(source.split(`\`\`\`text\n$ ${command}\n`)[1].split('```')[0]);
+  const stopped = /Play +-> Buffering  reading\s+Stop +-> Stopped[\s-]+Ready +-> Stopped/;
+  assert.match(run('bash', ['run.sh', 'none', 'ifs.cpp', 'player.cpp']), /Ready +-> Playing +- +speaker ON/);
+  for (const way of ['switch', 'table', 'checked', 'variant', 'etl', 'tree']) assert.match(run('bash', ['run.sh', 'nano', `${way}.cpp`, 'player.cpp', '-Ietl/include']), stopped);
+  assert.equal(compact(run('python3', ['matrix.py', 'etl/include'])), printed('python3 matrix.py etl/include'));
+  assert.equal(compact(run('bash', ['cost.sh', '-Os'])), printed('./cost.sh -Os'));
+}
 if (chapter === '07') { assert.match(build('variant-visit.cpp', 'variant-visit'), /variant fallback keeps invalid runtime state\/event passed/); fail('variant-visit.cpp', 'BAD_VISIT_FALLBACK', /Unhandled variant alternative/); assert.match(build('compile-fsm.cpp', 'compile-fsm'), /compile-time checks and runtime event sequence passed/); fail('compile-fsm.cpp', 'BAD_TRANSITION', /Invalid state transition/); fail('compile-fsm.cpp', 'BAD_REACHABILITY', /Unreachable state/); }
 if (chapter === '08') { assert.match(build('di-check.cpp', 'di-check'), /fake injection\/locator lifetime\/phantom tag checks passed/); fail('di-check.cpp', 'BAD_PHANTOM_TAG', /no matching function|no viable conversion/); }
 console.log(`PASS Embedded C++ part4-${chapter} scoped examples. Board/ISR/WCET not executed.`);

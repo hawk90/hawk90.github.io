@@ -1102,4 +1102,4 @@ bit-field는 멤버 이름으로 접근하니 종류가 섞이지 않습니다. 
 
 ## 다음 글
 
-[Part 4-06: State Machine](/blog/embedded/embedded-cpp/part4-06-state-machine) — 플래그는 여럿이 함께 켜지지만 상태는 한 번에 하나입니다. 하나만 고르는 값이 시간에 따라 바뀔 때, 허용한 전이만 일어나게 만듭니다.
+[Part 4-06: State Machine](/blog/embedded/embedded-cpp/part4-06-state-machine) — 플래그는 여럿이 함께 켜지지만 상태는 한 번에 하나입니다. 하나만 고르는 값이 시간에 따라 바뀔 때, 빠뜨린 전이를 빌드에서 찾습니다.

@@ -7,24 +7,19 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-    level 1/.style={sibling distance=3cm, level distance=1.2cm},
-    level 2/.style={sibling distance=2.5cm, level distance=1.2cm},
-    every node/.style={
-        draw=conbord,
-        fill=confill,
-        rounded corners=3pt,
-        minimum width=2cm,
-        minimum height=0.7cm,
-        font=\sffamily\small
-    },
-    edge from parent/.style={draw=conbord, thick}
-]
-\node {Operating}
-    child { node {Idle} }
-    child { node {Working}
-        child { node {Reading} }
-        child { node {Writing} }
-    }
-    child { node {Error} };
+  st/.style={rectangle, rounded corners=10pt, draw=absbord, fill=absfill, line width=0.6pt, minimum width=24mm, minimum height=10mm, text=inkc},
+  ev/.style={font=\sffamily\footnotesize, text=inkc, inner sep=2pt},
+  tr/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=0.6pt}]
+\draw[draw=prpbord, fill=prpfill, rounded corners=8pt, line width=0.8pt] (2.6,-1.4) rectangle (13.4,1.9);
+\node[ev, anchor=west, font=\sffamily\small] at (2.9,1.45) {Active — 세 상태의 부모. Stop을 여기서 한 번 처리};
+\node[st] (S) at (-1.6,0) {Stopped};
+\node[st, draw=hibord, fill=hifill] (B) at (4.3,0) {Buffering};
+\node[st] (P) at (8,0) {Playing};
+\node[st] (U) at (11.8,0) {Paused};
+\draw[tr] ([yshift=2mm]S.east) -- node[ev, above, pos=0.32] {Play} ([yshift=2mm]B.west);
+\draw[tr] (B) -- node[ev, above] {Ready} (P);
+\draw[tr] ([yshift=2mm]P.east) -- node[ev, above] {Pause} ([yshift=2mm]U.west);
+\draw[tr] ([yshift=-2mm]U.west) -- node[ev, below] {Resume} ([yshift=-2mm]P.east);
+\draw[tr] (2.6,-0.95) -- node[ev, below] {Stop} (-1.6,-0.95) -- (S.south);
 \end{tikzpicture}
 \end{document}

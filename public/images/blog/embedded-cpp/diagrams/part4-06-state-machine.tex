@@ -7,37 +7,23 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  state/.style={ellipse, draw=nodebord, line width=0.5pt, minimum width=24mm, minimum height=12mm, inner sep=2pt, font=\sffamily\bfseries\small, align=center, fill=white},
-  stopped/.style={state, fill=neutfill, draw=neutbord},
-  playing/.style={state, fill=impfill, draw=impbord},
-  paused/.style={state, fill=clifill, draw=clibord},
-  evt/.style={font=\sffamily\footnotesize, text=focusc, fill=white, inner sep=2pt}
-]
-
-% States
-\node[stopped] (S) at (0, 0) {Stopped};
-\node[playing] (P) at (5, 0) {Playing \\ \footnotesize{position}};
-\node[paused] (U) at (10, 0) {Paused \\ \footnotesize{position}};
-
-% Initial state marker
-\node[circle, fill=inkc, minimum size=2.5mm, inner sep=0pt] (init) at (-2.5, 0) {};
-\draw[arr] (init) -- (S);
-
-% Transitions
-\draw[arr, line width=0.5pt] (S.north east) to[bend left=18] node[evt, above] {Play} (P.north west);
-\draw[arr, line width=0.5pt] (P.north east) to[bend left=18] node[evt, above] {Pause} (U.north west);
-\draw[arr, line width=0.5pt] (U.south west) to[bend left=18] node[evt, below] {Resume} (P.south east);
-
-% Stop from anywhere — Paused→Stopped는 아래로 우회시켜 제목 영역 침범 방지
-\draw[arr, dashed, draw=conbord] (P.south west) to[bend left=20] node[evt, below=2mm] {Stop} (S.south east);
-\draw[arr, dashed, draw=conbord] (U.south) to[bend left=35]
-  node[evt, below=2mm, pos=0.4] {Stop} (S.south);
-
-% Title
-\node[font=\sffamily\bfseries\normalsize, text=inkc] at (5, 2.5) {Media Player FSM};
-
-% Legend
-\node[caption, anchor=west, text width=12cm] at (-1, -3) {각 state는 자기 데이터 보유 (Playing/Paused의 position). std::variant + std::visit로 type-safe 표현 가능};
-
+  st/.style={rectangle, rounded corners=10pt, draw=absbord, fill=absfill, line width=0.6pt, minimum width=24mm, minimum height=10mm, text=inkc},
+  ev/.style={font=\sffamily\footnotesize, text=inkc, inner sep=2pt},
+  tr/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=0.6pt},
+  miss/.style={-{Stealth[length=2.6mm]}, draw=focusc, dashed, line width=1pt}]
+\node[st] (S) at (0,0) {Stopped};
+\node[st, draw=hibord, fill=hifill] (B) at (4.6,0) {Buffering};
+\node[st] (P) at (9.2,0) {Playing};
+\node[st] (U) at (13.8,0) {Paused};
+\node[circle, fill=inkc, minimum size=2.4mm, inner sep=0pt] (i) at (-2,0) {};
+\draw[tr] (i) -- (S);
+\draw[tr] ([yshift=2mm]S.east) -- node[ev, above] {Play} ([yshift=2mm]B.west);
+\draw[miss] ([yshift=-2mm]B.west) -- node[ev, below, text=focusc] {Stop} ([yshift=-2mm]S.east);
+\draw[tr] (B) -- node[ev, above] {Ready} (P);
+\draw[tr] ([yshift=2mm]P.east) -- node[ev, above] {Pause} ([yshift=2mm]U.west);
+\draw[tr] ([yshift=-2mm]U.west) -- node[ev, below] {Resume} ([yshift=-2mm]P.east);
+\draw[tr] (P.south) -- (9.2,-1.5) -- node[ev, above, pos=0.35] {Stop} (0.5,-1.5) -- (0.5,-0.5);
+\draw[tr] (U.south) -- (13.8,-2.3) -- node[ev, above, pos=0.25] {Stop} (-0.5,-2.3) -- (-0.5,-0.5);
+\node[ev, anchor=south] at (4.6,0.9) {새로 넣은 상태: 카드에서 읽는 중};
 \end{tikzpicture}
 \end{document}
