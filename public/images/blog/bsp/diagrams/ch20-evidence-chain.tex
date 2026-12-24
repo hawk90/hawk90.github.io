@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={cls, minimum width=44mm, minimum height=13mm},
+  via/.style={font=\sffamily\footnotesize, text=mutec, align=center}
+]
+
+% spine: board -> line record -> image -> release
+\node[box, draw=hibord, fill=hifill]   (board) at (0, 0)    {돌아온 보드\\시리얼, eMMC CID};
+\node[box, draw=absbord, fill=absfill] (line)  at (0, -2.6) {라인 기록\\시도, 다시 읽은 해시, 시험 로그};
+\node[box, draw=absbord, fill=absfill] (image) at (0, -5.2) {출하 이미지\\SHA-256};
+
+\draw[arr] (board) -- node[via, right=1mm] {시리얼로 찾는다} (line);
+\draw[arr] (line)  -- node[via, right=1mm] {이미지 해시로 찾는다} (image);
+
+% evidence kept with the image
+\node[box, draw=impbord, fill=impfill] (tag)  at (8.4, 0)    {소스 커밋과 서명된 태그\\누가 무엇을 허락했나};
+\node[box, draw=impbord, fill=impfill] (env)  at (8.4, -1.75) {빌더 이미지 ID\\무엇으로 만들었나};
+\node[box, draw=impbord, fill=impfill] (key)  at (8.4, -3.5)  {서명 키 지문\\어느 키로 서명했나};
+\node[box, draw=impbord, fill=impfill] (sbom) at (8.4, -5.2) {SBOM\\무엇이 들어 있나};
+
+\coordinate (bus) at (4.6, -5.2);
+\draw[edge] (image.east) -- (bus);
+\draw[arr] (bus) -- (sbom.west);
+\draw[arr] (bus) |- (key.west);
+\draw[arr] (bus) |- (env.west);
+\draw[arr] (bus) |- (tag.west);
+
+% the way back: component -> every image -> every board
+\draw[alt] (sbom.south) -- ++(0, -0.9) -| node[via, pos=0.25, below=1mm] {같은 부품이 든 이미지와 보드를 거꾸로 찾는다} (image.south);
+
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,calc}
+\begin{document}
+\input{../../_design.tex}
+\input{../../_design-sequence.tex}
+% \msg{style}{from}{to}{y}{label}
+\newcommand{\msg}[5]{\draw[#1] (#2 |- 0,#4) -- node[msglabel]{#5} (#3 |- 0,#4);}
+\begin{tikzpicture}[blog, seq, x=1cm, y=1cm]
+
+\node[actor, minimum width=30mm]    (h) at (0, 0)   {host 캐시};
+\node[actorAlt, minimum width=30mm] (d) at (7.4, 0) {장치 (DCOH)};
+\node[actor, minimum width=30mm]    (m) at (12.6, 0) {장치 메모리};
+
+\draw[lifeline] (h) -- ++(0,-11.2);
+\draw[lifeline] (d) -- ++(0,-11.2);
+\draw[lifeline] (m) -- ++(0,-11.2);
+
+% the time in which the reply for line 3 is held back
+\node[activation, minimum height=77mm] at (d |- 0,-1.9) {};
+
+\msg{msgsync}{h}{d}{-1.9}{MemRd 3}
+\node[seqnote, anchor=west, align=left] at (7.8, -2.6) {snoop filter가 가득 참\\[2pt]3번의 응답을 붙들어 둠};
+\msg{msgsync, draw=conbord}{d}{h}{-3.7}{BISnpInv 7}
+\msg{msgsync}{d}{m}{-4.2}{3번 읽기 시작}
+\node[seqnote, anchor=east, align=left] at (-0.3, -4.4) {7번을 고친 채\\[2pt]갖고 있음};
+\msg{msgsync}{h}{d}{-5.3}{MemWr 7 + 데이터}
+\msg{msgsync}{d}{m}{-6.0}{7번 쓰기}
+\msg{msgret}{d}{h}{-6.8}{Cmp 7}
+\msg{msgsync, draw=conbord}{h}{d}{-8.0}{BIRspI 7}
+\node[seqnote, anchor=west, align=left] at (7.8, -8.75) {snoop filter에서 7번을 지우고\\[2pt]3번을 적음};
+\msg{msgret}{d}{h}{-9.6}{Cmp-E 3}
+\msg{msgret}{d}{h}{-10.5}{MemData 3}
+
+\end{tikzpicture}
+\end{document}

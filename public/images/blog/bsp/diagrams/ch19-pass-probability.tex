@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=30mm, y=0.55mm,
+  tick/.style={font=\sffamily\footnotesize, text=mutec},
+  pt/.style={circle, draw=hibord, fill=hifill, line width=0.8pt, minimum size=3mm, inner sep=0pt},
+  val/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\foreach \y in {0,25,50,75,100} {
+  \draw[draw=gridc, line width=0.4pt] (0,\y) -- (3.5,\y);
+  \node[tick, anchor=east] at (-0.05,\y) {\y\,\%};
+}
+\foreach \x in {0,0.5,1,2,3} \node[tick, anchor=north] at (\x,-3) {\x};
+\draw[draw=edgec, line width=0.6pt] (0,0) -- (3.5,0);
+\draw[draw=absbord, line width=1.2pt, domain=0:3.5, samples=60, smooth] plot (\x, {100*exp(-\x)});
+\node[pt] at (0.5,61.3) {}; \node[val, anchor=south west] at (0.55,61.3) {61.3\,\%};
+\node[pt] at (1,36.9) {};   \node[val, anchor=south west] at (1.05,36.9) {36.9\,\%};
+\node[pt] at (2,14.2) {};   \node[val, anchor=south west] at (2.05,14.2) {14.2\,\%};
+\node[pt] at (3,4.6) {};   \node[val, anchor=south west] at (3.03,4.6) {4.6\,\%};
+\node[tick] at (1.75,-20) {시험 길이 ÷ 결함의 평균 간격};
+\node[tick, anchor=west] at (0,112) {결함이 있는 드라이버가 시험을 통과한 비율};
+\draw[draw=absbord, line width=1.2pt] (2.02,93) -- (2.24,93);
+\node[tick, anchor=west] at (2.3,93) {계산};
+\node[pt] at (2.13,83) {}; \node[tick, anchor=west] at (2.3,83) {실행 결과};
+\end{tikzpicture}
+\end{document}

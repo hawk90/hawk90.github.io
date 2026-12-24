@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  stg/.style={cls, draw=absbord, fill=absfill, font=\sffamily\footnotesize, text width=38mm, align=center, minimum height=13mm},
+  tl/.style={cls, draw=hibord, fill=hifill, font=\sffamily\footnotesize, text width=28mm, align=center, minimum height=13mm},
+  yl/.style={cls, draw=neutbord, fill=neutfill, font=\sffamily\footnotesize, align=left, inner sep=4pt, minimum height=13mm},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+\node[stg, draw=neutbord, fill=neutfill] (bin) at (0,8.0) {심볼 없는 \texttt{fw.bin}\\[2pt](헤더 없음)};
+\node[tl] (t1) at (4.4,8.0) {binwalk\\[2pt]strings};
+\node[yl] (y1) at (9.8,8.0) {구조·압축 영역이 없는 bare-metal 이미지.\\[2pt]평문 문자열만 후보로 남음};
+
+\node[stg] (b2) at (0,5.6) {벡터 테이블\\[2pt]word0=SP, word1=reset};
+\node[tl] (t2) at (4.4,5.6) {작은 Python};
+\node[yl] (y2) at (9.8,5.6) {문자열 포인터가 맞아떨어지는\\[2pt]적재 주소 \texttt{0x08000000}};
+
+\node[stg] (b3) at (0,3.2) {문자열 → 참조 코드\\[2pt]xref 따라가기};
+\node[tl] (t3) at (4.4,3.2) {radare2\\[2pt]Ghidra};
+\node[yl] (y3) at (9.8,3.2) {\texttt{"unlockme-2024"}를 쓰는\\[2pt]\texttt{0x08000024} 함수와 판정 분기};
+
+\node[stg, draw=conbord, fill=confill] (b4) at (0,0.8) {가설 확인\\[2pt]맞는/틀린 입력};
+\node[tl] (t4) at (4.4,0.8) {QEMU\\[2pt]netduinoplus2};
+\node[yl, draw=conbord, fill=confill] (y4) at (9.8,0.8) {맞으면 GRANTED와 시험 키 노출,\\[2pt]틀리면 DENIED};
+
+\foreach \a/\b in {bin/t1, b2/t2, b3/t3, b4/t4} \draw[go] (\a.east) -- (\b.west);
+\foreach \a/\b in {t1/y1, t2/y2, t3/y3, t4/y4} \draw[go] (\a.east) -- (\b.west);
+\draw[go] (bin.south) -- ++(0,-0.6) -| (b2.north);
+\draw[go] (b2.south) -- ++(0,-0.6) -| (b3.north);
+\draw[go] (b3.south) -- ++(0,-0.6) -| (b4.north);
+\end{tikzpicture}
+\end{document}

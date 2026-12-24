@@ -104,7 +104,7 @@ Liu & Layland (1973)은 단일 프로세서에서 다섯 가정을 둡니다. (A
 | 로그 | 100 ms | 3 |
 | UI | 1000 ms | 2 |
 
-이 규칙이 **Rate Monotonic Scheduling (RMS)**입니다. 분석 가능한 *schedulability bound*가 존재합니다.
+이 규칙이 **Rate Monotonic Scheduling** (RMS)입니다. 분석 가능한 *schedulability bound*가 존재합니다.
 
 다음 그림은 위 priority 표와 다른 별도 모델(PID 0.5/1 ms, Sensor 1/10 ms, Log 2/50 ms)의 설명용 시간선입니다. 보드 측정 결과가 아닙니다.
 
@@ -224,15 +224,15 @@ void taskA(void *arg) {
 
 ## Priority Inversion (예고)
 
-Mars Pathfinder는 1997년 7월 4일 착륙 며칠 뒤부터 *total system reset*을 반복했습니다. Wind River CTO David Wilner의 IEEE RTSS 기조연설을 Mike Jones가 정리한 글([Jones 정리](https://www.cs.cornell.edu/courses/cs614/1999sp/papers/pathfinder.html))과 JPL Glenn Reeves의 원문([Reeves 원문](https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html))에 따르면 구조는 다음과 같았습니다.
+Mars Pathfinder는 1997년 7월 4일 착륙 며칠 뒤부터 *total system reset*을 반복했습니다. 비행 소프트웨어 팀을 이끈 JPL Glenn Reeves의 [기록](https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html)에 따르면 구조는 다음과 같았습니다.
 
-- 높은 우선순위의 bus management task — information bus를 보호하는 mutex 대기
-- 중간 우선순위의 communications task — 인터럽트로 깨어나 실행
-- 낮은 우선순위의 meteorological data task — mutex 보유 중 선점당해 해제하지 못함
+- 높은 우선순위의 `bc_dist`(버스 데이터를 나눠 주는 task): `select()` 안의 대기 목록을 보호하는 mutex를 기다림
+- 여러 중간 우선순위 task: 그 mutex와 상관없이 실행
+- 낮은 우선순위의 기상 관측(ASI/MET) task: mutex 보유 중 선점당해 해제하지 못함
 
-bus management task가 제때 돌지 못하자 watchdog이 이를 감지해 시스템 전체를 reset했습니다. 수정은 VxWorks mutex 생성 인자의 priority inheritance 옵션을 켜는 것이었습니다.
+가장 높은 `bc_sched`가 다음 주기를 준비하러 깨어나 `bc_dist`가 끝나지 않은 것을 발견하면 시스템 전체를 reset했습니다. 수정은 그 mutex의 생성 옵션에서 priority inheritance를 켜는 것이었습니다. 널리 인용되는 [Mike Jones의 요약](https://www.cs.cornell.edu/courses/cs614/1999sp/papers/pathfinder.html)은 막힌 task와 reset 경로를 다르게 적습니다. 두 기록의 차이는 [3-04](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion#널리-퍼진-이야기와-다른-점)에 정리했습니다.
 
-위 세 task는 priority inversion의 설명 모델입니다. 실제 Pathfinder의 경로와 수정은 [3-04](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion)에서 구분합니다. **Priority Inheritance**는 중간 task의 간섭을 제한하지만 owner의 I/O 대기·교착이나 WCET 문제를 자동 해결하지 않습니다.
+**Priority Inheritance**는 중간 task의 간섭을 제한하지만 owner의 I/O 대기·교착이나 WCET 문제를 자동 해결하지 않습니다.
 
 ## SMP — Multi-Core 스케줄링
 

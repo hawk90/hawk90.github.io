@@ -18,7 +18,7 @@ topics: ["tools", "tools/debugging"]
 
 ## 실험 환경
 
-8장과 같은 QEMU 11.1.3 TCG 게스트(Debian 13.7, 커널 6.12.116+deb13-arm64, cxl-cli 81, bpftrace v0.23.2)입니다. 오류는 QEMU의 QMP 명령(`qapi/cxl.json`의 `cxl-inject-poison`, `cxl-inject-general-media-event`, `cxl-inject-uncorrectable-errors`, `cxl-inject-correctable-error`)과 Linux debugfs로 주입했습니다. 장치 경로는 `/machine/peripheral/cxl-vmem0`입니다.
+QEMU 11.1.3 TCG 게스트(Debian 13.7, 커널 6.12.116+deb13-arm64, cxl-cli 81, bpftrace v0.23.2)입니다. 8장의 실험보다 앞선 버전입니다. 오류는 QEMU의 QMP 명령(`qapi/cxl.json`의 `cxl-inject-poison`, `cxl-inject-general-media-event`, `cxl-inject-uncorrectable-errors`, `cxl-inject-correctable-error`)과 Linux debugfs로 주입했습니다. 장치 경로는 `/machine/peripheral/cxl-vmem0`입니다.
 
 ## Event Log 네 종류
 

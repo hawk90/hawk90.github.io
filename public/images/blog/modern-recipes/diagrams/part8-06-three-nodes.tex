@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  cpu/.style={cls, minimum width=46mm, minimum height=14mm, draw=absbord, fill=absfill},
+  ram/.style={cls, minimum width=46mm, minimum height=24mm, draw=neutbord, fill=neutfill},
+  buf/.style={cls, minimum width=34mm, minimum height=9mm},
+  lab/.style={font=\sffamily\footnotesize, align=center}
+]
+% node frames
+\foreach \x/\n in {0/노드 0, 7.4/노드 1, 14.8/노드 2} {
+  \draw[draw=nodebord, rounded corners=4pt, line width=0.6pt]
+    (\x-2.75,-1.75) rectangle (\x+2.75,5.0);
+  \node[font=\sffamily\bfseries\small] at (\x,4.62) {\n};
+}
+% CPUs
+\node[cpu] (c0) at (0,3.4) {CPU 0, 1\\[2pt] main 스레드};
+\node[cpu] (c1) at (7.4,3.4) {CPU 2, 3\\[2pt] 작업 스레드};
+\node[cpu, draw=neutbord, fill=white, dashed] (c2) at (14.8,3.4) {CPU 없음};
+% RAM
+\node[ram] (r0) at (0,-0.25) {};
+\node[ram] (r1) at (7.4,-0.25) {};
+\node[ram] (r2) at (14.8,-0.25) {};
+\node[lab] at (0,-1.15) {RAM 768 MB};
+\node[lab] at (7.4,-1.15) {RAM 768 MB};
+\node[lab] at (14.8,-1.15) {RAM 512 MB};
+\node[buf, draw=warnbord, fill=warnfill] (b0) at (0,0.25) {버퍼가 놓인 곳};
+\node[buf, draw=okbord, fill=white, dashed] (b1) at (7.4,0.25) {있어야 할 곳};
+% paths
+\draw[-{Stealth}, draw=nodebord, line width=0.8pt] (c0.south) -- (b0.north);
+\node[lab, anchor=west] at (0.1,1.75) {처음 쓰기};
+\draw[-{Stealth}, draw=okbord, line width=0.9pt, dashed] (c1.south) -- (b1.north);
+\node[lab, text=okbord, anchor=west] at (7.5,1.75) {거리 10};
+\draw[-{Stealth}, draw=warnbord, line width=1.1pt] (c1.west) -- (3.7,3.4) -- (3.7,0.25) -- (b0.east);
+\node[lab, text=warnbord, fill=white, inner sep=2pt] at (3.7,2.0) {거리 21};
+\end{tikzpicture}
+\end{document}

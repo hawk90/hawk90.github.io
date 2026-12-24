@@ -1,0 +1,28 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=2pt, draw=#1bord, fill=#1fill, line width=0.6pt, text width=40mm, minimum height=15mm, align=center, inner sep=4pt},
+  go/.style={-{Stealth[length=2.6mm]}, line width=0.9pt, draw=edgec},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, align=center}
+]
+\node[box=abs] (bw)   at (0, 0)    {\textbf{대역폭 사용}\\[2pt]bit마다 전하를 옮김};
+\node[box=hi]  (pw)   at (6, 0)    {\textbf{stack 전력}\\[2pt]W = bit/s × J/bit};
+\node[box=con] (temp) at (12, 0)   {\textbf{가장 뜨거운 die}\\[2pt]위쪽 온도 + 적층 온도 차};
+\node[box=con] (act)  at (12, -3.6) {\textbf{컨트롤러의 대응}\\[2pt]refresh 증가, 요청 제한};
+\node[box=abs] (loss) at (6, -3.6)  {\textbf{쓸 수 있는 대역폭 감소}\\[2pt]같은 작업이 더 오래 걸림};
+\node[box=teal] (cool) at (12, 3.2) {\textbf{냉각}\\[2pt]stack 위쪽 온도를 정함};
+
+\draw[go] (bw) -- (pw);
+\draw[go] (pw) -- (temp);
+\draw[go] (cool) -- (temp);
+\draw[go] (temp) -- (act);
+\draw[go] (act) -- (loss);
+\draw[go] (loss.west) -| (bw.south);
+\end{tikzpicture}
+\end{document}

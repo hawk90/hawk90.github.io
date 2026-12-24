@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+% Values come from dacpath.py (image, rc, rc2)
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\begin{semilogxaxis}[width=15.5cm,height=8.4cm,xmin=100,xmax=250000,ymin=-80,ymax=6,
+  axis lines=left,tick label style={font=\sffamily\footnotesize,text=inkc},label style={font=\sffamily\small,text=inkc},
+  axis line style={draw=edgec},tick style={draw=edgec},clip=false,/pgf/number format/1000 sep={},
+  xlabel={주파수},ylabel={750 Hz 성분 대비 크기 (dB)},
+  xtick={100,750,2842,24000,48000,96000},xticklabels={100 Hz,750 Hz,2.8 kHz,24 kHz,48 kHz,96 kHz},xminorticks=false,xticklabel style={yshift=-3pt},
+  ytick={0,-20,-36,-60,-80}]
+\draw[draw=focusc,dashed,line width=0.6pt] (axis cs:100,-60) -- (axis cs:250000,-60);
+\node[font=\sffamily\footnotesize,text=focusc,anchor=south west] at (axis cs:110,-60) {목표 $-60$ dB};
+\draw[draw=absbord,line width=2.2pt] (axis cs:750,-80) -- (axis cs:750,0.0);
+\draw[draw=absbord,line width=2.2pt] (axis cs:47250,-80) -- (axis cs:47250,-36.0);
+\draw[draw=absbord,line width=2.2pt] (axis cs:48750,-80) -- (axis cs:48750,-36.3);
+\draw[draw=absbord,line width=2.2pt] (axis cs:95250,-80) -- (axis cs:95250,-42.1);
+\draw[draw=absbord,line width=2.2pt] (axis cs:96750,-80) -- (axis cs:96750,-42.2);
+\draw[draw=absbord,line width=2.2pt] (axis cs:143250,-80) -- (axis cs:143250,-45.6);
+\draw[draw=absbord,line width=2.2pt] (axis cs:144750,-80) -- (axis cs:144750,-45.7);
+\addplot[draw=impbord,line width=1.4pt] coordinates {(100,-0.01) (112,-0.01) (126,-0.01) (141,-0.01) (158,-0.01) (178,-0.02) (200,-0.02) (224,-0.03) (251,-0.03) (282,-0.04) (316,-0.05) (355,-0.07) (398,-0.08) (447,-0.11) (501,-0.13) (562,-0.17) (631,-0.21) (708,-0.26) (794,-0.33) (891,-0.41) (1000,-0.51) (1122,-0.63) (1259,-0.78) (1413,-0.96) (1585,-1.18) (1778,-1.43) (1995,-1.74) (2239,-2.10) (2512,-2.51) (2818,-2.97) (3162,-3.50) (3548,-4.08) (3981,-4.72) (4467,-5.40) (5012,-6.14) (5623,-6.92) (6310,-7.73) (7079,-8.58) (7943,-9.45) (8913,-10.35) (10000,-11.26) (11220,-12.20) (12589,-13.14) (14125,-14.10) (15849,-15.06) (17783,-16.04) (19953,-17.01) (22387,-18.00) (25119,-18.98) (28184,-19.97) (31623,-20.96) (35481,-21.96) (39811,-22.95) (44668,-23.94) (50119,-24.94) (56234,-25.94) (63096,-26.94) (70795,-27.93) (79433,-28.93) (89125,-29.93) (100000,-30.93) (112202,-31.93) (125893,-32.93) (141254,-33.93) (158489,-34.93) (177828,-35.93) (199526,-36.93)};
+\addplot[draw=hibord,line width=1.4pt,densely dashed] coordinates {(100,-0.00) (112,-0.00) (126,-0.00) (141,-0.00) (158,-0.00) (178,-0.00) (200,-0.01) (224,-0.01) (251,-0.01) (282,-0.01) (316,-0.01) (355,-0.02) (398,-0.02) (447,-0.03) (501,-0.04) (562,-0.04) (631,-0.06) (708,-0.07) (794,-0.09) (891,-0.11) (1000,-0.14) (1122,-0.18) (1259,-0.22) (1413,-0.28) (1585,-0.35) (1778,-0.43) (1995,-0.54) (2239,-0.67) (2512,-0.84) (2818,-1.04) (3162,-1.28) (3548,-1.58) (3981,-1.93) (4467,-2.36) (5012,-2.86) (5623,-3.44) (6310,-4.12) (7079,-4.89) (7943,-5.77) (8913,-6.75) (10000,-7.83) (11220,-9.02) (12589,-10.30) (14125,-11.68) (15849,-13.15) (17783,-14.69) (19953,-16.31) (22387,-17.99) (25119,-19.73) (28184,-21.51) (31623,-23.33) (35481,-25.19) (39811,-27.07) (44668,-28.97) (50119,-30.90) (56234,-32.84) (63096,-34.79) (70795,-36.75) (79433,-38.72) (89125,-40.69) (100000,-42.67) (112202,-44.66) (125893,-46.64) (141254,-48.63) (158489,-50.63) (177828,-52.62) (199526,-54.61)};
+\node[font=\sffamily\footnotesize,text=absbord,anchor=west] at (axis cs:850,-70) {750 Hz: 원하는 신호};
+\node[font=\sffamily\footnotesize,text=absbord,anchor=east] at (axis cs:42000,-45) {47.25, 48.75 kHz의 이미지 성분};
+\node[font=\sffamily\footnotesize,text=impbord,anchor=east] at (axis cs:6200,-14) {1차 필터의 이득};
+\node[font=\sffamily\footnotesize,text=hibord,anchor=west] at (axis cs:15500,-7) {2차 필터의 이득};
+\end{semilogxaxis}
+\end{tikzpicture}
+\end{document}

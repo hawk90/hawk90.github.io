@@ -173,6 +173,6 @@ BoW 메모리는 *warm tier*에 적합합니다. *hot tier*는 *SoC 내장 DDR�
 - [Ch 5: BoW Flexi](/blog/embedded/hardware/bow/chapter05-bow-flexi)
 - [CXL Ch 1: 개요](/blog/embedded/hardware/cxl/chapter01-cxl-position)
 - [CXL Ch 2: Protocol](/blog/embedded/hardware/cxl/chapter02-system-architecture)
-- [HBM Ch 1: 메모리 스택](/blog/embedded/hardware/hbm/chapter01-overview)
+- [HBM Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
 - [원문 — OCP ODSA BoW Specification](https://www.opencompute.org/projects/ocp-server/odsa)
 - [원문 — CXL Specification](https://www.computeexpresslink.org/specification)

@@ -191,16 +191,16 @@ HBM·GDDR 심화 시리즈는 여기서 마칩니다. 시작은 [Ch 1](/blog/emb
 
 CXL을 *프로토콜·구현 쪽에서 다시* 보고 싶다면 [CXL 4.0 Internals](/blog/embedded/hardware/cxl/chapter01-cxl-position) 시리즈가 그 자리를 맡습니다. 그 밖의 인접 주제는 기존 시리즈에 분산 추가된 챕터로 이어집니다.
 
-- *프로토콜·드라이버*: [Modern Embedded Recipes Ch 150~152](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
+- *프로토콜·드라이버*: [Modern Embedded Recipes 11-15~11-17](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
 - *성능 분석*: [Embedded Performance Engineering Ch 54~56](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)
 - *보안*: [Embedded Security Ch 11~13](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)
 - *부팅·BIOS*: [Bootloader Internals Ch 34~36](/blog/embedded/bootloader/chapter34-pcie-enumeration)
 
 ## 관련 항목
 
-- [Ch 1: HBM과 GDDR 분기점 분석](/blog/embedded/hardware/hbm/chapter01-overview) — 시리즈 시작
+- [Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview) — 시리즈 시작
 - [Ch 8: NPU·GPU에서의 HBM 활용](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage) — 용량이 벽이 되는 지점
-- [Ch 9: CXL.mem 분석](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — CPU 메모리 확장과 Linux 노출의 개요
+- [Ch 9: CXL.mem 분석](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — 서버 한 대에 CXL 메모리를 더할 때의 배치와 손익
 - [Ch 10: CXL.mem 프로토콜 분해](/blog/embedded/hardware/hbm/chapter10-cxl-mem-protocol)
 - [Ch 11: CXL Type 1·2·3 디바이스 분류](/blog/embedded/hardware/hbm/chapter11-cxl-device-types)
 - [Embedded Performance Engineering Ch 29: CXL Interconnect 분석](/blog/embedded/performance-engineering/part3-11-cxl-interconnect)

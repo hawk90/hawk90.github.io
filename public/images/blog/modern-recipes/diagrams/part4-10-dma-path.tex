@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=2pt, line width=0.5pt, minimum height=17mm, minimum width=34mm, align=center},
+  data/.style={-{Stealth[length=3mm]}, draw=absbord, line width=1.4pt},
+  sig/.style={-{Stealth[length=2.4mm]}, draw=hibord, line width=0.9pt, dashed},
+  txt/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\node[box, draw=clibord, fill=clifill] (uart) at (0,0) {USART1\\[2pt]\texttt{DR}};
+\node[box, draw=absbord, fill=absfill] (dma) at (6.2,0) {DMA2 스트림 5\\[2pt]채널 4, \texttt{NDTR}};
+\node[box, draw=impbord, fill=impfill] (ram) at (12.4,0) {SRAM\\[2pt]\texttt{rx[16]}};
+\node[box, draw=conbord, fill=confill] (cpu) at (6.2,-3.8) {CPU};
+\node[box, draw=neutbord, fill=neutfill] (ccm) at (0,-3.8) {CCM data RAM\\[2pt]\texttt{0x10000000}};
+
+\draw[data] ([yshift=2mm]uart.east) -- node[txt, above] {바이트} ([yshift=2mm]dma.west);
+\draw[sig] ([yshift=-4mm]uart.east) -- node[txt, below] {요청} ([yshift=-4mm]dma.west);
+\draw[data] (dma.east) -- node[txt, above] {바이트} (ram.west);
+\draw[sig] (dma.south) -- node[txt, right=1mm] {인터럽트: HT, TC} (cpu.north);
+\draw[data] (ram.south) |- node[txt, pos=0.75, above] {복사} (cpu.east);
+\draw[sig] (uart.south) -- (0,-1.9) -- node[txt, above, pos=0.42] {인터럽트: IDLE} (5.3,-1.9) -- (5.3,-2.95);
+\draw[data] (cpu.west) -- node[txt, above] {CPU만 닿음} (ccm.east);
+\end{tikzpicture}
+\end{document}

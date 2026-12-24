@@ -354,7 +354,7 @@ atomic_load(&flag);        // 기본값 seq_cst
 
 ## 정리
 
-- **Concurrency는 구성(다루기)이고, Parallelism은 동시 실행(하기)**입니다.
+- **Concurrency는 구성(다루기)이고, Parallelism은 동시 실행(하기)입니다**.
 - 비원자적 read-modify-write는 경합 조건에서 증가의 절반 가까이를 잃었고, `atomic_fetch_add`만 정확했습니다.
 - ARMv7-M/v6-M 아키텍처는 weak ordering을 허용하고, M2 Pro에서는 relaxed SB 테스트 100만 번 중 중앙값 204,154번(약 20%)이 재정렬된 결과였습니다.
 - x86-TSO에서 보이는 재정렬은 store buffer에 의한 Store→Load 하나입니다.

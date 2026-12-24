@@ -26,7 +26,7 @@ Linux v6.12는 link 대역폭을 `PCIE_SPEED2MBS_ENC()`(`drivers/pci/pci.h:345-3
 | 64 GT/s | 64000 | 128.000 GB/s | Flit 안의 CRC·FEC 등 포함 전부 |
 | 128 GT/s | Linux v6.12에 없음 | raw 256 GB/s | 같음 |
 
-64 GT/s 이상에서 Flit 하나 중 TLP가 차지하는 비율은 이번에 연 공개 자료에 PCIe 기준 수치가 없어 계산하지 않았습니다. 참고로 [CXL 3.1 공개 규격](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf) §6.2.3.1.1의 CXL.io Standard 256B Flit은 header 2바이트, data 240바이트(끝 4바이트가 DLLP), CRC 8바이트, FEC 6바이트입니다([Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)). 이것은 CXL.io의 배치이고 PCIe Flit의 효율로 옮겨 쓰지 않습니다.
+64 GT/s 이상에서는 Flit 256바이트 가운데 236바이트가 TLP 자리입니다([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)). 이 자리에는 TLP header도 들어가므로 236/256은 payload 효율이 아니라 넘을 수 없는 상한입니다. 나머지 20바이트의 쓰임은 [Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)에서 다룹니다.
 
 ## 계산한 상한과 측정값이 어긋나는 예
 

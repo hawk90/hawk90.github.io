@@ -276,7 +276,7 @@ U-Boot의 `imx_get_uartclk()`는 `24000000U`를 상수로 돌려줍니다. 보�
 
 ## 다음 편
 
-[Ch 5 — DDR 매개변수](/blog/embedded/bsp/chapter05-ddr-params)에서는 BSP에서 가장 까다로운 부분인 DDR memory의 *물리적 timing 파라미터*가 어디서 오는지, vendor tool 사용법, 잘못된 값의 *증상*을 다룹니다.
+[Ch 5 — DDR 매개변수](/blog/embedded/bsp/chapter05-ddr-params)에서는 데이터시트의 시간이 DDR 레지스터 값이 되는 과정과, EVK의 표를 다른 DRAM에 복사하면 틀리는 곳을 보드에 올리기 전에 찾는 방법을 다룹니다.
 
 ## 관련 항목
 

@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  blk/.style={draw=absbord, fill=absfill, thick, rounded corners=2pt, align=center,
+              font=\sffamily\small, text=inkc, minimum height=14mm, minimum width=25mm, inner sep=3pt},
+  ana/.style={blk, draw=impbord, fill=impfill},
+  err/.style={align=center, font=\sffamily\footnotesize, text=warnbord, text width=32mm},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, thick}]
+
+\node[blk] (tab) at (0,0)    {사인파 표\\[2pt](메모리)};
+\node[blk] (dhr) at (3.5,0)  {DHR1\\[2pt]다음 값};
+\node[blk] (dor) at (7.0,0)  {DOR1\\[2pt]지금 값};
+\node[ana] (net) at (10.5,0) {변환기\\[2pt]숫자 → 전압};
+\node[ana] (buf) at (14.0,0) {출력 버퍼};
+\node[ana] (rc)  at (17.5,0) {RC 필터};
+
+\draw[arr] (tab) -- (dhr);
+\draw[arr] (dhr) -- (dor);
+\draw[arr] (dor) -- (net);
+\draw[arr] (net) -- (buf);
+\draw[arr] (buf) -- (rc);
+\draw[arr] (rc) -- ++(2.0,0);
+\node[font=\sffamily\small, text=inkc, anchor=south] at (1.75,0.75) {DMA};
+\node[font=\sffamily\small, text=inkc] (tim) at (5.25,1.9) {TIM6: 48 kHz 트리거};
+\draw[arr] (tim) -- (5.25,0.12);
+\node[font=\sffamily\small, text=inkc] (ref) at (10.5,1.9) {V\textsubscript{REF+}};
+\draw[arr] (ref) -- (net);
+\node[font=\sffamily\small, text=inkc] at (15.75,1.9) {PA4};
+\draw[draw=edgec, thick] (15.75,1.6) -- (15.75,0.05);
+
+\node[err] at (7.0,-1.6)  {값을 20.8 $\mu$s 유지\\[2pt]→ 계단과 이미지 성분};
+\node[err] at (10.5,-1.6) {기준 전압, 저항 오차\\[2pt]→ 수십 mV, 계단 폭};
+\node[err] at (14.0,-1.6) {0.2 $\sim$ 3.1 V만 보장\\[2pt]→ 끝이 잘림};
+\node[err] at (17.5,-1.6) {다음 단의 입력 저항\\[2pt]→ 진폭이 줄어듦};
+\end{tikzpicture}
+\end{document}

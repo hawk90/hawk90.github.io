@@ -60,16 +60,16 @@ I2C 핀은 open-drain에 외부 pull-up으로 둡니다. 여러 디바이스가 
 
 ### Output speed
 
-`OSPEEDR`는 2비트로 네 단계를 고릅니다. HAL v1.8.3 주석의 단계별 값(low "IO works at 2 MHz"부터 very high "range 50 MHz to 200 MHz"까지)은 F4 family 전체가 함께 쓰는 HAL 헤더의 주석이고, 줄마다 "please refer to the product datasheet"가 붙습니다. F407 값은 datasheet DS8626의 I/O AC characteristics 표에 부하 용량별로 있습니다. 아래는 이 글에서 직접 열어 본 DS8626 **Rev 4**(DocID022152, 2013-06) Table 49의 VDD > 2.70 V 최대 출력 주파수입니다.
+`OSPEEDR`는 2비트로 네 단계를 고릅니다. HAL v1.8.3 주석의 단계별 값(low "IO works at 2 MHz"부터 very high "range 50 MHz to 200 MHz"까지)은 F4 family 전체가 함께 쓰는 HAL 헤더의 주석이고, 줄마다 "please refer to the product datasheet"가 붙습니다. F407 값은 datasheet DS8626의 I/O AC characteristics 표에 부하 용량별로 있습니다. 아래는 [DS8626 Rev 12](https://www.st.com/resource/en/datasheet/stm32f407vg.pdf) Table 50의 VDD > 2.70 V 최대 출력 주파수입니다.
 
 | `OSPEEDR` | 큰 부하 | 10 pF |
 | --- | --- | --- |
-| 0 (low) | 2 MHz (50 pF) | Rev 4에 값 없음 |
+| 0 (low) | 4 MHz (50 pF) | 8 MHz |
 | 1 (medium) | 25 MHz (50 pF) | 50 MHz |
 | 2 (high) | 50 MHz (40 pF) | 100 MHz |
-| 3 (very high) | 100 MHz (30 pF) | 200 MHz |
+| 3 (very high) | 100 MHz (30 pF) | 180 MHz |
 
-10 pF low 칸은 Rev 4 표가 값을 정하지 않은 자리(주석 3: "to be defined")라, 이 글이 확인한 자료로는 값을 알 수 없습니다. 같은 표의 주석은 이 값이 "Based on characterization data, not tested in production"이고, "For maximum frequencies above 50 MHz, the compensation cell should be used"라고 적습니다. st.com의 최신 revision은 이 작업 환경에서 내려받지 못해 대조하지 못했습니다. 이 글의 예제는 정적 신호인 LED에 low, USART에 high를 씁니다.
+같은 표의 주석은 이 값이 "Evaluated by characterization - not tested in production"이고, "For maximum frequencies above 50 MHz, the compensation cell should be used"라고 적습니다. 이 글의 예제는 정적 신호인 LED에 low, USART에 high를 씁니다.
 
 ## 코드 예제
 

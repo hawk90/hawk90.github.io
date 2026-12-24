@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=2pt, draw=#1bord, fill=#1fill, line width=0.6pt, text width=40mm, minimum height=16mm, align=center, inner sep=4pt},
+  go/.style={-{Stealth[length=2.6mm]}, line width=0.9pt, draw=edgec},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center}]
+
+\node[box=neut, text width=30mm, minimum height=78mm] (cpu) at (0,0) {CPU 코어와 캐시\\[4pt]캐시에 없는 주소를\\메모리에 요청};
+
+\node[box=imp] (ddr) at (9.6,3.1) {노드 0: DDR5 DIMM\\[2pt]CPU의 메모리 채널};
+\node[box=hi]  (cxl) at (9.6,0)   {노드 1: CXL 카드\\[2pt]컨트롤러 + DRAM};
+\node[box=con] (ssd) at (9.6,-3.1) {SSD의 swap 공간\\[2pt]주소로 읽지 못함};
+
+\draw[go] (cpu.east |- ddr) -- (ddr.west);
+\draw[go] (cpu.east |- cxl) -- (cxl.west);
+\draw[go, dashed] (cpu.east |- ssd) -- (ssd.west);
+
+\node[lab] at (4.55,3.75) {load/store, 64 B};
+\node[lab] at (4.55,2.45) {111 ns, 246 GB/s};
+\node[lab] at (4.55,0.65) {PCIe 선 위의 load/store, 64 B};
+\node[lab] at (4.55,-0.65) {214 ns, 24 GB/s};
+\node[lab] at (4.55,-2.45) {페이지 폴트, 커널이 4 KB 복사};
+\node[lab] at (4.55,-3.75) {약 80,000 ns};
+\end{tikzpicture}
+\end{document}

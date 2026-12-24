@@ -18,10 +18,10 @@ topics: ["embedded"]
 
 C++의 스마트 포인터 세트는 다음과 같습니다.
 
-- **`unique_ptr<T>`**는 단일 소유를 표현하며 RAII로 자동 해제합니다.
-- **`shared_ptr<T>`**는 공유 소유를 표현하며, 참조 계수를 스레드 안전하게 갱신합니다.
-- **`weak_ptr<T>`**는 shared의 non-owning 참조입니다.
-- **raw pointer(`T*`)**는 이 글의 설계 규칙에서 non-owning으로 사용합니다. C++ 타입 시스템 자체가 소유권을 금지하거나 판정하지는 않습니다.
+- **`unique_ptr<T>`는** 단일 소유를 표현하며 RAII로 자동 해제합니다.
+- **`shared_ptr<T>`는** 공유 소유를 표현하며, 참조 계수를 스레드 안전하게 갱신합니다.
+- **`weak_ptr<T>`는** shared의 non-owning 참조입니다.
+- **raw pointer**(`T*`)는 이 글의 설계 규칙에서 non-owning으로 사용합니다. C++ 타입 시스템 자체가 소유권을 금지하거나 판정하지는 않습니다.
 
 각각을 임베디드에서 언제 쓸지 정리합니다.
 
@@ -39,7 +39,7 @@ auto other = std::move(sensor);   // sensor → other로 소유권 이전
 // sensor는 이제 nullptr
 ```
 
-기본 deleter는 빈 타입이며 이 측정 구현은 별도 추가 저장 공간을 없앴습니다. 빈 타입 자체의 sizeof가 0이라는 뜻은 아닙니다. 64비트 호스트에서 `sizeof(std::unique_ptr<int>)`는 libstdc++·libc++ 모두 8바이트, 즉 포인터 하나였습니다. 표준이 이 크기를 보장하지는 않으며, 상태 있는 deleter는 그만큼 크기를 늘립니다([Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#함수-포인터-deleter--runtime-비용-발생)의 크기 표).
+기본 deleter는 빈 타입이며 이 측정 구현은 별도 추가 저장 공간을 없앴습니다. 빈 타입 자체의 sizeof가 0이라는 뜻은 아닙니다. 64비트 호스트에서 `sizeof(std::unique_ptr<int>)`는 libstdc++·libc++ 모두 8바이트, 즉 포인터 하나였습니다. Cortex-M4에서는 4바이트입니다. 표준이 이 크기를 보장하지는 않으며, 상태 있는 deleter는 그만큼 크기를 늘립니다([Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#함수-포인터-deleter--runtime-비용-발생)의 크기 표).
 
 ### 임베디드 활용
 
@@ -91,7 +91,7 @@ auto b = a;   // copy — 카운터 증가 (atomic)
 // a와 b 모두 owner — 마지막이 사라질 때 delete
 ```
 
-`shared_ptr`은 객체 포인터와 control block 포인터를 저장합니다. 64비트 호스트에서 `sizeof(std::shared_ptr<int>)`와 `sizeof(std::weak_ptr<int>)`는 libstdc++·libc++ 모두 16바이트였습니다. 이 글의 ARM 툴체인에는 libstdc++가 없어 32비트 크기는 재지 못했습니다.
+`shared_ptr`은 객체 포인터와 control block 포인터를 저장합니다. 64비트 호스트에서 `sizeof(std::shared_ptr<int>)`와 `sizeof(std::weak_ptr<int>)`는 libstdc++·libc++ 모두 16바이트였습니다. Cortex-M4(Arm GNU Toolchain 14.2.Rel1)에서는 둘 다 8바이트입니다.
 
 control block은 객체와 수명이 다른 관리 정보입니다. `make_shared`는 객체와 control block을 한 번에 할당하고, `shared_ptr<T>(new T)`는 두 번 할당합니다(호스트 g++-16에서 `operator new` 호출 1회 대 2회, [Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#5-stdshared_ptr로-모든-소유권-표현)). 표준이 고정 레이아웃을 정하지는 않지만 다음 정보가 들어갑니다.
 
@@ -158,7 +158,7 @@ struct Child {
 };
 ```
 
-weak_ptr은 shared_ptr이 만든 control block을 가리키므로 shared_ptr 없이 쓸 수 없습니다(크기도 포인터 두 개, 16바이트). heap을 피하는 설계라면 둘을 함께 피합니다.
+weak_ptr은 shared_ptr이 만든 control block을 가리키므로 shared_ptr 없이 쓸 수 없습니다(크기도 포인터 두 개. 64비트에서 16바이트, Cortex-M4에서 8바이트). heap을 피하는 설계라면 둘을 함께 피합니다.
 
 ## Raw pointer — non-owning
 
@@ -277,7 +277,7 @@ unique_ptr로 충분하면 unique로 갑니다. shared는 정당화가 필요합
 ```cpp
 std::unique_ptr<FILE, decltype(&fclose)> f(fopen(...), &fclose);
 ```
-함수 포인터 deleter는 포인터를 하나 더 저장합니다. 64비트 호스트에서 8바이트가 16바이트가 됐습니다([Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#함수-포인터-deleter--runtime-비용-발생)). 상태가 필요 없다면 빈 functor deleter를 씁니다.
+함수 포인터 deleter는 포인터를 하나 더 저장합니다. 64비트 호스트에서 8바이트가 16바이트로, Cortex-M4에서 4바이트가 8바이트로 늘었습니다([Part 2-02](/blog/embedded/embedded-cpp/part2-02-raii-patterns#함수-포인터-deleter--runtime-비용-발생)). 상태가 필요 없다면 빈 functor deleter를 씁니다.
 
 ### 4. weak_ptr 없이 cycle
 ```cpp
@@ -347,7 +347,7 @@ copy는 add_ref, move는 증가 없이 이전, 소멸은 release이며 대입·�
 
 ## 정리
 
-- 임베디드에서는 `unique_ptr`이 기본입니다. 기본 deleter로는 포인터 하나 크기(측정 8바이트, 64비트 호스트)로 명시적 소유와 RAII를 제공합니다.
+- 임베디드에서는 `unique_ptr`이 기본입니다. 기본 deleter로는 포인터 하나 크기(64비트 호스트 8바이트, Cortex-M4 4바이트)로 명시적 소유와 RAII를 제공합니다.
 - `shared_ptr`은 회피합니다. atomic 카운터와 heap 위의 control block이 부담입니다.
 - raw pointer는 non-owning에만 쓰고 소유권은 항상 unique나 shared로 표현합니다.
 - Custom deleter(struct나 lambda)로 pool, FD, 비-heap 자원을 관리합니다.
@@ -355,7 +355,7 @@ copy는 add_ref, move는 증가 없이 이전, 소멸은 release이며 대입·�
 
 ## 근거와 검증 범위
 
-2026-11-16에 `smart-pointers.cpp`, 순환 참조·`sizeof` 시험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 보드 실행·32비트 크기·cycle 측정은 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `smart-pointers.cpp`, 순환 참조·`sizeof` 시험을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 32비트 크기는 Arm GNU Toolchain 14.2.Rel1로 컴파일해 확인했습니다. 실물 보드 실행과 cycle 측정은 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [shared_ptr의 공유 소유 계약](https://eel.is/c++draft/util.smartptr.shared)
 
@@ -369,4 +369,4 @@ copy는 add_ref, move는 증가 없이 이전, 소멸은 release이며 대입·�
 
 ## 다음 글
 
-[Part 3-10: 소유권 모델](/blog/embedded/embedded-cpp/part3-10-ownership-model) — 객체 lifetime에 책임을 명확히 할당하는 owner, observer, borrower 모델을 다룹니다.
+[Part 3-10: 소유권 모델](/blog/embedded/embedded-cpp/part3-10-ownership-model) — 큐가 꽉 차거나 태스크가 멈출 때 버퍼를 누가 돌려주는지 타입에 적고, 콜백으로 빌려준 객체가 먼저 사라지는 문제를 다룹니다.

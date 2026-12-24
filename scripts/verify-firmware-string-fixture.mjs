@@ -1,25 +1,44 @@
 #!/usr/bin/env node
+// Builds the images of embedded-security ch09 from the published code blocks and
+// checks the printed results. Needs python3 and TC=<arm-none-eabi toolchain>/bin.
 import assert from 'node:assert/strict';
-import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
+import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-const work=mkdtempSync(join(tmpdir(),'firmware-strings-'));
-function run(exe,args){const p=spawnSync(exe,args,{cwd:work,encoding:'utf8',timeout:30000});if(p.error)throw p.error;assert.equal(p.status,0,p.stderr);return p.stdout;}
-const article=readFileSync('src/content/blog/embedded/embedded-security/chapter09-firmware-analysis.md','utf8');
-const c=article.match(/^```c title="fixture.c"\n([\s\S]*?)^```/m),sh=article.match(/^```bash title="fixture-strings.sh"\n([\s\S]*?)^```/m);assert.ok(c&&sh);
-writeFileSync(join(work,'fixture.c'),c[1]);writeFileSync(join(work,'fixture.sh'),'set -eu\nset -o pipefail\n'+sh[1]);
-const output=run('bash',['fixture.sh']);
-assert.match(output,/password=training-only/);assert.match(output,/tokenization is not a credential/);
-const elf=readFileSync(join(work,'fixture.o'));assert.equal(elf.subarray(0,4).toString('hex'),'7f454c46');assert.equal(elf[4],1);assert.equal(elf[5],1);assert.equal(elf.readUInt16LE(16),1);assert.equal(elf.readUInt16LE(18),40);
-for(const mode of ['-g','-g0']){
- run('clang',['--target=arm-none-eabi','-mcpu=cortex-m33','-mthumb','-O2',mode,'-DNDEBUG','-c','fixture.c','-o','comparison.o']);
- const strings=run('/usr/bin/strings',['-a','-n','8','comparison.o']);assert.match(strings,/password=training-only/);assert.match(strings,/tokenization is not a credential/);
+
+const TC = process.env.TC;
+if (!TC) { console.error('SKIPPED: set TC to the arm-none-eabi toolchain bin directory'); process.exit(3); }
+
+const article = readFileSync('src/content/blog/embedded/embedded-security/chapter09-firmware-analysis.md', 'utf8');
+const work = mkdtempSync(join(tmpdir(), 'firmware-strings-'));
+const files = ['startup.c', 'semi.h', 'link.ld', 'build.sh', 'diag.c', 'diag-v11.c', 'diag-v12.c', 'collide.c',
+  'vectors.py', 'load_base.py', 'fpcheck.py', 'fwcheck.py', 'policy.json'];
+for (const name of files) {
+  const blocks = [...article.matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```/gm)].filter((m) => m[1] === name);
+  assert.equal(blocks.length, 1, `${name}: ${blocks.length} code blocks`);
+  writeFileSync(join(work, name), blocks[0][2]);
 }
-writeFileSync(join(work,'clean.c'),'const char status[]="ready";\nconst unsigned char bytes[]={0,1,2,3,4,5};\n');
-run('clang',['--target=arm-none-eabi','-mcpu=cortex-m33','-mthumb','-O2','-g0','-DNDEBUG','-c','clean.c','-o','clean.o']);
-assert.doesNotMatch(run('/usr/bin/strings',['-a','-n','8','clean.o']),/password|secret|token/i);
-console.log(run('clang',['--version']).trim());
-console.log('PASS: unchanged article C and shell compiled to ELF32 little-endian ARM relocatable object; actual strings reports planted diagnostic and benign tokenization false positive.');
-console.log('PASS: both debug/no-debug NDEBUG builds retain text; independent clean object has no matching candidate. Not a secret detector benchmark.');
-console.log('No target firmware acquisition, readout, Ghidra/binwalk/radare2 execution, chroot, emulated firmware, network probing/fuzzing or CVE reproduction.');
+function run(exe, args, status = 0) {
+  const p = spawnSync(exe, args, {cwd: work, encoding: 'utf8', timeout: 60000});
+  if (p.error) throw p.error;
+  assert.equal(p.status, status, p.stdout + p.stderr);
+  return p.stdout;
+}
+
+assert.match(run('bash', ['build.sh']), /built:\s+554\s+449\s+141 bytes/);
+assert.match(run('python3', ['vectors.py', 'fw-app.bin']), /first guess\s+= 0x08000000/);
+assert.match(run('python3', ['load_base.py', 'fw.bin']), /0x08000000 {2}\(8 /);
+assert.match(run('python3', ['load_base.py', 'fw-app.bin']), /0x0800c000 {2}\(8 /);
+run('python3', ['load_base.py', 'fw-v12.bin'], 1);
+assert.equal(run('python3', ['fpcheck.py']).match(/0xa996404a/g).length, 2);
+
+const strings = (f) => run(join(TC, 'arm-none-eabi-strings'), ['-a', '-n', '6', f]);
+assert.match(strings('fw.bin'), /^unlockme-2024$/m);
+assert.doesNotMatch(strings('fw-v11.bin'), /unlockme|test-key/);
+assert.equal(strings('fw-v12.bin').trim(), 'TH-1 fw v1.2.0');
+
+assert.match(run('python3', ['fwcheck.py', 'policy.json', 'fw.bin'], 2), /^3 finding/m);
+assert.match(run('python3', ['fwcheck.py', 'policy.json', 'fw-v12.bin']), /^0 finding/m);
+run('python3', ['fwcheck.py', 'policy.json', 'fw.elf'], 1);
+console.log('PASS: ch09 images, load addresses, strings and fwcheck match the post. QEMU, radare2, Ghidra and binwalk steps are not run here.');

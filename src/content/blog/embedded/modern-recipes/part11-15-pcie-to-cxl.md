@@ -104,7 +104,7 @@ node scripts/verify-modern-recipes-pcie-cxl.mjs --capture
 | Root Port `0c:00.0` | `188h` | `0026h / 0002h / 0006h` | io+mem / io / io+mem |
 | Type 3 `0d:00.0` | `170h` | `0026h / 0002h / 0026h` | io+mem / io / io+mem |
 
-예를 들어 `0026h & 0007h = 0006h`입니다. 비트 1과 2가 켜져 있어 io와 mem을 뜻하고, 비트 0은 꺼져 있어 cache 지원은 없습니다. 상위의 비트 5는 이 프로토콜 마스크에 포함하지 않습니다. PCI 주소와 DVSEC 위치는 이 실행의 값이며 수집기는 연결된 목록을 따라 실제 위치를 찾습니다.
+예를 들어 `0026h & 0007h = 0006h`입니다. 비트 1과 2가 켜져 있어 io와 mem을 뜻하고, 비트 0은 꺼져 있어 cache 지원은 없습니다. 상위의 비트 5(68B Flit 모드)는 이 프로토콜 마스크에 포함하지 않습니다. Root Port의 Status만 비트 5가 꺼진 것은 QEMU의 `cxl-rp`가 기본으로 256B Flit 모드(`x-256b-flit=on`)로, `cxl-type3`은 68B 모드로 설정되기 때문입니다. PCI 주소와 DVSEC 위치는 이 실행의 값이며 수집기는 연결된 목록을 따라 실제 위치를 찾습니다.
 
 두 포트의 지원 비트는 모두 io+mem이지만, Root Port를 Type 3 장치라고 부르지는 않습니다. `mem0`가 Type 3인 것은 이 실습에서 `cxl-type3` 모델로 구성한 끝단 장치이기 때문입니다. 또한 Control의 mem이 0인데 Status의 mem이 1인 관측을 같은 값으로 덮어쓰지 않습니다. QEMU 보고값은 실제 링크 트레이닝을 거친 결과나 호스트 메모리 읽기 성공의 증거가 아닙니다.
 

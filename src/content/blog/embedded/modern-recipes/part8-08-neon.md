@@ -200,5 +200,5 @@ Cross compile과 disassembly는 대상 명령이 생성됐는지 확인하지만
 
 - [8-07: SIMD](/blog/embedded/modern-recipes/part8-07-simd)
 - [8-09: 스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis)
-- [8-03: Cache Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment)
+- [8-03: Cache Line Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment)
 - [PE 2-09: SIMD NEON](/blog/embedded/performance-engineering/part2-09-simd-neon)

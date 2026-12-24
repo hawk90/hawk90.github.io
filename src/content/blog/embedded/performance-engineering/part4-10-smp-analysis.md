@@ -103,11 +103,20 @@ numactl --cpunodebind=0 --membind=0 ./prog
 ```
 
 ```c
-struct bitmask *node_mask = numa_allocate_nodemask();
-numa_bitmask_setbit(node_mask, 0);
-numa_set_membind(node_mask);            /* 이후 할당을 node 0으로 */
-void *buf = numa_alloc_onnode(size, 0); /* 특정 버퍼만 node 0에 */
+unsigned long node_mask = 1UL << 0;     /* node 0 */
+void *buf = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+if (buf == MAP_FAILED)
+    return -1;
+if (mbind(buf, size, MPOL_PREFERRED, &node_mask,
+          sizeof node_mask * 8 + 1, 0) < 0) {   /* <numaif.h>, -lnuma */
+    munmap(buf, size);
+    return -1;                          /* no such node, or not allowed */
+}
 ```
+
+`mbind()`가 성공해도 자리가 모자라면 다른 node에 놓일 수 있습니다. 놓인 자리를 세는 방법은 [8-06](/blog/embedded/modern-recipes/part8-06-numa)에 있습니다.
 
 v6.12 [`numa_memory_policy.rst`](https://docs.kernel.org/admin-guide/mm/numa_memory_policy.html)에 따르면 부팅 후 기본 정책은 "local allocation"이고, page를 할당하는 CPU의 node에서 시작합니다. 그래서 초기화 thread 하나가 큰 버퍼를 먼저 건드리면 전부 그 node에 놓입니다. Node 사이 지연·대역폭 차이는 이 글에서 재지 않았습니다. 이 guest의 `numactl --hardware`는 `available: 1 nodes (0)`였습니다. Node 간 비용은 [4-09](/blog/embedded/performance-engineering/part4-09-cache-coherency#numa--multi-socket-coherency)와 [3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)에서 다룹니다.
 
@@ -124,7 +133,7 @@ FreeRTOS-Kernel의 `History.txt`는 V11.0.0(2023년 12월 18일)을 "the first t
 vTaskCoreAffinitySet(task_handle, (1 << 0));   /* core 0에서만 실행 */
 ```
 
-같은 저장소의 `portable/ThirdParty/GCC/`에는 RP2040, Xtensa_ESP32 같은 포트가 있고, `History.txt`에는 Armv8-M 포트와 Cortex-R82 포트의 SMP 지원 추가가 기록돼 있습니다.
+이 저장소에서 SMP를 지원하는 포트는 RP2040, XCORE.AI, Renesas F1Kx이고, V11.3.0에 Cortex-R82, V11.3.1에 Armv8-M이 더해졌습니다. Armv8-M에서는 TrustZone과 MPU를 쓰지 않는 Cortex-M33(`ARM_CM33_NTZ`)만 허용되고 다른 구성은 `#error`로 막힙니다. 같은 저장소의 `Xtensa_ESP32` 포트는 이 SMP 커널용이 아닙니다. ESP32의 듀얼 core SMP는 ESP-IDF의 별도 커널이 맡습니다. 두 core에서 직접 돌린 결과는 [RTOS 4-07](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)에 있습니다.
 
 ## Zephyr SMP
 

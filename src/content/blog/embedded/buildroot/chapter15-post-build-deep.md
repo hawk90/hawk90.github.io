@@ -401,5 +401,5 @@ capability처럼 이미지 메타데이터에 의존하는 설정은 *생성된 
 - [Ch 13: U-Boot 통합 — bootloader·환경변수·FIT 이미지](/blog/embedded/buildroot/chapter13-uboot-integration) — post-image에서 만드는 FIT 이미지의 *부트로더 쪽 절반*.
 - [Ch 16: OTA·이미지 업데이트 — RAUC·SWUpdate·Mender](/blog/embedded/buildroot/chapter16-ota) — post-image 산출물을 *업데이트 번들*로 묶기.
 - [Ch 18: 보안·SBOM·라이선스 — 이미지 서명과 공급망](/blog/embedded/buildroot/chapter18-security-cve) — secure boot signing 흐름을 *공급망 관점*에서 재정리.
-- [BSP Development Ch 17: 이미지 빌드와 배포](/blog/embedded/bsp/chapter17-image-packaging) — BSP 관점의 partition layout·서명 흐름.
+- [BSP Development Ch 17: 이미지 패키징](/blog/embedded/bsp/chapter17-image-packaging) — `genimage`로 만든 이미지의 배치를 굽기 전에 검사하는 방법
 - [원문 — Buildroot Manual §9.10: post-build, post-fakeroot, post-image scripts](https://buildroot.org/downloads/manual/manual.html)

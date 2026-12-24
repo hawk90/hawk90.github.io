@@ -1,0 +1,45 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=0.19cm, y=1cm,
+  lab/.style={font=\sffamily\footnotesize, anchor=east, text=inkc},
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% x = tick; every edge comes from story() in inversion.c
+\newcommand{\cpu}[5]{\filldraw[fill=#1fill, draw=#1bord] (#2,#4) rectangle (#3,#4+0.5); \node[txt] at ({(#2+#3)/2},#4+0.25) {#5};}
+\newcommand{\waits}[4]{\draw[draw=conbord, dashed, line width=0.7pt] (#1,#3) rectangle (#2,#3+0.5); \node[txt] at ({(#1+#2)/2},#3+0.25) {#4};}
+
+% panel 1: binary semaphore
+\node[head] at (-9,6.55) {binary semaphore};
+\node[lab] at (-1,5.85) {H (4)};
+\node[lab] at (-1,5.15) {M (3)};
+\node[lab] at (-1,4.45) {L (1)};
+\waits{2}{60}{5.6}{L의 잠금을 기다림: 58 tick}
+\cpu{con}{60}{65}{5.6}{5}
+\cpu{cli}{3}{53}{4.9}{잠금과 상관없는 일: 50 tick}
+\cpu{imp}{0}{3}{4.2}{3}
+\cpu{imp}{53}{60}{4.2}{7}
+\node[txt] at (28,4.45) {잠금을 쥔 채 M에 밀려 멈춤};
+
+% panel 2: mutex
+\node[head] at (-9,3.35) {mutex};
+\node[lab] at (-1,2.65) {H (4)};
+\node[lab] at (-1,1.95) {M (3)};
+\node[lab] at (-1,1.25) {L (1$\to$4$\to$1)};
+\waits{2}{10}{2.4}{8 tick}
+\cpu{con}{10}{15}{2.4}{5}
+\cpu{cli}{15}{65}{1.7}{3에 깨어났지만 15부터 돎: 50 tick}
+\cpu{imp}{0}{10}{1.0}{10 tick}
+\node[txt, anchor=west] at (11,1.25) {H의 우선순위로 올라 M보다 먼저 끝냄};
+
+\draw[draw=edgesc] (0,0.6) -- (67,0.6);
+\foreach \t in {0,10,...,60} { \draw[draw=edgesc] (\t,0.6) -- (\t,0.48); \node[txt, anchor=north] at (\t,0.45) {\t}; }
+\node[txt, anchor=north] at (66,0.45) {tick};
+\end{tikzpicture}
+\end{document}

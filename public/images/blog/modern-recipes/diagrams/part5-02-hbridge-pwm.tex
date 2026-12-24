@@ -18,7 +18,7 @@
 \def\T{4.0}
 \def\dC{2.0}
 
-\node[lbl, anchor=east] at (-0.3, 1.0) {Motor V};
+\node[lbl, anchor=east] at (-0.3, 1.0) {모터 양단};
 \foreach \i in {0, 1, 2} {
   \pgfmathsetmacro{\x}{\i*\T}
   \draw[sig]
@@ -35,7 +35,7 @@
 
 % Duty annotation
 \draw[<->, draw=mutec, line width=0.3pt] (0, 1.85) -- (\dC, 1.85);
-\node[sublbl, anchor=south] at (\dC/2, 1.85) {25 μs duty};
+\node[sublbl, anchor=south] at (\dC/2, 1.85) {25 μs on};
 \draw[<->, draw=mutec, line width=0.3pt] (\dC, 1.85) -- (\T, 1.85);
 \pgfmathsetmacro{\xmid}{(\dC + \T)/2}
 \node[sublbl, anchor=south] at (\xmid, 1.85) {25 μs off};

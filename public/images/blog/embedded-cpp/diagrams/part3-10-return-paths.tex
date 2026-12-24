@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, text=inkc,
+              minimum width=3.6cm, minimum height=1.5cm},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  own/.style={->, >=Stealth, draw=okbord, line width=0.9pt},
+  raw/.style={->, >=Stealth, draw=conbord, line width=0.9pt, dashed}
+]
+\node[box, draw=okbord, fill=okfill]   (s) at (0,0)    {센서 태스크\\[3pt]\ttfamily MessagePtr m};
+\node[box, draw=conbord, fill=confill, dashed] (q) at (7.2,0)  {큐\\[3pt]\ttfamily Message*};
+\node[box, draw=okbord, fill=okfill]   (l) at (14.4,0) {로그 태스크\\[3pt]\ttfamily MessagePtr m};
+
+\draw[raw] (s.east) -- (q.west);
+\node[tag] at (3.6,0.75) {release()\\[2pt]xQueueSend()};
+\draw[raw] (q.east) -- (l.west);
+\node[tag] at (10.8,0.75) {xQueueReceive()\\[2pt]MessagePtr(raw)};
+
+\node[box, draw=absbord, fill=absfill, minimum width=18cm, minimum height=1.0cm] (p) at (7.2,-4.2)
+  {풀: 슬롯 4개, 슬롯마다 사용 중 표시};
+
+\draw[own] (-1.2,-3.7) -- (-1.2,-0.75);
+\node[tag, anchor=east] at (-1.4,-2.2) {take\_message()};
+\draw[own] (1.2,-0.75) -- (1.2,-3.7);
+\node[tag, anchor=west] at (1.4,-2.2) {전송 실패:\\[2pt]소멸자가 반납};
+\draw[raw] (7.2,-0.75) -- (7.2,-3.7);
+\node[tag, anchor=west] at (7.4,-2.2) {종료: drain()을\\[2pt]부르면 반납};
+\draw[own] (14.4,-0.75) -- (14.4,-3.7);
+\node[tag, anchor=west] at (14.6,-2.2) {다 씀:\\[2pt]소멸자가 반납};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  bar/.style={draw=#1bord, fill=#1fill, line width=0.6pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  row/.style={font=\sffamily\small, text=inkc, anchor=east, align=right}]
+% 1 cm = 80 MB; node 0 bars start at x=0, node 1 bars start at x=11
+\node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (0,1.1) {노드 0 (DDR)};
+\node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (11,1.1) {노드 1 (CXL)};
+\node[font=\sffamily\bfseries\small, text=inkc] at (20.6,1.1) {CXL로 가는 읽기};
+\foreach \y/\t in {0/{기본값\\기록을 먼저 씀}, -2/{색인을 먼저 씀}, -4/{기록만\\노드 1 선호}}
+  \node[row] at (-0.3,\y) {\t};
+
+\draw[bar=neut] (0,-0.5) rectangle (7.5,0.5);      \node at (3.75,0) {기록 600};
+\draw[bar=prp] (7.5,-0.5) rectangle (8.95,0.5);     \node at (8.22,0) {116};
+\draw[bar=prp] (11,-0.5) rectangle (12.05,0.5);     \node at (11.52,0) {84};
+\node[font=\sffamily\bfseries\normalsize] at (20.6,0) {31\%};
+
+\draw[bar=prp] (0,-2.5) rectangle (2.5,-1.5);       \node at (1.25,-2) {색인 200};
+\draw[bar=neut] (2.5,-2.5) rectangle (8.75,-1.5);  \node at (5.62,-2) {기록 500};
+\draw[bar=neut] (11,-2.5) rectangle (12.25,-1.5);  \node at (11.62,-2) {100};
+\node[font=\sffamily\bfseries\normalsize] at (20.6,-2) {4\%};
+
+\draw[bar=prp] (0,-4.5) rectangle (2.5,-3.5);       \node at (1.25,-4) {색인 200};
+\draw[bar=neut] (11,-4.5) rectangle (18.5,-3.5);   \node at (14.75,-4) {기록 600};
+\node[font=\sffamily\bfseries\normalsize] at (20.6,-4) {25\%};
+
+\draw[bar=prp] (0,-6.1) rectangle (0.5,-5.7);  \node[lab, anchor=west] at (0.6,-5.9) {색인: 읽기의 75\%};
+\draw[bar=neut] (5,-6.1) rectangle (5.5,-5.7); \node[lab, anchor=west] at (5.6,-5.9) {기록: 읽기의 25\%};
+\node[lab, anchor=west] at (11,-5.9) {막대 안의 수는 MB};
+\end{tikzpicture}
+\end{document}

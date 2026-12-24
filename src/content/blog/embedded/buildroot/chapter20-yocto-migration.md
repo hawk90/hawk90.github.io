@@ -70,7 +70,7 @@ Ch 14에서 잰 것처럼 Buildroot는 `make clean` 뒤에 ccache가 있어도 �
 | `package/<name>/*.patch` | `SRC_URI += "file://<patch>"` | 패치 |
 | `configs/<board>_defconfig` | `conf/machine/<board>.conf` + image recipe | 보드 정의와 패키지 선택이 분리됨 |
 | `BR2_EXTERNAL` | `meta-<layer>` (`bblayers.conf`) | 외부 트리 |
-| `BR2_PACKAGE_<X>=y` | `IMAGE_INSTALL += "x"` | `core-image-minimal.bb`는 `IMAGE_INSTALL = "packagegroup-core-boot ${CORE_IMAGE_EXTRA_INSTALL}"` |
+| `BR2_PACKAGE_<X>=y` | `IMAGE_INSTALL:append = " x"` | `core-image-minimal.bb`는 `IMAGE_INSTALL = "packagegroup-core-boot ${CORE_IMAGE_EXTRA_INSTALL}"` |
 | `BR2_TARGET_GENERIC_HOSTNAME` | `hostname:pn-base-files = "..."` | `base-files_3.0.14.bb` 68행 주석이 이 방법을 안내하고, 기본값은 `${MACHINE}` |
 | `system/skeleton/` | `recipes-core/base-files/` | 기본 rootfs 골격 |
 | `make sdk` | `bitbake -c populate_sdk <image>` | SDK |
@@ -86,8 +86,6 @@ Ch 14에서 잰 것처럼 Buildroot는 `make clean` 뒤에 ccache가 있어도 �
 가장 안전한 이전은 *한 번에 전환*하지 않는 것입니다. 기존 제품의 firmware는 Buildroot로 유지하고, *새로 시작하는 제품 라인*만 Yocto로 진행합니다. 두 시스템을 병행하는 동안 같은 패키지를 양쪽에서 빌드해 산출물을 비교할 수 있다는 것이 이 방식의 이점입니다.
 
 비교는 Buildroot가 이미 만들어 주는 자료로 시작합니다. Ch 6에서 인용한 매뉴얼 "Migrating from older versions"의 *General approach*는 Buildroot 버전을 올릴 때 `make graph-size`가 만드는 `file-size-stats.csv`를 전후로 비교하라고 권합니다. 같은 방법을 Yocto 이전에도 쓸 수 있습니다. Buildroot 쪽 `file-size-stats.csv`와 Yocto 이미지의 파일 목록을 대조하면 빠진 파일과 새로 생긴 큰 파일이 드러납니다.
-
-이 글의 이전 판은 Buildroot 트리를 Yocto recipe 하나로 감싸는 `meta-buildroot` 레이어를 소개했습니다. OpenEmbedded Layer Index API에서 `name:meta-buildroot`, `name__icontains:buildroot`로 검색하면 빈 목록(`[]`)이 돌아와, 공개된 레이어로 확인할 수 없어 그 절을 삭제했습니다.
 
 ## recipe 변환 예 — .mk → .bb
 
@@ -145,7 +143,7 @@ do_install() {
 
 차이는 다음과 같습니다. Buildroot는 *make 함수*(`MYAPP_BUILD_CMDS`)로 호출되는 매크로 패턴인 반면, OE는 `do_compile`·`do_install` 같은 *task 함수*로 분해됩니다. Buildroot의 `TARGET_CC`가 OE에서는 `CC`이고, `TARGET_DIR`은 `${D}`, `/usr/bin`은 `${bindir}`로 바뀝니다. `S`는 지정하지 않으면 `bitbake.conf` 410행의 `S = "${WORKDIR}/${BP}"`가 기본값이라, tarball 최상위 디렉터리 이름이 `<pn>-<pv>`와 다를 때만 적습니다.
 
-OE는 설치된 파일을 `${PN}`, `${PN}-dev`, `${PN}-dbg` 같은 여러 패키지로 *자동 분할*합니다(`bitbake.conf` 327행 `PACKAGES`). 분할 규칙은 `FILES:<패키지>` 변수가 정합니다. 기본 `FILES:${PN}`에는 `${bindir}/*`와 함께 `${sysconfdir}`이 이미 들어 있어, `/etc/myapp.conf`는 따로 적지 않아도 main package에 포함됩니다. 이 글의 이전 판은 `FILES:${PN} += "${sysconfdir}/myapp.conf"`가 없으면 파일이 빠진다고 적었는데, oe-core의 기본값과 맞지 않아 지웠습니다. 별도 선언이 필요한 경우는 `/opt`처럼 기본 목록에 없는 경로에 설치할 때입니다.
+OE는 설치된 파일을 `${PN}`, `${PN}-dev`, `${PN}-dbg` 같은 여러 패키지로 *자동 분할*합니다(`bitbake.conf` 327행 `PACKAGES`). 분할 규칙은 `FILES:<패키지>` 변수가 정합니다. 기본 `FILES:${PN}`에는 `${bindir}/*`와 함께 `${sysconfdir}`이 이미 들어 있어, `/etc/myapp.conf`는 따로 적지 않아도 main package에 포함됩니다. 별도 선언이 필요한 경우는 `/opt`처럼 기본 목록에 없는 경로에 설치할 때입니다.
 
 ## defconfig → MACHINE conf
 
@@ -182,7 +180,7 @@ LICENSE = "MIT"
 
 inherit core-image
 
-IMAGE_INSTALL += " \
+IMAGE_INSTALL:append = " \
     myapp \
     openssh \
     curl \
@@ -196,7 +194,7 @@ IMAGE_FEATURES += "ssh-server-openssh"
 
 ## 빌드 시간 비교
 
-이 글의 이전 판에는 "Buildroot 32분 / Yocto 110분" 같은 비교표가 있었지만, 측정 환경과 기록이 없어 삭제했습니다. 이 시리즈가 실제로 잰 것은 Buildroot 쪽뿐입니다. Ch 1에서 `qemu_aarch64_virt_defconfig` 첫 빌드, Ch 14에서 ccache와 per-package directories를 켜고 끈 빌드 시간을 같은 사양의 VM에서 측정했습니다.
+이 시리즈가 실제로 잰 것은 Buildroot 쪽뿐입니다. Ch 1에서 `qemu_aarch64_virt_defconfig` 첫 빌드, Ch 14에서 ccache와 per-package directories를 켜고 끈 빌드 시간을 같은 사양의 VM에서 측정했습니다.
 
 Yocto와 비교하려면 같은 호스트에서 같은 패키지 집합으로 다음을 따로 재야 합니다.
 
@@ -215,7 +213,7 @@ Yocto와 비교하려면 같은 호스트에서 같은 패키지 집합으로 �
 
 | 항목 | Buildroot | Yocto/OE |
 |---|---|---|
-| **릴리스 지원 기간** | 매뉴얼 "Release Engineering": LTS(매년 `.02`)는 *다음 LTS의 첫 bugfix 릴리스*까지, 일반 릴리스는 다음 릴리스의 첫 bugfix까지 | Yocto Project 릴리스 페이지의 LTS 일정 확인 |
+| **릴리스 지원 기간** | 홀수 해 `.02`만 LTS로 3년 지원, 일반 릴리스는 다음 릴리스까지([Buildroot LTS](https://buildroot.org/lts.html)) | LTS는 2년마다 나오고 4년 지원(6.0.5 Reference Manual, Release Process) |
 | **빌드 디버깅** | `make V=1`, `make printvars`로 변수 펼쳐 보기 | `bitbake -e <recipe>`, task 로그(`temp/log.do_*`) |
 | **외부 트리 덧씌우기** | 불가 (같은 이름 재정의는 오류) | `.bbappend`, 레이어 우선순위 |
 | **SDK 확장** | 불가 (재발급) | eSDK + `devtool` |
@@ -274,7 +272,7 @@ Yocto와 비교하려면 같은 호스트에서 같은 패키지 집합으로 �
 - [Ch 1: Buildroot가 푸는 문제 — Yocto와의 비교](/blog/embedded/buildroot/chapter01-problem) — 이 시리즈의 출발점이자 두 시스템의 철학적 트레이드오프
 - [Ch 11: Toolchain 선택 — internal vs external](/blog/embedded/buildroot/chapter11-toolchain) — 두 시스템에서 toolchain 처리 방식의 차이
 - [Ch 14: Caching — ccache·per-package directories·dl 공유](/blog/embedded/buildroot/chapter14-build-caching) — Buildroot의 caching과 Yocto sstate의 구조적 차이
-- [BSP Development Ch 16: Buildroot/Yocto와 BSP — rootfs 통합](/blog/embedded/bsp/chapter16-rootfs) — BSP 관점에서 빌드 시스템 선택
+- [BSP Development Ch 16: RootFS 통합](/blog/embedded/bsp/chapter16-rootfs) — 같은 보드 조각을 Buildroot와 Yocto 양쪽에 담아 비교하고 고르는 기준
 - [원문 — Yocto Mega-Manual](https://docs.yoctoproject.org/singleindex.html)
 - [원문 — Yocto Project 5.0 Reference Manual](https://docs.yoctoproject.org/5.0/ref-manual/index.html)
 - [원문 — Buildroot Manual](https://buildroot.org/downloads/manual/manual.html)

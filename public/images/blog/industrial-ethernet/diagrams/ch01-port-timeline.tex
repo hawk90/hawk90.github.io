@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1.55cm, y=1cm,
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% unit x = 1 ms. A full-size frame takes 1.23 ms, the command 0.08 ms.
+\newcommand{\img}[2]{\draw[fill=clifill, draw=clibord] (#1,#2) rectangle ++(1.23,0.6);
+  \node[small] at (#1+0.615,#2+0.3) {사진};}
+\newcommand{\cmd}[2]{\draw[fill=focusc, draw=focusc] (#1,#2) rectangle ++(0.08,0.6);}
+% ---- grid: ms after the tick
+\foreach \t in {-2,-1,0,1,2,3,4,5,6} {
+  \draw[draw=gridc] (\t,-5.35) -- (\t,1.25);
+  \node[small, anchor=north, text=mutec] at (\t,-5.4) {\t};
+}
+\node[small, anchor=north, text=mutec] at (2,-5.95) {명령이 큐에 들어온 순간부터의 시간 (ms)};
+\draw[draw=absbord, line width=1.1pt] (0,-5.35) -- (0,1.25);
+\draw[draw=focusc, dashed, line width=0.9pt] (1,-5.35) -- (1,1.25);
+\node[small, anchor=south, text=absbord] at (-0.35,1.3) {명령이 큐에 들어옴};
+\node[small, anchor=south, text=focusc] at (1.35,1.3) {허용 1 ms};
+% ---- row 1: one queue
+\node[head] at (-5.7,0.3) {한 줄로 섬};
+\img{-1.69}{0} \img{-0.46}{0} \img{0.77}{0} \img{2.0}{0} \img{3.23}{0}
+\cmd{4.46}{0} \img{4.54}{0}
+% ---- row 2: priority queue
+\node[head] at (-5.7,-1.9) {우선순위 큐};
+\img{-1.69}{-2.2} \img{-0.46}{-2.2} \cmd{0.77}{-2.2} \img{0.85}{-2.2} \img{2.08}{-2.2} \img{3.31}{-2.2} \img{4.54}{-2.2}
+% ---- row 3: time slot
+\node[head] at (-5.7,-4.1) {시간 나누기};
+\img{-1.62}{-4.4} \cmd{0}{-4.4} \img{1.0}{-4.4} \img{2.23}{-4.4} \img{3.46}{-4.4} \img{4.69}{-4.4}
+% ---- notes
+\node[small, anchor=west] at (-5.7,-0.35) {앞의 사진 프레임 네 개를 기다림};
+\node[small, anchor=west] at (-5.7,-2.55) {나가던 프레임 하나만 기다림};
+\node[small, anchor=west] at (-5.7,-4.75) {케이블이 비어 있어 바로 나감};
+\end{tikzpicture}
+\end{document}

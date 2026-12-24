@@ -1,0 +1,43 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  st/.style={rectangle, rounded corners=3pt, line width=0.5pt, text width=31mm, minimum height=15mm, align=center, font=\sffamily\small},
+  lo/.style={st, draw=absbord, fill=absfill},
+  hi/.style={st, draw=clibord, fill=clifill},
+  op/.style={font=\sffamily\scriptsize, text=inkc, align=center},
+  bitf/.style={rectangle, line width=0.5pt, minimum height=11mm, align=center, font=\sffamily\small, outer sep=0pt}
+]
+% top lane: tREFI
+\node[hi] (a1) at (0, 0)    {\textbf{tREFI (최댓값)}\\[2pt] 3904 ns};
+\node[hi] (a2) at (5.3, 0)  {DRAM 클록\\[2pt] 7808};
+\node[hi] (a3) at (10.6, 0) {컨트롤러 클록\\[2pt] 3904};
+\node[hi] (a4) at (15.9, 0) {32클록 단위\\[2pt] 122 = 0x7a};
+\draw[arr] (a1) -- node[op, above=1pt] {÷ 0.5 ns} node[op, below=1pt] {내림} (a2);
+\draw[arr] (a2) -- node[op, above=1pt] {÷ 2} node[op, below=1pt] {내림} (a3);
+\draw[arr] (a3) -- node[op, above=1pt] {÷ 32} node[op, below=1pt] {내림} (a4);
+% register
+\node[bitf, draw=neutbord, fill=neutfill, minimum width=20mm] (r1) at (4.6, -3.1) {0};
+\node[bitf, draw=clibord, fill=clifill, minimum width=36mm, right=0pt of r1] (r2) {0x07a};
+\node[bitf, draw=neutbord, fill=neutfill, minimum width=22mm, right=0pt of r2] (r3) {0};
+\node[bitf, draw=absbord, fill=absfill, minimum width=34mm, right=0pt of r3] (r4) {0x17c};
+\node[op, above=2pt of r1] {31:28};
+\node[op, above=2pt of r2] {27:16};
+\node[op, above=2pt of r3] {15:10};
+\node[op, above=2pt of r4] {9:0};
+\node[font=\sffamily\small, text=inkc, anchor=east, align=right] at (3.2, -3.1) {0x3d400064\\[2pt] = \textbf{0x007a017c}};
+% bottom lane: tRFCab
+\node[lo] (b1) at (0, -6.2)    {\textbf{tRFCab (최솟값)}\\[2pt] 380 ns};
+\node[lo] (b2) at (5.3, -6.2)  {DRAM 클록\\[2pt] 760};
+\node[lo] (b3) at (10.6, -6.2) {컨트롤러 클록\\[2pt] 380 = 0x17c};
+\draw[arr] (b1) -- node[op, above=1pt] {÷ 0.5 ns} node[op, below=1pt] {올림} (b2);
+\draw[arr] (b2) -- node[op, above=1pt] {÷ 2} node[op, below=1pt] {올림} (b3);
+\draw[arr] (a4.south) |- ++(0, -0.55) -| (r2.north |- 0, -1.95);
+\draw[arr] (b3.north) -- ++(0, 0.6) -| (r4.south);
+\end{tikzpicture}
+\end{document}

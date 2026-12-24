@@ -206,7 +206,7 @@ Buildroot의 BeagleBone defconfig가 반례입니다. 메인라인 커널에 `am
 - **Ch 2**: SoC 데이터시트를 *어디부터* 읽어야 하는가.
 - **Ch 3**: 디바이스 트리 설계. SoC dtsi 상속과 보드 dts 작성.
 - **Ch 4**: pin mux와 clock — 가장 보드-특화된 초기화.
-- **Ch 5**: DDR 매개변수 — vendor tool 사용법, 잘못된 값의 증상.
+- **Ch 5**: DDR 매개변수 — 데이터시트의 시간이 레지스터 값이 되는 과정, 잘못된 값을 찾는 방법.
 - **Ch 6**: U-Boot 보드 포팅 — defconfig부터 첫 시리얼 출력까지.
 - **Ch 7**: TF-A와 TrustZone 통합 (ARMv8 보드).
 

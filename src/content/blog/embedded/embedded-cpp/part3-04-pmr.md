@@ -111,7 +111,7 @@ for (int i = 0; i < 100; ++i) v.push_back(i);
 // mr 소멸 또는 release() 호출 시 일괄 reset
 ```
 
-[Part 3-02의 Arena](/blog/embedded/embedded-cpp/part3-02-custom-allocator-basics)와 같은 아이디어이며, frame allocator에 적합합니다.
+[Part 3-02의 Arena](/blog/embedded/embedded-cpp/part3-02-custom-allocator-basics)와 비슷한 아이디어이며, frame allocator에 적합합니다. 다만 Part 3-02의 Arena와 달리 마지막 블록도 `release()`를 부를 때까지 돌려받지 않습니다.
 
 ## 임베디드 — Static buffer pool
 
@@ -157,7 +157,7 @@ std::pmr::unsynchronized_pool_resource pool(opts);
 std::pmr::vector<int> v(&pool);
 ```
 
-unsynchronized_pool_resource는 다중 크기 등급과 chunk 재사용을 제공합니다. upstream을 따로 주지 않으면 default resource(초기값 `new_delete_resource`)를 씁니다. 호출을 세는 resource를 upstream으로 끼우고 기본 `pool_options`로 `push_back` 한 번만 해 보면, libstdc++(g++-16)는 upstream을 3번(총 1,744바이트), libc++(Clang 23.1.5)는 2번(총 1,336바이트) 불렀습니다. 위 `opts`(16, 256)로는 3번 608바이트, 2번 248바이트였습니다. 원소 4바이트 하나에 관리 구조와 chunk를 수백 바이트에서 1KB 넘게 받아 온 것이고, 그 크기는 라이브러리와 옵션마다 다릅니다. heap을 금지한 시스템이라면 upstream을 `monotonic_buffer_resource` 같은 정적 버퍼로 둡니다. 위 지정 초기화 문법은 C++20이 필요합니다. C++17에서는 pool_options opts{} 선언 뒤 멤버를 대입합니다.
+unsynchronized_pool_resource는 다중 크기 등급과 chunk 재사용을 제공합니다. upstream을 따로 주지 않으면 default resource(초기값 `new_delete_resource`)를 씁니다. 호출을 세는 resource를 upstream으로 끼우고 기본 `pool_options`로 `push_back` 한 번만 해 보면, libstdc++(g++-16)는 upstream을 3번(총 1,744바이트), libc++(Clang 23.1.5)는 2번(총 1,336바이트) 불렀습니다. 위 `opts`(16, 256)로는 3번 608바이트, 2번 248바이트였습니다. Cortex-M4(Arm GNU Toolchain 14.2.Rel1)에서는 기본 옵션으로 3번 1,552바이트, `opts`로 3번 496바이트였습니다. 원소 4바이트 하나에 관리 구조와 chunk를 수백 바이트에서 1KB 넘게 받아 온 것이고, 그 크기는 라이브러리와 옵션마다 다릅니다. heap을 금지한 시스템이라면 upstream을 `monotonic_buffer_resource` 같은 정적 버퍼로 둡니다. 위 지정 초기화 문법은 C++20이 필요합니다. C++17에서는 pool_options opts{} 선언 뒤 멤버를 대입합니다.
 
 ## Custom memory_resource — 직접 정의
 
@@ -397,7 +397,7 @@ int main() {
 
 ## 근거와 검증 범위
 
-2026-11-16에 `pmr-check.cpp`와 호출 계측을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. 이 글의 ARM 툴체인에는 libstdc++가 없어 `<memory_resource>`를 Cortex-M용으로 빌드하지 못했고, 보드 실행·WCET은 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
+2026-11-16에 `pmr-check.cpp`와 호출 계측을 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 macOS arm64 host에서 실행했습니다. Arm GNU Toolchain 14.2.Rel1로도 `pmr-check.cpp`를 빌드해 QEMU의 Cortex-M4에서 실행했습니다. `-fno-rtti -DIDENTITY_ONLY`로 빌드한 것과 예외·RTTI를 켠 것 모두 종료 코드가 0이었습니다. 실물 보드 실행과 WCET 측정은 하지 않았습니다. 다른 이름 없는 코드 블록은 주변에 정의한 장치 API를 가정하는 부분 예제이며 하나의 translation unit으로 합치지 않습니다.
 
 - [memory_resource와 표준 resource 계약](https://eel.is/c++draft/mem.res)
 
@@ -410,4 +410,4 @@ int main() {
 
 ## 다음 글
 
-[Part 3-05: No-Exception 설계](/blog/embedded/embedded-cpp/part3-05-no-exception-design) — `-fno-exceptions` 환경에서 에러를 처리하는 패턴을 다룹니다. std::optional, error code, expected가 등장합니다.
+[Part 3-05: No-Exception 설계](/blog/embedded/embedded-cpp/part3-05-no-exception-design) — `-fno-exceptions`로 빌드한 펌웨어가 말없이 멈추는 이유를 따라가고, 오류 코드·`std::optional`·`std::expected`를 호출하는 쪽의 판단과 크기로 비교합니다.

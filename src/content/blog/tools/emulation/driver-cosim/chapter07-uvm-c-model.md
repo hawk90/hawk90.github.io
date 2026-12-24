@@ -197,7 +197,7 @@ golden [19 22 43 50], overflow -> -2, 1x1x1 extreme = 1073741824, invalid -> -1:
 
 ### driver의 software fallback
 
-driver의 fallback도 같은 함수를 부릅니다. 이전 판은 `matmul_ref`의 반환값을 버리고 항상 0을 돌려줬는데, 그러면 overflow(-2)나 잘못된 차원(-1)이 성공으로 보고됩니다. 반환값을 그대로 올려야 합니다.
+driver의 fallback도 같은 함수를 부릅니다. `matmul_ref`의 반환값을 버리고 0을 돌려주면 overflow(-2)나 잘못된 차원(-1)이 성공으로 보고되므로, 반환값을 그대로 올려야 합니다.
 
 ```c
 // my_driver.c (스케치: struct device와 hw_matmul은 driver 쪽 정의)

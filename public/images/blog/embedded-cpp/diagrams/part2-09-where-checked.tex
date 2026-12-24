@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  stage/.style={cls, minimum width=42mm, minimum height=15mm, text width=39mm, draw=absbord, fill=absfill},
+  drop/.style={cls, minimum width=42mm, minimum height=15mm, text width=39mm, draw=clibord, fill=clifill},
+  stop/.style={cls, minimum width=42mm, minimum height=15mm, text width=39mm, draw=conbord, fill=confill},
+  good/.style={cls, minimum width=42mm, minimum height=15mm, text width=39mm, draw=okbord, fill=okfill},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\node[stage] (sig)  at (0, 3.2)    {1. 시그니처에 T 넣기\\[2pt]\footnotesize enable\_if, requires};
+\node[stage] (pick) at (6.0, 3.2)  {2. 남은 후보에서 고르기};
+\node[stage] (body) at (12.0, 3.2) {3. 고른 함수의 본문 만들기\\[2pt]\footnotesize static\_assert, if constexpr};
+\node[good] (code) at (18.0, 3.2) {4. 기계어\\[2pt]\footnotesize 검사는 남지 않음};
+\node[drop] (out)  at (0, 0)      {이 후보만 빠짐\\[2pt]\footnotesize 오류가 아님};
+\node[stop] (none) at (6.0, 0)    {no matching function\\[2pt]\footnotesize 부른 줄을 가리킴};
+\node[stop] (err)  at (12.0, 0)   {컴파일 오류\\[2pt]\footnotesize 함수 안의 줄을 가리킴};
+\draw[arr] (sig.east) -- (pick.west);
+\draw[arr] (pick.east) -- (body.west);
+\draw[arr] (body.east) -- (code.west);
+\draw[arr] (sig.south) -- node[lbl, right] {실패} (out.north);
+\draw[arr] (pick.south) -- node[lbl, right] {후보가 없음} (none.north);
+\draw[arr] (body.south) -- node[lbl, right] {실패} (err.north);
+\end{tikzpicture}
+\end{document}

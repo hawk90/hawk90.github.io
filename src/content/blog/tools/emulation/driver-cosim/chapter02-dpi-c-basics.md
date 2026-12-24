@@ -336,6 +336,6 @@ DPI-C를 처음 쓰면 자주 막히는 지점들입니다.
 
 ## 관련 항목
 
-- [Ch 1: Why Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim)
+- [Ch 1: Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — 같은 드라이버를 C 모델과 RTL에 붙여 본 비교
 - [Ch 3: Verilator — Open Source SV Simulator](/blog/tools/emulation/driver-cosim/chapter03-verilator)
 - [Ch 7: Reference Model 공유](/blog/tools/emulation/driver-cosim/chapter07-uvm-c-model) — open-array adapter와 C API를 분리

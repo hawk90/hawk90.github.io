@@ -201,10 +201,10 @@ root port 00:03.0의 실제 값과 해석은 [Ch 3](/blog/embedded/hardware/pcie
 | 23 | `PCI_ERR_UNC_MCBTLP` | MC blocked TLP |
 | 24 | `PCI_ERR_UNC_ATOMEG` | Atomic egress blocked |
 | 25 | `PCI_ERR_UNC_TLPPRE` | TLP prefix blocked |
-| 28 | (mainline 7.4-rc3) `PCI_ERR_UNC_IDE_CHECK` | IDE Check Failed |
-| 29 | (mainline 7.4-rc3) `PCI_ERR_UNC_MISR_IDE` | Misrouted IDE TLP |
+| 28 | (v7.3) `PCI_ERR_UNC_IDE_CHECK` | IDE Check Failed |
+| 29 | (v7.3) `PCI_ERR_UNC_MISR_IDE` | Misrouted IDE TLP |
 
-마지막 두 행은 Linux v6.12에 없고 2026-11-16에 받은 mainline `pci_regs.h:792-793`에 있습니다([Ch 13](/blog/embedded/hardware/pcie/chapter13-virtualization-2)). [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)의 `error status/mask=00100000/02400000`은 bit 20(UR)이 status, bit 22·25가 mask인 값입니다.
+마지막 두 행은 Linux v6.12에 없고 v7.3의 [`pci_regs.h:792-793`](https://github.com/torvalds/linux/blob/v7.3/include/uapi/linux/pci_regs.h#L792-L793)에 있습니다. pciutils 3.13.0의 `lspci`는 두 비트를 이미 이름으로 찍습니다. [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)의 `error status/mask=00100000/02400000`은 bit 20(UR)이 status, bit 22·25가 mask인 값입니다.
 
 ### Correctable Error Status·Mask (+0x10/+0x14)
 

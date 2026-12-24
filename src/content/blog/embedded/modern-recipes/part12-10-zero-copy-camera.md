@@ -258,7 +258,7 @@ for (auto &req : reqs) camera->queueRequest(req.get());
 
 ### GStreamer — Jetson NVMM
 
-caps의 `(memory:NVMM)`은 NVIDIA buffer 경로입니다. DeepStream 문서대로 `nvinfer`는 `NvDsBatchMeta`가 붙은 batch buffer를 받으므로 앞에 `nvstreammux`가 필요합니다([12-09](/blog/embedded/modern-recipes/part12-09-jetson)). 이 글에서는 Jetson이 없어 pipeline을 실행하지 않았습니다.
+caps의 `(memory:NVMM)`은 NVIDIA buffer 경로입니다. `nvinfer`가 받는 buffer에는 `NvDsBatchMeta`가 이미 붙어 있어야 하고([Gst-nvinfer 문서](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvinfer.html)), 이 메타데이터는 `nvstreammux`가 batch buffer를 만들면서 붙입니다([Gst-nvstreammux 문서](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvstreammux.html)). 그래서 `nvinfer` 앞에 `nvstreammux`를 둡니다. 이 글에서는 Jetson이 없어 pipeline을 실행하지 않았습니다.
 
 ## 측정 / 성능 비교
 

@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+% Bits 10..0 of STM32F407 USART_CR3 and DMA_SxCR.
+% Source: cmsis-device-f4 v2.6.10 stm32f407xx.h (USART_CR3_*_Pos, DMA_SxCR_*_Pos)
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bit/.style={rectangle, draw=neutbord, fill=nodefill, line width=0.4pt, minimum width=12.4mm, minimum height=9mm, inner sep=0pt, font=\ttfamily\scriptsize, text=mutec},
+  want/.style={bit, draw=impbord, fill=impfill, text=inkc},
+  bad/.style={bit, draw=conbord, fill=confill, text=inkc},
+  num/.style={font=\sffamily\scriptsize, text=mutec},
+  lbl/.style={font=\ttfamily\small, text=inkc, anchor=east}
+]
+\foreach \b in {10,...,0} { \node[num] at ({(10-\b)*1.24}, 4.0) {\b}; }
+% USART_CR3
+\foreach \b/\n in {10/CTSIE, 9/CTSE, 8/RTSE, 7/DMAT, 5/SCEN, 4/NACK, 3/HDSEL, 2/IRLP, 1/IREN, 0/EIE}
+  { \node[bit] at ({(10-\b)*1.24}, 3.2) {\n}; }
+\node[bad] (dmar) at (4*1.24, 3.2) {DMAR};
+\node[lbl] at (-0.9, 3.2) {USART\_CR3};
+% DMA_SxCR
+\foreach \b/\n in {9/PINC, 8/CIRC, 5/PFCTRL, 3/HTIE, 2/TEIE, 1/DMEIE}
+  { \node[bit] at ({(10-\b)*1.24}, 0.4) {\n}; }
+\node[want] at (0, 0.4) {MINC};
+\node[want] at (6*1.24, 0.4) {TCIE};
+\node[want] at (10*1.24, 0.4) {EN};
+\node[bit, minimum width=24.8mm] (dir) at (3.5*1.24, 0.4) {};
+\node[font=\ttfamily\scriptsize, text=inkc] at (3.5*1.24, 0.6) {DIR};
+\node[font=\ttfamily\scriptsize, text=inkc] at (3*1.24, 0.2) {0};
+\node[bad, minimum height=4mm, minimum width=6mm] (one) at (4*1.24, 0.2) {1};
+\node[lbl] at (-0.9, 0.4) {DMA\_SxCR};
+\draw[focus] (dmar.south) -- (4*1.24, 0.95);
+\node[font=\sffamily\footnotesize, text=inkc, anchor=west] at (4*1.24+0.25, 2.3) {\texttt{DMAR}: 받은 바이트를 DMA에 넘긴다};
+\node[font=\sffamily\footnotesize, text=inkc, anchor=west] at (4*1.24+0.25, 1.75) {DMA에서는 같은 6번 비트가 방향의 일부};
+\node[font=\sffamily\footnotesize, text=inkc] at (3.5*1.24, -0.5) {00이면 주변장치에서 메모리로, 01이면 메모리에서 주변장치로};
+\end{tikzpicture}
+\end{document}

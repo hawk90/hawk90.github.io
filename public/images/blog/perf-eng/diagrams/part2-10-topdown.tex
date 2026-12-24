@@ -1,48 +1,51 @@
 \documentclass[border=10pt,tikz]{standalone}
-\usepackage{fontspec}
-\setmainfont{Apple SD Gothic Neo}
-\setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 폭이 4인 가상 코어의 예. 네 갈래의 정의: Linux v6.12 sbsa.json
+
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  cat/.style={rectangle, rounded corners=2pt, draw=nodebord, fill=nodefill,
-    minimum width=28mm, minimum height=8mm, font=\sffamily\footnotesize, align=center, line width=0.4pt},
-  subcat/.style={rectangle, rounded corners=2pt, draw=nodebord, fill=nodefill,
-    minimum width=24mm, minimum height=7mm, font=\sffamily\scriptsize, align=center, line width=0.35pt}
+    lg/.style={font=\sffamily\small, text=inkc, anchor=west}
 ]
-
-% Title
-\node[font=\sffamily\bfseries\small, text=inkc] at (2.5, 4.5) {Top-Down Microarchitecture Analysis};
-
-% Level 1 - 4 categories
-\node[cat, draw=impbord, fill=impfill] (ret) at (-3, 2.8) {Retiring\\[1pt] \scriptsize (retire한 slot)};
-\node[cat, draw=conbord, fill=confill] (bad) at (0, 2.8) {Bad Speculation\\[1pt] \scriptsize (mispredict 폐기)};
-\node[cat, draw=clibord, fill=clifill] (fe) at (3, 2.8) {Frontend Bound\\[1pt] \scriptsize (fetch/decode)};
-\node[cat, draw=absbord, fill=absfill] (be) at (6.5, 2.8) {Backend Bound\\[1pt] \scriptsize (compute/memory)};
-
-% Level 2 - Backend breakdown
-\node[subcat, draw=prpbord, fill=prpfill] (core) at (5.5, 0.8) {Core Bound};
-\node[subcat, draw=hibord, fill=hifill] (mem) at (7.8, 0.8) {Memory Bound};
-
-% Level 3 - Memory breakdown
-\node[subcat] (l1) at (4.9, -0.8) {L1 Bound};
-\node[subcat] (l2) at (6.8, -0.8) {L2 Bound};
-\node[subcat] (l3) at (8.7, -0.8) {L3 Bound};
-\node[subcat] (dram) at (10.6, -0.8) {DRAM Bound};
-
-% Connections
-\draw[arr] (be.south) -- ++(0, -0.4) -| (core.north);
-\draw[arr] (be.south) -- ++(0, -0.4) -| (mem.north);
-
-\draw[arr] (mem.south) -- ++(0, -0.3) -| (l1.north);
-\draw[arr] (mem.south) -- ++(0, -0.3) -| (l2.north);
-\draw[arr] (mem.south) -- ++(0, -0.3) -| (l3.north);
-\draw[arr] (mem.south) -- ++(0, -0.3) -| (dram.north);
-
-% Subtitle
-\node[font=\sffamily\scriptsize, text=mutec, anchor=west] at (-3.5, 1.5) {CPU slot 분류 — Level 1 네 갈래와 하위 분류의 예};
-
+\node[font=\sffamily\footnotesize, text=inkc] at (0.00,0.75) {cycle 1};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (0.00,0.00) {완료};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (0.00,-0.85) {완료};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (0.00,-1.70) {완료};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (0.00,-2.55) {완료};
+\node[font=\sffamily\footnotesize, text=inkc] at (1.90,0.75) {cycle 2};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (1.90,0.00) {완료};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (1.90,-0.85) {완료};
+\node[rectangle, draw=clibord, fill=clifill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (1.90,-1.70) {앞단};
+\node[rectangle, draw=clibord, fill=clifill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (1.90,-2.55) {앞단};
+\node[font=\sffamily\footnotesize, text=inkc] at (3.80,0.75) {cycle 3};
+\node[rectangle, draw=clibord, fill=clifill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (3.80,0.00) {앞단};
+\node[rectangle, draw=absbord, fill=absfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (3.80,-0.85) {뒷단};
+\node[rectangle, draw=absbord, fill=absfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (3.80,-1.70) {뒷단};
+\node[rectangle, draw=absbord, fill=absfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (3.80,-2.55) {뒷단};
+\node[font=\sffamily\footnotesize, text=inkc] at (5.70,0.75) {cycle 4};
+\node[rectangle, draw=absbord, fill=absfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (5.70,0.00) {뒷단};
+\node[rectangle, draw=absbord, fill=absfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (5.70,-0.85) {뒷단};
+\node[rectangle, draw=absbord, fill=absfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (5.70,-1.70) {뒷단};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (5.70,-2.55) {완료};
+\node[font=\sffamily\footnotesize, text=inkc] at (7.60,0.75) {cycle 5};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (7.60,0.00) {완료};
+\node[rectangle, draw=impbord, fill=impfill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (7.60,-0.85) {완료};
+\node[rectangle, draw=conbord, fill=confill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (7.60,-1.70) {버림};
+\node[rectangle, draw=conbord, fill=confill, minimum width=17mm, minimum height=7mm, font=\sffamily\footnotesize] at (7.60,-2.55) {버림};
+\node[font=\sffamily\footnotesize, text=inkc, anchor=east] at (-1.05,0.00) {slot 0};
+\node[font=\sffamily\footnotesize, text=inkc, anchor=east] at (-1.05,-0.85) {slot 1};
+\node[font=\sffamily\footnotesize, text=inkc, anchor=east] at (-1.05,-1.70) {slot 2};
+\node[font=\sffamily\footnotesize, text=inkc, anchor=east] at (-1.05,-2.55) {slot 3};
+\draw[draw=impbord, fill=impfill] (9.2,-0.17) rectangle (9.7,0.17);
+\node[lg] at (9.8,0.00) {Retiring: 끝까지 실행됨 (9/20 = 45\%)};
+\draw[draw=conbord, fill=confill] (9.2,-1.02) rectangle (9.7,-0.68);
+\node[lg] at (9.8,-0.85) {Bad Speculation: 실행했지만 버림 (2/20 = 10\%)};
+\draw[draw=clibord, fill=clifill] (9.2,-1.87) rectangle (9.7,-1.53);
+\node[lg] at (9.8,-1.70) {Frontend Bound: 보낼 명령이 없음 (3/20 = 15\%)};
+\draw[draw=absbord, fill=absfill] (9.2,-2.72) rectangle (9.7,-2.38);
+\node[lg] at (9.8,-2.55) {Backend Bound: 받을 자리가 없음 (6/20 = 30\%)};
 \end{tikzpicture}
 \end{document}

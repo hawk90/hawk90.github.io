@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={minimum height=0.95cm,inner sep=0pt,align=center,line width=0.5pt,font=\sffamily\small},
+ rx/.style={cell,draw=hibord,fill=hifill}, tx/.style={cell,draw=absbord,fill=absfill},
+ rd/.style={cell,draw=impbord,fill=impfill}, pad/.style={cell,draw=neutbord,dashed,fill=neutfill,text=mutec},
+ lab/.style={font=\sffamily\small,text=inkc}, idx/.style={font=\sffamily\footnotesize,text=mutec}]
+% one line is 4.8cm wide, gap 0.3cm; blocks are not drawn to scale
+\foreach \i/\t in {0/{line 0 (0--63)},1/{line 1 (64--127)},2/{line 2 (128--191)}}{ \node[idx] at (2.4+5.1*\i,1.0) {\t}; }
+\node[lab] at (17.2,1.0) {이동 횟수};
+\node[lab,anchor=east] at (-0.3,0) {\texttt{plain}};
+\node[rx,minimum width=0.9cm] at (0.45,0) {\texttt{rx}};
+\node[tx,minimum width=0.9cm] at (1.35,0) {\texttt{tx}};
+\node[rd,minimum width=1.9cm] at (2.75,0) {\texttt{mtu}, \texttt{name}};
+\node[pad,minimum width=1.1cm] at (4.25,0) {};
+\node[lab] at (17.2,0) {3999};
+\node[lab,anchor=east] at (-0.3,-1.6) {\texttt{both}};
+\node[rx,minimum width=0.9cm] at (0.45,-1.6) {\texttt{rx}};
+\node[pad,minimum width=3.9cm] at (2.85,-1.6) {빈칸};
+\node[tx,minimum width=0.9cm] at (5.55,-1.6) {\texttt{tx}};
+\node[rd,minimum width=1.9cm] at (6.95,-1.6) {\texttt{mtu}, \texttt{name}};
+\node[pad,minimum width=2.0cm] at (8.9,-1.6) {빈칸};
+\node[lab] at (17.2,-1.6) {2002};
+\node[lab,anchor=east] at (-0.3,-3.2) {\texttt{grouped64}};
+\node[rd,minimum width=1.9cm] at (0.95,-3.2) {\texttt{mtu}, \texttt{name}};
+\node[pad,minimum width=2.9cm] at (3.35,-3.2) {빈칸};
+\node[rx,minimum width=0.9cm] at (5.55,-3.2) {\texttt{rx}};
+\node[pad,minimum width=3.9cm] at (7.95,-3.2) {빈칸};
+\node[tx,minimum width=0.9cm] at (10.65,-3.2) {\texttt{tx}};
+\node[pad,minimum width=3.9cm] at (13.05,-3.2) {빈칸};
+\node[lab] at (17.2,-3.2) {4};
+\node[rx,minimum width=0.5cm,minimum height=0.4cm] at (0.3,-4.6) {}; \node[lab,anchor=west] at (0.7,-4.6) {코어 0이 씀};
+\node[tx,minimum width=0.5cm,minimum height=0.4cm] at (4.3,-4.6) {}; \node[lab,anchor=west] at (4.7,-4.6) {코어 1이 씀};
+\node[rd,minimum width=0.5cm,minimum height=0.4cm] at (8.3,-4.6) {}; \node[lab,anchor=west] at (8.7,-4.6) {두 코어가 읽기만 함};
+\end{tikzpicture}
+\end{document}

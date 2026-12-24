@@ -41,7 +41,7 @@ qemu-system-aarch64 -M virt,iommu=smmuv3 -accel hvf -cpu host -smp 4 -m 4096 \
  -serial unix:ser.sock,server,nowait -monitor unix:mon.sock,server,nowait -display none
 ```
 
-실행 전에 `ov.qcow2`는 부팅 가능한 Debian 이미지의 작업용 overlay로 준비하고, `nvme.img`는 별도 raw 데이터 디스크로 준비해야 합니다. `-drive`에 적은 이미지 파일은 QEMU가 자동 생성하지 않습니다. 펌웨어 경로와 `hvf`·`-cpu host`는 이 Mac 환경의 설정입니다.
+QEMU 11.2.0부터는 `pcie-root-port`의 `x-speed`와 `x-width`가 `speed`와 `width`로 바뀌었으므로 이름을 고쳐 실행합니다. 실행 전에 `ov.qcow2`는 부팅 가능한 Debian 이미지의 작업용 overlay로 준비하고, `nvme.img`는 별도 raw 데이터 디스크로 준비해야 합니다. `-drive`에 적은 이미지 파일은 QEMU가 자동 생성하지 않습니다. 펌웨어 경로와 `hvf`·`-cpu host`는 이 Mac 환경의 설정입니다.
 
 root port 다섯 개 아래에 NVMe, e1000e(82574L), igb(82576), 그리고 TI XIO3130 모델로 만든 switch를 달았습니다. switch 아래에는 QEMU 교육용 장치 `edu`와 ATS·AER을 켠 virtio-net이 있습니다. rp5는 일부러 비워 두었습니다. 이후 장에서는 이 구성을 "시리즈 VM"이라고 부릅니다. 주소와 버스 번호는 이 VM의 값이고 실제 보드와는 다릅니다.
 

@@ -191,7 +191,7 @@ queue 길이 10만큼 받고 나머지 4번은 거절됐습니다. 받아들여�
   start at +0.90 tick -> callback after 4.24 ticks
 ```
 
-같은 바이너리를 네 번 더 돌린 값까지 다섯 번의 결과는 4.24~5.54 tick 사이에 흩어졌고, +0.1 tick 시작이 4.9보다 오히려 길게 나온 실행도 있었습니다. QEMU의 SysTick은 host 시간에 묶여 있어 1/100 tick 값 자체는 실리콘과 다르고, 이 측정이 보여 줄 수 있는 것은 "period 5 timer의 실제 간격이 1 tick 넘게 흔들린다"는 데까지입니다. 예전 판의 "50.0 ms best / 51–52 ms worst" 같은 값은 출처가 없어 지웠습니다. tick보다 정밀한 시각이 필요하면 hardware timer compare를 씁니다.
+같은 바이너리를 네 번 더 돌린 값까지 다섯 번의 결과는 4.24~5.54 tick 사이에 흩어졌고, +0.1 tick 시작이 4.9보다 오히려 길게 나온 실행도 있었습니다. QEMU의 SysTick은 host 시간에 묶여 있어 1/100 tick 값 자체는 실리콘과 다르고, 이 측정이 보여 줄 수 있는 것은 "period 5 timer의 실제 간격이 1 tick 넘게 흔들린다"는 데까지입니다. tick보다 정밀한 시각이 필요하면 hardware timer compare를 씁니다.
 
 ## Tickless Idle — Battery 시스템
 

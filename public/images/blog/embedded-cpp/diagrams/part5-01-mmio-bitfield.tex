@@ -4,51 +4,42 @@
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
-
-% STM32F407xx USART_CR1 하위 16비트 중 글의 표에 있는 필드만 이름을 붙인다.
-% 출처: 글의 표, ST cmsis-device-f4 v2.6.10 stm32f407xx.h (USART_CR1_*_Pos)
-%   UE 13, M 12, PCE 10, TXEIE 7, RXNEIE 5, TE 3, RE 2
-
+% STM32L475 USART_CR1 with the fields declared in the post, in two 16-bit rows.
+% Source: RM0351 Rev 11, 40.8.1; cmsis-device-l4 v1.7.4 stm32l475xx.h (USART_CR1_*_Pos)
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  bit/.style={rectangle, draw=neutbord, fill=neutfill, line width=0.4pt,
-              minimum width=8mm, minimum height=8mm, inner sep=1pt,
-              font=\sffamily\footnotesize, text=mutec},
-  fld/.style={bit, draw=impbord, fill=impfill, text=inkc, font=\sffamily\footnotesize\bfseries},
-  fname/.style={font=\sffamily\small\bfseries, text=inkc},
-  note/.style={font=\sffamily\footnotesize, text=inkc, align=left}
+  bit/.style={rectangle, draw=neutbord, fill=nodefill, line width=0.4pt, minimum width=8.4mm, minimum height=8mm, inner sep=0pt, font=\sffamily\footnotesize, text=mutec},
+  flag/.style={bit, fill=impfill, draw=impbord, text=inkc, font=\sffamily\bfseries\footnotesize},
+  enu/.style={bit, fill=prpfill, draw=prpbord, text=inkc, font=\sffamily\bfseries\footnotesize},
+  int/.style={bit, fill=clifill, draw=clibord, text=inkc, font=\sffamily\bfseries\footnotesize},
+  nam/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  leg/.style={font=\sffamily\footnotesize, text=inkc, anchor=west}
 ]
-
-\node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (-0.4, 1.3)
-  {USART\_CR1 (STM32F407xx) — 비트 15 … 0};
-
-% bit b sits at x = (15-b)*0.8
-\foreach \b in {15,...,0} {
-  \node[bit] (b\b) at ({(15-\b)*0.8}, 0) {\b};
-}
-% fields from the post's table
-\foreach \b/\n in {13/UE, 12/M, 10/PCE, 7/TXEIE, 5/RXNEIE, 3/TE, 2/RE} {
-  \node[fld] at (b\b) {\b};
-  \draw[draw=impbord, line width=0.4pt] (b\b.south) -- ++(0,-0.45);
-}
-\node[fname, anchor=north] at ([yshift=-5mm]b13.south) {UE};
-\node[fname, anchor=north] at ([yshift=-5mm]b12.south) {M};
-\node[fname, anchor=north] at ([yshift=-5mm]b10.south) {PCE};
-\node[fname, anchor=north] at ([yshift=-5mm]b7.south)  {TXEIE};
-\node[fname, anchor=north] at ([yshift=-5mm]b5.south)  {RXNEIE};
-\node[fname, anchor=north] at ([yshift=-5mm]b3.south)  {TE};
-\node[fname, anchor=north] at ([yshift=-5mm]b2.south)  {RE};
-
+% upper row: bits 31..16 at y = 2.6, lower row: bits 15..0 at y = 0
+\foreach \b in {31,...,16} { \node[bit] (b\b) at ({(31-\b)*0.84}, 2.6) {\b}; }
+\foreach \b in {15,...,0}  { \node[bit] (b\b) at ({(15-\b)*0.84}, 0) {\b}; }
+\foreach \b in {25,...,21} { \node[int] at (b\b) {\b}; }
+\node[enu] at (b12) {12};
+\foreach \b in {10,9} { \node[enu] at (b\b) {\b}; }
+\foreach \b in {7,5,3,2,0} { \node[flag] at (b\b) {\b}; }
+\draw[draw=clibord, line width=0.6pt] ([yshift=-1.2mm]b25.south west) -- ([yshift=-1.2mm]b21.south east);
+\node[nam] at ($(b23.south)+(0,-0.42)$) {\texttt{DEAT}: 0\,--\,31};
+\node[nam] at ($(b26.north)+(0,0.38)$) {\texttt{RTOIE}};
+\node[nam] at ($(b12.south)+(0,-0.42)$) {\texttt{M0}};
+\draw[draw=prpbord, line width=0.6pt] ([yshift=-1.2mm]b10.south west) -- ([yshift=-1.2mm]b9.south east);
+\node[nam] at ($(b10.south)!0.5!(b9.south)+(0,-0.42)$) {\texttt{PARITY}};
+\node[nam] at ($(b7.south)+(0,-0.42)$) {\texttt{TXEIE}};
+\node[nam] at ($(b5.south)+(0,-0.42)$) {\texttt{RXNEIE}};
+\node[nam] at ($(b3.south)+(0,-0.42)$) {\texttt{TE}};
+\node[nam] at ($(b2.south)+(0,-0.42)$) {\texttt{RE}};
+\node[nam] at ($(b0.south)+(0,-0.42)$) {\texttt{UE}};
 % legend
-\node[fld, minimum width=5mm, minimum height=5mm] (l1) at (0, -2.1) {};
-\node[note, anchor=west] at ([xshift=2mm]l1.east) {글의 표에 있는 필드};
-\node[bit, minimum width=5mm, minimum height=5mm] (l2) at (5.2, -2.1) {};
-\node[note, anchor=west] at ([xshift=2mm]l2.east) {이 글에서 다루지 않는 비트 (31 … 16 생략)};
-
-% tie to the post's BitField<Bit>
-\node[note, anchor=west] at (-0.4, -3.0)
-  {\texttt{BitField<13>::mask} = \texttt{1u<{}<13} → UE 한 비트만 켠 마스크};
-
+\node[flag, minimum width=5mm, minimum height=5mm] at (0, -1.8) {};
+\node[leg] at (0.4, -1.8) {켜고 끄는 비트: \texttt{bool}};
+\node[enu, minimum width=5mm, minimum height=5mm] at (4.6, -1.8) {};
+\node[leg] at (5.0, -1.8) {뜻이 정해진 값: \texttt{enum class}};
+\node[int, minimum width=5mm, minimum height=5mm] at (10.0, -1.8) {};
+\node[leg] at (10.4, -1.8) {숫자: 정수};
 \end{tikzpicture}
 \end{document}

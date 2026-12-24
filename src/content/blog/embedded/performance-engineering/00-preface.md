@@ -24,7 +24,7 @@ topics: ["embedded"]
 - Lock contention인가? False sharing인가?
 - 메모리 bandwidth가 부족한가? Bus가 포화 상태인가?
 
-이 시리즈는 **"왜 느린가?"**에 답하는 방법을 다룹니다.
+이 시리즈는 "**왜 느린가?**"에 답하는 방법을 다룹니다.
 
 ## 왜 이 시리즈가 필요한가
 
@@ -122,7 +122,7 @@ topics: ["embedded"]
 | 3-05 | Interrupt Latency | ISR 진입 시간, tail-chaining |
 | 3-06 | Interrupt Storm | 원인 진단, rate limiting |
 | 3-07 | Memory-Mapped I/O | MMIO 성능, 캐시 정책 |
-| 3-08 | Peripheral Clock | 클럭 설정, 전력-성능 trade-off |
+| 3-08 | Peripheral Clock | 클럭 소스 선택, 통신 속도와 전류 |
 | 3-09 | [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance) | 같은 작업의 완료 기한·총 에너지·전환 비용 |
 | 3-10 | Thermal Throttling | 온도 모니터링, 성능 저하 |
 | 3-11 | CXL·Interconnect | CXL 2.0/3.1, Neoverse V2, AI 메모리 대역폭 |

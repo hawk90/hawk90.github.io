@@ -1,0 +1,58 @@
+% TLP numbers match the tlp-flip and ack-flip-last cases of dll_sim.py in Ch 8.
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc,decorations.pathreplacing}
+\begin{document}
+\input{../../../_design.tex}
+\input{../../../_design-sequence.tex}
+\begin{tikzpicture}[blog, seq,
+  good/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=0.7pt},
+  bad/.style={-{Stealth[length=2.4mm]}, draw=warnbord, line width=0.9pt, dashed},
+  lab/.style={font=\sffamily\footnotesize, sloped, above, inner sep=1.5pt, pos=0.42},
+  side/.style={font=\sffamily\footnotesize, anchor=west, align=left, inner sep=2pt},
+  bit/.style={side, rectangle, rounded corners=2pt, draw=warnbord, fill=warnfill, inner sep=3pt, font=\sffamily\bfseries\footnotesize}]
+
+% ---------- left: a damaged TLP ----------
+\node[font=\sffamily\bfseries] at (2.1,1.1) {TLP가 깨졌을 때};
+\node[actor] (a) at (0,0) {A · 보내는 쪽};
+\node[actor] (b) at (4.2,0) {B · 받는 쪽};
+\draw[lifeline] (a) -- (0,-9.4);
+\draw[lifeline] (b) -- (4.2,-9.4);
+\draw[good] (0,-0.9) -- node[lab] {TLP 1} (4.2,-1.5);
+\draw[bad]  (0,-1.9) -- node[lab, text=warnbord] {TLP 2 (손상)} (4.2,-2.5);
+\draw[good] (0,-2.9) -- node[lab, pos=0.17] {TLP 3} (4.2,-3.9);
+\node[side] at (4.4,-1.5) {받음};
+\node[bit]  at (4.4,-2.5) {BadTLP};
+\node[side] at (4.4,-3.9) {2번이 먼저라서 버림};
+\draw[good] (4.2,-2.8) -- node[lab, below, pos=0.7] {NAK: 1번까지 받음} (0,-4.6);
+\draw[good] (0,-5.5) -- node[lab] {TLP 2 재전송} (4.2,-6.1);
+\draw[good] (0,-6.5) -- node[lab] {TLP 3 재전송} (4.2,-7.1);
+\node[side] at (4.4,-6.1) {받음};
+\node[side] at (4.4,-7.1) {받음};
+\draw[good] (4.2,-7.9) -- node[lab] {ACK: 3번까지 받음} (0,-8.5);
+\node[side, anchor=east, align=right] at (-0.2,-8.6) {사본 2·3\\[2pt]지움};
+
+% ---------- right: a damaged ACK ----------
+\begin{scope}[xshift=11.4cm]
+\node[font=\sffamily\bfseries] at (2.1,1.1) {ACK가 깨졌을 때};
+\node[actor] (c) at (0,0) {A · 보내는 쪽};
+\node[actor] (d) at (4.2,0) {B · 받는 쪽};
+\draw[lifeline] (c) -- (0,-9.4);
+\draw[lifeline] (d) -- (4.2,-9.4);
+\draw[good] (0,-0.9) -- node[lab] {TLP 5} (4.2,-1.5);
+\node[side] at (4.4,-1.5) {받음};
+\draw[bad] (4.2,-2.1) -- node[lab, text=warnbord] {ACK 5 (손상)} (0,-2.7);
+\node[bit, anchor=east] at (-0.2,-2.7) {BadDLLP};
+\draw[decorate, decoration={brace, mirror, amplitude=5pt}, draw=mutec, line width=0.5pt] (-0.15,-3.2) -- (-0.15,-5.2);
+\node[side, anchor=east, align=right] at (-0.45,-4.2) {ACK를\\[2pt]기다림};
+\node[bit, anchor=east] at (-0.2,-5.6) {Timeout};
+\draw[good] (0,-5.6) -- node[lab] {TLP 5 재전송} (4.2,-6.2);
+\node[side] at (4.4,-6.2) {이미 받은 번호라 버림};
+\draw[good] (4.2,-6.9) -- node[lab] {ACK: 5번까지 받음} (0,-7.5);
+\node[side, anchor=east, align=right] at (-0.2,-7.6) {사본 5\\[2pt]지움};
+\end{scope}
+\end{tikzpicture}
+\end{document}

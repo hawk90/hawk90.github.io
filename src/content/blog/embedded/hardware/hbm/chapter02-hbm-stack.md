@@ -131,6 +131,6 @@ SK hynix의 CoWoS 설명은 GPU와 HBM을 *interposer 위에서 하나의 module
 
 ## 관련 항목
 
-- [Ch 1: 고대역 메모리 개요](/blog/embedded/hardware/hbm/chapter01-overview)
+- [Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
 - [Ch 3: HBM 세대 비교](/blog/embedded/hardware/hbm/chapter03-hbm-generations)
-- [Ch 6: 열 설계와 전력 관리](/blog/embedded/hardware/hbm/chapter06-thermal-power)
+- [Ch 6: HBM의 열과 냉각](/blog/embedded/hardware/hbm/chapter06-thermal-power)

@@ -188,7 +188,7 @@ CXL 1.1 §2.2가 정한 HDM의 목적은 호스트가 *operand를 넣고 결과�
 
 ## 관련 항목
 
-- [Ch 9: CXL.mem 분석 — HBM·GDDR·DDR 다음의 메모리 계층](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — CPU 관점의 메모리 계층과 Linux 조회
+- [Ch 9: CXL.mem 분석 — HBM·GDDR·DDR 다음의 메모리 계층](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — Type 3 메모리가 NUMA 노드가 되는 과정과 데이터 배치
 - [Ch 10: CXL.mem 프로토콜 분해](/blog/embedded/hardware/hbm/chapter10-cxl-mem-protocol) — CXL 1.1 Type 2의 bias 모델과 접근 비용
 - [Ch 12: 메모리 풀링과 데이터센터 토폴로지](/blog/embedded/hardware/hbm/chapter12-cxl-pooling-fabric) (다음 편)
 - [CXL 4.0 Internals Ch 2: System Architecture — Type 1·2·3·MLD·MH-MLD](/blog/embedded/hardware/cxl/chapter02-system-architecture) — 프로토콜 조합으로 정의되는 *분류 체계 자체*, 유형별 제품군, MLD·MH-MLD·Bundled Port 같은 multi-host 변형

@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={minimum height=0.95cm,minimum width=1.9cm,inner sep=0pt,align=center,line width=0.5pt,font=\sffamily\small},
+ new/.style={cell,draw=okbord,fill=okfill}, old/.style={cell,draw=warnbord,fill=warnfill},
+ pad/.style={cell,draw=neutbord,dashed,fill=neutfill,text=mutec,minimum width=1.0cm},
+ lab/.style={font=\sffamily\small,text=inkc}, idx/.style={font=\sffamily\footnotesize,text=mutec},
+ ar/.style={-{Stealth[length=2.2mm]},line width=0.9pt,draw=edgec}]
+\node[idx] at (0,1.0) {\texttt{rx[64]}}; \node[idx] at (2.9,1.0) {\texttt{errors}};
+\node[lab,anchor=east] at (-1.3,0) {RAM (DMA가 씀)};
+\node[new] at (0,0) {D (새 값)}; \node[pad] at (1.45,0) {}; \node[old] at (2.9,0) {7 (옛 값)};
+\node[lab,anchor=east] at (-1.3,-1.6) {캐시 (CPU가 씀)};
+\node[old] at (0,-1.6) {x (옛 값)}; \node[pad] at (1.45,-1.6) {}; \node[new] at (2.9,-1.6) {8 (새 값)};
+\draw[ar] (4.2,0) -- node[above,lab] {invalidate} (7.4,0);
+\draw[ar] (4.2,-1.6) -- node[above,lab] {clean+invalidate} (7.4,-1.6);
+\node[idx] at (8.7,1.0) {\texttt{rx[64]}}; \node[idx] at (11.6,1.0) {\texttt{errors}};
+\node[new] at (8.7,0) {D}; \node[pad] at (10.15,0) {}; \node[old] at (11.6,0) {7};
+\node[lab,anchor=west] at (13.0,0) {카운터를 잃음};
+\node[old] at (8.7,-1.6) {x}; \node[pad] at (10.15,-1.6) {}; \node[new] at (11.6,-1.6) {8};
+\node[lab,anchor=west] at (13.0,-1.6) {받은 바이트를 잃음};
+\node[lab,text=mutec] at (1.45,-2.7) {DMA가 끝난 순간, 같은 line의 두 사본};
+\node[lab,text=mutec] at (10.15,-2.7) {명령 뒤에 RAM에 남는 값};
+\end{tikzpicture}
+\end{document}

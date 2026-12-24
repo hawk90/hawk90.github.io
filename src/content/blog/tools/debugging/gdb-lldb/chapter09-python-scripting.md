@@ -768,12 +768,12 @@ Error occurred in Python: division by zero
 
 ## 다음 장 예고
 
-[Ch 10: TUI와 프런트엔드](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends)는 터미널 UI, cgdb, gdb-dashboard, VS Code·Neovim의 DAP를 다룹니다. 이 장의 pretty-printer와 MI가 그 프런트엔드들 밑에서 어떻게 쓰이는지 이어서 봅니다.
+[Ch 10: TUI와 프런트엔드](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends)는 버그 하나를 TUI, 직접 만든 Python 창, gdb-dashboard, 편집기의 DAP로 차례로 쫓습니다. 이 장의 `gdb.events.stop`으로 TUI 창을 직접 만들어 봅니다.
 
 ## 관련 항목
 
 - [Ch 5: 브레이크포인트와 워치포인트](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints) — Python stop hook
-- [Ch 10: TUI / 프런트엔드](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends) — DAP가 MI/Python을 활용
+- [Ch 10: TUI / 프런트엔드](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends) — Python으로 만든 TUI 창과 편집기의 DAP
 - [Ch 12: DWARF](/blog/tools/debugging/gdb-lldb/chapter12-dwarf) — pyelftools와 함께
 - [GDB Python API 공식 문서](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Python-API.html)
 - [LLDB Python API](https://lldb.llvm.org/python_reference/index.html)

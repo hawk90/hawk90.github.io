@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 어떤 상황에서 쓰나
 
-RC car 조향, 로봇 관절, 카메라 pan/tilt처럼 정해진 각도로 움직여야 하는 곳에 hobby servo를 씁니다. [5-02 DC 모터](/blog/embedded/modern-recipes/part5-02-dc-motor)는 H-bridge driver와 PWM duty로 회전 방향과 속도를 정했지만, servo는 위치 제어를 servo 안에서 하므로 MCU는 목표 각도에 해당하는 pulse만 보냅니다.
+RC car 조향, 로봇 관절, 카메라 pan/tilt처럼 정해진 각도로 움직여야 하는 곳에 hobby servo를 씁니다. [5-02 DC 모터](/blog/embedded/modern-recipes/part5-02-dc-motor)는 MCU가 encoder로 속도를 재면서 duty를 고쳤지만, servo는 위치 제어를 servo 안에서 하므로 MCU는 목표 각도에 해당하는 pulse만 보냅니다.
 
 이 글은 STM32F407 TIM3의 PWM 채널 네 개로 servo 네 개를 움직이는 코드를 작성합니다. timer의 PSC·ARR·CCR이 무엇인지와 PWM mode 1은 [5-01 PWM 출력](/blog/embedded/modern-recipes/part5-01-pwm-output)에서 다뤘으므로, 여기서는 servo에 맞는 값을 고르는 데 집중합니다.
 
@@ -257,5 +257,5 @@ STM32 GPIO push-pull 출력의 high는 MCU의 VDD 근처입니다(이 글은 VDD
 ## 관련 항목
 
 - [5-01: PWM 출력](/blog/embedded/modern-recipes/part5-01-pwm-output) — PSC·ARR·CCR과 PWM mode 1, TIM3 다중 채널의 기초
-- [5-02: DC 모터 제어](/blog/embedded/modern-recipes/part5-02-dc-motor) — H-bridge driver와 PWM duty로 방향과 속도를 정하는 경우
+- [5-02: DC 모터 제어](/blog/embedded/modern-recipes/part5-02-dc-motor) — MCU가 encoder로 속도를 재서 직접 제어하는 경우
 - [5-03: 스테퍼 모터](/blog/embedded/modern-recipes/part5-03-stepper-motor) — 피드백 없이 step 수로 위치를 정하는 다른 방법

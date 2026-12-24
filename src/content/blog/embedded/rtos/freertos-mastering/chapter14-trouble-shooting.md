@@ -182,11 +182,11 @@ xTaskCreate(...);
 - 큐가 *얼마나 자주 꽉 차는지*
 - *예기치 않은 long ISR*
 
-데이터 캡처는 *RAM ring buffer*(snapshot mode)나 *J-Link RTT*(streaming mode)로 합니다. 무료 community 라이선스가 *32개 태스크/queue/semaphore*까지 지원합니다.
+데이터 캡처는 *RAM ring buffer*(snapshot mode)나 *J-Link RTT*(streaming mode)로 합니다. PC 프로그램은 연간 구독이고 기간 제한 평가판이 있습니다([라이선스](https://percepio.com/tracealyzer/licensing/)).
 
 ## Segger SystemView
 
-Segger의 *SystemView*도 동등한 기능을 *무료*로 제공합니다. J-Link 하드웨어가 있다면 *RTT를 통해 실시간 스트리밍*이 가능합니다.
+SEGGER의 *SystemView*도 태스크, 인터럽트, API 호출을 시간축으로 보여 줍니다. 비상업 용도는 무료이고 상업 용도는 유료 라이선스가 필요합니다([UM08027](https://doc.segger.com/UM08027_SystemView.html) Licensing). J-Link 하드웨어가 있다면 *RTT를 통해 실시간 스트리밍*이 가능합니다.
 
 ```c
 /* SEGGER_SYSVIEW_Conf.h, SEGGER_SYSVIEW_FreeRTOS.c 추가 */

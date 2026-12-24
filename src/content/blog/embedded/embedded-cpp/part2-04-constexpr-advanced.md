@@ -23,7 +23,7 @@ topics: ["embedded"]
 - 복잡한 데이터 구조를 Flash에 직접 박습니다.
 - 디자인 결정을 컴파일 타임에 검증합니다.
 
-상수식 문맥에서 완료한 계산에는 런타임 생성 루프가 필요하지 않습니다. 결과 데이터가 `.rodata`에 놓이고 `.init_array`가 생기지 않는다는 것은 [Part 2-03](/blog/embedded/embedded-cpp/part2-03-constexpr-basics)에서 arm-none-eabi-g++ 16.2.0으로 확인했습니다. 이 글의 호스트 실행은 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 했습니다.
+상수식 문맥에서 완료한 계산에는 런타임 생성 루프가 필요하지 않습니다. 결과 데이터가 `.rodata`에 놓이고 `.init_array`가 생기지 않는다는 것은 [Part 2-03](/blog/embedded/embedded-cpp/part2-03-constexpr-basics)에서 Arm GNU Toolchain 14.2.Rel1로 확인했습니다. 이 글의 호스트 실행은 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 했습니다.
 
 ## 컴파일 타임 sort
 
@@ -208,7 +208,7 @@ constexpr uint32_t pins_mask() {
 constexpr uint32_t kLedMask = pins_mask<13, 14, 15>();   // 0xE000
 // pins_mask<32>();   // ERROR — static_assert
 
-GPIOA->ODR |= kLedMask;   // 런타임에 그냥 상수 OR
+GPIOA->BSRR = kLedMask;   // one store of a constant, no read-modify-write
 ```
 
 잘못된 핀 번호를 상수 평가에서 쓰면 `invalid_pin()` 호출에 닿아 컴파일이 멈춥니다. arm-none-eabi-g++ 16.2.0은 `pin_mask(40)`에 `error: call to non-'constexpr' function 'void invalid_pin()'`를 냈습니다. Runtime의 잘못된 인자도 invalid_pin에 도달하므로 반드시 복귀하지 않는 오류 정책으로 정의합니다. 오류 처리 뒤 돌아와 잘못된 shift를 계속 실행하는 구현은 허용하지 않습니다. pins_mask는 인자 pack이 비면0을 반환하고32 이상은 static_assert로 거절합니다.

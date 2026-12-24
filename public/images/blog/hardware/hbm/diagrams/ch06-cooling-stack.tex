@@ -7,19 +7,24 @@
 \begin{document}
 \input{../../../_design.tex}
 \begin{tikzpicture}[blog,
-  L/.style={rectangle, draw=#1, fill=#1!13, line width=0.5pt, minimum width=80mm, minimum height=9mm, inner sep=2pt, align=center, font=\sffamily\footnotesize}
+  L/.style={rectangle, draw=#1bord, fill=#1fill, line width=0.5pt, minimum width=110mm, minimum height=8mm, inner sep=2pt, align=center, font=\sffamily\footnotesize},
+  thin/.style={rectangle, draw=mutec, fill=neutfill, line width=0.4pt, minimum width=110mm, minimum height=5mm, inner sep=1pt, font=\sffamily\footnotesize},
+  chip/.style={rectangle, draw=#1bord, fill=#1fill, line width=0.6pt, minimum height=17mm, align=center, font=\sffamily\footnotesize\bfseries},
+  heat/.style={-{Stealth[length=2.6mm, width=3.2mm]}, draw=conbord, line width=2pt}
 ]
+\node[L=teal]  (cp)   at (0, 5.05) {cold plate 또는 heat sink};
+\node[thin]    (tim2) at (0, 4.40) {TIM2};
+\node[L=cli]   (lid)  at (0, 3.75) {lid};
+\node[thin]    (tim1) at (0, 3.10) {TIM1};
+\node[chip=abs, minimum width=24mm] (h1)  at (-4.0, 2.0) {HBM\\[4pt]stack};
+\node[chip=hi,  minimum width=46mm] (gpu) at (0, 2.0) {GPU die};
+\node[chip=abs, minimum width=24mm] (h2)  at (4.0, 2.0) {HBM\\[4pt]stack};
+\node[thin]    (uf)   at (0, 0.90) {microbump + underfill};
+\node[L=prp]   (ip)   at (0, 0.25) {interposer};
+\node[L=neut]  (sub)  at (0, -0.55) {package substrate};
+\node[L=neut]  (bga)  at (0, -1.35) {BGA(기판 쪽 solder ball)};
 
-\node[L=tealbord] (cp) at (0, 8) {Cold plate — liquid 또는 vapor chamber};
-\node[L=mutec, below=0pt of cp] (tim2) {TIM2};
-\node[L=clibord, below=0pt of tim2] (lid) {Lid};
-\node[L=mutec, below=0pt of lid] (tim1) {TIM1};
-\node[L=hibord, below=0pt of tim1, minimum height=12mm] (die) {GPU die + HBM stacks (interposer 위)};
-\node[L=impbord, below=0pt of die] (under) {Underfill};
-\node[L=conbord, below=0pt of under] (sub) {Organic substrate};
-\node[L=absbord, below=0pt of sub] (bga) {Ball grid array};
-
-\node[font=\sffamily\bfseries\small, text=inkc] at (0, 8.9) {lid가 있는 GPU 패키지의 cooling stack (예)};
-
+\draw[heat] (6.4, 1.3) -- (6.4, 5.4);
+\node[font=\sffamily\footnotesize\linespread{1.4}\selectfont, text=conbord, anchor=west, align=left, text width=26mm] at (6.7, 3.4) {GPU와 HBM의 열이 같은 층을 지나 위로 나감};
 \end{tikzpicture}
 \end{document}

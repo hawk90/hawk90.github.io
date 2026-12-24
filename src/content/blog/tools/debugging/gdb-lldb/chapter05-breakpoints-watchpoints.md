@@ -585,7 +585,7 @@ Breakpoint 1, my_plugin_function (x=7) at plugin.c:3
 
 - **조건부 break**의 평가는 host 또는 지원하는 target에서 이뤄집니다. 이 native 실습의1429회 기준 조건0.16 ms/회, `ignore`0.11 ms/회는 해당 환경의 관찰입니다.
 - **`commands`** + `silent` + `printf` + `continue`로 코드 수정 없이 로그를 꽂습니다.
-- **`watch`**는 값 변경을 감시합니다. hardware 방식은 변경 명령 수준에서, software 방식은 다음 소스 문장에서 보고합니다. `rwatch`·`awatch`는 hardware 지원이 필요합니다.
+- **`watch`는** 값 변경을 감시합니다. hardware 방식은 변경 명령 수준에서, software 방식은 다음 소스 문장에서 보고합니다. `rwatch`·`awatch`는 hardware 지원이 필요합니다.
 - 이 VM은 hardware watchpoint 4개, hardware breakpoint 6개였습니다. 다섯 번째 watchpoint와 일곱 번째 `hbreak`는 `continue`에서 실패했습니다.
 - software watchpoint는 같은 결과에 37.4초(hardware 0.12초)가 걸렸습니다.
 - 지역 변수 watchpoint는 해당 블록을 벗어나면 지워집니다. `watch -location`은 주소를 유지하지만 객체 수명을 보장하지 않으며 재사용된 메모리도 감시합니다.

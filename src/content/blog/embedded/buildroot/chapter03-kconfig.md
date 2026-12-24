@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 리눅스 커널을 빌드해 본 사람이라면 `make menuconfig`가 낯설지 않습니다. Buildroot는 같은 Kconfig를 빌드 시스템 전반에 적용했습니다. CPU 선택부터 패키지 활성화, init 시스템 선택까지 모두 한 트리 안에 들어 있고, `.config` 한 파일이 모든 결정을 담습니다. 식당으로 치면 `.config`는 주방에 넘어가는 *완성된 주문서*이고, defconfig는 손님이 말한 *"평소대로, 단 맵게"* 한 줄입니다.
 
-이 장의 모든 출력은 **Buildroot 2026.02.3**(LTS 계열, commit `679b9ead`) 소스에서 직접 확인했습니다. 설정 단계(`make <board>_defconfig`, `olddefconfig`, `savedefconfig`)는 호스트 make만 필요해서 macOS의 GNU make 4.4.1에서도 돌아갔고, `merge_config.sh` 실행은 Debian 13 arm64 VM에서 했습니다.
+이 장의 모든 출력은 **Buildroot 2026.02.3**(2026년 6월 릴리스, 지원 종료, commit `679b9ead`) 소스에서 직접 확인했습니다. 설정 단계(`make <board>_defconfig`, `olddefconfig`, `savedefconfig`)는 호스트 make만 필요해서 macOS의 GNU make 4.4.1에서도 돌아갔고, `merge_config.sh` 실행은 Debian 13 arm64 VM에서 했습니다.
 
 Kconfig를 쓰면 다음이 따라옵니다.
 

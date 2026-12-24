@@ -292,7 +292,7 @@ arm-none-eabi-nm --undefined-only build/suspect.o
 
 자주 보는 큰 함수 후보는 다음과 같습니다.
 
-- `__cxa_throw`, `__cxa_begin_catch`: 예외 관련입니다. `-fno-exceptions` 누락 가능성이 있습니다
+- `__cxa_throw`, `__cxa_begin_catch`: 예외 관련입니다. 내 오브젝트에 `nm -u`를 돌려 `__cxa_throw`가 나오면 `-fno-exceptions` 누락입니다. 나오지 않으면 라이브러리가 끌어온 것입니다. 함수 안 `static`의 guard와 기본 `operator new`가 대표적입니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#라이브러리-고르기--none-nano-full))
 - `_dtoa_r`, `_printf_float`: newlib의 float printf입니다. 정수 printf로 대체합니다
 - `vfprintf`: printf 전체입니다. 단순 출력 함수로 대체합니다
 - `__aeabi_ldivmod`, `__aeabi_uldivmod`, `__udivmoddi4`: ARM EABI의 64비트 나눗셈입니다. 위 `fw.elf`에서 둘이 966바이트였습니다. 64비트 피연산자가 꼭 필요한지 재검토합니다
@@ -356,7 +356,7 @@ arm-none-eabi-nm -S --size-sort --demangle firmware.elf | grep 'vtable for'
 
 vtable 크기를 `virtual 함수 수 × 4`로 계산하면 틀립니다. `ConcreteDevice`의 가상 함수는 `read`·`write`·소멸자 셋인데 테이블은 24바이트, 즉 4바이트 항목 여섯 개입니다. offset-to-top과 typeinfo 포인터(`-fno-rtti`라 0) 두 항목, 가상 소멸자의 두 진입점(complete·deleting), `read`·`write`입니다. 다중 상속이면 보조 테이블이 더 붙습니다.
 
-가상 소멸자의 deleting 진입점은 `operator delete`를 부릅니다. 그래서 이 펌웨어는 `new`를 한 번도 쓰지 않는데도, `-nostdlib`로 처음 링크했을 때 `undefined reference to 'operator delete(void*, unsigned int)'`로 실패했습니다. `fw.cpp`에 멈춤 루프만 있는 `operator delete`를 정의해 해결했습니다. 객체 안의 vptr이 차지하는 RAM과 테이블이 차지하는 저장 공간도 구분합니다. [Itanium C++ ABI의 vtable 구성](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#vtable-components)을 참고하되, 타깃 ABI와 실제 심볼을 우선합니다.
+가상 소멸자의 deleting 진입점은 `operator delete`를 부릅니다. 그래서 이 펌웨어는 `new`를 한 번도 쓰지 않는데도, `-nostdlib`로 처음 링크했을 때 `undefined reference to 'operator delete(void*, unsigned int)'`로 실패했습니다. `fw.cpp`에 멈춤 루프만 있는 `operator delete`를 정의해 해결했습니다. 인터페이스 포인터로 `delete`할 일이 없다면 소멸자를 `protected`이고 가상이 아니게 두는 방법도 있습니다. 그러면 이 참조가 사라지고 테이블도 소멸자 두 칸이 빠져 16바이트가 됩니다([Part 5-04](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns)). 객체 안의 vptr이 차지하는 RAM과 테이블이 차지하는 저장 공간도 구분합니다. [Itanium C++ ABI의 vtable 구성](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#vtable-components)을 참고하되, 타깃 ABI와 실제 심볼을 우선합니다.
 
 대안은 CRTP, `std::variant` + `std::visit`입니다. 자세한 내용은 [Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism)에서 다룹니다.
 

@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: Cortex-A53 TRM (DDI 0500E) 2.1.7 (ACE 또는 CHI 인터페이스)
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    b/.style={rectangle, rounded corners=3pt, draw=nodebord, fill=nodefill,
+              minimum height=10mm, align=center, font=\sffamily\small},
+    mgr/.style={b, draw=absbord, fill=absfill},
+    sub/.style={b, draw=impbord, fill=impfill},
+    bus/.style={b, draw=hibord, fill=hifill},
+    apb/.style={b, draw=clibord, fill=clifill},
+    arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.55pt},
+    lbl/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt},
+    ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west}
+]
+
+\draw[draw=groupbord, rounded corners=4pt] (-3.6,1.0) rectangle (3.6,-4.5);
+\node[font=\sffamily\footnotesize, text=mutec, anchor=west] at (3.8,-1.8) {cluster 안};
+\node[mgr, minimum width=30mm] (a) at (-1.8,0.2) {core 0};
+\node[mgr, minimum width=30mm] (c) at (1.8,0.2) {core 1};
+\node[b, minimum width=30mm] (l0) at (-1.8,-1.7) {L1 I / L1 D};
+\node[b, minimum width=30mm] (l1) at (1.8,-1.7) {L1 I / L1 D};
+\node[b, minimum width=66mm] (l2) at (0,-3.7) {L2 (cluster가 공유)};
+\node[bus, minimum width=66mm] (ic) at (0,-6.0) {coherent interconnect};
+\node[sub, minimum width=66mm] (mc) at (0,-7.9) {메모리 컨트롤러};
+\node[sub, minimum width=66mm] (dr) at (0,-9.6) {DRAM};
+\draw[arr] (a) -- (l0); \draw[arr] (c) -- (l1);
+\draw[arr] (l0) -- (l0 |- l2.north); \draw[arr] (l1) -- (l1 |- l2.north);
+\draw[arr] (l2) -- node[lbl]{ACE 또는 CHI} (ic);
+\draw[arr] (ic) -- (mc); \draw[arr] (mc) -- (dr);
+
+\end{tikzpicture}
+\end{document}

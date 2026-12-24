@@ -204,4 +204,4 @@ metal ECO로 논리를 고칠 수 있는 이유는, 설계 단계에서 칩 곳�
 - [Ch 16: Scan Dump와 DFT](/blog/tools/debugging/embedded/chapter16-scan-dump-dft) — 실리콘 측 증거 수집
 - [Driver-RTL Co-simulation Ch 15: Pre-silicon 실패 triage](/blog/tools/emulation/driver-cosim/chapter15-failure-triage) — 시뮬레이션으로 재현하기
 - [BSP Development Ch 2: 데이터시트](/blog/embedded/bsp/chapter02-datasheet) — 데이터시트와 errata 읽기
-- [BSP Development Ch 21: 유지보수](/blog/embedded/bsp/chapter21-maintenance) — 스테핑이 바뀐 뒤의 BSP 관리
+- [BSP Development Ch 21: 유지보수](/blog/embedded/bsp/chapter21-maintenance) — 들고 다니는 workaround 패치를 커널을 올릴 때 버릴지, 들고 갈지 정하는 방법

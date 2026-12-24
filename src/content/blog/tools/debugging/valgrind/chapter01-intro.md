@@ -270,10 +270,10 @@ $ echo $?
 핵심 줄들입니다.
 
 1. **`==749==`** 접두사는 Valgrind의 프로세스 ID입니다. 프로그램 자신의 출력과 섞여도 구분할 수 있습니다.
-2. **`HEAP SUMMARY`**는 종료 시 살아 있는 할당의 요약입니다.
-3. **`definitely lost`**는 어디서도 가리키지 않는 블록, 곧 *진짜 누수*입니다.
+2. **`HEAP SUMMARY`는** 종료 시 살아 있는 할당의 요약입니다.
+3. **`definitely lost`는** 어디서도 가리키지 않는 블록, 곧 *진짜 누수*입니다.
 4. **스택 트레이스**는 `malloc`을 부른 `main (leak.c:7)`, 곧 `char* buf = malloc(40);` 줄을 정확히 가리킵니다. `-g`를 빼면 줄 번호가 빠지고 `main (in /root/src/offby1_nog)`처럼 함수 이름과 실행 파일 경로만 남습니다(Ch 2).
-5. **`LEAK SUMMARY`**는 누수를 네 종류로 분류합니다(Ch 3).
+5. **`LEAK SUMMARY`는** 누수를 네 종류로 분류합니다(Ch 3).
 6. **종료 코드 0**에 주의합니다. 누수를 찾아도 Valgrind는 기본으로 프로그램의 종료 코드를 그대로 돌려줍니다. CI에서 실패로 만들려면 `--error-exitcode`가 필요합니다(Ch 2).
 
 `./leak free`로 돌리면 `All heap blocks were freed -- no leaks are possible`과 `ERROR SUMMARY: 0 errors`가 나옵니다.

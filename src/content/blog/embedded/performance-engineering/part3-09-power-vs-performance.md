@@ -10,7 +10,7 @@ draft: false
 topics: ["embedded"]
 ---
 
-[주변장치 클록 편](/blog/embedded/performance-engineering/part3-08-peripheral-clock)에서는 주파수와 전압을 고르는 조건을 봤습니다. 이제 같은 작업을 느리게 처리할지, 빨리 끝내고 쉴지 결정해야 합니다. 낮은 전력으로 오래 실행하는 쪽과 높은 전력으로 짧게 실행하는 쪽 중 어느 쪽이 유리한지는 전력 숫자 하나로 정할 수 없습니다.
+[주변장치 클록 편](/blog/embedded/performance-engineering/part3-08-peripheral-clock)에서는 클록 소스와 주파수가 통신 속도와 전류를 어떻게 바꾸는지 봤습니다. 이제 같은 작업을 느리게 처리할지, 빨리 끝내고 쉴지 결정해야 합니다. 낮은 전력으로 오래 실행하는 쪽과 높은 전력으로 짧게 실행하는 쪽 중 어느 쪽이 유리한지는 전력 숫자 하나로 정할 수 없습니다.
 
 이 글은 C와 기본 단위를 아는 독자를 대상으로, **같은 작업의 완료 기한을 지키는 후보 중 한 주기의 총 에너지가 작은 것을 고르는 과정**을 다룹니다. 표의 전력·시간은 모두 계산을 위한 가정이며 특정 보드의 측정값이 아닙니다. 실제 보드에서 얻어야 할 입력과 Linux 설정을 읽는 위치를 뒤에서 연결합니다.
 
@@ -133,6 +133,17 @@ cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver
 cat /sys/devices/system/cpu/cpufreq/policy0/scaling_available_governors
 cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor
 cat /sys/devices/system/cpu/cpufreq/policy0/affected_cpus
+```
+
+주파수를 고정해 후보를 비교하려면 `userspace` 조절기를 씁니다. 이 조절기는 스스로 주파수를 바꾸지 않고, `scaling_setspeed`에 쓴 값(kHz)을 적용합니다. 비교가 끝나면 원래 조절기로 되돌립니다. 600000은 예시이며, 그 시스템이 지원하는 주파수로 바꿉니다.
+
+```bash
+P=/sys/devices/system/cpu/cpufreq/policy0
+OLD=$(cat $P/scaling_governor)
+echo userspace | sudo tee $P/scaling_governor
+echo 600000 | sudo tee $P/scaling_setspeed   # kHz
+cat $P/scaling_cur_freq                      # check before measuring
+echo "$OLD" | sudo tee $P/scaling_governor   # restore
 ```
 
 OPP(Operating Performance Point)는 주파수와 전압의 동작점입니다. 이 값과 전환 시간을 확보했다면 후보별 실행 시간을 측정하고, 그 설정에서 실제로 들어갈 수 있는 대기 상태를 확인합니다. 이 글에서는 Linux 조절기 변경·주파수 설정이나 실물 OPP 전환을 실행하지 않았습니다.

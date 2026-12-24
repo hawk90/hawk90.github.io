@@ -1,0 +1,46 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: SEGGER Knowledge Base
+% https://kb.segger.com/J-Link_GDB_Server, J-Link_Commander, J-Run, J-Link_RTT_Client, J-Link_RTT_Viewer
+%  - RTT Client는 스스로 연결하지 않고 열린 J-Link 연결의 Telnet 채널(19021)에 붙음
+%  - RTT Viewer는 stand-alone과 attach mode를 지원
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    box/.style={rectangle, rounded corners=3pt, draw=nodebord, fill=nodefill,
+                text width=33mm, minimum height=13mm, align=center,
+                font=\sffamily\small},
+    conn/.style={box, draw=absbord, fill=absfill},
+    log/.style={box, draw=hibord, fill=hifill},
+    hw/.style={box, draw=impbord, fill=impfill},
+    arr/.style={{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}, draw=edgec, line width=0.55pt},
+    lbl/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt}
+]
+
+\node[box] (gdb) at (0, 5.6) {GDB};
+\node[log] (cli) at (4.6, 5.6) {RTT Client\\[2pt]\footnotesize 채널 0만};
+
+\node[conn] (srv) at (0, 2.4) {GDB Server\\[2pt]\footnotesize 디버깅};
+\node[conn] (cmd) at (4.6, 2.4) {Commander\\[2pt]\footnotesize 굽기·메모리 저장};
+\node[conn] (run) at (9.2, 2.4) {J-Run\\[2pt]\footnotesize CI 시험};
+\node[conn] (view) at (13.8, 2.4) {RTT Viewer\\[2pt]\footnotesize 로그 보기};
+
+\node[hw] (probe) at (6.9, -0.9) {J-Link 프로브};
+\node[hw] (mcu) at (13.8, -0.9) {타깃 MCU};
+
+\draw[arr] (gdb) -- node[lbl]{TCP 2331} (srv);
+\draw[arr] (cli) -- node[lbl]{TCP 19021} (cmd);
+
+\draw[draw=edgec, line width=0.55pt] (srv.south) -- (0, 0.7) -- (13.8, 0.7) -- (view.south);
+\draw[draw=edgec, line width=0.55pt] (cmd.south) -- (4.6, 0.7);
+\draw[draw=edgec, line width=0.55pt] (run.south) -- (9.2, 0.7);
+\draw[arr] (6.9, 0.7) -- (probe.north);
+\draw[arr] (probe) -- node[lbl]{SWD / JTAG} (mcu);
+
+\end{tikzpicture}
+\end{document}

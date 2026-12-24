@@ -121,7 +121,7 @@ result = cloud_api(image) if online else local_model(image)
 
 ## 하드웨어 등급 — 공개 사양으로 본 범위
 
-아래는 각 제조사가 공개한 값만 옮긴 표이고, 값은 2026-10-11에 아래 출처에서 확인했습니다. Jetson 계열 전체 라인업과 세대 비교는 [12-09 NVIDIA Jetson](/blog/embedded/modern-recipes/part12-09-jetson)에 있고, 여기서는 등급 사이의 거리만 봅니다.
+아래는 각 제조사가 공개한 값만 옮긴 표이고, 값은 2026-10-11에 아래 출처에서 확인했습니다. Orin 모듈별 DLA·PVA 유무와 실행 경로 선택은 [12-09 NVIDIA Jetson](/blog/embedded/modern-recipes/part12-09-jetson)에 있고, 여기서는 등급 사이의 거리만 봅니다.
 
 | 예시 (등급) | 메모리 | 전력 (공식 표기) |
 |---|---|---|
@@ -194,7 +194,7 @@ ONNX Runtime 문서는 EP 구조가 하드웨어별 라이브러리를 감싸, �
 - **장점.** 같은 모델을 여러 등급에 배포해야 하면 ONNX Runtime으로 시작해 등급마다 EP 목록을 바꿔 끼웁니다. 지원되지 않는 operator가 있어도 세션은 돕니다.
 - **실패 모양.** 세션이 돈다고 해서 가속기가 모델 전체를 받았다는 뜻은 아닙니다. 위 fallback 동작 때문에, 일부 node가 CPU EP로 넘어가도 세션은 그대로 만들어지고 돕니다. 그래서 EP 목록을 바꿀 때마다 [12-02](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)의 방법으로 stage 시간을 다시 잽니다. TensorRT EP의 `trt_dump_subgraphs` 옵션을 켜면 TensorRT engine으로 바뀐 subgraph가 ONNX 형식으로 파일 시스템에 저장되므로, 무엇이 넘어갔는지 볼 수 있습니다.
 
-그래서 이 글은 다음 순서를 권합니다. 먼저 ONNX Runtime과 EP로 여러 등급을 맞추고, 한 플랫폼에서 TensorRT EP가 받은 부분만으로 예산을 맞추지 못할 때 vendor 런타임을 직접 쓰는 쪽으로 옮깁니다. EP별 이름과 설정, 각 런타임의 코드는 [12-05 TensorRT](/blog/embedded/modern-recipes/part12-05-tensorrt), [12-06 TFLite Micro](/blog/embedded/modern-recipes/part12-06-tflite-micro), [12-07 ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime)에 있습니다.
+그래서 이 글은 다음 순서를 권합니다. 먼저 ONNX Runtime과 EP로 여러 등급을 맞추고, 한 플랫폼에서 TensorRT EP가 받은 부분만으로 예산을 맞추지 못할 때 vendor 런타임을 직접 쓰는 쪽으로 옮깁니다. EP별 이름과 설정, 각 런타임의 사용법은 [12-05 TensorRT](/blog/embedded/modern-recipes/part12-05-tensorrt), [12-06 TFLite Micro](/blog/embedded/modern-recipes/part12-06-tflite-micro), [12-07 ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime)에 있습니다.
 
 ## 코드 / 실제 사용 예
 
@@ -407,7 +407,7 @@ AGX Orin의 275 TOPS는 sparse이고 GPU·DLA 합이며, dense GPU 칸은 85 TOP
 - 2026-10-11 (2차): 개발용 노트북에서 실행한 출력과 그 환경 표를 모두 지우고, 처리량·지연은 코드의 설계값과 구조로 셈한 값으로 바꿨습니다. 같은 이유로 NEON 정규화 비교 절을 지웠습니다(SIMD는 [8-07 SIMD](/blog/embedded/modern-recipes/part8-07-simd)가 다룹니다). 다시 열어 보지 못한 Ethos-U55 TRM 기반 서술(AXI manager 구성, clock 입력)을 지웠습니다. 결과 구조체 크기를 AAPCS64 규칙으로 셈했습니다. Raspberry Pi·Hailo 출처를 product brief로 바꾸고(Raspberry Pi 두 문서는 발행 월을 표기합니다), Vela·TFLM 링크를 태그·커밋에 고정했습니다.
 - 2026-10-11 (3차): stage latency 측정, 3-stage pipeline 코드, 처리량·지연 셈, buffer 수 절을 다음 편 [12-02 Edge 추론 Pipeline 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)으로 옮겼습니다. 이 글은 추론을 어디서 할지를 정하는 내용만 남깁니다.
 
-다음 편은 **[Edge 추론 Pipeline 측정 — Stage Latency·Mailbox 정책·Buffer 수](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)**입니다.
+다음 편은 **[Edge 추론 Pipeline 측정 — Stage Latency·Mailbox 정책·Buffer 수](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)입니다**.
 
 ## 관련 항목
 

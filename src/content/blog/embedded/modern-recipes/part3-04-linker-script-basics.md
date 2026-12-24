@@ -366,7 +366,7 @@ ld: warning: orphan section `.text.Default_Handler' from `/tmp/cckYw3C0.o' being
 ld: warning: orphan section `.text.copy_data' from `/tmp/cckYw3C0.o' being placed in section `.text.copy_data'
 ```
 
-ld 매뉴얼 3.10.4 "Orphan Sections"대로 linker는 orphan을 버리지 않고 같은 이름의 새 output section을 만들어 넣습니다. 링크는 성공하지만 배치가 script의 의도와 달라집니다. 같은 링크를 `--orphan-handling` 없이 하면 경고가 한 줄도 나오지 않았으므로, 이 상황을 `--orphan-handling=warn`이나 `error`로 잡아 둡니다.
+ld 매뉴얼 3.10.4 "Orphan Sections"대로 linker는 orphan을 버리지 않고 같은 이름의 새 output section을 만들어 넣습니다. 링크는 성공하지만 배치가 script의 의도와 달라집니다. 같은 링크를 `--orphan-handling` 없이 하면 경고가 한 줄도 나오지 않았으므로, 이 상황을 `--orphan-handling=warn`으로 확인합니다. `.comment`와 `.ARM.attributes`, `-g`로 빌드했을 때의 `.debug_*`도 고아로 나오므로 걸러서 봅니다. `error`는 이 섹션들까지 script에 적어야 쓸 수 있습니다.
 
 ## 정리
 
@@ -376,11 +376,11 @@ ld 매뉴얼 3.10.4 "Orphan Sections"대로 linker는 orphan을 버리지 않고
 - `KEEP`, `ALIGN`, `PROVIDE`로 GC 보호·정렬·기본 symbol을 제어합니다.
 - Vector table KEEP, stack symbol 정의가 기본 체크포인트입니다.
 
-다음 편에서는 **링커 스크립트 고급**을 다룹니다. LMA vs VMA의 응용, overlay, custom section입니다.
+다음 편에서는 **링커 스크립트 고급**을 다룹니다. RAM에서 도는 함수, 두 번째 RAM, overlay처럼 섹션을 더할 때 부팅 코드가 함께 해야 할 일을 봅니다.
 
 ## 관련 항목
 
 - [3-03: ELF 파일 구조](/blog/embedded/modern-recipes/part3-03-elf-format)
-- [3-05: 링커 스크립트 고급](/blog/embedded/modern-recipes/part3-05-linker-script-advanced)
+- [3-05: 링커 스크립트 고급](/blog/embedded/modern-recipes/part3-05-linker-script-advanced) — 섹션을 더했을 때 복사와 0 채우기를 빠뜨리지 않는 방법
 - [3-06: 스타트업 코드 분석](/blog/embedded/modern-recipes/part3-06-startup-code)
 - [3-08: 메모리 레이아웃](/blog/embedded/modern-recipes/part3-08-memory-layout)

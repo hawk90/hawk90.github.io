@@ -61,7 +61,7 @@ prio 3, nothing held               -> true
 
 ## Deadlock 방지 성질의 전제
 
-논문은 Theorem 10에서 PCP가 deadlock을 막는다고 증명하고, 이것으로 "programmers can write arbitrary sequences of properly nested semaphore accesses"라고 결론 냅니다. Theorem 12는 job 하나가 낮은 job의 critical section 하나 이하만큼만 막힌다는 상한입니다. 3-05의 기본 PI에 대해서는 같은 논문의 Theorem 3이, 낮은 job n개가 있을 때 각 job의 critical section 하나씩, 합쳐서 최대 n개만큼 막힌다는 상한을 줍니다. 두 방식의 차이가 이 숫자 하나에 담겨 있습니다.
+논문은 Theorem 10에서 PCP가 deadlock을 막는다고 증명하고, 이것으로 "programmers can write arbitrary sequences of properly nested semaphore accesses"라고 결론 냅니다. Theorem 12는 job 하나가 낮은 job의 critical section 하나 이하만큼만 막힌다는 상한입니다. 논문의 기본 PI에 대해서는 같은 논문의 Theorem 3이, 낮은 job n개가 있을 때 각 job의 critical section 하나씩, 합쳐서 최대 n개만큼 막힌다는 상한을 줍니다. 3-05에서 본 FreeRTOS의 PI는 이 규약을 단순화한 것이라, 잠금을 겹쳐 쥐면 이 상한이 그대로 성립하지 않습니다([MR 6-10의 `NEST`](/blog/embedded/modern-recipes/part6-10-priority-inversion)). 두 방식의 차이가 이 숫자 하나에 담겨 있습니다.
 
 전제는 앞의 표에 적은 것들입니다. uniprocessor, binary semaphore, properly nested critical section, 그리고 자원을 쓰는 모든 job의 priority가 ceiling 계산에 들어가야 합니다. 이 목록에서 하나라도 빠지면 정리가 성립한다는 근거가 없어집니다. 예를 들어 ceiling 계산에서 빠진 task가 그 자원을 쓰거나, 프로토콜 밖의 lock이 섞이면 증명의 가정이 깨집니다.
 
@@ -122,7 +122,7 @@ static void unlock(UBaseType_t old) {
 
 Zephyr v3.7.0의 `CONFIG_PRIORITY_CEILING`은 이름과 달리 PCP가 아닙니다. `kernel/Kconfig:83-89`에서 이 옵션은 int이고, help는 "k_mutex priority inheritance로 thread가 얻을 수 있는 최소 priority 값(논리적으로 가장 높은 priority)"이라고 정의합니다. 즉 **PI 상승의 상한**입니다. `struct k_mutex`(`include/zephyr/kernel.h:2917-2927`)의 필드는 `wait_q`·`owner`·`lock_count`·`owner_orig_prio`뿐이라 ceiling을 담을 곳이 없고, `CONFIG_PRIORITY_CEILING_PROTOCOL`이라는 Kconfig도 v3.7.0 트리에 없습니다(`grep -rn PRIORITY_CEILING_PROTOCOL` 0건). Zephyr는 낮은 숫자가 높은 priority여서, 위 JS 예제의 "높은 정수가 높은 priority" 모델과 방향이 반대입니다.
 
-POSIX 계열에서는 `PTHREAD_PRIO_PROTECT` 자체가 표준 옵션입니다. 앞에서 본 POSIX.1-2024 페이지가 그 정의이고, ceiling 값은 `pthread_mutexattr_setprioceiling()`으로 지정합니다. 이 글에서 POSIX 구현은 실행하지 않았습니다.
+POSIX 계열에서는 `PTHREAD_PRIO_PROTECT` 자체가 표준 옵션입니다. 앞에서 본 POSIX.1-2024 페이지가 그 정의이고, ceiling 값은 `pthread_mutexattr_setprioceiling()`으로 지정합니다. glibc 2.40은 이 방식에서 우선순위를 올릴 때 [`sched_setscheduler`를 부르므로](https://github.com/bminor/glibc/blob/glibc-2.40/nptl/tpp.c#L142-L152), 자주 잡는 짧은 잠금에서는 비용도 재 봅니다. 이 글에서 POSIX 구현은 실행하지 않았습니다.
 
 ## 비용과 적용 조건
 

@@ -186,15 +186,17 @@ SOEM v1.4.0의 `ecx_configdc()`(`soem/ethercatdc.c`)는 이 순서를 그대로 
 
 drift 보정은 주기 통신에 섞여 들어갑니다. 데이터시트 9.1.5는 마스터가 reference clock의 system time을 ARMW나 FRMW로 주기적으로 배포하라고 하고, SOEM의 `ethercatmain.c` 1765·1803·1844행(LRD·LWR·LRW 경로)은 process data 프레임에 `EC_CMD_FRMW` datagram을 추가해 reference slave의 `ECT_REG_DCSYSTIME`을 읽고 다른 slave에 씁니다. 1941·1960행은 응답에서 읽은 값을 `ec_DCtime`에 저장합니다. 따라서 `ec_DCtime`은 reference clock의 system time 관측값이며, slave 사이의 동기 오차 자체가 아닙니다. 실제 동기 오차는 각 장치의 SYNC0 출력을 같은 계측기로 재야 보입니다.
 
+처음 시작할 때는 이 보정이 느리다는 점을 고려해야 합니다. 데이터시트 9.1.5절은 초기화 직후에 보정 명령을 별도 프레임으로 많이(예로 15,000개) 보내고, 시작 직전에 System Time Offset으로 차이를 대략 맞춰 두라고 권합니다. 차이가 2³⁰ ns(약 1초)를 넘으면 안정적으로 수렴한다고 보장하지 않습니다.
+
 ## TDMA — 시간 슬롯 분할
 
-POWERLINK와 Sercos가 쓰는 방식입니다. 한 사이클을 정해진 순서의 슬롯으로 나눕니다.
+주기를 시간 구간으로 나누는 방식입니다. POWERLINK는 실시간 구간 안에서 장치마다 차례를 주고, Sercos는 실시간 구간과 일반 구간만 시간으로 나눕니다. Sercos의 실시간 구간에서는 마스터가 보낸 프레임이 장치를 지나가고, 장치는 EtherCAT처럼 자기 칸을 읽거나 씁니다([Sercos 전송 원리](https://www.sercos.org/technology/functions-and-features/transmission-principle/)). 아래는 POWERLINK의 한 주기입니다.
 
 ![POWERLINK Cycle (1 ms)](/images/blog/industrial-ethernet/diagrams/ch02-powerlink-cycle.svg)
 
 `SoC`(Start of Cycle)가 주기를 시작합니다. Isochronous 단계에서는 MN(Managing Node)이 각 CN(Controlled Node)에 *PReq*를 보내고, CN은 *PRes*로 응답합니다. 이 단계가 끝나면 MN이 *SoA*로 Asynchronous 단계를 열고, 그 구간에 ASnd나 일반 IP 트래픽이 흐릅니다. 메시지 종류는 [Ch 10](/blog/embedded/protocols/industrial-ethernet/chapter10-powerlink)에서 openPOWERLINK 소스로 확인합니다.
 
-TDMA의 장점은 *누가 언제 보내는지가 설정에 박혀 있다*는 점입니다. 단점도 같은 곳에서 나옵니다. 노드를 추가하면 주기 안의 PReq/PRes 순서와 시간 예산을 다시 짜야 합니다.
+POWERLINK처럼 장치마다 차례를 주는 방식의 장점은 *누가 언제 보내는지가 설정에 박혀 있다*는 점입니다. 단점도 같은 곳에서 나옵니다. 노드를 추가하면 주기 안의 PReq/PRes 순서와 시간 예산을 다시 짜야 합니다.
 
 ## 동기 방식 비교
 
@@ -232,9 +234,9 @@ master offset은 servo가 *자기 timestamp로 추정한* 값입니다. VM 실�
 - PTP는 네 timestamp로 오프셋과 지연을 분리하지만, 경로 비대칭의 절반은 오프셋 오차로 남습니다.
 - software timestamp ptp4l은 VM에서 실제 오프셋 0인 시계에 수 μs를 보고했습니다. 정확도는 timestamp를 어디서 찍느냐가 정합니다.
 - EtherCAT DC는 첫 DC 지원 ESC를 reference로 삼고, 포트별 수신 시각 latch와 FRMW 배포로 동기합니다.
-- TDMA(POWERLINK·Sercos)는 *시간 슬롯*으로 hard 트래픽과 비동기 트래픽을 나눕니다.
+- POWERLINK는 장치마다 차례를 주고, Sercos는 실시간 구간과 일반 구간을 시간으로 나눕니다. 둘 다 hard 트래픽을 비동기 트래픽과 떼어 놓습니다.
 
-다음 편은 **Ch 3: EtherCAT 아키텍처 — Processing on the Fly**입니다. 슬레이브가 어떻게 프레임을 *통과시키면서* 데이터를 읽고 쓰는지, FMMU와 Sync Manager가 무엇인지 풀어봅니다.
+다음 편은 **Ch 3: EtherCAT 아키텍처 — Processing on the Fly**입니다. 슬레이브가 프레임을 *통과시키면서* 데이터를 읽고 쓰는 방법과, 케이블이나 설정이 잘못됐을 때 마스터에 무엇이 보이는지 확인합니다.
 
 ## 관련 항목
 

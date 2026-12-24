@@ -1,0 +1,62 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc, align=center},
+  seg/.style={rectangle, draw=clibord, line width=0.5pt, fill=clifill, text width=46mm, minimum height=10mm, align=center, font=\sffamily\small, outer sep=0pt},
+  raw/.style={seg, draw=impbord, fill=impfill},
+  gpt/.style={seg, draw=prpbord, fill=prpfill},
+  off/.style={font=\sffamily\scriptsize, text=inkc, anchor=east},
+  stage/.style={rectangle, rounded corners=3pt, draw=absbord, line width=0.5pt, fill=absfill, text width=44mm, minimum height=13mm, align=center, font=\sffamily\small},
+  fail/.style={font=\sffamily\small, text=focusc, text width=48mm, align=left, anchor=west}
+]
+\node[hdr] at (0, 1.1) {카드의 바이트 (축척 무시)};
+\node[hdr] at (7.6, 1.1) {읽는 쪽};
+\node[hdr] at (13.4, 1.1) {이 단계가 실패하면};
+
+\node[gpt] (s0) at (0, 0)    {GPT 헤더};
+\node[raw] (s1) at (0, -1.4) {SPL};
+\node[raw] (s2) at (0, -2.8) {U-Boot 본체};
+\node[gpt] (s3) at (0, -4.2) {GPT 항목 배열};
+\node[seg] (s4) at (0, -5.6) {boot-a: 커널, DTB, 설정};
+\node[seg] (s5) at (0, -6.6) {boot-b};
+\node[seg] (s6) at (0, -7.6) {rootfs-a};
+\node[seg] (s7) at (0, -8.6) {rootfs-b};
+\node[seg] (s8) at (0, -9.6) {data};
+\node[gpt] (s9) at (0, -11.0) {백업 GPT};
+
+\node[off] at (-2.7, 0) {512바이트};
+\node[off] at (-2.7, -1.4) {8 KB};
+\node[off] at (-2.7, -2.8) {40 KB};
+\node[off] at (-2.7, -4.2) {1 MB};
+\node[off] at (-2.7, -5.6) {4 MB};
+\node[off] at (-2.7, -6.6) {20 MB};
+\node[off] at (-2.7, -7.6) {36 MB};
+\node[off] at (-2.7, -8.6) {68 MB};
+\node[off] at (-2.7, -9.6) {100 MB};
+\node[off] at (-2.7, -11.0) {카드의 끝};
+
+\node[stage] (t1) at (7.6, -1.4) {\textbf{1. 부트 ROM}\\[2pt] 8 KB 위치를 읽음};
+\node[stage] (t2) at (7.6, -3.6) {\textbf{2. SPL}\\[2pt] 40 KB 위치만 읽음};
+\node[stage] (t3) at (7.6, -5.8) {\textbf{3. U-Boot}\\[2pt] GPT에서 boot-a를 찾음};
+\node[stage] (t4) at (7.6, -8.0) {\textbf{4. 커널}\\[2pt] GPT에서 PARTUUID를 찾음};
+
+\draw[arr] (s1.east) -- (t1.west);
+\draw[arr] (s2.east) -- (t2.west);
+\draw[arr] (s4.east) -- (t3.west);
+\draw[arr] (s6.east) -- (t4.west);
+\draw[arr] (t1) -- (t2);
+\draw[arr] (t2) -- (t3);
+\draw[arr] (t3) -- (t4);
+
+\node[fail] at (10.7, -1.4) {아무것도 나오지 않음};
+\node[fail] at (10.7, -3.6) {U-Boot SPL 줄에서 멈춤};
+\node[fail] at (10.7, -5.8) {U-Boot 줄까지만 나옴};
+\node[fail] at (10.7, -8.0) {Starting kernel 뒤에\\[2pt] 패닉이나 끝없는 대기};
+\end{tikzpicture}
+\end{document}

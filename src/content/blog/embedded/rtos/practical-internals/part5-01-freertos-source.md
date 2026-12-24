@@ -159,7 +159,7 @@ BASEPRI는 그 값과 같거나 숫자가 큰(덜 긴급한) IRQ를 막습니다
 
 ## SMP — FreeRTOS 11
 
-V11.2.0 SMP 빌드는 `pxCurrentTCBs[]` 배열과 `portGET_CORE_ID()`, 공유 ready list, task lock·ISR lock을 씁니다. 이 태그에서 SMP를 지원하는 port는 RP2040·XCOREAI·CCRH F1Kx 셋뿐입니다. [SMP 설명](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)에서 자세히 다뤘습니다.
+V11.2.0 SMP 빌드는 `pxCurrentTCBs[]` 배열과 `portGET_CORE_ID()`, 공유 ready list, task lock·ISR lock을 씁니다. 이 태그에서 SMP를 지원하는 port는 RP2040·XCOREAI·CCRH F1Kx 셋뿐이고, V11.3.0과 V11.3.1에서 Cortex-R82와 Cortex-M33 port가 더해졌습니다. [SMP 설명](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)에서 자세히 다뤘습니다.
 
 ## 빌드 — CMake 모듈로 묶기
 

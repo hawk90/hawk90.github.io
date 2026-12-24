@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문 sum1.s, sum4.s의 fmadd 네 개. latency 4 cycle. 1 cycle = 0.75 cm
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  dep/.style={-{Stealth[length=2.4mm]}, draw=focusc, line width=0.9pt}
+]
+\node[h] at (0,1.25) {합 하나 (sum1): 앞 곱셈 누적이 끝나야 다음이 시작};
+\foreach \k in {0,1,2,3} {
+  \draw[draw=hibord, fill=hifill] (3.4*\k,0) rectangle (3.4*\k+2.8,0.8);
+  \node[t] at (3.4*\k+1.4,0.4) {탭 \k\ $\rightarrow$ s0};
+}
+\foreach \k in {0,1,2} \draw[dep] (3.4*\k+2.8,0.4) -- (3.4*\k+3.4,0.4);
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, draw=edgec] (0,-0.35) -- (13,-0.35);
+\node[t] at (6.5,-0.7) {4 cycle $\times$ 4 = 16 cycle};
+
+\node[h] at (0,-1.7) {합 넷 (sum4): 서로 기다리지 않음};
+\foreach \k in {0,1,2,3} {
+  \draw[draw=impbord, fill=impfill] (0.25*\k,-2.95-0.95*\k) rectangle (0.25*\k+2.8,-2.15-0.95*\k);
+  \node[t] at (0.25*\k+1.4,-2.55-0.95*\k) {탭 \k\ $\rightarrow$ s\k};
+}
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, draw=edgec] (0,-6.15) -- (2.8,-6.15);
+\node[t] at (1.4,-6.5) {사슬 하나에 4 cycle};
+\node[t, anchor=west, align=left] at (4.6,-4.0) {다음 탭 네 개는 각자의 합이\\[2pt]준비되는 대로 이어서 시작};
+\end{tikzpicture}
+\end{document}

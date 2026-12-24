@@ -44,7 +44,7 @@ topics: ["embedded", "embedded/hardware"]
 | Host → Device | M2S RwD | MemWr·MemWrPtl | host의 *write* 요청 + data |
 | Device → Host | S2M NDR | Cmp·Cmp-S·Cmp-E·Cmp-M 등 | no-data completion·상태 응답. Cmp-M은 host가 선택적으로 지원하고, device는 이 응답을 끌 수 있어야 함 (§3.3.9) |
 | Device → Host | S2M DRS | MemData | *data response* (read 결과 64 B) |
-| Device → Host | S2M BISnp | BISnp | *Back-Invalidation Snoop* (HDM-DB 영역) |
+| Device → Host | S2M BISnp | BISnp | *Back-Invalidate Snoop* (HDM-DB 영역) |
 | Host → Device | M2S BIRsp | BIRsp | BISnp에 대한 host 응답 (HDM-DB 영역) |
 
 Cmp-S·Cmp-E·Cmp-M은 장치의 DCOH가 host에 줄의 상태를 알리는 응답이라(§3.3.9), HDM-D/HDM-DB 영역에서는 read에 DRS 데이터와 NDR 상태 응답이 함께 올 수 있습니다. BISnp는 *HDM-DB* 영역에서 씁니다. §3.3.2는 Type 3가 CXL.io의 peer-to-peer를 위해, MLD와 G-FAM 장치가 multi-host 일관성과 CXL.mem peer-to-peer를 위해 HDM-DB를 쓸 수 있다고 씁니다([Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model)).
@@ -150,9 +150,7 @@ end-exclusive: invalid two-way teaching-map input
 
 ## BISnp — HDM-DB의 Coherency Maintenance
 
-HDM-DB 영역에서는 host가 디바이스 메모리의 line을 cache하고 있어도, 디바이스가 그 line을 무효화해야 할 때가 있습니다. Type 2라면 디바이스 자신이 쓰려 할 때, Type 3라면 다른 host나 peer가 접근할 때입니다. 이때 디바이스가 host에 보내는 것이
-
-*BISnp (Back-Invalidation Snoop)*이고, host는 M2S BIRsp로 답합니다. 자세한 흐름은 [Ch 3 메모리 일관성](/blog/embedded/hardware/cxl/chapter03-coherency-model)에서 다뤘습니다.
+HDM-DB 영역에서는 host가 디바이스 메모리의 line을 cache하고 있어도, 디바이스가 그 line을 무효화해야 할 때가 있습니다. Type 2라면 디바이스 자신이 쓰려 할 때, Type 3라면 다른 host나 peer가 접근할 때입니다. 이때 디바이스가 host에 보내는 것이 *BISnp (Back-Invalidate Snoop)*이고, host는 M2S BIRsp로 답합니다. 자세한 흐름은 [Ch 3 메모리 일관성](/blog/embedded/hardware/cxl/chapter03-coherency-model)에서 다뤘습니다.
 
 ## Flit Packing과 Credit Flow Control
 

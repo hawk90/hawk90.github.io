@@ -466,5 +466,5 @@ make myapp-install
 - [Ch 3: Kconfig 설정 — menuconfig와 defconfig](/blog/embedded/buildroot/chapter03-kconfig)
 - [Ch 6: 외부 트리 — BR2_EXTERNAL](/blog/embedded/buildroot/chapter06-br2-external)
 - [Ch 9: 새 패키지 작성 — autotools, cmake, python](/blog/embedded/buildroot/chapter09-new-package)
-- [BSP Development Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add) — 커널 측 변경과 패키지 측 변경의 분리
+- [BSP Development Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add) — 커널 드라이버를 새로 써야 하는지 판단할 때
 - [Buildroot Manual — Adding new packages to Buildroot](https://buildroot.org/downloads/manual/manual.html#adding-packages)

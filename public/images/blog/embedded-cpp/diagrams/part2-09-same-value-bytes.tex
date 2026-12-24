@@ -1,0 +1,49 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  byte/.style={draw=absbord, fill=absfill, minimum width=8mm, minimum height=8mm, inner sep=0pt, font=\ttfamily\small},
+  extra/.style={byte, draw=clibord, fill=clifill},
+  pad/.style={byte, draw=conbord, fill=confill},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  lbl/.style={font=\sffamily\small, text=inkc, anchor=east},
+  tag/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% #1 style, #2 left x, #3 y, #4 comma separated bytes
+\newcommand{\cells}[4]{\foreach \b [count=\i from 0] in {#4} {\node[#1] at ({#2+0.4+0.8*\i}, #3) {\b};}}
+\node[head] at (0, 7.6) {Cortex-M4};
+\node[head] at (8.4, 7.6) {64비트 PC};
+
+\node[lbl] at (-0.3, 6.6) {total (long)};
+\cells{byte}{0}{6.6}{70,11,01,00}
+\cells{byte}{8.4}{6.6}{70,11,01,00}
+\cells{extra}{11.6}{6.6}{00,00,00,00}
+\node[tag] at (13.2, 5.9) {PC에만 있는 네 바이트};
+
+\node[lbl] at (-0.3, 4.6) {mode (enum)};
+\cells{byte}{0}{4.6}{02}
+\cells{byte}{8.4}{4.6}{02}
+\cells{extra}{9.2}{4.6}{00,00,00}
+\node[tag] at (10.4, 3.9) {PC에만 있는 세 바이트};
+
+\node[lbl] at (-0.3, 2.6) {sample (구조체)};
+\cells{byte}{0}{2.6}{07}
+\cells{pad}{0.8}{2.6}{11,01,00}
+\cells{byte}{3.2}{2.6}{00,00,ac,41}
+\cells{byte}{8.4}{2.6}{07}
+\cells{pad}{9.2}{2.6}{00,00,00}
+\cells{byte}{11.6}{2.6}{00,00,ac,41}
+\node[tag] at (2.0, 1.9) {패딩};
+\node[tag] at (4.8, 1.9) {21.5};
+\node[tag] at (10.4, 1.9) {패딩};
+\node[tag] at (13.2, 1.9) {21.5};
+\draw[dashed, draw=conbord, line width=0.6pt] (0.8, 6.15) -- (0.8, 3.05);
+\draw[dashed, draw=conbord, line width=0.6pt] (3.2, 6.15) -- (3.2, 3.05);
+\node[tag, text=conbord, anchor=west] at (3.35, 4.6) {같은 스택 자리에 남아 있던 값};
+\end{tikzpicture}
+\end{document}

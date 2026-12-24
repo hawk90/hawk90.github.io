@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  sa/.style={draw=absbord, line width=1.1pt},
+  sb/.style={draw=hibord, line width=1.1pt},
+  tick/.style={draw=gridc, line width=0.4pt},
+  lbl/.style={font=\sffamily\small, text=inkc},
+  num/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% one unit = one quarter period
+\foreach \x in {1,...,8} \draw[tick] (\x,-0.9) -- (\x,3.2);
+\foreach \x in {11,...,18} \draw[tick] (\x,-0.9) -- (\x,3.2);
+\node[lbl, anchor=east] at (-0.2,2.4) {A};
+\node[lbl, anchor=east] at (-0.2,0.9) {B};
+\node[lbl, anchor=east] at (-0.2,-0.5) {CNT};
+% forward: A leads B
+\draw[sa] (0,2) -- (1,2) -- (1,2.8) -- (3,2.8) -- (3,2) -- (5,2) -- (5,2.8) -- (7,2.8) -- (7,2) -- (8.6,2);
+\draw[sb] (0,0.5) -- (2,0.5) -- (2,1.3) -- (4,1.3) -- (4,0.5) -- (6,0.5) -- (6,1.3) -- (8,1.3) -- (8,0.5) -- (8.6,0.5);
+\foreach \x/\n in {1/1,2/2,3/3,4/4,5/5,6/6,7/7} \node[num] at (\x+0.5,-0.5) {\n};
+\node[num] at (0.5,-0.5) {0};
+\node[lbl] at (4.3,3.7) {정방향: A가 먼저 $\to$ 증가};
+% reverse: B leads A
+\draw[sb] (10,0.5) -- (11,0.5) -- (11,1.3) -- (13,1.3) -- (13,0.5) -- (15,0.5) -- (15,1.3) -- (17,1.3) -- (17,0.5) -- (18.6,0.5);
+\draw[sa] (10,2) -- (12,2) -- (12,2.8) -- (14,2.8) -- (14,2) -- (16,2) -- (16,2.8) -- (18,2.8) -- (18,2) -- (18.6,2);
+\foreach \x/\n in {0/8,1/7,2/6,3/5,4/4,5/3,6/2,7/1} \node[num] at (\x+10.5,-0.5) {\n};
+\node[lbl] at (14.3,3.7) {역방향: B가 먼저 $\to$ 감소};
+\end{tikzpicture}
+\end{document}

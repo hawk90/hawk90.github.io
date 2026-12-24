@@ -401,4 +401,4 @@ SPSC는 정확히 한 producer/consumer라는 제약을 확인할 수 있을 때
 
 ## 다음 글
 
-[Part 4-05: Type-safe Flags](/blog/embedded/embedded-cpp/part4-05-type-safe-flags) — bit flag를 `enum class`로 type-safe하게.
+[Part 4-05: Type-safe Flags](/blog/embedded/embedded-cpp/part4-05-type-safe-flags) — UART의 플래그를 DMA 설정에 섞어도 C 매크로는 그대로 컴파일됩니다. 플래그의 종류를 타입으로 나눠 컴파일 오류로 바꾸고, 타입으로도 못 막는 실수를 가려냅니다.

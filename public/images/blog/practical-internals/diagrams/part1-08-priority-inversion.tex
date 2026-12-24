@@ -14,7 +14,7 @@
   waitB/.style={block, fill=warnfill, pattern=north east lines}
 ]
 
-\node[font=\footnotesize\bfseries, anchor=south] at (8, 7) {Priority Inversion — Mars Pathfinder (1997)};
+\node[font=\footnotesize\bfseries, anchor=south] at (8, 7) {Priority Inversion};
 
 % Without PI
 \node[font=\footnotesize\bfseries, anchor=west] at (0, 5.5) {Without Priority Inheritance:};
@@ -31,7 +31,7 @@
 \node[font=\tiny, color=warnbord, anchor=west] at (2, 4.5) {T\_high BLOCKED — mutex 대기};
 
 % T_med becomes ready, preempts T_low
-\node[medB, minimum width=80mm, anchor=south west] at (1.5, 3.1) {T\_med 실행 — T\_low 영원히 못 함};
+\node[medB, minimum width=80mm, anchor=south west] at (1.5, 3.1) {T\_med 실행 — 끝날 때까지 T\_low 못 돎};
 
 % Time axis
 \draw[draw=edgec, line width=0.3pt] (0, 2) -- (13, 2);

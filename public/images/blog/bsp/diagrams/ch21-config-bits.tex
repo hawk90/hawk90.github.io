@@ -1,0 +1,88 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bit/.style={rectangle, draw=absbord, fill=absfill, minimum width=10.2mm, minimum height=9mm, inner sep=0pt, line width=0.5pt, font=\sffamily\footnotesize},
+  two/.style={bit, draw=neutbord, fill=neutfill},
+  num/.style={font=\sffamily\footnotesize, text=mutec},
+  row/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+
+\node[row] at (-0.5, 1.55) {6.12: 첫 바이트가 위쪽 8비트};
+\node[bit] (rab15) at (0.00, 0) {OS};
+\node[num] at (0.00, 0.75) {15};
+\node[bit] (rab14) at (1.02, 0) {R1};
+\node[num] at (1.02, 0.75) {14};
+\node[bit] (rab13) at (2.04, 0) {R0};
+\node[num] at (2.04, 0.75) {13};
+\node[bit] (rab12) at (3.06, 0) {F1};
+\node[num] at (3.06, 0.75) {12};
+\node[bit] (rab11) at (4.08, 0) {F0};
+\node[num] at (4.08, 0.75) {11};
+\node[bit, fill=warnfill, line width=1.6pt, draw=warnbord] (rab10) at (5.10, 0) {POL};
+\node[num] at (5.10, 0.75) {10};
+\node[bit] (rab9) at (6.12, 0) {TM};
+\node[num] at (6.12, 0.75) {9};
+\node[bit] (rab8) at (7.14, 0) {SD};
+\node[num] at (7.14, 0.75) {8};
+\node[two] (rab7) at (8.16, 0) {CR1};
+\node[num] at (8.16, 0.75) {7};
+\node[two] (rab6) at (9.18, 0) {CR0};
+\node[num] at (9.18, 0.75) {6};
+\node[two] (rab5) at (10.20, 0) {AL};
+\node[num] at (10.20, 0.75) {5};
+\node[two] (rab4) at (11.22, 0) {EM};
+\node[num] at (11.22, 0.75) {4};
+\node[two] (rab3) at (12.24, 0) {0};
+\node[num] at (12.24, 0.75) {3};
+\node[two] (rab2) at (13.26, 0) {0};
+\node[num] at (13.26, 0.75) {2};
+\node[two] (rab1) at (14.28, 0) {0};
+\node[num] at (14.28, 0.75) {1};
+\node[two] (rab0) at (15.30, 0) {0};
+\node[num] at (15.30, 0.75) {0};
+\node[row] at (-0.5, -2.85) {6.14부터: 첫 바이트가 아래쪽 8비트};
+\node[two] (rbb15) at (0.00, -4.4) {CR1};
+\node[num] at (0.00, -3.65) {15};
+\node[two] (rbb14) at (1.02, -4.4) {CR0};
+\node[num] at (1.02, -3.65) {14};
+\node[two] (rbb13) at (2.04, -4.4) {AL};
+\node[num] at (2.04, -3.65) {13};
+\node[two] (rbb12) at (3.06, -4.4) {EM};
+\node[num] at (3.06, -3.65) {12};
+\node[two] (rbb11) at (4.08, -4.4) {0};
+\node[num] at (4.08, -3.65) {11};
+\node[two, fill=warnfill, line width=1.6pt, draw=warnbord] (rbb10) at (5.10, -4.4) {0};
+\node[num] at (5.10, -3.65) {10};
+\node[two] (rbb9) at (6.12, -4.4) {0};
+\node[num] at (6.12, -3.65) {9};
+\node[two] (rbb8) at (7.14, -4.4) {0};
+\node[num] at (7.14, -3.65) {8};
+\node[bit] (rbb7) at (8.16, -4.4) {OS};
+\node[num] at (8.16, -3.65) {7};
+\node[bit] (rbb6) at (9.18, -4.4) {R1};
+\node[num] at (9.18, -3.65) {6};
+\node[bit] (rbb5) at (10.20, -4.4) {R0};
+\node[num] at (10.20, -3.65) {5};
+\node[bit] (rbb4) at (11.22, -4.4) {F1};
+\node[num] at (11.22, -3.65) {4};
+\node[bit] (rbb3) at (12.24, -4.4) {F0};
+\node[num] at (12.24, -3.65) {3};
+\node[bit, fill=hifill, draw=hibord] (rbb2) at (13.26, -4.4) {POL};
+\node[num] at (13.26, -3.65) {2};
+\node[bit] (rbb1) at (14.28, -4.4) {TM};
+\node[num] at (14.28, -3.65) {1};
+\node[bit] (rbb0) at (15.30, -4.4) {SD};
+\node[num] at (15.30, -3.65) {0};
+
+\node[num, text=inkc, anchor=west] (na) at (6.6, -1.35) {BIT(10)이 POL을 켠다};
+\draw[arr] (na.west) -| (rab10.south);
+\node[num, text=inkc, anchor=west] (nb) at (6.6, -5.75) {같은 BIT(10)이 두 번째 바이트의 예약 비트를 켠다};
+\draw[arr] (nb.west) -| (rbb10.south);
+\end{tikzpicture}
+\end{document}

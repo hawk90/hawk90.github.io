@@ -3,33 +3,69 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog]
-
-\node[font=\sffamily\bfseries\large] at (5,2.0) {IRT cycle example (assumed 1 ms)};
-
-% Two-slot cycle bar
-% IRT: 200 μs → width 2.0
-% NRT/RT: 800 μs → width 8.0
-
-\definecolor{redphase}{RGB}{250,205,205}
-\definecolor{redphaseBord}{RGB}{200, 80, 80}
-\definecolor{greenphase}{RGB}{205,235,210}
-\definecolor{greenphaseBord}{RGB}{ 90,150, 95}
-
-\draw[fill=redphase,draw=redphaseBord] (0,0) rectangle (2,0.6);
-\draw[fill=greenphase,draw=greenphaseBord] (2,0) rectangle (10,0.6);
-\node[caption,anchor=north,align=center] at (1,-0.25) {IRT reserved\\200 $\mu$s};
-\node[caption,anchor=north,align=center] at (6,-0.25) {Open interval\\800 $\mu$s};
-
-% IRT schedule excerpt — short text on the side
-\node[caption, anchor=north west, align=left] at (-0.3,-2.0)
-  {IRT 트래픽 예 (illustrative schedule):\\
-   $\bullet$ t = 0   $\mu$s: Controller $\rightarrow$ Device 1, 32 B\\
-   $\bullet$ t = 50  $\mu$s: Controller $\rightarrow$ Device 2, 64 B\\
-   $\bullet$ t = 110 $\mu$s: Device 1 $\rightarrow$ Controller, 32 B};
-
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% x: 1 us = 0.0125 cm. One cycle is 1000 us. Port to the controller.
+\fill[confill!60] (0,-2.75) rectangle (1.08,-1.65);
+\fill[confill!60] (12.5,-2.75) rectangle (13.58,-1.65);
+\draw[fill=clifill, draw=clibord] (0.000,0.00) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (1.538,0.00) rectangle ++(1.538,0.7);
+\draw[fill=focusc, draw=focusc] (3.076,0.00) rectangle ++(0.108,0.7);
+\draw[fill=clifill, draw=clibord] (3.184,0.00) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (4.722,0.00) rectangle ++(1.538,0.7);
+\draw[fill=focusc, draw=focusc] (6.260,0.00) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (6.368,0.00) rectangle ++(0.108,0.7);
+\draw[fill=clifill, draw=clibord] (6.476,0.00) rectangle ++(1.538,0.7);
+\draw[fill=focusc, draw=focusc] (8.014,0.00) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (8.122,0.00) rectangle ++(0.108,0.7);
+\draw[fill=clifill, draw=clibord] (8.230,0.00) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (9.768,0.00) rectangle ++(1.538,0.7);
+\draw[fill=focusc, draw=focusc] (11.306,0.00) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (11.414,0.00) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (11.522,0.00) rectangle ++(0.108,0.7);
+\draw[fill=clifill, draw=clibord] (11.630,0.00) rectangle ++(1.538,0.7);
+\draw[fill=focusc, draw=focusc] (13.168,0.00) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.000,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.108,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.216,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.324,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.432,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.540,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.648,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.756,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.864,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (0.972,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=clifill, draw=clibord] (1.080,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (2.618,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (4.156,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (5.694,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (7.232,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (8.770,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=clifill, draw=clibord] (10.308,-2.60) rectangle ++(1.538,0.7);
+\draw[fill=focusc, draw=focusc] (12.500,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (12.608,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (12.716,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (12.824,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (12.932,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (13.040,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (13.148,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (13.256,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (13.364,-2.60) rectangle ++(0.108,0.7);
+\draw[fill=focusc, draw=focusc] (13.472,-2.60) rectangle ++(0.108,0.7);
+\foreach \x in {0,12.5} \draw[draw=absbord, line width=1pt] (\x,-3.0) -- (\x,1.0);
+\node[small, anchor=south, text=absbord] at (0,1.02) {주기 시작};
+\node[small, anchor=south, text=absbord] at (12.5,1.02) {다음 주기 시작};
+\node[head] at (-2.2,0.35) {RT};
+\node[head] at (-2.2,-2.25) {IRT};
+\node[small, anchor=west] at (0,-0.4) {드라이브 프레임(빨강)이 사진 프레임(노랑) 사이로 그때그때 들어간다};
+\node[small, anchor=north, align=center] at (0.54,-3.05) {예약 구간\\[2pt]86.4 μs};
+\node[small, anchor=north] at (6.3,-3.05) {개방 구간: 사진 프레임 7개};
+\draw[draw=mutec, line width=0.6pt] (12.17,-2.75) -- (11.6,-3.2);
+\node[small, anchor=north, align=center] at (11.0,-3.2) {다 못 보낼 프레임은\\[2pt]시작하지 않음 (52 μs)};
 \end{tikzpicture}
 \end{document}

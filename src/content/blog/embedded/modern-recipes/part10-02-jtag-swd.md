@@ -244,4 +244,4 @@ JTAG에서 프로브의 TDI는 target의 TDI로, 프로브의 TDO는 target의 T
 
 - [3-12: Bootloader 체인](/blog/embedded/modern-recipes/part3-12-bootloader-chain)
 - [Embedded Debugging 2장: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)
-- [Performance Engineering 2-10: PMU](/blog/embedded/performance-engineering/part2-10-pmu)
+- [Performance Engineering 2-10: PMU](/blog/embedded/performance-engineering/part2-10-pmu) — SWO로 내보낼 수 있는 DWT profiling 카운터가 무엇을 세는지

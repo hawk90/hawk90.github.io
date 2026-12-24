@@ -91,6 +91,8 @@ damo record -o damon.data <pid>
 damo report access -i damon.data --style temperature-sz-hist
 ```
 
+둘째 명령은 메모리를 뜨거운 정도로 나눈 히스토그램을 그립니다. 같은 기록에서는 전체 1.192 GiB 가운데 가장 뜨거운 구간이 64.008 MiB였습니다.
+
 DAMOS로 행동을 붙일 수도 있습니다. v6.12 `design.rst`:347-349는 `migrate_hot`을 "Migrate the regions prioritizing warmer regions", `migrate_cold`를 "prioritizing colder regions"로 정의하고, `usage.rst`:301-302는 `target_nid`가 이 두 action에서만 의미가 있다고 적습니다. CXL 노드를 `target_nid`로 주면 cold region을 그쪽으로 내리는 정책이 됩니다.
 
 ## perf-mem — CPU의 메모리 접근 분포

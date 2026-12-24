@@ -148,7 +148,7 @@ Cortex-A에는 Cortex-M의 NVIC·SysTick·PendSV가 없어서, port가 interrupt
 
 ## SMP Port — Per-Core current
 
-SMP port는 단일 core port에 `portGET_CORE_ID()`, `portYIELD_CORE()`, task lock·ISR lock 매크로(`portGET_TASK_LOCK()` 등)를 더 제공해야 합니다(4-07). V11.2.0에서 이것을 갖춘 port는 RP2040·XCOREAI·CCRH F1Kx 셋뿐이라 참고할 예가 적습니다.
+SMP port는 단일 core port에 `portGET_CORE_ID()`, `portYIELD_CORE()`, task lock·ISR lock 매크로(`portGET_TASK_LOCK()` 등)를 더 제공해야 합니다(4-07). V11.2.0에서 이것을 갖춘 port는 RP2040·XCOREAI·CCRH F1Kx 셋입니다. V11.3.0에 Cortex-R82, V11.3.1에 Cortex-M33(`ARM_CM33_NTZ`)이 더해졌습니다.
 
 ## Zephyr arch/ 디렉터리
 
@@ -191,7 +191,7 @@ tickless idle은 port의 `vPortSuppressTicksAndSleep()`이 맡습니다. CM4F po
 
 
 
-다음 편은 [5-05 RTOS 선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide)에서 프로젝트별로 어떤 RTOS를 골라야 하는지 결정 매트릭스를 정리합니다.
+다음 편은 [5-05 RTOS 선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide)에서 탈락 조건부터 확인해 RTOS 후보를 좁히는 순서를 봅니다.
 
 ## 관련 항목
 

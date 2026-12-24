@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문 mux.c의 2.3 ms 실행 (구간 1.14 ms, 교대 1 ms). 1 ms = 5 cm
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+    t/.style={font=\sffamily\footnotesize, text=inkc},
+    row/.style={font=\sffamily\small, text=inkc, anchor=east}
+]
+\node[row] at (-0.2,0.35) {프로그램};
+\draw[draw=conbord, fill=confill] (0,0) rectangle (5.7,0.7);
+\node[t] at (2.85,0.35) {바쁜 구간: 둘 다 많음};
+\draw[draw=neutbord, fill=neutfill] (5.7,0) rectangle (11.4,0.7);
+\node[t] at (8.55,0.35) {한가한 구간: 둘 다 적음};
+
+\node[row] at (-0.2,-0.85) {access 카운터};
+\draw[draw=absbord, fill=absfill] (0,-1.2) rectangle (5,-0.5);
+\node[t] at (2.5,-0.85) {셈};
+\draw[draw=absbord, dashed] (5,-1.2) rectangle (10,-0.5);
+\node[t] at (7.5,-0.85) {쉼};
+\draw[draw=absbord, fill=absfill] (10,-1.2) rectangle (11.4,-0.5);
+\node[t] at (10.7,-0.85) {셈};
+
+\node[row] at (-0.2,-1.85) {refill 카운터};
+\draw[draw=hibord, dashed] (0,-2.2) rectangle (5,-1.5);
+\node[t] at (2.5,-1.85) {쉼};
+\draw[draw=hibord, fill=hifill] (5,-2.2) rectangle (10,-1.5);
+\node[t] at (7.5,-1.85) {셈};
+\draw[draw=hibord, dashed] (10,-2.2) rectangle (11.4,-1.5);
+\node[t] at (10.7,-1.85) {쉼};
+
+\draw[-{Stealth[length=2.2mm]}, draw=edgec, line width=0.55pt] (0,-2.7) -- (12.1,-2.7) node[right, t] {시간 (ms)};
+\foreach \x/\l in {0/0,5/1,10/2} {
+  \draw[draw=edgec] (\x,-2.62) -- (\x,-2.78);
+  \node[t] at (\x,-3.05) {\l};
+}
+\end{tikzpicture}
+\end{document}

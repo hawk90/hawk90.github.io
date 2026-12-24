@@ -246,12 +246,12 @@ PWM mode 1의 정의("active as long as TIMx_CNT<TIMx_CCRy")대로라면 `CCR` >
 ## 정리
 
 - PWM = **ARR (period) + CCR (duty)**. PWM_freq = TIM_clk / ((PSC+1)(ARR+1)).
-- General timer는 single-ended 출력만 내고, **advanced timer (TIM1/8)**는 complementary 출력과 dead-time까지 냅니다.
+- General timer는 single-ended 출력만 내고, **advanced timer** (TIM1/8)는 complementary 출력과 dead-time까지 냅니다.
 - Multi-channel은 같은 ARR을 공유하고 **CCR만 다르게** 둡니다.
 - **Preload + UG**로 glitch 없이 값을 바꿉니다.
 - **dead-time**은 `DTG × tDTS`(168 MHz에서 42 → 250 ns)로 계산합니다.
 
-다음 편은 **DC motor 제어**입니다. H-bridge + PWM duty + direction 제어를 다룹니다.
+다음 편은 **DC 모터 제어**입니다. H-bridge를 PWM으로 양방향 구동하고, encoder로 속도를 재서 유지합니다.
 
 ## 관련 항목
 

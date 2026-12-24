@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc, align=center},
+  stp/.style={rectangle, rounded corners=3pt, draw=absbord, line width=0.5pt, fill=absfill, text width=56mm, minimum height=15mm, align=center, font=\sffamily\small},
+  res/.style={rectangle, rounded corners=3pt, draw=clibord, line width=0.5pt, fill=clifill, text width=62mm, minimum height=15mm, align=center, font=\sffamily\small},
+  fin/.style={res, draw=impbord, fill=impfill}
+]
+\node[hdr] at (0, 1.5) {확인 순서};
+\node[hdr] at (7.6, 1.5) {예: 배터리 BLE 심박 센서};
+
+\node[stp] (s1) at (0, 0) {\textbf{1. 탈락 조건}\\[2pt] 보드·무선, 라이선스, 안전 인증,\\[2pt] 메모리 보호, SMP};
+\node[stp] (s2) at (0, -2.5) {\textbf{2. 이미 있는 기능}\\[2pt] API, 드라이버, 네트워크, POSIX};
+\node[stp] (s3) at (0, -5.0) {\textbf{3. 같은 보드의 image}\\[2pt] 크기와 동작을 직접 확인};
+\node[stp] (s4) at (0, -7.5) {\textbf{4. 장기 비용}\\[2pt] 지원 기간, 업데이트, 종료 대비};
+
+\node[res] (r1) at (7.6, 0) {먼저 볼 후보: Zephyr, NuttX\\[2pt] 예비 후보: FreeRTOS, ThreadX};
+\node[res] (r2) at (7.6, -2.5) {Zephyr: BLE host와 controller가 소스로 있음\\[2pt] NuttX: controller는 Nordic 라이브러리};
+\node[res] (r3) at (7.6, -5.0) {Zephyr: flash 16\%, RAM 11\% 사용\\[2pt] 크기로는 탈락하지 않음};
+\node[fin] (r4) at (7.6, -7.5) {Zephyr 4.5로 개발하고\\[2pt] LTS4로 예정된 4.6에서 출시};
+
+\draw[arr] (s1) -- (s2);
+\draw[arr] (s2) -- (s3);
+\draw[arr] (s3) -- (s4);
+\draw[edge, dashed] (s1) -- (r1);
+\draw[edge, dashed] (s2) -- (r2);
+\draw[edge, dashed] (s3) -- (r3);
+\draw[edge, dashed] (s4) -- (r4);
+\end{tikzpicture}
+\end{document}

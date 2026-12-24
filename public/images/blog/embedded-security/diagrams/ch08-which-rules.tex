@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  head/.style={font=\sffamily\bfseries\small, text=inkc},
+  rowl/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=east, align=right},
+  law/.style={cls, draw=hibord, fill=hifill, font=\sffamily\footnotesize, minimum width=46mm, minimum height=15mm},
+  std/.style={cls, draw=neutbord, fill=neutfill, font=\sffamily\footnotesize, minimum width=46mm, minimum height=15mm},
+  doc/.style={cls, draw=okbord, fill=okfill, font=\sffamily\footnotesize, minimum width=46mm, minimum height=15mm},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+\node[head] at (0,8.0)    {EU, 2027-12-10까지 내놓는 기기};
+\node[head] at (5.6,8.0)  {EU, 2027-12-11부터 내놓는 기기};
+\node[head] at (11.2,8.0) {영국};
+
+\node[rowl] at (-2.7,6.6) {법};
+\node[rowl] at (-2.7,4.0) {입증 방법};
+\node[rowl] at (-2.7,1.4) {갖출 문서};
+
+\node[law] (l1) at (0,6.6)    {RED 3조 3항 (d), (e)\\[2pt]CRA 14조 보고};
+\node[law] (l2) at (5.6,6.6)  {CRA 전체\\[2pt]RED의 무선 요구};
+\node[law] (l3) at (11.2,6.6) {PSTI Act 2022\\[2pt]2023년 규정의 세 요구};
+
+\node[std] (s1) at (0,4.0)    {EN 18031-1, -2\\[2pt](관보의 제한을 확인)};
+\node[std] (s2) at (5.6,4.0)  {위험 평가와 부속서 I\\[2pt]일반 제품은 자체 평가 가능};
+\node[std] (s3) at (11.2,4.0) {2023년 규정의 별표 1 또는\\[2pt]EN 303 645의 해당 조항};
+
+\node[doc] (d1) at (0,1.4)    {EU DoC, CE 표시\\[2pt]기술 문서};
+\node[doc] (d2) at (5.6,1.4)  {EU DoC, CE 표시\\[2pt]기술 문서와 SBOM};
+\node[doc] (d3) at (11.2,1.4) {SoC\\[2pt](제품과 함께 제공)};
+
+\foreach \i in {1,2,3} { \draw[go] (l\i) -- (s\i); \draw[go] (s\i) -- (d\i); }
+\end{tikzpicture}
+\end{document}

@@ -348,7 +348,7 @@ RISC-V QEMU의 *심화*가 무엇이었는지 한 줄로 정리: **하드웨어 
 - [QEMU Embedded](/blog/tools/emulation/qemu-embedded/chapter01-overview) — 임베디드 시각의 QEMU
 - [QEMU Fake Device Driver](/blog/tools/emulation/qemu-fake-device/chapter01-overview) — driver 개발 워크플로
 - [FPGA Driver via QEMU+VFIO](/blog/tools/emulation/qemu-fpga-driver/chapter01-fpga-driver-challenge) — 다음 단계로의 다리
-- [Driver-RTL Co-simulation](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — cycle-accurate 검증
+- [Driver-RTL Co-simulation](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — 드라이버를 RTL에 붙여 사이클 단위로 보기
 
 ## 참고 자료
 

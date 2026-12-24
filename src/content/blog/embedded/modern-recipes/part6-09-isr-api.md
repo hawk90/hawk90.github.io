@@ -277,5 +277,5 @@ uint64_t t = timestamp;               /* task: two word reads may straddle an up
 ## 관련 항목
 
 - [6-01: RTOS 도입 결정](/blog/embedded/modern-recipes/part6-01-rtos-decision)
-- [6-10: Priority Inversion 분석](/blog/embedded/modern-recipes/part6-10-priority-inversion)
+- [6-10: Priority Inversion 진단·예방](/blog/embedded/modern-recipes/part6-10-priority-inversion) — mutex를 ISR에서 쓸 수 없는 이유인 우선순위 상속과, 그 상속이 필요한 사고
 - [9-01: Lock-Free Ring Buffer](/blog/embedded/modern-recipes/part9-01-lock-free-ring)

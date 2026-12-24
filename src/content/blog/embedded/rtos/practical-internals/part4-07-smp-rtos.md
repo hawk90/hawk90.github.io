@@ -2,7 +2,7 @@
 title: "SMP RTOS 설계 — Ready List·Affinity·IPI·Load Balancing"
 slug: "embedded/rtos/practical-internals/part4-07-smp-rtos"
 date: 2026-05-07T09:39:00
-description: "FreeRTOS V11.2.0과 Zephyr 3.7.0의 실제 공유 ready queue를 살펴봅니다. CPU affinity, port IPI, local IRQ mask와 SMP 배제, RP2040 SRAM 공유의 경계를 구분합니다."
+description: "FreeRTOS V11.3.3 SMP를 QEMU의 듀얼 Cortex-M33 보드에서 돌려, 빈 core가 노는 설정, affinity에 따른 완료 시각, 인터럽트 마스크만으로 깨지는 카운터, IPI로 깨우는 과정을 확인합니다."
 series: "Practical RTOS Internals"
 seriesOrder: 39
 tags: [smp, multicore, affinity, ipi, load-balancing]
@@ -11,197 +11,663 @@ topics: ["embedded", "embedded/rtos"]
 
 ## 한 줄 요약
 
-> **"SMP RTOS는 여러 core가 하나의 OS 인스턴스를 공유합니다."** — 여러 core에서 공유하는 자료구조의 접근 주체와 동기화를 다시 분석해야 합니다.
+> **SMP RTOS로 옮길 때는 세 가지를 다시 정합니다.** 우선순위가 다른 task를 동시에 돌릴지, 각 task를 어느 core에 허용할지, 공유 데이터를 인터럽트 마스크 대신 무엇으로 지킬지입니다.
 
 ## 어떤 문제를 푸는가
 
-single-core RTOS에서는 *한 시점에 한 task만 실행*된다는 가정이 모든 설계의 바탕이었습니다. task와 ISR의 공유 상태도 동기화가 필요합니다. 단일 core에서 적절한 IRQ mask가 보호하던 범위를 SMP에 그대로 적용할 수는 없습니다. 멀티코어가 들어오면 이 가정이 모두 깨집니다. core 0과 core 1이 *같은 ready list*를 동시에 만지고, 한 core가 IRQ를 막아도 *다른 core는 멀쩡히 진행*합니다.
+단일 core에서 잘 돌던 펌웨어를 core가 둘인 칩으로 옮긴다고 합시다. 단일 core RTOS에서는 한 순간에 task 하나만 실행됩니다. 그래서 인터럽트를 잠깐 막으면 공유 변수를 안전하게 고칠 수 있었고, 우선순위가 가장 높은 task가 도는 동안 나머지는 멈춰 있다고 믿어도 됐습니다. core가 둘이 되면 두 믿음이 모두 깨집니다. core 0이 인터럽트를 막아도 core 1은 계속 실행하고, 두 task가 정말로 동시에 돕니다.
 
-해결 방향은 두 갈래입니다. **AMP**(Asymmetric Multi-Processing)는 각 core에 *별도의 OS 인스턴스*를 두고 IPC로 통신합니다. **SMP**(Symmetric Multi-Processing)는 하나의 OS가 *모든 core를 통합 관리*합니다. 주방 하나에 요리사 둘이 같은 주문서 꽂이를 보는 것이 SMP이고, 주방을 둘로 나누고 창구로 접시를 주고받는 것이 AMP입니다.
+멀티 core를 쓰는 방법은 두 갈래입니다. **SMP**(Symmetric Multi-Processing)는 OS 하나가 모든 core에 task를 나눠 줍니다. **AMP**(Asymmetric Multi-Processing)는 core마다 별도의 OS나 프로그램을 두고 메시지로 통신합니다. 주방 하나에서 요리사 둘이 같은 주문서 꽂이를 보는 것이 SMP이고, 주방을 둘로 나누고 창구로 접시를 주고받는 것이 AMP입니다. AMP는 [4-12](/blog/embedded/rtos/practical-internals/part4-12-amp-openamp)에서 다루고, 이 글은 SMP에 집중합니다.
 
-이번 편은 SMP에 집중합니다. AMP는 4-12편에서 OpenAMP를 중심으로 다룹니다. 이 글은 코드를 돌리지 않았습니다. FreeRTOS V11.2.0(commit `0adc196d`)에서 `configNUMBER_OF_CORES`를 처리하는 port는 `portable/ThirdParty/GCC/RP2040`, `portable/ThirdParty/xClang/XCOREAI`, `portable/CCRH/F1Kx`뿐이고(`grep -rl configNUMBER_OF_CORES portable`), 이 중 이 Mac의 QEMU로 띄울 수 있는 target이 없습니다. 아래 FreeRTOS·Zephyr·Linux 내용은 모두 해당 태그의 소스와 문서에서 확인한 것입니다.
+FreeRTOS의 task와 critical section([3-01](/blog/embedded/rtos/practical-internals/part3-01-critical-section))을 써 본 독자를 대상으로 합니다. 글을 읽고 나면 `FreeRTOSConfig.h`의 SMP 설정과 task별 affinity를 이유를 대며 정하고, 단일 core용 공유 데이터 코드에서 고칠 곳을 찾을 수 있습니다.
 
-## Ready List를 어떻게 둘 것인가
+## 실험 보드
 
-SMP scheduler 설계의 첫 결정은 *ready list를 하나로 둘 것인가, core마다 둘 것인가*입니다. 두 선택은 lock 비용과 cache locality 사이의 trade-off가 다릅니다.
+FreeRTOS V11.3.3을 QEMU 11.2.0의 `mps2-an521` 보드에서 돌렸습니다. Arm의 Cortex-M33 두 개짜리 FPGA 보드를 흉내 낸 모델이고, 커널의 `ARM_CM33_NTZ` 포트를 고치지 않고 그대로 썼습니다. 앞 장까지는 V11.2.0과 단일 core 보드를 썼지만, Cortex-M33 SMP가 V11.3.1에 들어와서 이 글은 판과 보드를 바꿨습니다. 빌드는 Arm GNU Toolchain 14.2.Rel1 `-O2`이고, 전체 코드와 명령은 [글 끝](#전체-코드로-재현하기)에 있습니다.
 
-### Global Ready List
+QEMU를 `-accel tcg,thread=multi`로 실행하면 가상 core마다 PC의 스레드가 하나씩 붙어, 두 core가 실제로 겹쳐서 실행됩니다. 그래서 경합 결과는 돌릴 때마다 달라지고, PC가 바쁘면 tick도 몇 개씩 밀립니다. 이 글에서 볼 것은 "동시에 도는가", "값이 깨지는가", "몇 tick 뒤에 깨는가"이고, 보드의 cycle 수나 캐시 비용은 이 환경으로 알 수 없습니다. 메모리 접근 순서가 바뀌어 생기는 버그도 여기서 안 나타났다고 없다고 볼 수 없습니다. Zephyr·Linux·RP2040 설명은 실행 결과가 아니라 소스와 문서로 확인한 내용입니다.
 
-```c
-struct ready_list global_ready;
-spinlock_t        global_lock;
+## Ready List를 하나로 둘까, core마다 둘까
 
-void schedule(int core) {
-    spin_lock(&global_lock);
-    Task *t = pick_highest(&global_ready);
-    spin_unlock(&global_lock);
-    run_on(core, t);
-}
+스케줄러는 실행할 수 있는 task를 ready list에 모아 두고 가장 높은 우선순위를 고릅니다([2-01](/blog/embedded/rtos/practical-internals/part2-01-ready-list)). core가 둘이면 이 list를 하나만 두고 함께 볼지, core마다 하나씩 둘지부터 정해야 합니다.
+
+![왼쪽은 core 0과 core 1이 lock 하나를 거쳐 ready list 하나를 공유하는 구조, 오른쪽은 core마다 lock과 ready list가 따로 있고 task를 migration으로 옮기는 구조](/images/blog/rtos/diagrams/part4-07-smp-ready-lists.svg)
+
+**하나를 공유하면** 빈 core가 list에서 바로 다음 task를 가져가므로 부하가 저절로 나뉩니다. 대신 모든 core의 스케줄링이 lock 하나를 지나가서, 한 core가 고르는 동안 다른 core는 기다립니다. core가 늘수록 기다릴 일도 늘어납니다.
+
+공유 list에서 고르는 일은 다음 순서로 이뤄집니다. 고른 task를 lock 안에서 "실행 중"으로 표시하는 것이 핵심입니다. 이 표시가 없으면 lock을 놓자마자 다른 core가 같은 task를 또 고를 수 있습니다.
+
+```text
+schedule(core):
+    lock(global_lock)
+    for task in ready_list, highest priority first:
+        if task is not running on another core
+           and task.affinity allows core:
+            mark task as running on core
+            break
+    unlock(global_lock)
+    switch to task
 ```
 
-위 코드는 배치 개념만 보이는 의사 코드입니다. 실제로는 선택과 함께 task를 실행 중으로 예약하고 affinity·현재 다른 core에서 실행 중인지·preemption 정책을 검사해야 합니다. 그렇지 않으면 같은 task를 두 core가 선택할 수 있습니다.
+**core마다 두면** 자기 list에서 고를 때 다른 core를 기다리지 않습니다. 대신 core 0에 task 열 개가 쌓이고 core 1이 비어 있어도 저절로 옮겨지지 않습니다. 그래서 task를 깨울 때 어느 core의 list에 넣을지 고르는 정책이 필요합니다. 그래도 치우치면 주기적으로 task를 옮기는 balancing이나, 빈 core가 남의 list에서 task를 가져오는 work stealing을 따로 만들어야 합니다. 이렇게 task가 다른 core로 옮겨 가는 것을 migration이라고 하고, 옮길 때는 상대 list의 lock도 잡아야 합니다.
 
-장점은 단순함입니다. *어느 core에서 보든 같은 list*이므로 부하 균형이 자연스럽게 맞춰집니다. 한 core가 idle이면 곧바로 ready list 머리에서 task를 집어가면 됩니다.
+| 기준 | 하나를 공유 | core마다 따로 |
+| --- | --- | --- |
+| 부하 나누기 | 저절로 됨 | balancing이나 work stealing 필요 |
+| lock을 기다리는 때 | 모든 스케줄링 | 다른 core의 task를 깨우거나 옮길 때 |
+| 맞는 경우 | core가 적고 task가 어느 core에서나 돌아도 될 때 | core가 많거나 task를 core에 고정해 둘 때 |
 
-단점은 lock contention입니다. 모든 core의 scheduling이 `global_lock` 하나를 지나가므로, core가 늘수록 한 core가 lock을 쥔 동안 다른 core가 기다리는 시간이 늘어납니다. cache가 있는 SMP라면 ready list가 담긴 cache line도 core 사이를 오갑니다.
+실제 커널의 선택도 갈립니다.
 
-### Per-Core Ready List
+- **FreeRTOS**는 하나를 공유합니다. `pxReadyTasksLists[]`는 하나뿐이고, core마다 있는 것은 현재 task 포인터 `pxCurrentTCBs[]`입니다([2-03](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm)). [`prvSelectHighestPriorityTask()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/tasks.c#L994)가 위의 두 조건을 검사하고 task에 core 번호를 적습니다.
+- **Zephyr v3.7.0**도 기본은 하나입니다(문서에서는 run queue라고 부릅니다). `CONFIG_SCHED_CPU_MASK_PIN_ONLY`를 켜면 스레드마다 core를 하나씩만 지정하는 대신 [core별 list](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/kernel/sched.c#L90-L117)를 씁니다.
+- **Linux v6.12**는 CPU마다 runqueue를 두고, 할 일이 없어진 CPU가 다른 CPU에서 task를 가져옵니다(`sched_balance_newidle()`).
 
-```c
-struct ready_list per_core_ready[NUM_CORES];
-spinlock_t        per_core_lock[NUM_CORES];
+FreeRTOS를 쓴다면 list 구조는 고를 수 없습니다. 정할 것은 다음 두 설정입니다.
 
-void schedule(int core) {
-    spin_lock(&per_core_lock[core]);
-    Task *t = pick_highest(&per_core_ready[core]);
-    spin_unlock(&per_core_lock[core]);
-    run_on(core, t);
-}
-```
+## 빈 core가 놀 때 — configRUN_MULTIPLE_PRIORITIES
 
-per-core 설계는 자기 queue에서 고르는 일과 다른 core로 옮기는(migration) 일을 나눕니다. 다른 core의 task를 깨우거나 옮길 때는 그 core의 lock도 잡아야 하므로 contention이 0이 되지는 않습니다. 위 코드도 배치 개념만 보이는 의사 코드입니다.
+list를 공유하면 빈 core가 항상 다음 task를 가져갈 것 같지만, FreeRTOS의 기본 설정에서는 그렇지 않습니다. CPU를 100 tick 동안 쓰면 끝나는 job 두 개로 확인합니다. 우선순위 3은 core 0에, 우선순위 2는 core 1에 고정했으니 서로 자리를 다툴 이유가 없습니다.
 
-단점은 *부하가 자동으로 맞춰지지 않는다*는 것입니다. core 0의 list에 task 10개가 쌓이고 core 1이 idle이어도, *명시적 load balancing이 없으면* core 1은 계속 놀게 됩니다. periodic balance나 work stealing 같은 추가 메커니즘이 필요합니다.
-
-두 구조를 나란히 놓고 보면 trade-off가 분명해집니다. Global은 하나의 lock 위에 코어가 모이고, Per-Core는 코어마다 자기 list를 만지지만 migration이 별도로 필요합니다.
-
-![SMP global vs per-core ready list](/images/blog/rtos/diagrams/part4-07-smp-ready-lists.svg)
-
-### 어느 쪽을 고를까
-
-| 항목 | Global | Per-Core |
-|---|---|---|
-| 공유 경로 | 공통 queue와 lock | local queue + remote wake/migration |
-| 배치 | affinity와 실행 중 task 제외 필요 | queue 선택·migration 정책 필요 |
-| 확인할 비용 | lock hold/wait 분포 | local 비용과 cross-queue 비용 |
-
-그림은 일반 설계 비교입니다. 아래에서 보듯 FreeRTOS V11.2.0과 Zephyr v3.7.0은 둘 다 global 쪽입니다.
-
-## FreeRTOS 11 SMP
-
-이 글의 기준은 **FreeRTOS-Kernel V11.2.0**입니다. SMP는 port가 `portGET_CORE_ID()`, `portYIELD_CORE()`, `portGET_TASK_LOCK()`·`portGET_ISR_LOCK()` 같은 매크로를 제공해야 동작합니다. 앞에서 본 세 port만 이것을 갖고 있어서, 단일 core port에서 `configNUMBER_OF_CORES`만 2로 바꾸면 빌드되지 않습니다.
-
-```c
-#define configNUMBER_OF_CORES 2
-#define configUSE_CORE_AFFINITY 1
-```
-
-V11.2.0 `tasks.c`의 구조는 global ready list입니다. priority별 ready list `pxReadyTasksLists[configMAX_PRIORITIES]`는 하나뿐이고(`tasks.c:475`), core마다 다른 것은 현재 task 포인터 `pxCurrentTCBs[configNUMBER_OF_CORES]`(`:467`)입니다. `prvSelectHighestPriorityTask(xCoreID)`(`:1005`)가 이 공유 list를 훑으며 "다른 core에서 이미 실행 중이 아닌가"(`xTaskRunState == taskTASK_NOT_RUNNING`, `:1086`)와 affinity bit(`:1089`)를 확인합니다. 그래서 같은 task를 두 core가 고르지 않습니다.
-
-lock은 둘입니다. task lock과 ISR lock이고, `vTaskSwitchContext()`는 주석대로 "Must always acquire the task lock first"(`:5206`)라는 순서를 지킵니다. 다른 core에 다시 고르라고 알리는 일은 `prvYieldCore()` 매크로(`:344-365`)가 합니다. 대상이 자기 core면 `xYieldPendings`만 세우고, 다른 core면 port의 `portYIELD_CORE(xCoreID)`를 부릅니다. `configRUN_MULTIPLE_PRIORITIES`는 기본 0(`include/FreeRTOS.h:405-406`)이라, 기본 설정에서는 서로 다른 priority의 task가 동시에 돌지 않습니다.
-
-```c title="smp-affinity.c"
-#include "FreeRTOS.h"
-#include "task.h"
-
-/* SMP/affinity-enabled port에서 호출. task는 생성 순간부터 CPU0만 허용. */
-BaseType_t create_cpu0_task(TaskFunction_t fn, TaskHandle_t *out)
+```c title="smp-lab.c (2/7)"
+static void lab_priorities(void)
 {
-    if (fn == NULL || out == NULL) return pdFAIL;
-    return xTaskCreateAffinitySet(fn, "ctrl", 256, NULL, 2,
-                                  (UBaseType_t)1, out);
+    const UBaseType_t prio[] = { 3, 2 }, mask[] = { CORE0, CORE1 };
+    start_jobs(2, prio, mask);
+    printf("configRUN_MULTIPLE_PRIORITIES=%d\n", configRUN_MULTIPLE_PRIORITIES);
+    for (int i = 0; i < 2; i++)
+        printf("  priority %u job: ticks %3lu - %3lu on core %u\n",
+               (unsigned)prio[i], (unsigned long)jobs[i].first,
+               (unsigned long)jobs[i].last, jobs[i].prev);
 }
 ```
 
-`xTaskCreateAffinitySet()`의 시그니처는 `include/task.h:394-400`에 있고, affinity mask가 `xTaskCreate()`보다 한 인자 더 있습니다. `xTaskCreate()`로 만든 뒤 `vTaskCoreAffinitySet()`(`task.h:1363`)으로 바꾸면, 그 사이 다른 core가 task를 이미 집어 갔을 수 있습니다. 생성 때 mask를 주면 그 틈이 없습니다. mask는 TCB의 `uxCoreAffinityMask`(`tasks.c:383`)에 저장되고, 주석은 `UBaseType_t`가 core 수 이상의 bit를 가져야 한다고 적습니다.
+`start_jobs()`는 job을 만들고 모두 끝날 때까지 기다리는 함수입니다. 뒤의 실험에는 도우미 함수 셋이 더 나옵니다. `spawn()`은 `xTaskCreateAffinitySet()`으로 mask를 지정해 task를 만들고, `finish()`는 끝났다고 알린 뒤 자신을 지우며, `wait_for(n)`은 task `n`개가 끝나기를 기다립니다. 같은 코드를 `configRUN_MULTIPLE_PRIORITIES`만 바꿔 두 번 돌렸습니다.
 
-## Zephyr SMP
-
-Zephyr v3.7.0의 SMP 문서(`doc/kernel/services/smp/smp.rst:98-121`)는 "The kernel does not keep a per-CPU run queue"라고 적습니다. Zephyr도 FreeRTOS처럼 하나의 run queue를 모든 CPU가 봅니다. 같은 문서는 CPU mask(`CONFIG_SCHED_CPU_MASK`)를 켜면 scheduler가 mask를 검사하느라 list를 끝까지 훑어야 해서, `CONFIG_SCHED_DUMB` backend에서만 쓸 수 있다고 적습니다.
-
-같은 절은 `k_thread_cpu_mask_*` API가 runnable thread에 대해서는 불법이고 "-EINVAL"을 돌려준다고 적습니다. `k_thread_cpu_mask_*` 함수들의 doc comment(`include/zephyr/kernel.h:891`, `:918`, `:932`)도 "The thread must not be currently runnable"이고, `k_thread_cpu_pin()`(`:944-953`)은 mask를 지운 뒤 그 CPU 하나만 켜는 함수입니다. 그래서 `K_FOREVER` delay로 만들어 시작을 보류한 thread에 `k_thread_cpu_pin(thread, 0)`을 호출하고, 반환값을 확인한 뒤 `k_thread_start()`로 시작합니다. 이 순서는 문서에서 확인했고 실행하지는 않았습니다.
-
-## IPI — Cross-Core 동기화의 기본
-
-core 0이 *다른 core에 즉시 알려야* 할 때 IPI(Inter-Processor Interrupt)를 보냅니다. 옆 요리사의 어깨를 두드리는 일입니다. 어떤 하드웨어로 두드리는지(GIC의 SGI, RP2040의 SIO FIFO interrupt 등)는 port가 정합니다.
-
-```c
-/* Linux v6.12 include/linux/smp.h:50 */
-int smp_call_function_single(int cpuid, smp_call_func_t func, void *info, int wait);
-
-/* FreeRTOS V11.2.0: port가 정의, tasks.c의 prvYieldCore()가 호출 */
-portYIELD_CORE(xCoreID);
+```text
+configRUN_MULTIPLE_PRIORITIES=0
+  priority 3 job: ticks   1 - 100 on core 0
+  priority 2 job: ticks 105 - 204 on core 1
+configRUN_MULTIPLE_PRIORITIES=1
+  priority 3 job: ticks   1 - 100 on core 0
+  priority 2 job: ticks   1 - 100 on core 1
 ```
 
-FreeRTOS에서 IPI를 쓰는 곳은 reschedule 하나입니다. core 0이 ISR에서 task를 깨웠는데 그 task가 core 1에서 도는 task보다 높다면, `prvYieldForTask()`(`tasks.c:890`)가 대상 core를 골라 `prvYieldCore()`로 `portYIELD_CORE()`를 부릅니다. 이미 yield를 요청해 둔 core에는 다시 보내지 않도록 `taskTASK_SCHEDULED_TO_YIELD` 상태를 둡니다(`:359-362`). 받는 core가 interrupt를 막고 있으면 그만큼 늦게 처리됩니다.
+![configRUN_MULTIPLE_PRIORITIES가 0이면 core 1이 우선순위 3 job이 끝날 때까지 idle로 기다렸다가 우선순위 2 job을 돌리고, 1이면 두 core가 동시에 도는 시간표](/images/blog/rtos/diagrams/part4-07-run-multiple-priorities.svg)
+
+기본값 0에서는 core 1이 비어 있는데도 우선순위 2 job이 100 tick을 기다렸습니다. 이 설정의 스케줄러는 다른 core가 더 높은 우선순위를 돌리고 있으면 그보다 낮은 task를 고르지 않고 idle task를 돌립니다. 1로 바꾸자 두 job이 같은 tick에 시작해 같은 tick에 끝났습니다. 그림은 이 결과에서 시작할 때의 몇 tick 차이를 빼고 그린 것입니다.
+
+0은 "높은 task가 도는 동안 낮은 task는 멈춰 있다"는 단일 core의 가정에 가깝게 동작합니다. 다만 lock은 아닙니다. 낮은 task가 도는 core에는 IPI(core 사이 인터럽트, [뒤에서](#ipi--다른-core에-알리기) 다룹니다)로 멈추라고 알릴 뿐이고, 멈췄는지 기다리지 않습니다. 그 task가 인터럽트를 막고 있으면 다시 열 때까지 높은 task와 함께 돕니다. 이 가정에 기대어 lock 없이 공유 변수를 만지던 코드는 1에서 더 쉽게 깨집니다. 그래서 순서를 이렇게 잡습니다.
+
+1. 처음 옮길 때는 0으로 두고 동작을 확인합니다. 0에서도 우선순위가 같은 task끼리, 그리고 한 core의 ISR과 다른 core의 task는 동시에 돕니다. 이들이 함께 쓰는 데이터와 인터럽트 마스크만으로 지키던 데이터부터 고칩니다.
+2. 우선순위가 다른 task 사이의 공유 데이터에도 lock을 넣은 뒤 1로 바꿉니다. 우선순위가 제각각인 시스템을 0으로 두면 두 번째 core는 대부분 놉니다.
+
+아래 실험은 모두 1에서 돌렸습니다.
+
+## Affinity와 Load Balancing
+
+affinity는 task가 돌 수 있는 core를 bit mask로 적은 것입니다. bit 0이 core 0, bit 1이 core 1이라 mask 자료형 `UBaseType_t`의 bit 수가 core 수보다 적으면 안 됩니다. `configUSE_CORE_AFFINITY`가 1일 때 쓸 수 있고, 지정하지 않으면 어느 core에서나 돕니다.
+
+### 고정하면 빈 core가 도와주지 못합니다
+
+우선순위가 같고 CPU를 100 tick씩 쓰는 job 네 개를, mask만 바꿔 가며 돌렸습니다. 일의 총량은 400 tick이니 두 core에 고르게 나뉘면 200 tick에 끝납니다.
+
+```c title="smp-lab.c (3/7)"
+static void lab_affinity(const char *name, const UBaseType_t *mask)
+{
+    const UBaseType_t prio[] = { 2, 2, 2, 2 };
+    unsigned last = 0, moves = 0;
+    start_jobs(4, prio, mask);
+    for (int i = 0; i < 4; i++) {
+        if (jobs[i].last > last) last = jobs[i].last;
+        moves += jobs[i].moves;
+    }
+    printf("affinity %-9s last job done at tick %3u, moves between cores %3u\n",
+           name, last, moves);
+}
+```
+
+```text
+affinity any       last job done at tick 200, moves between cores 144
+affinity 2 + 2     last job done at tick 200, moves between cores   0
+affinity 3 + 1     last job done at tick 300, moves between cores   0
+affinity 4 + 0     last job done at tick 400, moves between cores   0
+```
+
+mask를 주지 않은 `any`는 200 tick 근처에서 끝났습니다. FreeRTOS에는 주기적으로 부하를 맞추는 balancer가 따로 없습니다. 빈 core가 공유 list에서 다음 task를 고르는 것이 곧 load balancing입니다. 반면 `3 + 1`에서는 core 1이 자기 job을 끝낸 뒤 200 tick 동안 놀았고, core 0에 묶인 세 job은 300 tick이 걸렸습니다. `4 + 0`은 단일 core와 같습니다.
+
+`any`의 대가는 마지막 숫자입니다. job들이 다른 core로 144번 옮겨 갔습니다. tick마다 같은 우선순위끼리 자리를 바꾸는 time slicing 때문입니다. core마다 캐시가 있는 칩이라면 옮길 때마다 캐시를 다시 채워야 하는데, QEMU는 이 비용을 보여 주지 않습니다. 보드에서 잴 때는 같은 core 안의 전환, 다른 core로 옮기는 전환, 다른 core를 깨우는 경우를 나눠 cycle counter로 분포를 남깁니다.
+
+### 고정은 생성할 때 합니다
+
+`xTaskCreate()`로 만든 뒤 `vTaskCoreAffinitySet()`으로 고정하는 코드에는 틈이 있습니다. 두 호출 사이에 다른 core가 새 task를 가져가 실행할 수 있습니다. 두 방법으로 1000번씩 만들고, 새 task가 처음 실행된 core를 셌습니다.
+
+```c title="smp-lab.c (4/7)"
+static volatile int first_core;
+static void probe(void *arg)
+{
+    (void)arg;
+    first_core = portGET_CORE_ID();
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);    /* stay alive until h is used */
+    finish();
+}
+static void lab_pinning(void)
+{
+    int later = 0, at_create = 0;
+    for (int i = 0; i < 1000; i++) {
+        TaskHandle_t h;
+        configASSERT(xTaskCreate(probe, "p", 256, NULL, 2, &h) == pdPASS);
+        vTaskCoreAffinitySet(h, CORE0);
+        xTaskNotifyGive(h);
+        wait_for(1);
+        later += first_core;
+        spawn(probe, NULL, 2, CORE0, &h);
+        xTaskNotifyGive(h);
+        wait_for(1);
+        at_create += first_core;
+    }
+    printf("first ran on core 1: mask set later %d/1000, at creation %d/1000\n",
+           later, at_create);
+}
+```
+
+```text
+first ran on core 1: mask set later 41/1000, at creation 0/1000
+```
+
+나중에 고정한 쪽은 일부가 core 1에서 시작했습니다. 다섯 번 돌린 결과는 1000번 중 32~109번이었고, 생성할 때 고정한 쪽은 매번 0이었습니다. task가 첫 줄에서 core 0 전용 주변장치를 건드린다면 가끔만 나타나는 버그가 됩니다. `xTaskCreateAffinitySet()`은 task를 list에 넣기 전에 mask를 적으므로 이런 틈이 없습니다.
+
+Zephyr는 순서로 막습니다. `k_thread_cpu_mask_*()`와 `k_thread_cpu_pin()`은 실행 가능한 스레드에 부르면 `-EINVAL`을 돌려줍니다. 그래서 시작 지연을 `K_FOREVER`로 주어 스레드를 만들고, `k_thread_cpu_pin()`의 반환값을 확인한 뒤 `k_thread_start()`를 부릅니다. v3.7.0에서 이 API를 쓰려면 `CONFIG_SCHED_CPU_MASK`와 함께 단순 list 스케줄러 `CONFIG_SCHED_DUMB`를 골라야 합니다.
+
+### 어떤 task를 고정할까
+
+- **마감이 있는 제어 task**는 core 하나에 고정합니다. 어느 core에서 도는지 정해져야 응답 시간을 따질 수 있습니다. 이때 그 core를 mask에 포함한 task를 전부 넣어 계산합니다. mask를 넓게 준 task도 그 core를 차지할 수 있기 때문입니다.
+- **로그·통신처럼 늦어도 되는 task**는 mask를 주지 않습니다. 남는 core를 골라 쓰게 두는 편이 전체 처리량에 유리합니다.
+- **특정 core의 인터럽트나 주변장치에 묶인 task**는 그 core에 고정합니다.
+
+고정했다고 응답 시간이 보장되지는 않습니다. 그 core로 들어오는 인터럽트, 다른 core와 함께 쓰는 버스와 메모리, 다음 절의 커널 lock은 그대로 남습니다. 마감을 지키는지는 고정한 상태에서 응답 시간을 다시 재어 확인합니다.
 
 ## Critical Section을 다시 정의하기
 
-local IRQ mask는 다른 core를 정지시키지 않습니다. 같은 core ISR도 같은 lock을 쓸 때는 IRQ 재진입을 막고 inter-core lock도 획득해야 합니다. task 전용 공유 상태는 sleep 가능한 mutex 등 접근 조건에 맞는 수단을 고릅니다.
+두 core가 같은 변수에 1을 더할 때 `counter++`는 읽기·더하기·쓰기 세 명령입니다. 두 core가 다음처럼 겹치면 두 번 더했는데 값은 하나만 늘어납니다.
 
-```c
-spinlock_t lock;
+| 순서 | core 0 | core 1 | `counter` |
+| --- | --- | --- | --- |
+| 1 | 5를 읽음 | | 5 |
+| 2 | | 5를 읽음 | 5 |
+| 3 | 6을 씀 | | 6 |
+| 4 | | 6을 씀 | 6 |
 
-unsigned long flags;
-spin_lock_irqsave(&lock, flags);
-critical_section();
-spin_unlock_irqrestore(&lock, flags);
+단일 core에서는 인터럽트를 막으면 1번과 3번 사이에 아무도 끼어들지 못했습니다. SMP에서도 그런지, 같은 증가를 네 가지 방법으로 감싸 비교합니다. `portSET_INTERRUPT_MASK()`는 호출한 core에서 `configMAX_SYSCALL_INTERRUPT_PRIORITY`까지의 인터럽트만 막는 포트 매크로입니다. 그보다 급한 인터럽트는 커널 API를 부르지 않는다는 약속으로 열어 둡니다([3-01](/blog/embedded/rtos/practical-internals/part3-01-critical-section)).
+
+```c title="smp-lab.c (5/7)"
+enum guard { NONE, IRQ_MASK, SUSPEND_ALL, CRITICAL };
+static const char *const guard_name[] = {
+    "none", "irq mask", "vTaskSuspendAll", "taskENTER_CRITICAL"
+};
+static const uint32_t loops[] = { 2000000, 2000000, 200000, 200000 };
+static volatile uint32_t counter;
+static volatile uint8_t ready[2];
+
+static void add(enum guard g, int id)
+{
+    ready[id] = 1;
+    while (!ready[!id]) {}          /* start together */
+    for (uint32_t i = 0; i < loops[g]; i++) {
+        uint32_t saved = 0;
+        if (g == IRQ_MASK)    saved = portSET_INTERRUPT_MASK();
+        if (g == SUSPEND_ALL) vTaskSuspendAll();
+        if (g == CRITICAL)    taskENTER_CRITICAL();
+        counter++;
+        if (g == CRITICAL)    taskEXIT_CRITICAL();
+        if (g == SUSPEND_ALL) (void)xTaskResumeAll();
+        if (g == IRQ_MASK)    portCLEAR_INTERRUPT_MASK(saved);
+    }
+    finish();
+}
+static void adder0(void *arg) { add((enum guard)(uintptr_t)arg, 0); }
+static void adder1(void *arg) { add((enum guard)(uintptr_t)arg, 1); }
+
+static void lab_counter(enum guard g, UBaseType_t second)
+{
+    counter = 0;
+    ready[0] = ready[1] = 0;
+    spawn(adder0, (void *)g, 2, CORE0, NULL);
+    spawn(adder1, (void *)g, 2, second, NULL);
+    wait_for(2);
+    printf("cores %s  %-18s %7lu / %7lu\n",
+           second == CORE0 ? "0,0" : "0,1", guard_name[g],
+           (unsigned long)counter, (unsigned long)(2 * loops[g]));
+}
 ```
 
-IRQ disable은 *내 core 안에서 ISR이 끼어드는 것*을 막고, spinlock은 *다른 core가 같은 자료구조에 들어오는 것*을 막습니다. 같은 자료구조를 만지는 모든 코드가 같은 lock을 써야 합니다. 위 코드는 Linux kernel API입니다. FreeRTOS SMP의 `taskENTER_CRITICAL()`은 같은 두 일을 합니다. SMP용 `vTaskEnterCritical()`(`tasks.c:7023`)은 `portDISABLE_INTERRUPTS()`로 interrupt를 막고, nesting이 처음일 때 task lock과 ISR lock을 차례로 잡습니다(`:7027`, `:7035-7036`).
+```text
+cores 0,0  irq mask           4000000 / 4000000
+cores 0,1  none               2031937 / 4000000
+cores 0,1  irq mask           3589896 / 4000000
+cores 0,1  vTaskSuspendAll     400000 /  400000
+cores 0,1  taskENTER_CRITICAL  400000 /  400000
+```
+
+첫 줄과 셋째 줄은 같은 함수입니다. 두 task를 core 0에 두면 인터럽트 마스크만으로 정확하고, core 0과 1에 나눠 두면 증가분이 사라집니다. 컴파일러도 커널도 경고하지 않습니다. 마스크 쪽이 `none`보다 덜 잃은 것은 일부라도 보호돼서가 아닙니다. 마스크를 켜고 끄는 데 시간을 쓰느라 `counter++`끼리 겹칠 기회가 줄었을 뿐입니다. 잃어버리는 양은 실행마다 다릅니다. 같은 실험을 12번 더 돌렸더니 아무 보호도 없는 `none`이 두 번은 400만을 정확히 맞췄습니다. 시험을 통과했다고 안전한 코드는 아닙니다. 아래 두 방법의 반복 횟수가 적은 것은 lock을 기다리느라 오래 걸리기 때문입니다.
+
+SMP용 `taskENTER_CRITICAL()`은 두 가지 일을 합니다. 자기 core의 인터럽트를 막고, 이어서 커널의 task lock을 먼저, ISR lock을 나중에 잡습니다([`vTaskEnterCritical()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/tasks.c#L7129)). 인터럽트 마스크는 같은 core의 ISR을, lock은 다른 core를 막습니다. 잡는 순서도 정해져 있습니다. 두 core가 두 lock을 서로 반대 순서로 잡으면 상대가 쥔 것을 기다리며 둘 다 멈추기 때문입니다.
+
+마스크와 lock 중 하나만으로는 모자랍니다. lock만 잡고 인터럽트를 열어 두면 같은 core의 ISR이 끼어듭니다. 재진입을 허용하지 않는 lock이면 ISR은 풀리기를 영원히 기다립니다. lock을 쥔 task는 ISR이 끝나야 다시 실행되기 때문입니다. FreeRTOS의 두 lock처럼 같은 core의 재진입을 허용하면, ISR이 그대로 들어와 고치던 데이터를 봅니다.
+
+`vTaskSuspendAll()`도 정확했습니다. SMP에서는 이 함수가 task lock을 쥔 채 돌아오고 `xTaskResumeAll()`이 놓기 때문입니다. 다만 막히는 것은 task lock을 잡는 코드, 곧 다른 task의 `taskENTER_CRITICAL()`과 `vTaskSuspendAll()`뿐입니다. ISR의 `taskENTER_CRITICAL_FROM_ISR()`은 ISR lock만 잡으므로 **ISR과 나누는 데이터에는 쓸 수 없습니다**. 이미 다른 core에서 돌고 있는 task가 lock 없이 변수를 만져도 그대로 통과합니다. 어느 방법이든 **그 데이터를 만지는 모든 코드가 같은 lock을 써야** 합니다.
+
+### 커널 lock은 시스템 전체가 함께 씁니다
+
+FreeRTOS의 두 lock은 스케줄러와 커널 API도 함께 씁니다. core 1의 task가 `taskENTER_CRITICAL()`을 오래 쥐면 core 0은 task를 바꾸지 못하고, core 0의 tick ISR도 ISR lock을 기다립니다([`SysTick_Handler()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/portable/GCC/ARM_CM33_NTZ/non_secure/port.c#L1077)). 관계없는 core에 고정해 둔 제어 task까지 늦어지므로, 단일 core 때보다 더 짧게 잡아야 합니다. 공유 변수마다 어느 core의 누가 만지는지, task인지 ISR인지를 먼저 적고 아래에서 고릅니다.
+
+| 누가 만지는 데이터인가 | 쓸 것 |
+| --- | --- |
+| task끼리만, 오래 걸릴 수 있음 | mutex |
+| task와 ISR, 몇 줄짜리 갱신 | `taskENTER_CRITICAL()`, ISR에서는 `taskENTER_CRITICAL_FROM_ISR()` |
+| 커널과 무관한 짧은 갱신이 잦음 | 인터럽트 마스크와 전용 spinlock |
+
+마지막 줄의 spinlock은 풀릴 때까지 task를 재우지 않고 반복해서 확인하며 기다리는 lock입니다. [4-08](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp)에서 만듭니다. Linux 드라이버의 `spin_lock_irqsave()`가 이 조합을 한 함수로 묶은 것입니다. Zephyr도 데이터마다 `k_spinlock`을 따로 두라고 권하고, 단일 core 시절의 `irq_lock()`은 SMP에서 전역 spinlock 하나로 동작하게 해 두었습니다.
+
+## IPI — 다른 core에 알리기
+
+core 0이 core 1에서 돌아야 할 task를 깨웠다면, core 1에 "다시 골라라"라고 알려야 합니다. 이때 보내는 인터럽트가 IPI(Inter-Processor Interrupt)입니다. 다른 일을 하고 있는 옆 요리사의 어깨를 두드리는 것과 같습니다.
+
+두드리는 하드웨어는 칩마다 다릅니다. Cortex-A의 인터럽트 컨트롤러 GIC에는 소프트웨어로 발생시키는 SGI(Software Generated Interrupt)가 있고, RP2040은 core 사이 FIFO의 인터럽트를 씁니다. AN521 보드에는 core 사이에 MHU(Message Handling Unit)라는 작은 mailbox가 있습니다. 첫 번째 MHU(MHU0)의 레지스터에 값을 쓰면 상대 core에 IRQ 6이 걸립니다.
+
+```c title="an521-smp.c"
+#include "FreeRTOS.h"
+#include "task.h"
+
+#define REG(a)      (*(volatile uint32_t *)(a))
+#define INITSVTOR1  REG(0x50021114)            /* core 1 vector table */
+#define CPUWAIT     REG(0x50021118)            /* bit n = 1 holds core n */
+#define MHU0(off)   REG(0x50003000 + (off))    /* mailbox between the cores */
+#define ICSR        REG(0xE000ED04)
+
+extern uint32_t vectors1[];
+volatile uint32_t ipi_sent[2];
+
+/* configWAKE_SECONDARY_CORES: release core 1 from reset hold. */
+BaseType_t an521_wake_core1(void)
+{
+    INITSVTOR1 = (uint32_t)vectors1;
+    CPUWAIT = 0;
+    return pdTRUE;
+}
+
+/* portYIELD_CORE(): raise the MHU0 interrupt on the target core. */
+void vInterruptCore(uint8_t core)
+{
+    ipi_sent[core]++;
+    MHU0(core ? 0x14 : 0x04) = 1;              /* CPUnINTR_SET */
+}
+
+/* Runs on the interrupted core and asks it to pick a task again. */
+void MHU0_Handler(void)
+{
+    MHU0(portGET_CORE_ID() ? 0x18 : 0x08) = 1; /* CPUnINTR_CLR */
+    ICSR = 1u << 28;                           /* pend PendSV */
+}
+```
+
+FreeRTOS가 IPI를 쓰는 목적은 재스케줄링 하나입니다. 커널이 [`prvYieldForTask()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/tasks.c#L879)에서 양보할 core를 고르고 `portYIELD_CORE()`를 부르면, 이 포트에서는 `vInterruptCore()`가 실행됩니다. 인터럽트를 받은 core는 PendSV(task 전환을 맡는 예외, [2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch))를 예약해 task를 다시 고릅니다. 이미 양보를 요청해 둔 core는 `taskTASK_SCHEDULED_TO_YIELD`로 표시해 두고 다시 보내지 않으므로, 깨우는 횟수와 IPI 횟수가 늘 같지는 않습니다. Linux는 `smp_call_function_single()`로 다른 CPU에서 함수를 실행시키는 데도 IPI를 씁니다.
+
+core 0의 task가 `xTaskNotifyGive()`로 다른 task를 깨우고, IPI 횟수와 깨어나기까지의 tick을 셌습니다. `holder`는 core 1을 30 tick 동안 차지하는 낮은 우선순위 task입니다.
+
+```c title="smp-lab.c (6/7)"
+extern volatile uint32_t ipi_sent[2];
+static volatile TickType_t woke;
+static volatile int holding;
+
+static void waiter(void *arg)
+{
+    (void)arg;
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    woke = xTaskGetTickCount();
+    finish();
+}
+static void holder(void *mask)      /* keeps core 1 busy for 30 ticks */
+{
+    uint32_t saved = mask ? portSET_INTERRUPT_MASK() : 0;
+    TickType_t start = xTaskGetTickCount();
+    holding = 1;
+    while (xTaskGetTickCount() - start < 30) {}
+    if (mask) portCLEAR_INTERRUPT_MASK(saved);
+    finish();
+}
+static void lab_wake(const char *name, UBaseType_t core, int hold, int mask)
+{
+    TaskHandle_t w;
+    spawn(waiter, NULL, 3, core, &w);
+    do vTaskDelay(2); while (eTaskGetState(w) != eBlocked);
+    holding = 0;
+    if (hold) {
+        spawn(holder, (void *)mask, 2, core, NULL);
+        while (!holding) {}
+    }
+    /* let IPIs already sent by the last tick be handled first */
+    for (volatile int i = 0; i < 20000; i++) {}
+    uint32_t before = ipi_sent[1];
+    TickType_t given = xTaskGetTickCount();
+    xTaskNotifyGive(w);
+    uint32_t ipis = ipi_sent[1] - before;
+    wait_for(1 + hold);
+    printf("%-24s IPIs to core 1: %lu  wake-up after %2lu ticks\n", name,
+           (unsigned long)ipis, (unsigned long)(woke - given));
+}
+```
+
+```text
+waiter on core 0         IPIs to core 1: 0  wake-up after  0 ticks
+core 1 idle              IPIs to core 1: 1  wake-up after  0 ticks
+core 1 busy              IPIs to core 1: 1  wake-up after  0 ticks
+core 1 busy, irq masked  IPIs to core 1: 1  wake-up after 30 ticks
+```
+
+기다리는 task가 같은 core에 있으면 IPI가 필요 없습니다. core 1에 있으면 한 번 보내고(tick이 이미 요청해 둔 양보와 겹치면 0이 나오기도 합니다), core 1이 바쁘더라도 곧 선점합니다. 그런데 `holder`가 인터럽트를 막고 있으면 같은 IPI를 보내고도 약 30 tick 뒤에야 깨어났습니다. 보낸 쪽은 할 일을 다 했지만 받는 쪽이 인터럽트를 열 때까지 처리되지 않습니다. 그래서 core 1의 응답 시간을 따질 때는 core 1에서 가장 길게 인터럽트를 막는 구간을 더합니다.
+
+## SMP를 켜는 데 필요한 포트와 보드 코드
+
+`configNUMBER_OF_CORES`를 2로 바꾸는 것만으로는 SMP가 되지 않습니다. 단일 core 포트에서는 `FreeRTOS.h`가 `portGET_CORE_ID` 같은 매크로가 없다며 빌드를 멈춥니다. 커널 저장소에서 SMP를 지원하는 포트는 버전마다 늘었습니다.
+
+| 버전 | SMP 포트 |
+| --- | --- |
+| V11.0.0 | RP2040, XCORE.AI |
+| V11.2.0 | Renesas F1Kx 추가 |
+| V11.3.0 | Cortex-R82 추가 |
+| V11.3.1 | Cortex-M33 추가(TrustZone과 MPU를 쓰지 않는 `ARM_CM33_NTZ`) |
+
+V11.3.1의 변경 기록은 "Armv8-M ports"라고 넓게 적지만, 포트 헤더는 검증된 `ARM_CM33_NTZ`가 아니면 `#error`로 막습니다. 이 목록 밖에도 있습니다. ESP32는 Espressif가 관리하는 별도의 SMP 커널을 쓰고, 듀얼 Cortex-M33 칩인 RP2350의 포트는 커뮤니티 포트 저장소에 있습니다.
+
+Cortex-M33 포트를 새 보드에 올릴 때 직접 채울 것은 네 가지입니다.
+
+| 채울 것 | 하는 일 | AN521에서 |
+| --- | --- | --- |
+| `configCORE_ID_REGISTER` | 읽으면 자기 core 번호가 나오는 주소 | `0x5001F000` |
+| `configWAKE_SECONDARY_CORES` | 멈춰 있는 core 1을 깨움 | 벡터 테이블 주소를 쓰고 `CPUWAIT`를 0으로 |
+| `vInterruptCore()` | IPI를 보냄 | MHU0 |
+| core 1의 reset 코드 | 인터럽트 우선순위 설정, 준비 완료 표시, `svc 102`로 첫 task 시작 | `core1_reset()` |
+
+`vInterruptCore()`는 특히 빠뜨리기 쉽습니다. 포트에 아무 일도 하지 않는 weak 함수(같은 이름의 함수를 정의하면 그쪽으로 바뀌는 기본 함수)가 들어 있어서, 정의하지 않아도 빌드가 됩니다. 그러면 core 1에 다시 고르라고 알릴 방법이 없습니다. 이 글의 코드에서 이 함수만 빼면 오류 없이 빌드되지만, core 1에 고정한 첫 job이 시작하지 못해 첫 줄도 출력되지 않습니다.
+
+## 캐시가 있는 SMP와 없는 SMP
+
+core마다 데이터 캐시가 있는 칩에서는 두 core가 같은 캐시 라인을 번갈아 쓸 때마다 라인이 core 사이를 오갑니다. 서로 다른 변수라도 한 라인에 들어 있으면 같은 비용이 듭니다. 이를 false sharing이라고 하며, [Performance Engineering 4-09](/blog/embedded/performance-engineering/part4-09-cache-coherency)에서 다룹니다. ready list와 lock도 여러 core가 함께 쓰는 데이터라 예외가 아닙니다.
+
+반대로 캐시가 없는 곳에 캐시 처방을 하는 실수도 있습니다. RP2040의 16 KB 캐시는 XIP(eXecute In Place, 외부 flash의 코드를 바로 실행하는 방식) 전용입니다. datasheet 2.6.3.1절도 이 캐시가 flash 접근에만 관여하므로, flash를 다시 쓸 때가 아니면 캐시 일관성을 고려할 필요가 없다고 설명합니다. SRAM의 값을 다른 core에 보이려고 캐시를 flush할 일이 없습니다. 필요한 것은 동기화이고, RP2040에는 이를 위한 하드웨어 spinlock이 32개 있습니다.
+
+## 자주 하는 실수
+
+- **인터럽트만 막고 공유 변수를 고칩니다.** 다음 코드는 단일 core에서만 안전합니다.
 
 ```c
-__disable_irq();                /* ← 다른 core 안 보호 — SMP에서 깨짐 */
-critical_section();
+/* 회피: masks this core only, other cores still enter */
+__disable_irq();
+shared_total += sample;
 __enable_irq();
+
+/* Good: masks this core and takes the kernel locks */
+taskENTER_CRITICAL();
+shared_total += sample;
+taskEXIT_CRITICAL();
 ```
 
-single-core에서는 이것이 완전한 critical section이었지만, SMP에서는 다른 core가 같은 자료구조에 그대로 들어옵니다. 컴파일러도 경고하지 않습니다.
+- **우선순위로 배제합니다.** "나보다 낮은 task는 지금 못 돈다"는 `configRUN_MULTIPLE_PRIORITIES`가 1이면 거짓입니다.
+- **spinlock을 쥔 채 block합니다.** 그 lock을 기다리는 core는 task가 다시 깨어날 때까지 헛돕니다. 기다릴 일이 있으면 mutex를 씁니다.
+- **affinity를 lock 대신 씁니다.** 두 task를 같은 core에 고정하면 동시에 돌지는 않지만 선점은 여전히 일어납니다. 나중에 누가 mask를 넓히면 두 core 사이의 경합까지 생깁니다.
 
-## Cache Coherency가 곧 비용
+## 전체 코드로 재현하기
 
-cache가 있는 SMP에서는 두 core가 같은 cache line을 번갈아 쓰면 line의 소유권이 오가는 비용이 듭니다. 서로 다른 변수라도 같은 line에 있으면 같은 비용이 드는데(false sharing), 이 글에서는 측정하지 않았습니다. 예전 판의 Cortex-A72 cycle 표는 출처가 없어 지웠습니다.
+아래 파일을 한 폴더에 두고 커널을 받습니다. `smp-lab.c`는 (1/7)부터 (7/7)까지 번호 순서로 이어 붙인 파일입니다. `printf()`는 디버거 통로로 글자를 내보내는 semihosting을 써서 UART 드라이버가 필요 없습니다.
 
-**RP2040의 SRAM 앞에는 data cache가 없습니다.** RP2040 datasheet(build-date 2025-02-20) 2.6.3.1 "XIP Cache"는 칩의 16 kB cache가 XIP 서브시스템 안에 있고 "only affects accesses to XIP flash, so software does not have to consider cache coherence, unless performing flash programming operations"라고 적습니다. 그래서 다른 core가 SRAM 값을 보게 하려고 data cache를 flush한다는 설명은 틀립니다. 공유 데이터에 필요한 것은 동기화입니다. 같은 datasheet 2.3.1.3은 SIO의 hardware spinlock 32개를 설명합니다. 이 RP2040 내용은 datasheet로만 확인했고 실행하지 않았습니다.
+`rdimon.specs`가 들어 있는 [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)의 `bin`을 `PATH` 앞에 둡니다. newlib이 없는 배포판(예: Homebrew의 `arm-none-eabi-gcc`)으로 빌드하면 `cannot read spec file 'rdimon.specs'`로 멈춥니다.
 
-## Affinity 결정 — RT에는 좁게, Best-Effort에는 넓게
+```bash
+git clone --depth 1 -b V11.3.3 https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+bash build.sh
+```
 
-affinity는 task가 돌 수 있는 core 집합을 줄입니다. RT task를 한 core에 묶으면 그 task가 어느 core에서 돌지 정해집니다. 다만 응답 시간은 그 core에서 돌 수 있는 모든 task, 즉 affinity에 그 core가 포함된 task 전부를 놓고 따져야 합니다. affinity를 넓게 준 task도 그 core를 차지할 수 있기 때문입니다(`tasks.c:1089`). 대신 그 core에 일이 몰려도 다른 core가 도와주지 못합니다. 넓은 affinity의 best-effort task는 빈 core를 쓸 수 있지만, FreeRTOS V11.2.0처럼 global list를 쓰는 커널에서는 그 task가 어느 core에서 돌지 고정되지 않습니다.
+<details>
+<summary>build.sh, 설정, 실험 코드, 보드 시작 코드 전체</summary>
 
-## Load Balancing의 기본 패턴
+```bash title="build.sh"
+K=FreeRTOS-Kernel
+P=$K/portable/GCC/ARM_CM33_NTZ/non_secure
+for multi in 0 1; do
+  arm-none-eabi-gcc -mcpu=cortex-m33 -mthumb -mfloat-abi=soft -O2 -Wall \
+    -DconfigRUN_MULTIPLE_PRIORITIES=$multi -I. -I$K/include -I$P \
+    -nostartfiles -T an521.ld --specs=rdimon.specs -o smp-$multi.elf \
+    smp-lab.c an521-smp.c startup.c $K/tasks.c $K/list.c $K/queue.c \
+    $K/portable/MemMang/heap_4.c $P/port.c $P/portasm.c
+  qemu-system-arm -M mps2-an521 -accel tcg,thread=multi \
+    -nographic -semihosting -kernel smp-$multi.elf
+done
+```
 
-per-core queue 설계는 주기적 balance, 깨울 때 core 고르기, 놀고 있는 core가 남의 queue에서 가져오기(idle pull) 같은 정책을 조합합니다. global queue를 쓰는 FreeRTOS V11.2.0과 Zephyr v3.7.0에는 별도 balancer가 없습니다. 놀고 있는 core가 공유 list에서 자기가 돌릴 수 있는 가장 높은 task를 고르는 것이 곧 balancing입니다. 그 대신 앞의 `prvSelectHighestPriorityTask()`처럼 "이미 다른 core에서 실행 중인가"와 affinity를 매번 검사합니다.
+```c title="FreeRTOSConfig.h"
+#define configNUMBER_OF_CORES            2
+#define configUSE_CORE_AFFINITY          1
+#ifndef configRUN_MULTIPLE_PRIORITIES    /* build.sh passes 0 or 1 */
+#define configRUN_MULTIPLE_PRIORITIES    1
+#endif
+#define configCORE_ID_REGISTER           0x5001F000   /* reads 0 or 1 */
+#define configWAKE_SECONDARY_CORES       an521_wake_core1
 
-## SMP context switch overhead 측정
+#define configENABLE_TRUSTZONE           0
+#define configRUN_FREERTOS_SECURE_ONLY   1
+#define configENABLE_FPU                 0
+#define configENABLE_MPU                 0
+#define configCPU_CLOCK_HZ               20000000
+#define configTICK_RATE_HZ               1000
+#define configTICK_TYPE_WIDTH_IN_BITS    TICK_TYPE_WIDTH_32_BITS
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY 0x40
+#define configMAX_PRIORITIES             6
+#define configMINIMAL_STACK_SIZE         256
+#define configTOTAL_HEAP_SIZE            65536
+#define configUSE_PREEMPTION             1
+#define configUSE_IDLE_HOOK              0
+#define configUSE_PASSIVE_IDLE_HOOK      0
+#define configUSE_TICK_HOOK              1
+#define INCLUDE_vTaskDelete              1
+#define INCLUDE_vTaskDelay               1
+#define INCLUDE_vTaskSuspend             1
+#define INCLUDE_eTaskGetState            1
+extern void lab_assert(const char *file, int line);
+#define configASSERT(x)  do { if (!(x)) lab_assert(__FILE__, __LINE__); } while (0)
+```
 
-이 글에서는 측정하지 않았습니다. 예전 판의 "1/2/4/10 µs" 표는 재현 자료가 없어 지웠습니다. 잰다면 같은 core에서의 switch, migration이 끼는 switch, IPI로 깨우는 경우를 나눠, 실보드의 cycle counter로 분포를 남겨야 합니다.
+job이 쓴 CPU 시간은 tick hook이 셉니다. tick마다 각 core에서 돌고 있는 task를 확인해, job이면 1을 더합니다. PC가 느려도 tick 수로 비교할 수 있습니다.
 
-## 자주 보는 함정과 안티패턴
+```c title="smp-lab.c (1/7)"
+#include <stdio.h>
+#include <unistd.h>
+#include "FreeRTOS.h"
+#include "task.h"
 
-> 경고 — local IRQ mask를 전체 시스템 배제로 오해
+#define ANY    tskNO_AFFINITY
+#define CORE0  ((UBaseType_t)1 << 0)
+#define CORE1  ((UBaseType_t)1 << 1)
+#define NEED   100u                 /* CPU ticks each job consumes */
 
-다른 core에서 접근하는 상태를 local mask만으로 보호할 수 없습니다. 반대로 task끼리만 만지는 상태라면 block할 수 있는 mutex로 충분합니다. 변수마다 누가 만지는지(어느 core, task인지 ISR인지) 적어 두고 lock을 고릅니다.
+typedef struct {
+    TaskHandle_t handle;
+    TickType_t first, last;         /* ticks since the lab started */
+    volatile unsigned used;         /* ticks this job was on a core */
+    unsigned cores, moves, prev;
+} job_t;
+static job_t jobs[4];
+static TickType_t t0;
+static TaskHandle_t control;
 
-> 경고 — port와 application lock의 nesting을 혼동
+/* Runs on core 0 every tick: which job is on each core right now? */
+void vApplicationTickHook(void)
+{
+    for (BaseType_t core = 0; core < configNUMBER_OF_CORES; core++) {
+        TaskHandle_t now = xTaskGetCurrentTaskHandleForCore(core);
+        for (int i = 0; i < 4; i++) {
+            job_t *j = &jobs[i];
+            if (j->handle != now || j->used == NEED) continue;
+            j->last = xTaskGetTickCountFromISR() - t0;
+            if (j->used++ == 0) j->first = j->last;
+            else if (j->prev != (unsigned)core) j->moves++;
+            j->prev = core;
+            j->cores |= 1u << core;
+        }
+    }
+}
 
-spinlock을 쥔 채 block하면, 그 lock을 기다리는 다른 core는 block한 task가 깨어날 때까지 돌기만 합니다. 같은 core의 ISR이 task가 쥔 spinlock을 잡으려 하면 영원히 돕니다. 그래서 ISR과 공유하는 spinlock은 앞의 `spin_lock_irqsave()`처럼 interrupt를 먼저 막고 잡습니다.
+static void finish(void) { xTaskNotifyGive(control); vTaskDelete(NULL); }
+static void wait_for(int n)
+{
+    while (n-- > 0) ulTaskNotifyTake(pdFALSE, portMAX_DELAY);
+    /* control + 2 idle tasks left: every deleted task has been freed */
+    while (uxTaskGetNumberOfTasks() > 3) vTaskDelay(1);
+}
+static void job(void *arg)
+{
+    job_t *j = arg;
+    while (j->used < NEED) {}
+    finish();
+}
+static void spawn(TaskFunction_t fn, void *arg, UBaseType_t prio,
+                  UBaseType_t mask, TaskHandle_t *out)
+{
+    configASSERT(xTaskCreateAffinitySet(fn, "lab", 256, arg, prio,
+                                        mask, out) == pdPASS);
+}
+static void start_jobs(int n, const UBaseType_t *prio, const UBaseType_t *mask)
+{
+    t0 = xTaskGetTickCount();
+    for (int i = 0; i < 4; i++) jobs[i] = (job_t){ 0 };
+    for (int i = 0; i < n; i++)
+        spawn(job, &jobs[i], prio[i], mask[i], &jobs[i].handle);
+    wait_for(n);
+}
+```
 
-> 경고 — affinity를 timing 보증으로 사용
+```c title="smp-lab.c (7/7)"
+static void control_task(void *arg)
+{
+    (void)arg;
+    lab_priorities();
+    if (configRUN_MULTIPLE_PRIORITIES == 1) {
+        lab_affinity("any", (UBaseType_t[]){ ANY, ANY, ANY, ANY });
+        lab_affinity("2 + 2", (UBaseType_t[]){ CORE0, CORE0, CORE1, CORE1 });
+        lab_affinity("3 + 1", (UBaseType_t[]){ CORE0, CORE0, CORE0, CORE1 });
+        lab_affinity("4 + 0", (UBaseType_t[]){ CORE0, CORE0, CORE0, CORE0 });
+        lab_pinning();
+        lab_counter(IRQ_MASK, CORE0);
+        for (int g = NONE; g <= CRITICAL; g++) lab_counter(g, CORE1);
+        lab_wake("waiter on core 0", CORE0, 0, 0);
+        lab_wake("core 1 idle", CORE1, 0, 0);
+        lab_wake("core 1 busy", CORE1, 1, 0);
+        lab_wake("core 1 busy, irq masked", CORE1, 1, 1);
+    }
+    fflush(stdout);
+    _exit(0);
+}
+int main(void)
+{
+    xTaskCreateAffinitySet(control_task, "control", 1024, NULL, 4,
+                           CORE0, &control);
+    vTaskStartScheduler();
+    return 0;
+}
+```
 
-pinning 후에도 그 core로 오는 IRQ, 다른 core와 공유하는 bus·memory의 간섭은 남습니다. deadline은 pinning한 상태에서 따로 측정합니다.
+나머지는 보드 시작 코드와 링커 스크립트입니다. QEMU가 ELF의 `.data`를 RAM에 바로 올려 주고 `.bss`도 0으로 채워 주므로 복사 코드를 생략했습니다. 실제 보드의 시작 코드로는 쓸 수 없습니다.
+
+```c title="startup.c"
+#include <stdio.h>
+#include <unistd.h>
+#include "FreeRTOS.h"
+#include "task.h"
+
+extern int main(void);
+extern void initialise_monitor_handles(void);
+extern void vPortConfigureInterruptPriorities(void);
+extern void SVC_Handler(void), PendSV_Handler(void);
+extern void SysTick_Handler(void), MHU0_Handler(void);
+extern volatile uint8_t ucSecondaryCoresReadyFlags[];
+static uint32_t stack0[1024], stack1[512];
+
+static void enable_ipi(void)
+{
+    *(volatile uint8_t *)0xE000E406 = 0xE0;     /* IRQ 6 below the syscall mask */
+    *(volatile uint32_t *)0xE000E100 = 1u << 6; /* enable IRQ 6 = MHU0 */
+}
+void core0_reset(void)
+{
+    initialise_monitor_handles();               /* printf over semihosting */
+    enable_ipi();
+    main();
+    for (;;) {}
+}
+static void core1_reset(void)
+{
+    vPortConfigureInterruptPriorities();
+    enable_ipi();
+    ucSecondaryCoresReadyFlags[0] = pdTRUE;
+    __asm volatile("svc 102");                  /* portSVC_START_SCHEDULER */
+    for (;;) {}
+}
+void lab_assert(const char *file, int line)
+{
+    printf("ASSERT %s:%d\n", file, line);
+    fflush(stdout);
+    _exit(1);
+}
+static void fault(void) { lab_assert("fault", 0); }
+
+typedef void (*vector_t)(void);
+#define TABLE(stack, reset) { (vector_t)(stack + sizeof stack / 4), reset, \
+    fault, fault, fault, fault, fault, fault, 0, 0, 0, SVC_Handler,        \
+    fault, 0, PendSV_Handler, SysTick_Handler, [16 + 6] = MHU0_Handler }
+__attribute__((section(".vectors0"), used))
+const vector_t table0[128] = TABLE(stack0, core0_reset);
+__attribute__((section(".vectors1"), used))
+const vector_t table1[128] = TABLE(stack1, core1_reset);
+```
+
+```text title="an521.ld"
+ENTRY(core0_reset)
+SECTIONS {
+  .text 0x10000000 : {
+    KEEP(*(.vectors0))  . = ALIGN(512);
+    vectors1 = .;  KEEP(*(.vectors1))
+    *(.text* .rodata* .ARM.*)
+  }
+  .data 0x38000000 : { *(.data*) }
+  .bss : { *(.bss* COMMON)  . = ALIGN(8);  end = .; }
+}
+```
+
+</details>
 
 ## 정리
 
-- local IRQ mask는 다른 core를 막지 못합니다. SMP critical section은 IRQ mask와 inter-core lock을 함께 씁니다.
-- FreeRTOS V11.2.0과 Zephyr v3.7.0은 둘 다 하나의 공유 ready list(run queue)를 씁니다.
-- FreeRTOS는 "다른 core에서 실행 중이 아님"과 affinity bit를 검사해 task를 고르고, 다른 core는 `portYIELD_CORE()`로 깨웁니다.
-- affinity는 생성 때(`xTaskCreateAffinitySet()`) 주고, Zephyr CPU mask는 runnable이 아닌 thread에만 바꿉니다.
-- RP2040의 cache는 XIP flash용뿐이라 SRAM 공유에 cache flush는 필요 없고 동기화가 필요합니다.
+- FreeRTOS SMP는 ready list 하나를 모든 core가 공유하고, 빈 core가 거기서 고르는 것이 곧 load balancing입니다.
+- 기본 설정에서는 다른 core가 더 높은 우선순위를 돌리는 동안 낮은 task가 기다립니다. 공유 데이터에 lock을 넣은 뒤 `configRUN_MULTIPLE_PRIORITIES`를 1로 바꿉니다.
+- 마감이 있는 task만 고정하고, mask는 생성할 때 줍니다. 치우쳐 고정하면 옆 core가 놀아도 늦게 끝납니다.
+- 인터럽트 마스크는 자기 core만 막습니다. 다른 core까지 막으려면 lock이 함께 필요하고, 커널 lock을 오래 쥐면 모든 core가 늦어집니다.
+- 다른 core를 깨우는 시간에는 그 core가 인터럽트를 막는 시간이 더해집니다.
+
+다음 [4-08](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp)에서는 이 글에서 커널이 대신 잡아 준 spinlock을 직접 만들고, 여러 core가 기다릴 때의 순서와 비용을 비교합니다.
 
 ## 근거 자료
 
-- [FreeRTOS V11.2.0 tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c), [task.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/task.h), [FreeRTOS.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/FreeRTOS.h): affinity와 SMP port 계약.
-- [Linux v6.12 include/linux/smp.h](https://github.com/torvalds/linux/blob/v6.12/include/linux/smp.h).
-- [Zephyr 3.7.0 SMP](https://docs.zephyrproject.org/3.7.0/kernel/services/smp/smp.html), [thread API](https://docs.zephyrproject.org/3.7.0/doxygen/html/group__thread__apis.html): queue와 CPU mask 조건.
-- [RP2040 datasheet](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf): Cortex-M0+, SRAM, SIO, XIP cache.
-
-
-
-다음 편은 [4-08 SMP Spinlock](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp)에서 LDREX/STREX와 ticket/MCS lock 구조를 풉니다.
+- FreeRTOS-Kernel V11.3.3: [tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/tasks.c)(task 선택, 양보, critical section), [FreeRTOS.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/include/FreeRTOS.h)(SMP 설정의 기본값과 필수 매크로), [ARM_CM33_NTZ 포트](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.3.3/portable/GCC/ARM_CM33_NTZ/non_secure), [History.txt](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.3/History.txt)(버전별 SMP 포트)
+- QEMU v11.2.0: [MPS2/MPS3 보드 문서](https://www.qemu.org/docs/master/system/arm/mps2.html), [armsse-mhu.c](https://gitlab.com/qemu-project/qemu/-/blob/v11.2.0/hw/misc/armsse-mhu.c)와 [iotkit-sysctl.c](https://gitlab.com/qemu-project/qemu/-/blob/v11.2.0/hw/misc/iotkit-sysctl.c)(MHU, `INITSVTOR1`, `CPUWAIT` 레지스터)
+- Zephyr v3.7.0: [SMP 문서](https://docs.zephyrproject.org/3.7.0/kernel/services/smp/smp.html), [kernel/Kconfig](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/kernel/Kconfig#L121-L154)(CPU mask 조건), [cpu_mask.c](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/kernel/cpu_mask.c)
+- Linux v6.12: [kernel/sched/core.c](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/core.c#L120)(CPU별 runqueue), [include/linux/smp.h](https://github.com/torvalds/linux/blob/v6.12/include/linux/smp.h#L50)
+- [ESP-IDF v5.4 FreeRTOS 문서](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32/api-reference/system/freertos_idf.html)(별도 SMP 커널), [커뮤니티 RP2350 포트](https://github.com/FreeRTOS/FreeRTOS-Kernel-Community-Supported-Ports/tree/main/GCC/RP2350_ARM_NTZ)(2026-12 확인)
+- [RP2040 datasheet](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf): 2.3.1.3 Hardware Spinlocks, 2.6.3.1 XIP Cache
 
 ## 관련 항목
 
-- [2-03: Scheduler Algorithm](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm)
-- [3-01: Critical Section](/blog/embedded/rtos/practical-internals/part3-01-critical-section)
-- [4-06: Stack Overflow 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow)
-- [4-08: SMP Spinlock](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp)
+- [2-03: Scheduler Algorithm](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm) — 단일 core에서 다음 task를 고르는 방법
+- [3-01: Critical Section](/blog/embedded/rtos/practical-internals/part3-01-critical-section) — BASEPRI와 중첩, 이 글의 출발점이 되는 단일 core 규칙
+- [4-08: SMP Spinlock](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) — lock 자체의 구현과 공정성
+- [4-12: AMP와 OpenAMP](/blog/embedded/rtos/practical-internals/part4-12-amp-openamp) — core마다 다른 OS를 돌리는 구성
+- [Performance Engineering 4-10: SMP Analysis](/blog/embedded/performance-engineering/part4-10-smp-analysis) — Linux에서 migration과 CPU별 부하를 재는 방법

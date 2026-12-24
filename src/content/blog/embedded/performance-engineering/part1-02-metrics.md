@@ -38,7 +38,7 @@ topics: ["embedded"]
 
 ### Utilization
 
-**자원 사용률(%)**을 의미합니다.
+**자원 사용률**(%)을 의미합니다.
 
 $$U_{CPU} = \frac{t_{busy}}{t_{total}}, \quad U_{mem} = \frac{u}{m_{total}}, \quad U_{bus} = \frac{c_{active}}{c_{total}}$$
 
@@ -167,7 +167,7 @@ Armv8 PMU로는 `INST_RETIRED` / `CPU_CYCLES`입니다. 같은 코어에서도 �
 | `sum`: L1에 들어가는 16 KiB 배열을 20만 번 합산 | 630,567,192 | 121,263,922 | 5.20, 5.23, 5.26 |
 | `chase`: 256 MiB 무작위 포인터 사슬 2천만 단계 (셔플 준비 포함) | 1,087,548,378 | 9,302,601,066 | 0.117, 0.106, 0.107 |
 
-표의 카운트는 첫 번째 실행 값입니다. `sum`은 한 cycle에 명령어를 다섯 개 넘게 끝냈고, `chase`는 열 cycle에 하나 정도를 끝냈습니다. `chase`의 각 load는 앞 load의 결과 주소를 쓰므로 DRAM 왕복을 기다리는 동안 다음 일을 시작할 수 없습니다. IPC가 낮으면 이렇게 *무엇을 기다리는지*를 다음 카운터(cache refill, stall)로 찾습니다(2-02, 2-06, 2-10).
+표의 카운트는 첫 번째 실행 값입니다. `sum`은 한 cycle에 명령어를 다섯 개 넘게 끝냈고, `chase`는 열 cycle에 하나 정도를 끝냈습니다. `chase`의 각 load는 앞 load의 결과 주소를 쓰므로 DRAM 왕복을 기다리는 동안 다음 일을 시작할 수 없습니다. IPC가 낮으면 이렇게 *무엇을 기다리는지*를 다음 카운터(cache refill, stall)로 찾습니다([2-02](/blog/embedded/performance-engineering/part2-02-pipeline-stall), [2-06](/blog/embedded/performance-engineering/part2-06-cache-miss), [2-10](/blog/embedded/performance-engineering/part2-10-pmu)).
 
 ### Cache Hit Rate
 
@@ -177,7 +177,7 @@ Armv8 PMU로는 `INST_RETIRED` / `CPU_CYCLES`입니다. 같은 코어에서도 �
 double hit_rate = 1.0 - (double)cache_miss / (double)cache_access;
 ```
 
-Armv8에서는 L1D라면 `L1D_CACHE_REFILL`/`L1D_CACHE`가 이 비율이 됩니다. 두 이벤트가 무엇을 세는지(prefetch 포함 여부 등)는 코어 TRM의 PMU 이벤트 표에 있으므로, 다른 코어와 비교할 때는 그 정의가 같은지부터 봅니다.
+Armv8에서는 L1D라면 `L1D_CACHE_REFILL`/`L1D_CACHE`가 이 비율이 됩니다. 두 이벤트가 무엇을 세는지(prefetch 포함 여부 등)는 코어 TRM의 PMU 이벤트 표에 있으므로, 다른 코어와 비교할 때는 그 정의가 같은지부터 봅니다. Cortex-A75와 A76의 정의가 어떻게 다른지는 [2-10](/blog/embedded/performance-engineering/part2-10-pmu)에 있습니다.
 
 ### MIPS / DMIPS
 

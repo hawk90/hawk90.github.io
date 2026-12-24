@@ -141,11 +141,11 @@ linear 모델에서 1 MiB 미만의 4 KiB stride 주소 256개는 bank mask가 `
 
 ## Per-bank refresh — bandwidth 보호
 
-*all-bank refresh(REFab)*와 *per-bank refresh(REFpb)*는 refresh 명령의 단위가 다릅니다. HBM 쪽 공개 자료에서 REFpb 정의를 찾지 못해, 같은 개념을 정의한 [Micron Automotive LPDDR4/LPDDR4X 데이터시트(MT53E)](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/7180/MT53E1G32D2FW.pdf)로 설명합니다. 이 데이터시트는 REFpb를 *지정한 bank 하나*에 수행하는 refresh로 정의하고, 기능 목록에 *concurrent bank operation을 위한 directed per-bank refresh*를 적습니다. 또 8개 bank를 REFpb로 *모두 한 번씩* refresh하기 전에는 같은 bank에 REFpb를 다시 보낼 수 없다는 규칙도 둡니다.
+*all-bank refresh(REFab)*와 *per-bank refresh(REFpb)*는 refresh 명령의 단위가 다릅니다. REFab는 모든 bank를 한꺼번에, REFpb는 bank를 하나씩 refresh합니다. HBM에서는 REFpb를 *single-bank refresh*라고도 부릅니다. HBM 표준을 소개한 [NVIDIA의 2014년 발표 자료](https://www-old.cs.utah.edu/thememoryforum/mike.pdf)에 따르면 이 명령은 *어느 bank에나 어떤 순서로든* 보낼 수 있고, 주기 안에 모든 bank를 충분히 refresh할 책임은 메모리 컨트롤러에 있습니다. 순서 규칙은 DRAM 종류마다 다릅니다. [LPDDR4 데이터시트(Micron MT53E)](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/7180/MT53E1G32D2FW.pdf)는 8개 bank를 *모두 한 번씩* refresh하기 전에는 같은 bank에 REFpb를 다시 보낼 수 없게 합니다.
 
 ![REFab vs REFpb](/images/blog/hbm/diagrams/ch07-refpb.svg)
 
-따라서 per-bank refresh를 쓰려면 컨트롤러가 *bank별 refresh 순서*를 추적해야 합니다. 인용한 HBM 자료에는 REFpb 정의나 refresh 손실 비율이 없습니다. PG276의 HBM 컨트롤러는 대신 *overhead를 줄이는 hidden single row refresh* 옵션을 둡니다.
+따라서 REFpb를 쓰려면 컨트롤러가 *어느 bank를 얼마나 refresh했는지* 추적해야 합니다. 그 대가로 줄이는 손실은 작지 않습니다. PG276은 refresh로 잃는 효율을 [4-Hi 약 7%, 8-Hi 약 9%](https://docs.amd.com/r/en-US/pg276-axi-hbm/Raw-Throughput-Evaluation)로 적고, 85~95°C에서는 refresh 간격이 3.9 µs에서 1.95 µs로 줄어 손실이 더 커진다고 설명합니다([Ch 6](/blog/embedded/hardware/hbm/chapter06-thermal-power)). 이 컨트롤러는 bank를 하나씩 refresh하는 *Single Bank Refresh*와 *overhead를 줄이는 hidden single row refresh*를 옵션으로 둡니다.
 
 ## Read-write turnaround
 
@@ -223,5 +223,5 @@ AXI HBM Controller IP는 *memory-mapped AXI3* 포트(dual-stack에서 32개)를 
 ## 관련 항목
 
 - [Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
-- [Ch 6: 열 설계와 전력 관리](/blog/embedded/hardware/hbm/chapter06-thermal-power)
+- [Ch 6: HBM의 열과 냉각](/blog/embedded/hardware/hbm/chapter06-thermal-power)
 - [Ch 8: NPU·GPU 활용](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage)

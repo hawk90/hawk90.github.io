@@ -123,7 +123,7 @@ Cortex-A53 TRM 12.9절 표 12-28의 분기 관련 이벤트입니다.
 | `0xCA` | Indirect branch mispredicted |
 | `0xCC` | Conditional branch mispredicted |
 
-Linux perf의 일반 이벤트 `branch-misses`는 Armv8 PMU에서 `BR_MIS_PRED`에 매핑됩니다(Linux 6.12 `drivers/perf/arm_pmuv3.c` 49행).
+Linux perf의 일반 이벤트 `branch-misses`는 Armv8 PMU에서 `BR_MIS_PRED`에 매핑됩니다(Linux 6.12 `drivers/perf/arm_pmuv3.c` 49행). `branches`는 `BR_RETIRED`(0x21)이고, 그 이벤트가 없는 코어에서는 `PC_WRITE_RETIRED`(0x0C)로 대신합니다(같은 파일 1083행). Cortex-A53이 그런 코어입니다. 0x0C는 PC를 실제로 바꾼 명령만 세므로 taken이 아닌 분기가 빠집니다. A53에서 예측 실패율을 구할 때는 `r10`(`BR_MIS_PRED`)을 `r12`(`BR_PRED`)로 나눕니다.
 
 ```bash
 perf stat -e branches,branch-misses ./prog

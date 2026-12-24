@@ -167,7 +167,7 @@ __libc_init_array (void)
 }
 ```
 
-newlib의 ARM crt0(`libgloss/arm/crt0.S`)는 이 함수를 부르기 전에 `atexit(__libc_fini_array)`를 먼저 등록하고, `main`이 반환하면 `exit`를 부릅니다. 그래서 `__libc_fini_array`는 `exit` 안에서 돕니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#부트-시퀀스--무엇이-언제-실행되는가)).
+newlib의 ARM crt0(`libgloss/arm/crt0.S`)는 이 함수를 부르기 전에 `atexit(__libc_fini_array)`를 먼저 등록하고, `main`이 반환하면 `exit`를 부릅니다. 그래서 `__libc_fini_array`는 `exit` 안에서 돕니다. 종료 처리를 줄인 newlib-nano에서는 등록되지 않습니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#부트-시퀀스--무엇이-언제-실행되는가)).
 
 `__init_array_start`와 `__init_array_end`는 링커가 정의합니다. 링커 스크립트의 `.init_array` 섹션의 시작과 끝을 가리킵니다.
 
@@ -256,7 +256,7 @@ Logger& get_logger() {
 Timer g_timer(get_logger());   // 호출 시점에 instance 생성 보장
 ```
 
-함수 내 static의 동적 초기화는 최초 제어 진입 시 실행됩니다. C++11부터는 동시 진입이 초기화 완료를 기다립니다([stmt.dcl]/3). `-fno-threadsafe-statics`를 쓰면 이 대기 코드가 빠지고([Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#-fno-threadsafe-statics--magic-static-끄기)의 디스어셈블), 기본 설정이면 `__cxa_guard_acquire`/`__cxa_guard_release`를 제공하는 libsupc++가 링크되어야 합니다. 초기화 도중 같은 선언에 재귀로 들어오면 미정의 동작입니다([stmt.dcl]/3).
+함수 내 static의 동적 초기화는 최초 제어 진입 시 실행됩니다. C++11부터는 동시 진입이 초기화 완료를 기다립니다([stmt.dcl]/3). 다만 `Thread model: single`인 베어메탈 툴체인의 guard는 기다리지 않습니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#베어메탈의-guard는-잠그지-않습니다)). `-fno-threadsafe-statics`를 쓰면 guard 함수 호출이 빠지고([Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#-fno-threadsafe-statics--magic-static-끄기)의 디스어셈블), 기본 설정이면 `__cxa_guard_acquire`/`__cxa_guard_release`를 제공하는 libsupc++가 링크되어야 합니다. 초기화 도중 같은 선언에 재귀로 들어오면 미정의 동작입니다([stmt.dcl]/3).
 
 자세한 내용은 [Part 4-08: Singleton 대안](/blog/embedded/embedded-cpp/part4-08-singleton-alternatives)에서 다룹니다.
 

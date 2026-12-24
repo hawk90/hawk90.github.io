@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  hw/.style={cls, text width=4.4cm, minimum height=12mm},
+  ob/.style={abs, font=\sffamily\small, text width=3.4cm, minimum height=12mm},
+  mk/.style={font=\sffamily\footnotesize, text=mutec}]
+
+\node[font=\sffamily\bfseries] at (0,1.5) {하드웨어·펌웨어};
+\node[font=\sffamily\bfseries] at (7.2,1.5) {/sys/bus/cxl/devices};
+\node[hw, cli] (cedt) at (0,0)   {\textbf{CEDT}\\[2pt]\footnotesize 펌웨어가 만든 ACPI 표};
+\node[hw] (hb)   at (0,-2.2) {\textbf{host bridge}\\[2pt]\footnotesize pci0000:0c};
+\node[hw] (rp)   at (0,-4.4) {\textbf{root port}\\[2pt]\footnotesize 0000:0c:00.0};
+\node[hw] (dev)  at (0,-6.6) {\textbf{CXL 메모리 디바이스}\\[2pt]\footnotesize 0000:0d:00.0};
+\node[ob] (root) at (7.2,0)    {\textbf{root0, decoder0.0}};
+\node[ob] (p1)   at (7.2,-2.2) {\textbf{port1}};
+\node[ob] (ep)   at (7.2,-4.4) {\textbf{endpoint2}};
+\node[ob] (mem)  at (7.2,-6.6) {\textbf{mem0}};
+\draw[arr] (hb) -- (rp); \draw[arr] (rp) -- (dev);
+\draw[arr] (root) -- (p1); \draw[arr] (p1) -- (ep);
+\draw[arr, draw=absbord] (mem) -- node[right, mk] {cxl\_mem} (ep);
+\draw[arr, draw=absbord] (cedt) -- node[above, mk] {cxl\_acpi} (root);
+\draw[arr, draw=absbord] (hb) -- node[above, mk] {cxl\_acpi} (p1);
+\draw[arr, draw=absbord] (dev) -- node[above, mk] {cxl\_pci} (mem);
+
+\end{tikzpicture}
+\end{document}

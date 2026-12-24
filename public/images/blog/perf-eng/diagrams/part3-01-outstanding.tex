@@ -1,0 +1,77 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: axi_read_tb.v 모델 (지연 40 cycle, burst 4 beat)
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    b/.style={rectangle, rounded corners=3pt, draw=nodebord, fill=nodefill,
+              minimum height=10mm, align=center, font=\sffamily\small},
+    mgr/.style={b, draw=absbord, fill=absfill},
+    sub/.style={b, draw=impbord, fill=impfill},
+    bus/.style={b, draw=hibord, fill=hifill},
+    apb/.style={b, draw=clibord, fill=clifill},
+    arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.55pt},
+    lbl/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt},
+    ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west}
+]
+\node[ttl] at (0,1.0) {동시 요청 1개: 데이터가 가끔 온다};
+\draw[draw=neutbord, fill=neutfill] (0.0,0.2) rectangle (4.0,0.62);
+\node[font=\sffamily\scriptsize, text=inkc] at (2.0,0.41000000000000003) {읽기 0 기다림};
+\draw[draw=absbord, fill=absbord] (4.0,0.2) rectangle (4.4,0.62);
+\draw[draw=neutbord, fill=neutfill] (4.4,0.2) rectangle (8.4,0.62);
+\node[font=\sffamily\scriptsize, text=inkc] at (6.4,0.41000000000000003) {읽기 1 기다림};
+\draw[draw=absbord, fill=absbord] (8.4,0.2) rectangle (8.8,0.62);
+\draw[draw=neutbord, fill=neutfill] (8.8,0.2) rectangle (12.8,0.62);
+\node[font=\sffamily\scriptsize, text=inkc] at (10.8,0.41000000000000003) {읽기 2 기다림};
+\draw[draw=absbord, fill=absbord] (12.8,0.2) rectangle (13.200000000000001,0.62);
+\node[ttl] at (0,-0.7) {동시 요청 4개: 기다리는 시간이 겹친다};
+\draw[draw=neutbord, fill=neutfill] (0.0,-1.5) rectangle (4.0,-1.08);
+\node[font=\sffamily\scriptsize, text=inkc] at (2.0,-1.29) {읽기 0 기다림};
+\draw[draw=absbord, fill=absbord] (4.0,-1.5) rectangle (4.4,-1.08);
+\draw[draw=neutbord, fill=neutfill] (0.1,-2.05) rectangle (4.4,-1.63);
+\node[font=\sffamily\scriptsize, text=inkc] at (2.4000000000000004,-1.8399999999999999) {읽기 1 기다림};
+\draw[draw=absbord, fill=absbord] (4.4,-2.05) rectangle (4.800000000000001,-1.63);
+\draw[draw=neutbord, fill=neutfill] (0.2,-2.6) rectangle (4.800000000000001,-2.18);
+\node[font=\sffamily\scriptsize, text=inkc] at (2.8000000000000003,-2.39) {읽기 2 기다림};
+\draw[draw=absbord, fill=absbord] (4.800000000000001,-2.6) rectangle (5.2,-2.18);
+\draw[draw=neutbord, fill=neutfill] (0.30000000000000004,-3.1500000000000004) rectangle (5.2,-2.7300000000000004);
+\node[font=\sffamily\scriptsize, text=inkc] at (3.2,-2.9400000000000004) {읽기 3 기다림};
+\draw[draw=absbord, fill=absbord] (5.2,-3.1500000000000004) rectangle (5.6000000000000005,-2.7300000000000004);
+\draw[draw=neutbord, fill=neutfill] (4.4,-1.5) rectangle (8.4,-1.08);
+\node[font=\sffamily\scriptsize, text=inkc] at (6.4,-1.29) {읽기 4 기다림};
+\draw[draw=absbord, fill=absbord] (8.4,-1.5) rectangle (8.8,-1.08);
+\draw[draw=neutbord, fill=neutfill] (4.800000000000001,-2.05) rectangle (8.8,-1.63);
+\node[font=\sffamily\scriptsize, text=inkc] at (6.800000000000001,-1.8399999999999999) {읽기 5 기다림};
+\draw[draw=absbord, fill=absbord] (8.8,-2.05) rectangle (9.200000000000001,-1.63);
+\draw[draw=neutbord, fill=neutfill] (5.2,-2.6) rectangle (9.200000000000001,-2.18);
+\node[font=\sffamily\scriptsize, text=inkc] at (7.200000000000001,-2.39) {읽기 6 기다림};
+\draw[draw=absbord, fill=absbord] (9.200000000000001,-2.6) rectangle (9.600000000000001,-2.18);
+\draw[draw=neutbord, fill=neutfill] (5.6000000000000005,-3.1500000000000004) rectangle (9.600000000000001,-2.7300000000000004);
+\node[font=\sffamily\scriptsize, text=inkc] at (7.600000000000001,-2.9400000000000004) {읽기 7 기다림};
+\draw[draw=absbord, fill=absbord] (9.600000000000001,-3.1500000000000004) rectangle (10.0,-2.7300000000000004);
+\draw[draw=neutbord, fill=neutfill] (8.8,-1.5) rectangle (12.8,-1.08);
+\node[font=\sffamily\scriptsize, text=inkc] at (10.8,-1.29) {읽기 8 기다림};
+\draw[draw=absbord, fill=absbord] (12.8,-1.5) rectangle (13.200000000000001,-1.08);
+\draw[draw=neutbord, fill=neutfill] (9.200000000000001,-2.05) rectangle (13.200000000000001,-1.63);
+\node[font=\sffamily\scriptsize, text=inkc] at (11.200000000000001,-1.8399999999999999) {읽기 9 기다림};
+\draw[draw=absbord, fill=absbord] (13.200000000000001,-2.05) rectangle (13.600000000000001,-1.63);
+\draw[draw=neutbord, fill=neutfill] (9.600000000000001,-2.6) rectangle (13.600000000000001,-2.18);
+\node[font=\sffamily\scriptsize, text=inkc] at (11.600000000000001,-2.39) {읽기 10 기다림};
+\draw[draw=absbord, fill=absbord] (13.600000000000001,-2.6) rectangle (14.0,-2.18);
+\draw[draw=neutbord, fill=neutfill] (10.0,-3.1500000000000004) rectangle (14.0,-2.7300000000000004);
+\node[font=\sffamily\scriptsize, text=inkc] at (12.0,-2.9400000000000004) {읽기 11 기다림};
+\draw[draw=absbord, fill=absbord] (14.0,-3.1500000000000004) rectangle (14.4,-2.7300000000000004);
+\draw[arr] (0,-3.7) -- (14.6,-3.7) node[lbl, right]{시간 (cycle)};
+\draw[draw=edgec] (0.0,-3.62) -- (0.0,-3.78) node[below, font=\sffamily\scriptsize]{0};
+\draw[draw=edgec] (4.4,-3.62) -- (4.4,-3.78) node[below, font=\sffamily\scriptsize]{44};
+\draw[draw=edgec] (8.8,-3.62) -- (8.8,-3.78) node[below, font=\sffamily\scriptsize]{88};
+\draw[draw=edgec] (13.200000000000001,-3.62) -- (13.200000000000001,-3.78) node[below, font=\sffamily\scriptsize]{132};
+\draw[draw=absbord, fill=absbord] (9.4,1.5) rectangle (9.8,1.8); \node[lbl, anchor=west] at (9.9,1.65) {데이터 전송 4 beat};
+
+\end{tikzpicture}
+\end{document}

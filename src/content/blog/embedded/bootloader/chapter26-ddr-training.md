@@ -159,7 +159,7 @@ training의 목적은 PHY 안 지연값만 맞추는 데 그치지 않습니다.
 
 PHY 설정의 마지막 단계는 `ddrphy_trained_csr_save()`(`helper.c:160`)입니다. `drivers/ddr/imx/phy/ddrphy_csr.c`의 `ddrphy_trained_csr[]` 목록에 있는 PHY 레지스터 **719개**를 하나씩 `dwc_ddrphy_apb_rd()`로 읽어 값 칸을 채웁니다. `dram_config_save()`도 이 전역 목록을 저장합니다(`helper.c:211-216`). 보드 파일 `lpddr4_timing.c:331`에도 같은 719개짜리 `ddr_ddrphy_trained_csr[]`가 값 `0x0`으로 있고 `dram_timing.ddrphy_trained_csr`에 연결돼 있지만, 이 저장 경로는 그 표를 읽지 않습니다.
 
-그다음 `ddr_init()` 끝의 `dram_config_save()`가 표 전체를 `CONFIG_SAVED_DRAM_TIMING_BASE`로 복사합니다. 빌드한 `.config`에서 이 값은 `0x180000`이고, U-Boot i.MX8M MMU 맵(`arch/arm/mach-imx/imx8m/soc.c`)에서 `OCRAM_S`(32 KiB)가 시작하는 주소입니다. TF-A v2.15.0의 i.MX8MM 포트는 같은 주소를 `SAVED_DRAM_TIMING_BASE = OCRAM_S_BASE`로 정하고(`plat/imx/imx8m/imx8mm/include/platform_def.h:173`), `imx8mm_bl31_setup.c:247`에서 `dram_info_init(SAVED_DRAM_TIMING_BASE)`로 읽어 갑니다. i.MX8MM에서는 `plat/imx/imx8m/ddr/dram.c:240`이 `dram_info.timing_info`를 그 주소에 바로 연결해, OCRAM_S의 표를 제자리에서 씁니다. 같은 파일의 `dram_timing_saved[13 * 1024]`로 복사하는 코드는 `#if defined(PLAT_imx8mq)` 안에 있어 i.MX8MQ에만 해당합니다. 그래서 TF-A는 Linux가 DDR 주파수를 바꾸거나 저전력에서 돌아올 때 training을 다시 돌리지 않고 이 값을 씁니다. [Ch 9](/blog/embedded/bootloader/chapter09-dram-init)에서 본 것처럼, SPL 쪽 표를 바꾸면 런타임 동작도 같이 바뀝니다.
+그다음 `ddr_init()` 끝의 `dram_config_save()`가 표 전체를 `CONFIG_SAVED_DRAM_TIMING_BASE`로 복사합니다. 빌드한 `.config`에서 이 값은 `0x180000`이고, U-Boot i.MX8M MMU 맵(`arch/arm/mach-imx/imx8m/soc.c`)에서 `OCRAM_S`(32 KiB)가 시작하는 주소입니다. TF-A v2.15.0의 i.MX8MM 포트는 같은 주소를 `SAVED_DRAM_TIMING_BASE = OCRAM_S_BASE`로 정하고(`plat/imx/imx8m/imx8mm/include/platform_def.h:173`), `imx8mm_bl31_setup.c:247`에서 `dram_info_init(SAVED_DRAM_TIMING_BASE)`로 읽어 갑니다. i.MX8MM에서는 `plat/imx/imx8m/ddr/dram.c:240`이 `dram_info.timing_info`를 그 주소에 바로 연결해, OCRAM_S의 표를 제자리에서 씁니다. 같은 파일의 `dram_timing_saved[13 * 1024]`로 복사하는 코드는 `#if defined(PLAT_imx8mq)` 안에 있어 i.MX8MQ에만 해당합니다. 그래서 TF-A는 Linux가 저전력에서 돌아올 때 training을 다시 돌리지 않고 이 표와 결과로 controller와 PHY를 다시 설정합니다. DDR 주파수를 바꿀 때는 `fsp_table`에서 속도를 읽습니다. [Ch 9](/blog/embedded/bootloader/chapter09-dram-init)에서 본 것처럼, SPL 쪽 표를 바꾸면 런타임 동작도 같이 바뀝니다.
 
 ## 실패를 조사하는 순서
 
@@ -172,7 +172,7 @@ PHY 설정의 마지막 단계는 `ddrphy_trained_csr_save()`(`helper.c:160`)입
 | `check ddr_pmu_train_imem code fail=` 출력 | IMEM 복사 후 읽기 검증 실패(`helper.c`), firmware 파일 손상이나 PHY 접근 문제 |
 | 부팅은 되지만 간헐 오류 | training 결과 의존 레지스터(LPDDR4는 `DRAMTMG2`·`RANKCTL`), 온도·전압 조건 |
 
-가장 먼저 할 일은 출력이 없는 상태를 없애는 것입니다. `ddrphy_utils.c`와 `ddr_init.c` 맨 위에 `#define DEBUG`를 넣고 SPL을 다시 빌드하면 `DDRINFO: start DRAM init`부터 `[PMU Major message = 0x%08x]`, `Training PASS`까지 단계별 `debug()` 출력이 살아납니다. 소스를 고치지 않고 `make ... CFLAGS_ddrphy_utils.o=-DDEBUG CFLAGS_ddr_init.o=-DDEBUG spl/u-boot-spl`처럼 두 파일에만 DEBUG를 줄 수도 있습니다. 이렇게 빌드해 보니 `size`의 text 열(코드+rodata)이 115,537 B에서 116,032 B로 495 B 늘었고(`.text` 섹션만 보면 97,160 B → 97,352 B), 바이너리에 `DDRINFO: start DRAM init`, `[PMU Major message = 0x%08x]`, `Training PASS` 문자열이 들어갔습니다. [Ch 24](/blog/embedded/bootloader/chapter24-spl-deep)에서 잰 코드·데이터 여유 15,344 B 안에 넉넉히 들어갑니다. 파일 전체에 DEBUG를 켜면 이야기가 달라지므로, 범위는 이렇게 좁혀 둡니다.
+가장 먼저 할 일은 출력이 없는 상태를 없애는 것입니다. `ddrphy_utils.c`, `ddrphy_train.c`, `ddr_init.c` 맨 위에 `#define DEBUG`를 넣고 SPL을 다시 빌드하면 `DDRINFO: start DRAM init`부터 `[PMU Major message = 0x%08x]`, `Training PASS`까지 단계별 `debug()` 출력이 살아납니다. 소스를 고치지 않고 `make ... CFLAGS_ddrphy_utils.o=-DDEBUG CFLAGS_ddrphy_train.o=-DDEBUG CFLAGS_ddr_init.o=-DDEBUG spl/u-boot-spl`처럼 세 파일에만 DEBUG를 줄 수도 있습니다. 이렇게 빌드해 보니 `size`의 text 열(코드+rodata)이 115,537 B에서 116,093 B로 556 B 늘었고, 바이너리에 `DDRINFO: start DRAM init`, `[PMU Major message = 0x%08x]`, `Training PASS` 문자열이 들어갔습니다. [Ch 24](/blog/embedded/bootloader/chapter24-spl-deep)에서 잰 코드·데이터 여유 15,344 B 안에 넉넉히 들어갑니다. 파일 전체에 DEBUG를 켜면 이야기가 달라지므로, 범위는 이렇게 좁혀 둡니다.
 
 ## 정리
 
@@ -185,7 +185,7 @@ PHY 설정의 마지막 단계는 `ddrphy_trained_csr_save()`(`helper.c:160`)입
 
 ## 다음 장 예고
 
-다음 편은 **Ch 27: 신뢰 체인(Chain of Trust)**입니다. [Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)의 HAB, [Ch 25](/blog/embedded/bootloader/chapter25-tfa-optee)의 TF-A, U-Boot FIT 서명이 하나의 체인으로 이어지는 조건을 봅니다.
+다음 편은 **Ch 27: 신뢰 체인**(Chain of Trust)입니다. [Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)의 HAB, [Ch 25](/blog/embedded/bootloader/chapter25-tfa-optee)의 TF-A, U-Boot FIT 서명이 하나의 체인으로 이어지는 조건을 봅니다.
 
 ## 관련 항목
 

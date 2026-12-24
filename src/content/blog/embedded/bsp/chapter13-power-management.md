@@ -79,7 +79,7 @@ DT에서 명시적 wakeup 선언:
 
 ### suspend ops 구현 (드라이버 측)
 
-Ch 12의 골격에 system sleep 콜백을 더하면 다음과 같습니다.
+Ch 12의 골격에서 `struct mychip_data`에 `u32 saved_ctrl;`을 더하고, `CTRL_REG`를 칩의 레지스터 오프셋으로 정의하고, 인터럽트를 등록했다고 합시다. 여기에 system sleep 콜백을 더하면 다음과 같습니다.
 
 ```c
 static int mychip_suspend(struct device *dev)
@@ -324,7 +324,7 @@ PM 동작이 실제로 절감으로 이어지는지는 보드 입력 전류로�
 ## 관련 항목
 
 - [Ch 9: Multi-core SMP bring-up](/blog/embedded/bsp/chapter09-smp-bringup) — cpuidle의 기반
-- [Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add) — regulator binding
+- [Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add) — 이 장이 쓰는 `mychip` 골격과 `*-supply`
 - [Ch 14: Thermal과 watchdog](/blog/embedded/bsp/chapter14-thermal-watchdog)
 - [Embedded Performance Engineering](/blog/embedded/performance-engineering/00-preface) — DVFS와 성능 트레이드오프
 - [Modern Embedded Recipes](/blog/embedded/modern-recipes/00-preface) — 양산 절전 측정

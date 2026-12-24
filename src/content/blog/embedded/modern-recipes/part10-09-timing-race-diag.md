@@ -156,12 +156,12 @@ void USART1_IRQHandler(void) {
 ## 측정 3 — SWO·RTT
 
 ```c
-ITM_SendChar('I');   /* ISR enter */
+if (!itm_try_putc('I')) itm_lost++;   /* ISR enter */
 /* ... */
-ITM_SendChar('M');   /* main 구간 */
+if (!itm_try_putc('M')) itm_lost++;   /* main 구간 */
 ```
 
-ITM은 stimulus port에 쓴 바이트를 trace 패킷으로 만들어 SWO 핀으로 내보내고, CPU는 FIFO가 준비될 때까지만 기다립니다. SEGGER RTT는 target RAM의 ring buffer에 쓰고 프로브가 그 메모리를 읽어 가는 방식입니다. 설정은 [10-03](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug)의 TPIU 절과 [Embedded Debugging 2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에 있습니다.
+ITM은 stimulus port에 쓴 바이트를 trace 패킷으로 만들어 SWO 핀으로 내보냅니다. CMSIS의 `ITM_SendChar()`는 자리가 날 때까지 기한 없이 기다려 재려는 타이밍을 바꿉니다. 그래서 한 번만 보고 자리가 없으면 버리는 [`itm_try_putc()`](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability#itm으로-보낼-때-기다리지-않기)를 쓰고, 버린 개수를 셉니다. SEGGER RTT는 target RAM의 ring buffer에 쓰고 프로브가 그 메모리를 읽어 가는 방식입니다. 설정은 [10-03](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug)의 TPIU 절과 [Embedded Debugging 2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에 있습니다.
 
 ## ISR과 main의 critical section
 

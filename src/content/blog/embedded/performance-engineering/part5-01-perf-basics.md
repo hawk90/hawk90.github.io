@@ -400,7 +400,7 @@ $ perf stat -e stalled-cycles-frontend,stalled-cycles-backend ./prog_v1 1
                  0      stalled-cycles-backend
 ```
 
-QEMU 소스가 이유를 그대로 적고 있습니다. `STALL_FRONTEND`(0x023)와 `STALL_BACKEND`(0x024)의 `get_count`가 `zero_event_get_count`이고, 그 함수의 주석은 "For events which on QEMU never fire, so their count is always zero"입니다. **0은 "stall이 없다"가 아니라 "세지 않는다"**입니다. 실제 Cortex-A 보드에서 이 진단을 할 때는 그 코어의 TRM이 정의한 PMU 이벤트 목록을 기준으로 합니다(→ [2-10: PMU 활용](/blog/embedded/performance-engineering/part2-10-pmu)).
+QEMU 소스가 이유를 그대로 적고 있습니다. `STALL_FRONTEND`(0x023)와 `STALL_BACKEND`(0x024)의 `get_count`가 `zero_event_get_count`이고, 그 함수의 주석은 "For events which on QEMU never fire, so their count is always zero"입니다. **0은 "stall이 없다"가 아니라 "세지 않는다"입니다**. 실제 Cortex-A 보드에서 이 진단을 할 때는 그 코어의 TRM이 정의한 PMU 이벤트 목록을 기준으로 합니다(→ [2-10: PMU 활용](/blog/embedded/performance-engineering/part2-10-pmu)).
 
 ## 자주 보는 함정과 안티패턴
 
@@ -478,5 +478,5 @@ echo -1 > /proc/sys/kernel/perf_event_paranoid
 
 - [5-02: perf 고급](/blog/embedded/performance-engineering/part5-02-perf-advanced)
 - [1-01: 성능 분석 방법론](/blog/embedded/performance-engineering/part1-01-methodology)
-- [2-10: PMU 활용](/blog/embedded/performance-engineering/part2-10-pmu)
+- [2-10: PMU 활용](/blog/embedded/performance-engineering/part2-10-pmu) — perf 이벤트가 어떤 하드웨어 이벤트인지, multiplexing 추정이 언제 틀리는지
 - [Practical RTOS Internals 2-11: Tracing·Observability](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability)

@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{kotex}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    axis/.style={draw=edgesc, line width=0.6pt},
+    dotA/.style={circle, draw=absbord, fill=absbord, minimum size=2.6mm, inner sep=0pt},
+    dotB/.style={circle, draw=impbord, fill=impbord, minimum size=2.6mm, inner sep=0pt},
+    dotF/.style={rectangle, draw=hibord, fill=hibord, minimum size=2.6mm, inner sep=0pt},
+    t/.style={font=\sffamily\small, align=center},
+    s/.style={font=\sffamily\scriptsize, align=center}
+]
+
+% Not to scale: only the order of the events matters here.
+\node[t, anchor=west, font=\sffamily\small\bfseries] at (0, 1.75) {각 host의 벽시계를 그대로 믿으면};
+\draw[axis, -{Stealth[length=2.4mm]}] (0, 0) -- (15, 0);
+\node[dotB] at (1.6, 0) {};
+\node[s, anchor=south] at (1.6, 0.25) {B 쓰기 완료\\[2pt]-32.01초};
+\node[dotA] at (6.2, 0) {};
+\node[s, anchor=south] at (6.2, 0.25) {A 실패\\[2pt]-0.55초};
+\node[dotF] at (8.8, 0) {};
+\node[s, anchor=south] at (8.8, 0.25) {B에 할당\\[2pt]0초};
+\node[dotB] at (12.6, 0) {};
+\node[s, anchor=south] at (12.6, 0.25) {B 실패\\[2pt]+8.02초};
+
+\node[t, anchor=west, font=\sffamily\small\bfseries] at (0, -1.45) {FM 시계로 옮기면};
+\draw[axis, -{Stealth[length=2.4mm]}] (0, -3.2) -- (15, -3.2);
+\node[dotF] at (1.6, -3.2) {};
+\node[s, anchor=south] at (1.6, -2.95) {B에 할당\\[2pt]0초};
+\node[dotB] at (4.6, -3.2) {};
+\node[s, anchor=south] at (4.6, -2.95) {B 쓰기 완료\\[2pt]+0.18초};
+\node[dotA] at (7.6, -3.2) {};
+\node[s, anchor=south] at (7.6, -2.95) {A 실패\\[2pt]+0.54초};
+\node[dotB] at (12.6, -3.2) {};
+\node[s, anchor=south] at (12.6, -2.95) {B 실패\\[2pt]+40.22초};
+
+\end{tikzpicture}
+\end{document}

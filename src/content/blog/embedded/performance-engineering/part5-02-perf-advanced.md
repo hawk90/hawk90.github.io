@@ -95,7 +95,7 @@ $ perf stat -e armv8_pmuv3_0/cpu_cycles/,armv8_pmuv3_0/event=0x11/,r11,r03,r04 .
                  0      r04
 ```
 
-여기서 **`r03`·`r04`가 오류 없이 `0`**으로 나온 것이 함정입니다. v6.12 `include/linux/perf/arm_pmuv3.h`에서 0x0003은 `ARMV8_PMUV3_PERFCTR_L1D_CACHE_REFILL`, 0x0004는 `ARMV8_PMUV3_PERFCTR_L1D_CACHE`이지만, QEMU 11.1.3 `target/arm/cpregs-pmu.c`의 지원 이벤트 표에는 없습니다. TCG guest의 PMU는 모르는 번호를 받아 주고 세지 않았습니다. 반면 HVF guest는 같은 `r03,r04`와 `armv8_pmuv3_0/event=0x17/`을 `<not supported>`로 거부했습니다. 0이 "일어나지 않음"인지 "세지 않음"인지는 `events/` 목록과 코어 TRM의 이벤트 표로 가립니다.
+여기서 **`r03`·`r04`가 오류 없이 `0`으로** 나온 것이 함정입니다. v6.12 `include/linux/perf/arm_pmuv3.h`에서 0x0003은 `ARMV8_PMUV3_PERFCTR_L1D_CACHE_REFILL`, 0x0004는 `ARMV8_PMUV3_PERFCTR_L1D_CACHE`이지만, QEMU 11.1.3 `target/arm/cpregs-pmu.c`의 지원 이벤트 표에는 없습니다. TCG guest의 PMU는 모르는 번호를 받아 주고 세지 않았습니다. 반면 HVF guest는 같은 `r03,r04`와 `armv8_pmuv3_0/event=0x17/`을 `<not supported>`로 거부했습니다. 0이 "일어나지 않음"인지 "세지 않음"인지는 `events/` 목록과 코어 TRM의 이벤트 표로 가립니다.
 
 PMU 이름도 장비가 정합니다. 흔히 예제에 나오는 `armv8_pmuv3/...`는 이 guest에 없는 이름이라 perf가 이렇게 거부했습니다.
 

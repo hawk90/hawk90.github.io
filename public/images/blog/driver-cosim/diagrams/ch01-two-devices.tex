@@ -1,0 +1,34 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog]
+
+\node[imp, minimum width=108mm, minimum height=15mm] (drv) at (0,0)
+  {\textbf{드라이버 driver.c, 시험 test.c}\\[2pt]두 프로그램에 같은 소스가 들어갑니다};
+
+\node[prp, minimum width=108mm, minimum height=15mm] (port) at (0,-2.7)
+  {\textbf{포트 함수}\\[2pt]reg\_read \quad reg\_write \quad dma\_addr \quad dma\_sync\_for\_device};
+
+\node[cli, minimum width=48mm, minimum height=15mm] (model) at (-3.0,-5.6)
+  {\textbf{model.c}\\[2pt]함수 한 번에 작업 끝};
+\node[abs, font=\sffamily\small, minimum width=48mm, minimum height=15mm] (rp) at (3.0,-5.6)
+  {\textbf{rtl\_port.cpp}\\[2pt]함수 한 번에 2사이클};
+\node[abs, font=\sffamily\small, minimum width=48mm, minimum height=15mm] (rtl) at (3.0,-8.5)
+  {\textbf{csum.sv (RTL)}\\[2pt]한 사이클에 한 word};
+
+\node[caption, font=\sffamily\small] at (-3.0,-7.0) {기능 모델};
+
+\draw[arr] ([xshift=-10mm]drv.south) -- node[left] {호출} ([xshift=-10mm]port.north);
+\draw[ret] ([xshift=10mm]port.north) -- node[right] {인터럽트} ([xshift=10mm]drv.south);
+\draw[arr] (port.south -| model.north) -- (model.north);
+\draw[arr] (port.south -| rp.north) -- (rp.north);
+\draw[arr] ([xshift=-10mm]rp.south) -- node[left] {핀 구동} ([xshift=-10mm]rtl.north);
+\draw[ret] ([xshift=10mm]rtl.north) -- node[right] {irq} ([xshift=10mm]rp.south);
+
+\end{tikzpicture}
+\end{document}

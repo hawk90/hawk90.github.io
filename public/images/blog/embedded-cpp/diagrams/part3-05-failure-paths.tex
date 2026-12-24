@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={cls, minimum width=44mm, minimum height=13mm, text width=41mm},
+  mine/.style={box, draw=absbord, fill=absfill},
+  lib/.style={box, draw=clibord, fill=clifill},
+  good/.style={box, draw=okbord, fill=okfill},
+  stop/.style={box, draw=conbord, fill=confill},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\node[mine] (ret) at (0, 6.0) {실패를 값으로 반환\\[2pt]\footnotesize 오류 코드, optional, expected};
+\node[good] (go)  at (12.4, 6.0) {호출한 쪽이 판단\\[2pt]\footnotesize 기본값, 센서 끄기};
+
+\node[mine] (at)  at (0, 3.0) {at(), stoi(), new};
+\node[lib]  (thr) at (6.2, 3.0) {라이브러리 함수\\[2pt]\footnotesize std::\_\_throw\_*, operator new};
+\node[lib]  (ter) at (12.4, 3.0) {예외를 던짐\\[2pt]\footnotesize catch가 없어 std::terminate()};
+
+\node[mine] (val) at (0, 0.0) {optional::value()\\[2pt]expected::value()};
+\node[stop] (abo) at (6.2, 0.0) {abort()\\[2pt]\footnotesize 메시지 없음};
+\node[stop] (ext) at (12.4, 0.0) {\_exit()\\[2pt]\footnotesize 보드 함수: 여기서 멈춤};
+
+\draw[arr] (ret.east) -- (go.west);
+\draw[arr] (at.east) -- (thr.west);
+\draw[arr] (thr.east) -- node[lbl, above] {full} (ter.west);
+\draw[arr] (thr.south) -- node[lbl, right] {nano} (abo.north);
+\draw[arr] (val.east) -- (abo.west);
+\draw[arr] (abo.east) -- (ext.west);
+\draw[arr] (ter.south) -- ++(0,-0.75) -| node[lbl, above, pos=0.25] {메시지 출력 뒤} ([xshift=12mm]abo.north);
+\end{tikzpicture}
+\end{document}

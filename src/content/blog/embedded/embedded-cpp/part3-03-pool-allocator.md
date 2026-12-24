@@ -450,7 +450,7 @@ Homebrew Clang 23.1.5에서 `-std=c++17 -Wall -Wextra -Werror -fsanitize=address
 - [Part 3-02: Custom Allocator 기초](/blog/embedded/embedded-cpp/part3-02-custom-allocator-basics)
 - [Part 3-04: std::pmr 활용](/blog/embedded/embedded-cpp/part3-04-pmr) — 표준 인터페이스 pool
 - [Part 4-03: Lock-free 기초](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)
-- [Part 2-02: RAII 실전 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) — PoolUniquePtr
+- [Part 2-02: RAII 실전 패턴](/blog/embedded/embedded-cpp/part2-02-raii-patterns) — 풀에서 꺼낸 버퍼를 `unique_ptr`의 deleter로 돌려주기
 
 ## 다음 글
 

@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  line/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt},
+  note/.style={font=\sffamily\footnotesize, text=inkc, align=left},
+  stage/.style={font=\sffamily\bfseries\small, text=inkc, anchor=north west}
+]
+% panels
+\filldraw[fill=absfill!45, draw=absbord, rounded corners=3pt] (0,3.0) rectangle (13.6,5.6);
+\filldraw[fill=neutfill!60, draw=neutbord, rounded corners=3pt] (0,-1.1) rectangle (13.6,1.7);
+\node[stage] at (0.2,5.45) {out-of-band: 항상 먼저 실행};
+\node[stage] at (0.2,1.55) {in-band: 평범한 Linux};
+
+\node[con, minimum width=30mm] (evl) at (4.6,3.95) {EVL 코어의\\[2pt]스케줄러};
+\node[abs, minimum width=34mm, font=\sffamily\small] (rt) at (10.2,3.95) {EVL에 붙은 스레드\\[2pt]제어 루프};
+\node[cls, minimum width=30mm] (lin) at (4.6,0) {Linux 커널\\[2pt]드라이버, 파일, TCP/IP};
+\node[cls, minimum width=34mm] (app) at (10.2,0) {같은 스레드\\[2pt]지연 보장 없음};
+
+\node[cli, minimum width=20mm] (irq) at (-2.4,2.35) {인터럽트};
+\draw[line] (irq.north) |- (evl.west);
+\draw[line] (irq.south) |- (lin.west);
+\node[note, anchor=south west] at (-2.3,3.98) {1. 먼저 전달};
+\node[note, anchor=north west] at (-2.3,-0.03) {2. 나중에 전달};
+\draw[line] (evl) -- (rt);
+\draw[line] (9.4,3.0 |- rt.south) -- (9.4,0 |- app.north);
+\draw[line] (11.0,0 |- app.north) -- (11.0,3.0 |- rt.south);
+\node[note, anchor=east] at (9.2,2.35) {Linux 시스템 콜을 부르면};
+\node[note, anchor=west] at (11.2,2.35) {EVL 서비스를 부르면};
+\end{tikzpicture}
+\end{document}

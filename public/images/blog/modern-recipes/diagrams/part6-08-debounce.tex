@@ -1,0 +1,41 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, anchor=east, text=inkc},
+  txt/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% x = ms after 19 ms
+\node[lab] at (-0.3, 3.4) {버튼 핀};
+\draw[draw=conbord, line width=0.7pt]
+  (0,3.0) -- (1,3.0) -- (1,3.8) -- (1.2,3.8) -- (1.2,3.0) -- (1.35,3.0) -- (1.35,3.8)
+  -- (1.65,3.8) -- (1.65,3.0) -- (1.75,3.0) -- (1.75,3.8) -- (2.0,3.8) -- (2.0,3.0)
+  -- (2.2,3.0) -- (2.2,3.8) -- (2.5,3.8) -- (2.5,3.0) -- (2.65,3.0) -- (2.65,3.8)
+  -- (2.9,3.8) -- (2.9,3.0) -- (3.1,3.0) -- (3.1,3.8) -- (3.4,3.8) -- (3.4,3.0)
+  -- (3.55,3.0) -- (3.55,3.8) -- (3.85,3.8) -- (3.85,3.0) -- (4.05,3.0) -- (4.05,3.8)
+  -- (12.6,3.8);
+\node[txt, text=conbord] at (2.6, 4.2) {바운스};
+
+\node[lab] at (-0.3, 2.0) {핀 인터럽트};
+\filldraw[fill=impfill, draw=impbord] (0,1.7) rectangle (1,2.3);
+\filldraw[fill=neutfill, draw=neutbord] (1,1.7) rectangle (11,2.3);
+\filldraw[fill=impfill, draw=impbord] (11,1.7) rectangle (12.6,2.3);
+\node[txt] at (0.5,2.0) {켜짐};
+\node[txt] at (6,2.0) {꺼짐: 바운스에 반응하지 않음};
+\node[txt] at (11.8,2.0) {켜짐};
+
+\node[lab] at (-0.3, 0.7) {원샷 타이머};
+\filldraw[fill=absfill, draw=absbord] (1,0.4) rectangle (11,1.0);
+\node[txt] at (6,0.7) {10 ms};
+
+\draw[draw=edgesc, dashed] (1,4.0) -- (1,-0.1);
+\draw[draw=edgesc, dashed] (11,4.0) -- (11,-0.1);
+\node[txt, anchor=north] at (1.4,-0.15) {첫 에지: 타이머 시작};
+\node[txt, anchor=north] at (10.6,-0.15) {콜백: 핀을 읽어 ‘눌림’ 확정};
+\end{tikzpicture}
+\end{document}

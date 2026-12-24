@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"TrustZone-M은 하나의 코어에 Secure와 Non-secure 실행 상태를 두고, 주소마다 SAU와 IDAU가 정한 보안 속성으로 경계를 긋습니다."** Non-secure 코드는 NSC 영역의 `SG` 명령으로만 Secure에 들어갈 수 있고, 그 밖의 시도는 SecureFault가 됩니다.
+> **"TrustZone-M은 하나의 코어에 Secure와 Non-secure 실행 상태를 두고, 주소마다 SAU와 IDAU가 정한 보안 속성으로 경계를 긋습니다."** Non-secure 코드는 NSC 영역의 `SG` 명령으로만 Secure 함수를 부를 수 있고, 그 밖의 시도는 SecureFault가 됩니다.
 
 ## 어떤 상황에서 쓰나
 

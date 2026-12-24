@@ -201,7 +201,7 @@ libfdt fdt_getprop(): FDT_ERR_NOTFOUND
 
 ## 키 관리
 
-개인키는 저장소에 넣지 않습니다. 개발 키라도 `keys/`를 `.gitignore`로 막고, 양산 키는 빌드 서버나 HSM에 둡니다. 이 실험의 결과가 보여 주듯, 키 이름(`key-name-hint`)은 같아도 키가 다르면 검증에 실패하므로 키를 바꿀 때는 새 공개키가 든 U-Boot를 먼저 배포하고(필요하면 `required-mode any`로 두 키를 함께 둔 뒤) 그다음 새 키로 서명한 FIT을 배포합니다.
+개인키는 저장소에 넣지 않습니다. 개발 키라도 `keys/`를 `.gitignore`로 막고, 양산 키는 빌드 서버에 파일로 두지 않고 HSM에 둡니다([BSP Ch 20](/blog/embedded/bsp/chapter20-production#서명-키를-꺼낼-수-없게-둔다)). 이 실험의 결과가 보여 주듯, 키 이름(`key-name-hint`)은 같아도 키가 다르면 검증에 실패하므로 키를 바꿀 때는 새 공개키가 든 U-Boot를 먼저 배포하고(필요하면 `required-mode any`로 두 키를 함께 둔 뒤) 그다음 새 키로 서명한 FIT을 배포합니다.
 
 ## 정리
 
@@ -222,6 +222,6 @@ libfdt fdt_getprop(): FDT_ERR_NOTFOUND
 - [Ch 23: eFuse와 Root-of-Trust](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — 신뢰의 출발점이 되는 OTP 키 해시
 - [Ch 25: TF-A로 BL 단계별 서명](/blog/embedded/bootloader/chapter25-tfa-optee) — BL1·BL2·BL31까지의 서명 흐름
 - [Ch 27: 전체 chain of trust 정리](/blog/embedded/bootloader/chapter27-chain-of-trust) — eFuse→BL→kernel까지의 큰 그림
-- [Embedded Security Ch 2: Secure Boot](/blog/embedded/embedded-security/chapter02-secure-boot) — ROM·SPL 측 시점에서 본 같은 체인
+- [Embedded Security Ch 2: Secure Boot](/blog/embedded/embedded-security/chapter02-secure-boot) — 부트 ROM과 퓨즈 쪽에서 본 같은 검증
 - [U-Boot v2024.04 `doc/usage/fit/signature.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/fit/signature.rst) · [`boot/image-fit-sig.c`](https://github.com/u-boot/u-boot/blob/v2024.04/boot/image-fit-sig.c)
 - [U-Boot v2024.04 `doc/develop/devicetree/dt_qemu.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/develop/devicetree/dt_qemu.rst)

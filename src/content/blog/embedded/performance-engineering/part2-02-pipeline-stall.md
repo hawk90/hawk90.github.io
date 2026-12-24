@@ -67,7 +67,7 @@ double sum4(const double *x) {
 
 `sum1`의 루프 본문은 `ldr d1`, `fadd d0, d0, d1`, 카운터 증가, 비교, 분기 다섯 명령이고(objdump로 확인), 원소 하나에 약 3 cycle(2.98~2.99)이 걸렸습니다. 앞 `fadd`의 결과가 다음 `fadd`의 입력이라, 이 코어에서 `fadd` 하나의 결과를 기다리는 시간이 그대로 원소당 시간이 된 것입니다. 누산기를 넷으로 나누면 네 사슬이 겹쳐 원소당 0.75 cycle, 약 4배가 됩니다.
 
-부동소수점 덧셈은 결합 법칙이 성립하지 않으므로 컴파일러가 `sum1`을 `sum4`로 바꿔 주지 않습니다. 합의 순서가 바뀌면 결과의 마지막 비트가 달라질 수 있다는 것을 받아들일 때만 손으로 나눕니다.
+부동소수점 덧셈은 결합 법칙이 성립하지 않으므로 컴파일러가 `sum1`을 `sum4`로 바꿔 주지 않습니다. 합의 순서가 바뀌면 결과의 마지막 비트가 달라질 수 있다는 것을 받아들일 때만 손으로 나누거나 컴파일러에 허락합니다.
 
 ## Load-Use
 
@@ -188,7 +188,7 @@ Cortex-M4에서도 분기하지 않는 조건 분기는 1 cycle입니다. 비용
 
 > ⚠️ 누산기 하나로 긴 reduction
 
-위 측정에서 누산기를 하나에서 넷으로 나누자 같은 합이 4배 빨라졌습니다. 정수 합은 컴파일러가 알아서 나눕니다. 같은 루프를 `long`으로 바꿔 `clang -O2`로 컴파일하면 128비트 벡터 누산기 네 개(`add.2d v0..v3`)로 펼쳐집니다. 부동소수점은 결과가 바뀔 수 있어서 손으로 나눠야 합니다.
+위 측정에서 누산기를 하나에서 넷으로 나누자 같은 합이 4배 빨라졌습니다. 정수 합은 컴파일러가 알아서 나눕니다. 같은 루프를 `long`으로 바꿔 `clang -O2`로 컴파일하면 128비트 벡터 누산기 네 개(`add.2d v0..v3`)로 펼쳐집니다. 부동소수점은 결과가 바뀔 수 있어서 손으로 나누거나, 순서를 바꿔도 된다고 컴파일러에 허락해야 합니다([2-01](/blog/embedded/performance-engineering/part2-01-pipeline#고쳐-쓸-때의-함정)).
 
 ## 정리
 
@@ -196,13 +196,13 @@ Cortex-M4에서도 분기하지 않는 조건 분기는 1 cycle입니다. 비용
 - RAW는 진짜 의존성이라 forwarding으로도 연산 latency 아래로 줄지 않습니다. M2 Pro에서 `double` 합의 사슬은 원소당 3 cycle, 누산기 넷으로 0.75 cycle이었습니다.
 - WAR·WAW는 이름 의존성이라 renaming으로 사라집니다(A72 SOG 4.9).
 - Cortex-M4에서 SRAM 실행은 fetch와 data가 System 버스를 함께 씁니다(TRM 2.2.1).
-- Cortex-A53 TRM에는 0x23·0x24가 없고, 구현 정의 이벤트 0xE0~0xE7로 앞단과 뒷단 stall을 나눕니다.
+- Cortex-A53 TRM에는 0x23·0x24가 없고, 구현 정의 이벤트 0xE0~0xE8로 앞단과 뒷단 stall을 나눕니다.
 
 다음 편은 **Branch Prediction**입니다.
 
 ## 관련 항목
 
-- [2-01: Pipeline 기초](/blog/embedded/performance-engineering/part2-01-pipeline)
+- [2-01: CPU 파이프라인 분석](/blog/embedded/performance-engineering/part2-01-pipeline)
 - [2-03: Branch Prediction](/blog/embedded/performance-engineering/part2-03-branch-prediction)
 
 ## 참고 자료

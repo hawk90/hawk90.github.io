@@ -61,7 +61,7 @@ pcieport 0000:00:03.0: pciehp: Slot #1 AttnBtn+ PwrCtrl+ MRL- AttnInd+ PwrInd+ H
 
 ## Hot-plug 시퀀스 — 추가
 
-빈 rp5에 virtio-net을 붙인 로그입니다([Ch 13](/blog/embedded/hardware/pcie/chapter13-virtualization-2)의 packed virtqueue 실험과 같은 장치).
+빈 rp5에 packed virtio-net을 붙인 로그입니다. [Ch 13](/blog/embedded/hardware/pcie/chapter13-virtualization-2)에서도 같은 종류의 장치를 꽂지만, 그 장의 VM은 구성이 달라 자리가 rp4이고 주소가 04:00.0입니다.
 
 ```text
 (qemu) device_add virtio-net-pci,id=vn5,bus=rp5,packed=on,disable-legacy=on
@@ -202,7 +202,7 @@ ARI는 Routing ID 해석이고, SR-IOV는 VF를 만드는 기능입니다. 시�
 - [Ch 7: Error Handling](/blog/embedded/hardware/pcie/chapter07-error-handling) — AER 주입과 복구
 - [Ch 10: Linux PCI Basics](/blog/embedded/hardware/pcie/chapter10-linux-basics) — pcie-portdrv
 - [Ch 12: Virtualization I](/blog/embedded/hardware/pcie/chapter12-virtualization-1) — PF·VF와 소유권
-- [Ch 13: Virtualization II](/blog/embedded/hardware/pcie/chapter13-virtualization-2) — 같은 hot-plug 장치의 virtio feature
+- [Ch 13: Virtualization II](/blog/embedded/hardware/pcie/chapter13-virtualization-2) — packed virtio 장치의 기능 비트와 DMA 주소
 
 ## 시리즈 자료 출처 안내
 

@@ -145,7 +145,7 @@ OP-TEE TA, SGX enclave, TDX·SEV-SNP VM, CCA Realm은 보호 단위와 TCB가 �
 
 ## 관련 항목
 
-- [Ch 2: Secure Boot — 부트 체인 검증](/blog/embedded/embedded-security/chapter02-secure-boot)
+- [Ch 2: Secure Boot 분석 — 부트 체인 서명 검증과 RoT 구축](/blog/embedded/embedded-security/chapter02-secure-boot)
 - [Ch 3: MCU 크립토 — HW accelerator](/blog/embedded/embedded-security/chapter03-mcu-crypto)
 - [Ch 4: TrustZone — Cortex-A / Cortex-M](/blog/embedded/embedded-security/chapter04-trustzone)
 - [Ch 6: OTA 업데이트](/blog/embedded/embedded-security/chapter06-ota-update)

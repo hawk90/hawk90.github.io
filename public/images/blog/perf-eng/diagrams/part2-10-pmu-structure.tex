@@ -1,0 +1,56 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: Cortex-A53 TRM (DDI 0500E) 12.2~12.4, 표 12-28; Linux v6.12 arm_pmuv3.h
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+    b/.style={rectangle, rounded corners=3pt, line width=0.5pt, minimum height=11mm,
+              align=center, font=\sffamily\footnotesize},
+    ev/.style={b, draw=nodebord, fill=nodefill, minimum width=34mm, minimum height=8mm},
+    sel/.style={b, draw=clibord, fill=clifill, minimum width=34mm},
+    cnt/.style={b, draw=absbord, fill=absfill, minimum width=34mm},
+    ovf/.style={b, draw=hibord, fill=hifill, minimum width=34mm},
+    arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.55pt},
+    hd/.style={font=\sffamily\small\bfseries, text=inkc}
+]
+\node[hd] at (0,1.2)    {코어가 내는 신호};
+\node[hd] at (4.6,1.2)  {무엇을 셀지};
+\node[hd] at (9.2,1.2)  {카운터};
+\node[hd] at (13.8,1.2) {넘쳤을 때};
+
+\node[ev] (e1) at (0,0)    {명령 완료 (0x08)};
+\node[ev] (e2) at (0,-1.1) {L1D refill (0x03)};
+\node[ev] (e3) at (0,-2.2) {분기 예측 실패 (0x10)};
+\node[ev] (e4) at (0,-3.9) {코어 clock};
+
+\node[sel] (s0) at (4.6,-0.3) {PMEVTYPER0\\[2pt] 이벤트 번호, EL 필터};
+\node[sel] (s5) at (4.6,-1.9) {PMEVTYPER5\\[2pt] 이벤트 번호, EL 필터};
+\node[cnt] (c0) at (9.2,-0.3) {PMEVCNTR0\\[2pt] 32 bit};
+\node[cnt] (c5) at (9.2,-1.9) {PMEVCNTR5\\[2pt] 32 bit};
+\node[cnt] (cc) at (9.2,-3.9) {PMCCNTR\\[2pt] 64 bit, cycle 전용};
+\node[font=\sffamily\footnotesize, text=mutec] at (6.9,-1.1) {0번부터 5번까지 여섯 개};
+
+\node[ovf] (o) at (13.8,-1.1) {PMOVSCLR\\[2pt] 카운터마다 1 bit};
+\node[ovf] (i) at (13.8,-3.3) {인터럽트\\[2pt] PMINTENSET이 켠 것만};
+
+\draw[arr] (e1.east) -- ++(0.55,0) |- (s0.west);
+\draw[draw=edgec, line width=0.55pt] (e2.east) -- ++(0.55,0);
+\draw[draw=edgec, line width=0.55pt] (e3.east) -- ++(0.55,0);
+\draw[draw=edgec, line width=0.55pt] (2.25,0) -- (2.25,-2.2);
+\draw[arr] (2.25,-1.9) -- (s5.west);
+\draw[arr] (e4) -- (cc);
+\draw[arr] (s0) -- (c0);
+\draw[arr] (s5) -- (c5);
+\draw[draw=edgec, line width=0.55pt] (c0.east) -- (11.5,-0.3);
+\draw[draw=edgec, line width=0.55pt] (c5.east) -- (11.5,-1.9);
+\draw[draw=edgec, line width=0.55pt] (cc.east) -- (11.5,-3.9);
+\draw[draw=edgec, line width=0.55pt] (11.5,-0.3) -- (11.5,-3.9);
+\draw[arr] (11.5,-1.1) -- (o.west);
+\draw[arr] (o) -- (i);
+\node[font=\sffamily\footnotesize, text=inkc] at (9.2,-5.1) {PMCNTENSET의 해당 bit와 PMCR.E가 모두 1일 때 셉니다};
+\end{tikzpicture}
+\end{document}

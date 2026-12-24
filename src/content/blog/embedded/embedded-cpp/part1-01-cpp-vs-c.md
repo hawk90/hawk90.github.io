@@ -142,7 +142,7 @@ U __gxx_personality_v0
 U _ZTIi
 ```
 
-`__cxa_*`·`__gxx_personality_v0`는 libsupc++(예외 런타임)가, `__aeabi_unwind_cpp_pr0`는 libgcc의 ARM EHABI unwinder가 채웁니다. throw가 없는 `guarded()`만 따로 컴파일해도 차이가 납니다. `-fexceptions`에서는 `.text` 26바이트에 `.ARM.extab` 20·`.ARM.exidx` 8바이트가 붙고, `-fno-exceptions`에서는 `.text` 16바이트뿐입니다. `work()`가 예외를 던질 경우를 대비해 `~Guard()`를 한 번 더 부르고 `__cxa_end_cleanup`으로 넘어가는 landing pad가 생기기 때문입니다. 이 환경(Homebrew arm-none-eabi-gcc)에는 libsupc++·newlib가 들어 있지 않아, 이 런타임이 최종 펌웨어에 더하는 크기는 재지 못했습니다.
+`__cxa_*`·`__gxx_personality_v0`는 libsupc++(예외 런타임)가, `__aeabi_unwind_cpp_pr0`는 libgcc의 ARM EHABI unwinder가 채웁니다. throw가 없는 `guarded()`만 따로 컴파일해도 차이가 납니다. `-fexceptions`에서는 `.text` 26바이트에 `.ARM.extab` 20·`.ARM.exidx` 8바이트가 붙고, `-fno-exceptions`에서는 `.text` 16바이트뿐입니다. `work()`가 예외를 던질 경우를 대비해 `~Guard()`를 한 번 더 부르고 `__cxa_end_cleanup`으로 넘어가는 landing pad가 생기기 때문입니다. 이 런타임이 최종 펌웨어에 더하는 크기는 [Part 3-05](/blog/embedded/embedded-cpp/part3-05-no-exception-design#크기는-무엇이-만드나)에서 Arm GNU Toolchain 14.2로 쟀습니다. 예외를 던지고 잡는 작은 펌웨어의 text가 77,892바이트였고, 종료 메시지 출력을 짧은 함수로 바꾸면 15,017바이트였습니다.
 
 예외를 금지하는 프로젝트라면 throw를 오류 반환으로 바꾸고 애플리케이션과 라이브러리의 실패 경로를 함께 검토합니다. 다음 플래그를 추가하면 throw가 있는 코드는 컴파일 단계에서 거부됩니다.
 
@@ -195,7 +195,7 @@ CXXFLAGS += -fno-rtti
 
 ### 3. iostream
 
-`std::cout`은 locale·포맷 상태와 정적 초기화 객체(`std::ios_base::Init`)를 함께 끌어옵니다. 이 글의 툴체인에는 libstdc++가 없어 iostream 링크 크기를 재지 못했습니다. 비교할 때는 같은 포맷 요구를 `printf`·`fmt`·UART 출력으로 각각 구현하고 [코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)의 map 비교를 씁니다.
+`std::cout`은 locale·포맷 상태와 정적 초기화 객체(`std::ios_base::Init`)를 함께 끌어옵니다. Cortex-M4용으로 Arm GNU Toolchain 14.2.Rel1에서 `-Os`로 빌드하니, `std::cout`으로 `hi`를 찍는 프로그램의 text가 398,124바이트였습니다. `printf`로 문자열과 정수를 찍는 프로그램은 newlib으로 32,272바이트, newlib-nano로 4,322바이트였습니다. 비교할 때는 같은 포맷 요구를 `printf`·`fmt`·UART 출력으로 각각 구현하고 [코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)의 map 비교를 씁니다.
 
 대안으로는 `printf`(C 라이브러리), `fmt`(버전·포맷 옵션·빌드 방식별 크기 확인), 직접 UART 출력 등이 있습니다.
 
@@ -338,7 +338,7 @@ C++의 강점인 추상화가 부담 없이 가능한지를 프로젝트마다 �
 
 - [Part 1-02: 컴파일러 플래그 가이드](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — `-fno-exceptions`, `-fno-rtti`, `-Os` 설정
 - [Part 1-04: 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) — bloat 측정과 통제
-- [Part 2-08: Static Polymorphism](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — virtual 없이 다형성
+- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — virtual 없이 다형성
 - [Part 3-05: No-Exception 설계](/blog/embedded/embedded-cpp/part3-05-no-exception-design) — 예외 없이 에러 처리
 - GoF 5: Singleton (avoid) — 임베디드의 DI 대안
 

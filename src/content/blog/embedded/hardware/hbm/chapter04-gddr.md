@@ -92,7 +92,7 @@ JEDEC JESD239(2024년 3월 5일) GDDR7의 주요 내용입니다.
 
 독립 channel 4개(GDDR6의 2개에서 두 배), 16~32 Gbit 밀도와 2-Channel mode, ODECC 실시간 보고·data poison·error check and scrub·command address parity with command blocking(CAPARBLK), LFSR training pattern이 JEDEC 발표에 명시되어 있습니다. JEDEC은 192 GB/s를 *GDDR6의 두 배*라고 적는데, 이는 GDDR6 기준을 `192 ÷ 2 = 96 GB/s`, x32로 24 Gb/s로 잡은 셈입니다. 이 표의 Micron GDDR6 64 GB/s와 비교하면 `192 ÷ 64 = 3배`입니다. 배수는 어느 GDDR6 속도 등급을 기준으로 삼느냐에 따라 달라지므로, 기준을 함께 적어야 합니다.
 
-[NVIDIA GeForce RTX 5090 페이지](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/)는 *32 GB GDDR7*, *512-bit*를 적습니다. 메모리 속도는 같은 페이지에 나오지 않습니다.
+[NVIDIA GeForce RTX 5090 페이지](https://www.nvidia.com/en-us/geforce/graphics-cards/50-series/rtx-5090/)는 *32 GB GDDR7*, *512-bit*를 적습니다. 메모리 속도는 [RTX Blackwell 백서 V1.1](https://images.nvidia.com/aem-dam/Solutions/geforce/blackwell/nvidia-rtx-blackwell-gpu-architecture.pdf) 부록 A에 *28 Gbps*로 나옵니다. `28 × 512 ÷ 8 = 1,792 GB/s`로 백서의 대역폭과 일치하고, JEDEC 상한 48 Gbps의 약 58%입니다.
 
 ## symbol rate를 직접 계산하기
 
@@ -184,4 +184,4 @@ Ada 백서 부록 D의 NVIDIA L4는 *24 GB GDDR6 w/ ECC, 300 GB/s*, [L40 페이�
 
 - [Ch 3: HBM 세대 비교](/blog/embedded/hardware/hbm/chapter03-hbm-generations)
 - [Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
-- [Ch 6: 열 설계와 전력 관리](/blog/embedded/hardware/hbm/chapter06-thermal-power)
+- [Ch 6: HBM의 열과 냉각](/blog/embedded/hardware/hbm/chapter06-thermal-power)

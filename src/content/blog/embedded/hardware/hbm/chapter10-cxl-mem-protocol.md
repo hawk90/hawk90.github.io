@@ -16,7 +16,7 @@ topics: ["embedded", "embedded/hardware"]
 
 [Ch 9](/blog/embedded/hardware/hbm/chapter09-cxl-mem)에서 *CXL.mem이 DDR과 SSD 사이에 끼는 새 tier*라는 것을 봤습니다. 이 장은 *그 tier의 지연과 대역폭이 무엇으로 정해지는지*를 메모리 계층 관점에서 정리합니다.
 
-M2S/S2M 채널 구성, HDM Decoder 레지스터, BISnp 상태 전이, flit 포맷 같은 메시지·필드 수준의 메커니즘은 [CXL 4.0 Internals Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)이 담당합니다. 여기서는 *그 메커니즘이 메모리로서의 성질에 무엇을 하는지*만 봅니다.
+M2S/S2M 채널 구성, HDM Decoder 레지스터, BISnp 상태 전이 같은 메시지·필드 수준의 메커니즘은 [CXL 4.0 Internals Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)이, flit 포맷은 [Ch 9](/blog/embedded/hardware/cxl/chapter09-flit-format)가 담당합니다. 여기서는 *그 메커니즘이 메모리로서의 성질에 무엇을 하는지*만 봅니다.
 
 ## 지연 예산 — load 한 번에 무엇이 붙는가
 
@@ -40,7 +40,7 @@ CXL이 local DDR보다 느린 이유는 *링크를 한 번 왕복*하고 *양쪽
 | CXL.mem (direct attached) | host ↔ 디바이스 링크를 한 번 왕복 |
 | CXL.mem (switch 1단) | 왕복 경로에 switch를 양방향으로 한 번씩 더 통과 |
 
-**switch 한 단은 "장비 하나 추가"가 아니라 "왕복 경로에 통과 지점 두 개 추가"입니다.** pooling으로 얻는 유연성의 값이 *지연으로 청구*되는 구조입니다. 위 논문 Table 1의 구성에는 switch가 없고, 인용한 다른 자료에도 switch 경유 지연 측정이 없습니다.
+**switch 한 단은 "장비 하나 추가"가 아니라 "왕복 경로에 통과 지점 두 개 추가"입니다.** pooling으로 얻는 유연성의 값이 *지연으로 청구*되는 구조입니다. 위 논문 Table 1의 구성에는 switch가 없습니다. switch를 거친 측정값은 [CXL.mem 지연·대역폭 실측](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)에 모았고, 자료에 따라 220.5 ns에서 658 ns까지 크게 갈립니다.
 
 ## 왕복 한 번으로 끝나는 것
 
@@ -63,9 +63,9 @@ Type 2 가속기처럼 *디바이스도 자기 메모리를 캐시*하는 경우
 | Host Bias | host가 operand를 쓰는 작업 제출 때, 완료 뒤 결과를 읽을 때 | host 접근은 high throughput. 디바이스 접근은 host를 거쳐야 해서 최적이 아님 |
 | Device Bias | 디바이스가 작업을 실행하는 동안 | 디바이스가 host 일관성 엔진을 거치지 않고 접근. host도 접근할 수 있지만 *compromised performance* |
 
-이 절은 CXL 1.1의 선택적 bias 모델입니다. §2.2.1.3은 별도 bias 관리를 구현하지 않고 전체가 Host Bias로 동작하는 경우도 명시합니다. bias를 구현하는 디바이스는 *page 단위*(규격의 예: 4 KB page당 1 bit)로 Bias Table에 기록하고, *Transition Agent*가 그 page에 속한 line을 host 캐시에서 flush하며 bias를 바꿉니다. 규격이 두 상태를 *작업 제출 → 실행 → 결과 회수* 주기에 맞춰 설명하므로, 이 주기가 긴 작업일수록 page마다 한 번 드는 전환이 적게 반복됩니다. 인용한 자료에는 전환 비용의 측정값이 없습니다.
+어느 쪽도 고르지 않으면 Host Bias로 동작합니다. bias를 바꾸는 디바이스는 *4 KB page 단위*로 Bias Table에 기록하고, 바꾸는 방식은 소프트웨어가 돕는 것과 하드웨어가 스스로 하는 것 둘입니다([Synopsys의 CXL 해설](https://www.synopsys.com/articles/compute-express-link-standard.html)). 이 해설은 Device Bias를 작업 제출부터 완료까지 쓰는 모드로 설명합니다. 그래서 이 주기가 긴 작업일수록 page마다 한 번 드는 전환이 적게 반복됩니다. 인용한 자료에는 전환 비용의 측정값이 없습니다.
 
-> **메모** — bias 전환의 상태 기계와 BISnp 메시지 자체의 동작은 [CXL Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)과 [CXL Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model)에서 다룹니다.
+> **메모** — bias 전환 절차와 BISnp 메시지의 순서는 [CXL Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)과 [CXL Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model)에서 다룹니다.
 
 ## 대역폭은 링크에 묶이고, 지연은 묶이지 않는다
 
@@ -84,7 +84,7 @@ Type 2 가속기처럼 *디바이스도 자기 메모리를 캐시*하는 경우
 | 총 처리량 (레인·세대·디바이스 수) | load 한 번의 지연 |
 | 용량 (카드 추가·pooling) | dependent load 체인의 진행 속도 |
 
-Ch 9에서 *처리량이 목적인 워크로드*는 잘 맞고 *지연에 민감한 tight loop*는 안 맞는다고 정리했던 근거가 이것입니다.
+[Ch 9](/blog/embedded/hardware/hbm/chapter09-cxl-mem)에서 카드의 손해를 *먼 읽기 비율*과 *대역폭 상한*으로 나눠 따졌던 근거가 이것입니다. 앞의 읽기 결과를 기다려야 다음 주소를 아는 프로그램은 레인을 늘려도 빨라지지 않습니다.
 
 실측할 때도 두 성질은 *다른 벤치마크*로 재야 합니다. 지연은 다음 주소가 이전 read 결과에 의존하는 pointer chase로, 대역폭은 의존이 없는 순차 스트리밍으로 잽니다. 위 논문도 지연을 Intel MLC의 pointer chasing으로 쟀고, 2소켓 Xeon의 *sub-NUMA clustering(SNC)* 모드가 결과에 영향을 준다고 따로 분석합니다. 아래 함수는 두 접근 형태를 보여 주는 **host 계산 예제**이며 시간 측정기나 CXL 벤치마크가 아닙니다.
 
@@ -176,7 +176,7 @@ granularity는 `cxl create-region -g`로 *region을 만들 때* 정합니다. �
 |-------------|------|
 | M2S·S2M 채널 구성과 메시지 종류 | [CXL Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem) |
 | HDM Decoder의 SPA → DPA 매핑, region 생성 절차 | [CXL Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem) |
-| BISnp와 coherency 상태 전이 | [CXL Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model) |
+| BISnp의 순서와 bias 전환 비용 | [CXL Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model) |
 | flit 포맷과 세대별 차이 | [CXL Ch 9](/blog/embedded/hardware/cxl/chapter09-flit-format) |
 | Linux `drivers/cxl/` 구현 | [CXL Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver) |
 
@@ -223,7 +223,7 @@ Sun 등의 실측에서 같은 CPU에 붙인 디바이스 3종의 load 지연이
 
 ## 관련 항목
 
-- [Ch 9: CXL.mem 분석 — HBM·GDDR·DDR 다음의 메모리 계층](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — CPU 메모리 확장과 Linux 노출 모드의 개요
+- [Ch 9: CXL.mem 분석 — HBM·GDDR·DDR 다음의 메모리 계층](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — CXL 메모리를 더했을 때 데이터가 놓이는 자리와 SSD와의 손익
 - [Ch 7: HBM 메모리 컨트롤러 분석](/blog/embedded/hardware/hbm/chapter07-memory-controller) — 큐 깊이와 대역폭의 같은 구조, HBM 쪽에서
 - [Ch 11: CXL Type 1·2·3 디바이스 분류](/blog/embedded/hardware/hbm/chapter11-cxl-device-types) (다음 편)
 - [Ch 12: 메모리 풀링과 데이터센터 토폴로지](/blog/embedded/hardware/hbm/chapter12-cxl-pooling-fabric) — 통과 지점을 늘려 유연성을 사는 쪽의 이야기

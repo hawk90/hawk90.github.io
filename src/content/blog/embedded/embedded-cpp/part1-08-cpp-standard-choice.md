@@ -193,7 +193,7 @@ T add(T a, T b) { return a + b; }
 
 ## 실행 probe — 언어 모드와 라이브러리 지원
 
-다음 예시는 동일한 compiler와 library 조합에서 span과 expected의 제공 여부를 구분합니다. Apple Silicon에서 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 실행했습니다. 이 결과는 ARM bare-metal 표준 라이브러리 제공의 증거가 아닙니다. 이 글의 arm-none-eabi-g++에는 libstdc++가 없어 같은 probe를 컴파일하지 못했습니다.
+다음 예시는 동일한 compiler와 library 조합에서 span과 expected의 제공 여부를 구분합니다. Apple Silicon에서 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 실행했습니다. Arm GNU Toolchain 14.2.Rel1(GCC 14.2.1)로도 빌드해 QEMU의 Cortex-M4에서 C++17, C++20, C++23 모드로 실행했고, 세 모드 모두 종료 코드가 0이었습니다. `<iostream>` 때문에 text가 약 390 KB이므로, 펌웨어에서는 출력 부분을 빼고 확인합니다.
 
 ```cpp title="standard-probe.cpp"
 #include <version>

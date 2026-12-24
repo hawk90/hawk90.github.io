@@ -79,7 +79,7 @@ arm-none-eabi-size rtthread.elf
 
 ## rt_thread 구조
 
-v5.1.0 `include/rtdef.h:855`의 `struct rt_thread`는 첫 멤버로 **`struct rt_object parent`**를 두고, 그 바로 뒤에 `sp`·`entry`가 옵니다. FreeRTOS TCB가 `pxTopOfStack`을 맨 앞에 두는 것과 달리, RT-Thread는 공통 object header를 맨 앞에 두고 stack pointer를 그 다음에 둡니다. context switch 함수는 `rt_hw_context_switch((rt_ubase_t)&from_thread->sp, (rt_ubase_t)&to_thread->sp)`(`src/scheduler_up.c:276`)처럼 `sp` 필드의 주소를 인자로 받으므로, 어셈블리가 이 offset을 알 필요가 없습니다.
+v5.1.0 `include/rtdef.h:855`의 `struct rt_thread`는 첫 멤버로 **`struct rt_object parent`를** 두고, 그 바로 뒤에 `sp`·`entry`가 옵니다. FreeRTOS TCB가 `pxTopOfStack`을 맨 앞에 두는 것과 달리, RT-Thread는 공통 object header를 맨 앞에 두고 stack pointer를 그 다음에 둡니다. context switch 함수는 `rt_hw_context_switch((rt_ubase_t)&from_thread->sp, (rt_ubase_t)&to_thread->sp)`(`src/scheduler_up.c:276`)처럼 `sp` 필드의 주소를 인자로 받으므로, 어셈블리가 이 offset을 알 필요가 없습니다.
 
 ## Object 시스템 — C로 흉내낸 상속
 

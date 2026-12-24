@@ -34,14 +34,17 @@ U-Boot v2024.04 `doc/README.bootcount`에 따르면 `CONFIG_BOOTCOUNT_LIMIT`이 
 ```text
 # U-Boot env
 bootlimit=3
+upgrade_available=0
+slot=A
 bootcmd=run boot_active
 altbootcmd=run switch_slot
 
-boot_active=if test "$slot" = "B"; then run boot_b; else run boot_a; fi
-boot_a=setenv bootargs root=PARTUUID=${uuid_rootfs_a} rootwait; load mmc 0:2 ${kernel_addr_r} Image; load mmc 0:2 ${fdt_addr_r} mybsp.dtb; booti ${kernel_addr_r} - ${fdt_addr_r}
-boot_b=setenv bootargs root=PARTUUID=${uuid_rootfs_b} rootwait; load mmc 0:3 ${kernel_addr_r} Image; load mmc 0:3 ${fdt_addr_r} mybsp.dtb; booti ${kernel_addr_r} - ${fdt_addr_r}
-switch_slot=if test "$slot" = "B"; then setenv slot A; else setenv slot B; fi; setenv bootcount 0; saveenv; reset
+boot_active=if test "$slot" = "B"; then setenv s b; else setenv s a; fi; run boot_slot
+boot_slot=part number mmc 0 boot-$s bp; part number mmc 0 rootfs-$s rp; part uuid mmc 0:$rp ru; setenv bootargs root=PARTUUID=$ru rootwait; load mmc 0:$bp ${kernel_addr_r} Image; load mmc 0:$bp ${fdt_addr_r} mybsp.dtb; booti ${kernel_addr_r} - ${fdt_addr_r}
+switch_slot=if test "$slot" = "B"; then setenv slot A; else setenv slot B; fi; setenv upgrade_available 0; setenv bootcount 0; saveenv; reset
 ```
+
+파티션은 번호가 아니라 Ch 17에서 붙인 이름(`boot-a`, `rootfs-a`)으로 찾습니다. 횟수를 환경에 저장하는 `CONFIG_BOOTCOUNT_ENV`는 `upgrade_available`이 0이 아닐 때만 `bootcount`를 저장합니다. 업데이트 프로그램은 새 슬롯을 쓴 뒤 `slot`을 바꾸고 `bootcount=0`, `upgrade_available=1`로 둡니다.
 
 Linux 쪽에서 bootcount를 0으로 돌리는 서비스는 핵심 서비스가 올라온 뒤에 실행합니다. 아래 C 코드는 흐름만 보이는 예이고 `check_critical_services_running()`은 제품이 정의해야 합니다.
 
@@ -52,9 +55,10 @@ Linux 쪽에서 bootcount를 0으로 돌리는 서비스는 핵심 서비스가 
 
 int main(void) {
     if (check_critical_services_running() != 0)
-        return 1;  // bootcount 유지 - 다음 재부팅에서 U-Boot가 판단
+        return 1;  // keep bootcount: U-Boot decides on the next reboot
 
-    return system("fw_setenv bootcount 0");
+    // clear upgrade_available first: from then on U-Boot ignores bootcount
+    return system("fw_setenv upgrade_available 0 && fw_setenv bootcount 0") == 0 ? 0 : 1;
 }
 ```
 
@@ -62,8 +66,7 @@ int main(void) {
 # /etc/systemd/system/bootcount-reset.service
 [Unit]
 Description=Reset bootcount after successful boot
-After=multi-user.target mybsp-init.service
-Requires=mybsp-init.service
+After=multi-user.target
 
 [Service]
 Type=oneshot
@@ -201,7 +204,7 @@ openssl x509 -req -CA int.crt -CAkey int.key -CAcreateserial -in bundle.csr -out
 cat root.crt > keyring.pem
 ```
 
-intermediate에 `basicConstraints=CA:TRUE`를 주지 않으면 체인 검증이 실패합니다. 확장 없이 만든 intermediate로 서명한 bundle을 같은 keyring으로 검사하면 `signature verification failed: Verify error: invalid CA certificate`가 나왔습니다. 보드에는 root의 공개 인증서만 두고, 비밀키는 빌드 서버나 HSM에 둡니다.
+intermediate에 `basicConstraints=CA:TRUE`를 주지 않으면 체인 검증이 실패합니다. 확장 없이 만든 intermediate로 서명한 bundle을 같은 keyring으로 검사하면 `signature verification failed: Verify error: invalid CA certificate`가 나왔습니다. 보드에는 root의 공개 인증서만 두고, 비밀키는 보드 밖에 둡니다. 양산 키는 빌드 서버에 파일로 두지 않고 HSM에 둡니다([BSP Ch 20](/blog/embedded/bsp/chapter20-production#서명-키를-꺼낼-수-없게-둔다)).
 
 서명 인증서의 유효기간이 끝나면 무슨 일이 생기는지 `faketime`으로 시계를 2028년으로 돌려 확인했습니다.
 
@@ -216,7 +219,7 @@ signature verification failed: Verify error: certificate has expired
 
 ## Delta Update
 
-전체 image를 매번 보내는 대신 이전 버전과의 차이만 보낼 수 있습니다. 두 도구를 32 MiB ext4 두 벌(8 MiB 파일은 같고, 버전 파일과 64 KiB 파일 하나만 다름)로 시험했습니다.
+전체 image를 매번 보내는 대신 이전 버전과의 차이만 보낼 수 있습니다. 두 도구를 32 MB ext4 두 벌(8 MB 파일은 같고, 버전 파일과 64 KB 파일 하나만 다름)로 시험했습니다.
 
 `casync`는 이미지를 내용 기반 chunk로 나눠 store에 넣고, 같은 chunk는 다시 저장하지 않습니다.
 
@@ -233,9 +236,9 @@ $ casync extract --store=store rootfs-1.3.0.caibx out.ext4 && cmp out.ext4 rootf
 casync-identical
 ```
 
-1.3.0을 넣을 때 store에 새로 생긴 chunk는 10개, 176 KiB였습니다. 장치가 1.2.0의 chunk를 갖고 있다면 이 10개만 받으면 됩니다.
+1.3.0을 넣을 때 store에 새로 생긴 chunk는 10개, 176 KB였습니다. 장치가 1.2.0의 chunk를 갖고 있다면 이 10개만 받으면 됩니다.
 
-`bsdiff`는 결과가 덜 좋았습니다. 같은 32 MiB 두 벌에 Debian 13의 bsdiff 4.3을 돌리자 7분 29초 뒤 `Segmentation fault`로 끝났습니다. 1 MiB 파일에서 6바이트만 바꾼 경우는 0.147초에 169바이트 patch가 나왔고, `bspatch`로 되돌린 결과가 새 파일과 같았습니다. 큰 이미지 전체에 bsdiff를 쓰려면 메모리와 시간을 대상 크기로 먼저 시험합니다.
+`bsdiff`는 결과가 덜 좋았습니다. 같은 32 MB 두 벌에 Debian 13의 bsdiff 4.3을 돌리자 7분 29초 뒤 `Segmentation fault`로 끝났습니다. 1 MB 파일에서 6바이트만 바꾼 경우는 0.147초에 169바이트 patch가 나왔고, `bspatch`로 되돌린 결과가 새 파일과 같았습니다. 큰 이미지 전체에 bsdiff를 쓰려면 메모리와 시간을 대상 크기로 먼저 시험합니다.
 
 ## Recovery 파티션
 
@@ -278,23 +281,23 @@ GPT
 
 **키 만료 무시.** 위 시험처럼 만료된 서명 인증서의 bundle은 `certificate has expired`로 거부됩니다.
 
-**Recovery 미테스트.** recovery 경로는 쓸 일이 드물어 깨져도 모르기 쉽습니다. release마다 실제로 한 번 타 봅니다.
+**Recovery 미테스트.** recovery 경로는 쓸 일이 드물어 깨져도 모르기 쉽습니다. 릴리스마다 실제로 한 번 타 봅니다.
 
 ## 정리
 
 - A/B 슬롯의 전환은 U-Boot `bootcount`/`bootlimit`/`altbootcmd`이고, 성공한 부팅 뒤 `bootcount`를 0으로 돌리는 것은 Linux 쪽 책임입니다.
 - `fw_env.config`의 위치·크기는 U-Boot의 `CONFIG_ENV_OFFSET`·`CONFIG_ENV_SIZE`와 같아야 합니다.
 - RAUC 1.13으로 3단 체인 서명 bundle을 만들고 `rauc info`로 검증했습니다. 서명 인증서가 만료되면 검증이 실패합니다.
-- casync는 1.2.0 → 1.3.0에서 새 chunk 10개만 store에 더했고, bsdiff는 32 MiB 이미지에서 segfault, 1 MiB 파일에서는 169바이트 patch였습니다.
+- casync는 1.2.0 → 1.3.0에서 새 chunk 10개만 store에 더했고, bsdiff는 32 MB 이미지에서 segfault, 1 MB 파일에서는 169바이트 patch였습니다.
 - SoC ROM의 USB 복구 모드(i.MX SDP, STM32MP1 DFU, Rockchip Mask ROM, Allwinner FEL)는 U-Boot 문서에 근거가 있고, 보드에서 직접 시험해 둡니다.
 
 ## 다음 편 예고
 
-[Ch 19: Stability testing](/blog/embedded/bsp/chapter19-stability-testing)에서는 양산 BSP의 안정성 검증을 다룹니다. stress, soak, thermal cycling, EMC 영향, 자동 회귀 감시까지 살펴봅니다.
+[Ch 19: Stability testing](/blog/embedded/bsp/chapter19-stability-testing)에서는 출하 후보 이미지를 오래 돌리고 전원을 끊어 봅니다. 결함을 일부러 심어 시험이 고장을 찾는지 확인하고, 통과한 시간으로 무엇을 말할 수 있는지 계산합니다.
 
 ## 관련 항목
 
 - [Ch 17: 이미지 패키징](/blog/embedded/bsp/chapter17-image-packaging) — A/B 파티션 layout
 - [Ch 20: 양산 환경](/blog/embedded/bsp/chapter20-production) — 키 관리와 CI
 - [Bootloader Ch 17 — A/B 부팅 이중화](/blog/embedded/bootloader/chapter17-ab-update) — bootcount와 RAUC 슬롯 스크립트를 QEMU에서 실행
-- [Embedded Security 시리즈](/blog/embedded/embedded-security/chapter01-threat-model) — 서명, HSM, secure boot
+- [Embedded Security 시리즈](/blog/embedded/embedded-security/chapter01-threat-model) — 위협 모델과 secure boot

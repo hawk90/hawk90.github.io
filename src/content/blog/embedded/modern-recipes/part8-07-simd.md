@@ -280,7 +280,7 @@ vector 폭은 명령 하나에 담기는 원소 수이지 프로그램 전체의
 - [8-08: ARM NEON 심화](/blog/embedded/modern-recipes/part8-08-neon) — 행렬 곱·FFT·이미지 필터에 NEON 적용
 - [8-02: 메모리 정렬과 패딩](/blog/embedded/modern-recipes/part8-02-memory-alignment) — OpenMP `aligned`가 전제하는 정렬을 실제로 만드는 방법
 - [8-03: Cache Line Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment) — SoA 배치로 SIMD가 연속 메모리를 읽게 만드는 방법
-- [8-06: NUMA Memory Topology](/blog/embedded/modern-recipes/part8-06-numa) — 이전 편. 여러 core가 메모리를 나눠 쓸 때 데이터를 어느 node에 둘지
+- [8-06: NUMA Memory Topology](/blog/embedded/modern-recipes/part8-06-numa) — 이전 편. 스레드가 쓸 데이터를 가까운 노드에 두고, 놓인 자리를 세기
 
 ## 1차 자료
 

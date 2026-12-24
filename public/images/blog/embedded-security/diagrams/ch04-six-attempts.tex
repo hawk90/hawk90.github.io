@@ -1,0 +1,50 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  head/.style={font=\sffamily\bfseries\small, text=inkc},
+  try/.style={cls, draw=neutbord, fill=neutfill, font=\sffamily\footnotesize, minimum width=54mm, minimum height=9mm},
+  hw/.style={cls, draw=okbord, fill=okfill, font=\sffamily\footnotesize, minimum width=62mm, minimum height=9mm},
+  dev/.style={cls, draw=hibord, fill=hifill, font=\sffamily\footnotesize, minimum width=62mm, minimum height=9mm},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+\node[head] at (0,6.9)    {Non-secure 쪽의 시도};
+\node[head] at (7.4,6.9)  {막는 장치};
+\node[head] at (13.6,6.9) {Secure 쪽};
+
+\node[try] (a1) at (0,6)  {1. 키 주소를 직접 읽기};
+\node[try] (a2) at (0,4.8) {2. 게이트를 건너뛰어 점프};
+\node[try] (a3) at (0,3.6) {3. 키 주소를 인자로 넘기기};
+\node[try] (a4) at (0,2.4) {4. 검사가 끝난 뒤 길이 바꾸기};
+\node[try] (a5) at (0,1.2) {5. 돌아온 뒤 레지스터 읽기};
+\node[try] (a6) at (0,0)   {6. DMA에 키 주소 넣기};
+
+\node[hw]  (g1) at (7.4,6)   {SAU, IDAU};
+\node[hw]  (g2) at (7.4,4.8) {NSC 영역의 SG 명령};
+\node[dev] (g3) at (7.4,3.6) {진입 함수의 주소 범위 검사};
+\node[dev] (g4) at (7.4,2.4) {한 번만 읽은 복사본};
+\node[dev] (g5) at (7.4,1.2) {컴파일러가 넣는 정리 코드};
+\node[dev] (g6) at (7.4,0)   {DMA 앞의 MSC};
+
+\filldraw[fill=warnfill, draw=warnbord, line width=0.6pt, rounded corners=2pt] (12.2,-0.45) rectangle (15.0,6.45);
+\node[font=\sffamily\small, text=inkc] at (13.6,6) {비밀 키};
+\node[font=\sffamily\small, text=inkc] at (13.6,4.8) {서비스 코드};
+\node[font=\sffamily\small, text=inkc] at (13.6,3.6) {비밀 키};
+\node[font=\sffamily\small, text=inkc] at (13.6,2.4) {서비스의 버퍼};
+\node[font=\sffamily\small, text=inkc] at (13.6,1.2) {계산 중간값};
+\node[font=\sffamily\small, text=inkc] at (13.6,0) {비밀 키};
+
+\foreach \i/\y in {1/6,2/4.8,3/3.6,4/2.4,5/1.2,6/0} {
+  \draw[go] (a\i.east) -- (g\i.west);
+}
+\foreach \i/\y in {3/3.6,4/2.4,5/1.2,6/0} {
+  \draw[go, dashed, draw=focusc] (g\i.east) -- (12.2,\y);
+}
+\node[font=\sffamily\footnotesize, text=mutec] at (7.4,-1.0) {초록: 경계를 켜면 CPU가 막음 \quad 주황: 빠뜨리면 빨간 점선으로 열림};
+\end{tikzpicture}
+\end{document}

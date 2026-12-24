@@ -43,18 +43,20 @@ run([cc,...flags,'-c','main.c','-o','main.o']);
 run([cc,...flags,'-c','pipeline-startup.c','-o','pipeline-startup.o']);
 run([cc,...flags,'-nostdlib','-T','pipeline.ld','pipeline-startup.o','main.o','-o','pipeline.elf']);
 run(['arm-none-eabi-readelf','-h','main.o'],['REL (Relocatable file)','ARM']);
-write('app.c',extract(3,'c','const char banner'));
-write('ext.c',extract(3,'c','int ext_func(int x) {'));
-write('elf.ld',read('pipeline.ld').replace(' *(.rodata*)','').replace('  .data :','  .rodata : { *(.rodata*) } > FLASH\n  .data :'));
-for(const f of ['app','ext'])run([cc,...flags,'-g','-c',f+'.c','-o',f+'.o']);
-run(['arm-none-eabi-readelf','-r','app.o'],['R_ARM_THM_CALL','ext_func']);
-run([cc,...flags,'-g','-nostdlib','-T','elf.ld','pipeline-startup.o','app.o','ext.o','-o','app.elf']);
-run(['arm-none-eabi-readelf','-SWl','app.elf'],['.bss','NOBITS','.debug_info','LOAD']);
-run(['arm-none-eabi-nm','app.elf'],[' T Default_IRQ']);
-run(['arm-none-eabi-objcopy','-O','binary','app.elf','app.bin']);
-run(['arm-none-eabi-strip','-o','stripped.elf','app.elf']);
-run(['arm-none-eabi-objcopy','-O','binary','stripped.elf','stripped.bin']);
-assert.deepEqual(readFileSync(join(work,'app.bin')),readFileSync(join(work,'stripped.bin')));
+// Chapter 3-03: one good image, six broken ones, and the checker that tells them apart.
+const titled=new Map([...sources[2].text.matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```/gm)].map(m=>[m[1],m[2]]));
+const elf=join(work,'elf');mkdirSync(elf,{recursive:true});
+for(const f of ['board.h','main.c','filter.c','startup.c','reset.s','link.ld','build.sh','run.sh','check.sh','elfcheck.py']){assert.ok(titled.has(f),`3 ${f}`);writeFileSync(join(elf,f),titled.get(f));}
+run(['sh','build.sh'],[],0,elf);
+run(['arm-none-eabi-readelf','-r','main.o'],['R_ARM_THM_CALL','smooth'],0,elf);
+run(['arm-none-eabi-readelf','-SWl','good.elf'],['.bss','NOBITS','.debug_info','LOAD'],0,elf);
+run(['sh','run.sh','good.elf'],['gain=7','timer ok'],0,elf);
+const checked=run(['sh','check.sh','good.elf',...[1,2,3,4,5,6].map(i=>`bad${i}.elf`)],['good.elf: ok\nexit 0'],0,elf);
+assert.equal(checked.match(/^exit 1$/gm).length,6);
+run(['arm-none-eabi-objcopy','-O','binary','good.elf','good.bin'],[],0,elf);
+run(['arm-none-eabi-strip','-o','stripped.elf','good.elf'],[],0,elf);
+run(['arm-none-eabi-objcopy','-O','binary','stripped.elf','stripped.bin'],[],0,elf);
+assert.deepEqual(readFileSync(join(elf,'good.bin')),readFileSync(join(elf,'stripped.bin')));
 // Shared platform glue: only transport, vectors, and fault termination.
 write('support.h',`#include <stdint.h>\n#ifdef __cplusplus\nextern "C" {\n#endif\nvoid puts_(const char*);\nvoid puthex(const char*,uint32_t);\n__attribute__((noreturn)) void exit_(int);\n#ifdef __cplusplus\n}\n#endif\n`);
 write('semi.c',String.raw`#include <stdint.h>
@@ -187,5 +189,5 @@ const before=statSync(join(project,'build/release-arm/myapp.elf')).mtimeMs;
 writeFileSync(join(project,'linker.ld'),initialized+'\n/* dependency probe */\n');
 run(['cmake','--build','--preset','release-arm','--verbose'],['-T'],0,project);
 assert.ok(statSync(join(project,'build/release-arm/myapp.elf')).mtimeMs>before);
-const report={status:'PASS',work,compiler:version.split('\n')[0],commandCount:commands.length,chapters:sources.map(x=>({file:x.file,sha256:createHash('sha256').update(x.text).digest('hex')})),validated:['preprocess/assemble/link','ELF relocation/weak override/bin stripping','startup data copy and poisoned bss clear','RAM function copy and execution','NOLOAD excluded from startup','newlib constructors and skipped-ctor negative','newlib/nano/nano-float exit order','heap exhaustion/zero/overflow no state mutation','sbrk INT_MIN/INT_MAX/exact limit/shrink','optimization and LTO','archive/GC/bad order','Make/CMake presets/linker dependency'],limits:['QEMU functional behavior, no silicon performance measurement','historical Debian size/address tables are scoped historical results; not byte-for-byte revalidated','HAL vendor family and external GitHub Actions jobs not executed','picolibc and ARM Linux sysroot examples not executed']};
+const report={status:'PASS',work,compiler:version.split('\n')[0],commandCount:commands.length,chapters:sources.map(x=>({file:x.file,sha256:createHash('sha256').update(x.text).digest('hex')})),validated:['preprocess/assemble/link','ELF good image/six broken images/checker/bin stripping','startup data copy and poisoned bss clear','RAM function copy and execution','NOLOAD excluded from startup','newlib constructors and skipped-ctor negative','newlib/nano/nano-float exit order','heap exhaustion/zero/overflow no state mutation','sbrk INT_MIN/INT_MAX/exact limit/shrink','optimization and LTO','archive/GC/bad order','Make/CMake presets/linker dependency'],limits:['QEMU functional behavior, no silicon performance measurement','historical Debian size/address tables are scoped historical results; not byte-for-byte revalidated','HAL vendor family and external GitHub Actions jobs not executed','picolibc and ARM Linux sysroot examples not executed']};
 write('report.json',JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));

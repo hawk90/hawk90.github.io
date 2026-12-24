@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"무엇을 측정하느냐가 절반"**입니다. wall-clock, cycle, instruction은 *각각 다른 답*을 줍니다.
+> "**무엇을 측정하느냐가 절반**"입니다. wall-clock, cycle, instruction은 *각각 다른 답*을 줍니다.
 
 ## 3 종류의 시간
 
@@ -224,7 +224,7 @@ SEGGER_SYSVIEW_RecordExitISR();
 
 Cortex-M4 TRM(DDI 0439B) 2.1은 명령어 trace용 ETM을 *선택 사항*으로 적습니다.
 
-**ITM (Instrumentation Trace Macrocell)**은 소프트웨어가 stimulus port 레지스터에 쓰면 그 값을 trace 패킷으로 내보냅니다. ARMv7-M ARM C1.7.1은 stimulus port를 최대 256개까지, 8의 배수로 허용하고, Cortex-M4 TRM 표 10-1은 M4에 ITM_STIM0~31, 즉 32개가 있다고 적습니다.
+**ITM** (Instrumentation Trace Macrocell)은 소프트웨어가 stimulus port 레지스터에 쓰면 그 값을 trace 패킷으로 내보냅니다. ARMv7-M ARM C1.7.1은 stimulus port를 최대 256개까지, 8의 배수로 허용하고, Cortex-M4 TRM 표 10-1은 M4에 ITM_STIM0~31, 즉 32개가 있다고 적습니다.
 
 ```c
 if ((ITM->TCR & ITM_TCR_ITMENA_Msk) && (ITM->TER & 1u)) {
@@ -270,7 +270,7 @@ Linux가 `CNTVCT_EL0`를 읽기 전에 `isb`를 두는 이유는, 그렇지 않�
 ## 관련 항목
 
 - [1-04: 통계적 분석](/blog/embedded/performance-engineering/part1-04-statistics)
-- [2-10: PMU와 하드웨어 카운터](/blog/embedded/performance-engineering/part2-10-pmu)
+- [2-10: PMU와 하드웨어 카운터](/blog/embedded/performance-engineering/part2-10-pmu) — 답을 아는 루프로 카운터를 확인하고, 넘침과 EL 필터를 다루는 방법
 - [5-07: Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)
 
 ## 참고 자료

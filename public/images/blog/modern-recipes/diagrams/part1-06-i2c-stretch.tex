@@ -1,0 +1,25 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds,decorations.pathreplacing}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ lab/.style={font=\sffamily\small,text=inkc},l/.style={line width=1.2pt}]
+\fill[confill] (3.4,-3.35) rectangle (8.2,1.0);
+\node[lab,text=conbord] at (5.8,1.3) {target이 아직 준비 중};
+\node[lab,anchor=east] at (-0.2,0.35) {controller의 SCL};
+\draw[l,draw=clibord] (0,0) -- (0.6,0) -- (0.6,0.7) -- (1.6,0.7) -- (1.6,0) -- (3.4,0) -- (3.4,0.7) -- (9.2,0.7) -- (9.2,0) -- (11.0,0) -- (11.0,0.7) -- (12.0,0.7) -- (12.0,0) -- (12.5,0);
+\node[lab,anchor=east] at (-0.2,-1.15) {target의 SCL};
+\draw[l,draw=conbord] (0,-0.8) -- (1.7,-0.8) -- (1.7,-1.5) -- (8.2,-1.5) -- (8.2,-0.8) -- (12.5,-0.8);
+\node[lab,anchor=east] at (-0.2,-2.65) {선 위의 SCL};
+\draw[l,draw=impbord] (0,-3.0) -- (0.6,-3.0) -- (0.6,-2.3) -- (1.6,-2.3) -- (1.6,-3.0) -- (8.2,-3.0) -- (8.2,-2.3) -- (9.2,-2.3) -- (9.2,-3.0) -- (11.0,-3.0) -- (11.0,-2.3) -- (12.0,-2.3) -- (12.0,-3.0) -- (12.5,-3.0);
+\node[lab,anchor=south] at (1.1,0.75) {ACK};
+\node[lab,anchor=north,text=focusc] at (3.4,-3.5) {controller는 놓았다};
+\node[lab,anchor=north,text=focusc] at (8.6,-3.5) {여기서부터 high 시간을 센다};
+\draw[draw=focusc,line width=0.7pt,dashed] (3.4,-3.45) -- (3.4,1.0);
+\draw[draw=focusc,line width=0.7pt,dashed] (8.2,-3.45) -- (8.2,1.0);
+\end{tikzpicture}
+\end{document}

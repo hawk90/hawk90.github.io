@@ -377,7 +377,7 @@ CRC가 틀린 값은 버리고 다시 읽습니다. 위 host 실행에서 bit �
 ## 정리
 
 - BME280은 chip_id가 **0x60**이고, SPI는 bit 7이 RW이며, calibration은 **0x88–0xA1·0xE1–0xE7**(Table 16)에 있습니다.
-- 설정 순서는 **sleep에서 config → ctrl_hum → ctrl_meas(normal)**입니다.
+- 설정 순서는 **sleep에서 config → ctrl_hum → ctrl_meas**(normal)입니다.
 - 온도 보상은 4.2.3절 정수 식으로 **`t_fine`을 먼저** 만들고, 기압·습도는 datasheet 식이나 Bosch SensorAPI로 계산합니다.
 - SHT3x는 **0x2400** single shot, **tMEAS,h max 15 ms**, CRC-8 **0x31/0xFF**를 씁니다.
 - host에서 **CRC 예제값, calibration 해석, 정수·double 온도 식 일치**를 확인했습니다.

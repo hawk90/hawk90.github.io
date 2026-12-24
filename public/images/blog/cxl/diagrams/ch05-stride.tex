@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  p0/.style={draw=absbord, fill=absfill},
+  p1/.style={draw=clibord, fill=clifill},
+  p2/.style={draw=impbord, fill=impfill},
+  p3/.style={draw=prpbord, fill=prpfill},
+  row/.style={font=\sffamily\small, text=inkc, anchor=east},
+  num/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\node[row] at (-0.35, 0.45) {담당 포트};
+\foreach \i in {0,...,15} {
+  \pgfmathtruncatemacro{\p}{mod(\i,4)}
+  \draw[p\p, line width=0.6pt] ({\i*0.9}, 0) rectangle ({\i*0.9+0.9}, 0.9);
+  \node[num] at ({\i*0.9+0.45}, 0.45) {\p};
+}
+\node[num, text=mutec, anchor=west] at (0, 1.25) {주소 0부터 256 B씩};
+% stride 1024 B
+\node[row] at (-0.35, -0.95) {1024 B 간격};
+\foreach \i in {0,4,8,12} {
+  \draw[p0, line width=0.6pt] ({\i*0.9+0.45}, -0.95) circle (0.27);
+  \node[num] at ({\i*0.9+0.45}, -0.95) {0};
+}
+\node[row] at (-0.35, -1.95) {768 B 간격};
+\foreach \i in {0,3,6,9,12,15} {
+  \pgfmathtruncatemacro{\p}{mod(\i,4)}
+  \draw[p\p, line width=0.6pt] ({\i*0.9+0.45}, -1.95) circle (0.27);
+  \node[num] at ({\i*0.9+0.45}, -1.95) {\p};
+}
+\node[font=\sffamily\small, text=warnbord, anchor=west] at (14.8, -0.95) {포트 0만 바쁨};
+\node[font=\sffamily\small, text=okbord, anchor=west] at (14.8, -1.95) {넷이 고르게};
+\end{tikzpicture}
+\end{document}

@@ -102,13 +102,13 @@ LD는 각각 *head 하나에만* 매핑되고, MH-SLD와 MH-MLD 모두 LD 단위
 
 ## Bundled Port — 4.0의 새 layer
 
-CXL 4.0의 *Bundled Port*는 여러 물리 device port를 하나의 논리 entity로 묶는 기능입니다. 아래는 [CXL 4.0 백서](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-White-Paper_FINAL.pdf), [발표문](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-Specification-Release_FINAL_Website-Copy.pdf), [공식 Q&A](https://computeexpresslink.org/blog/introducing-the-cxl-4-0-specification-webinar-qa-recap-4386/)에 적힌 내용입니다. 4.0 규격 본문은 열람하지 않았습니다.
+CXL 4.0의 *Bundled Port*는 여러 물리 device port를 하나의 논리 entity로 묶는 기능입니다. 아래는 [CXL 4.0 백서](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-White-Paper_FINAL.pdf), [발표문](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-Specification-Release_FINAL_Website-Copy.pdf), [공식 Q&A](https://computeexpresslink.org/blog/introducing-the-cxl-4-0-specification-webinar-qa-recap-4386/)와 [웨비나 자료](https://computeexpresslink.org/wp-content/uploads/2025/12/CXL_4.0-Webinar_December-2025_FINAL.pdf)에 적힌 내용입니다. 언제 쓰고 무엇을 치르는지는 [Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features)에서 다룹니다.
 
 | 항목 | 내용 | 출처 |
 |------|------|------|
 | 대상 | Host와 CXL 가속기(Type 1/2) 사이의 device port | 발표문 |
 | 구성 | 묶음마다 full-capability port 하나 이상 + 데이터 이동에 최적화한 Streamlined Port | 백서 |
-| SLD-B | Bundled Port를 구현한 SLD. 여러 device port가 하나의 논리 port로 보임 | 백서 |
+| SLD-B | 묶음의 device port마다 하나씩 보이는 SLD | 웨비나 16쪽 |
 | enumeration | bus enumeration 소프트웨어에는 SLD-B 여러 개가 보이고, device driver가 이들을 한 가속기로 관리 | Q&A Q6 |
 | 트래픽 | 장치가 모든 port에 트래픽을 분산. flit 하나를 여러 port로 쪼개지 않음 | Q&A Q6·Q10 |
 | multi-headed | MH-SLD·MH-MLD로 확장할 계획은 현재 없음 | Q&A Q7 |
@@ -142,7 +142,7 @@ nvdimm-bridge0  pmem1   port1       port2       root0
 
 `root0`는 ACPI CEDT에서 온 CXL root, `port1`은 host bridge, `port2`는 switch upstream port입니다. 두 Type 3는 `mem0`·`mem1` memdev와 `endpoint3`·`endpoint4`로 나타납니다(`cxl list` 출력은 줄바꿈만 줄였습니다). root decoder `decoder0.0`을 뺀 switch·endpoint decoder 13개(`decoder1.0`~`decoder4.3`)의 `target_type`은 모두 `expander`였습니다.
 
-이 `target_type` 값은 v6.12 `drivers/cxl/core/port.c:132-144`의 `target_type_show()`가 `CXL_DECODER_DEVMEM`이면 `accelerator`, `CXL_DECODER_HOSTONLYMEM`이면 `expander`로 출력한 것입니다(enum은 `cxl.h:327-328`). 장치 쪽 분류에는 `cxlmem.h:392-395`의 `enum cxl_devtype`가 있어 `CXL_DEVTYPE_DEVMEM`(Type 2)과 `CXL_DEVTYPE_CLASSMEM`(Type 3)을 나눕니다. 다만 v6.12 `drivers/cxl/`에서 `cxlds.type`을 설정하는 곳은 `core/mbox.c:1452`의 `cxl_memdev_state_create()` 하나뿐이고, 값은 `CXL_DEVTYPE_CLASSMEM`입니다. 이 커널 판에는 Type 2를 등록하는 경로가 없습니다(6.12.116에서도 1456행 한 곳).
+이 `target_type` 값은 v6.12 `drivers/cxl/core/port.c:132-144`의 `target_type_show()`가 `CXL_DECODER_DEVMEM`이면 `accelerator`, `CXL_DECODER_HOSTONLYMEM`이면 `expander`로 출력한 것입니다(enum은 `cxl.h:327-328`). 장치 쪽 분류에는 `cxlmem.h:392-395`의 `enum cxl_devtype`가 있어 `CXL_DEVTYPE_DEVMEM`(Type 2)과 `CXL_DEVTYPE_CLASSMEM`(Type 3)을 나눕니다. 다만 v6.12 `drivers/cxl/`에서 `cxlds.type`을 설정하는 곳은 `core/mbox.c:1452`의 `cxl_memdev_state_create()` 하나뿐이고, 값은 `CXL_DEVTYPE_CLASSMEM`입니다. 이 커널 판에는 Type 2를 등록하는 경로가 없습니다(6.12.116에서도 1456행 한 곳). 위 decoder들은 아직 commit되지 않아 `expander`가 드라이버의 기본값입니다. commit된 decoder에서는 장치 유형이 아니라 레지스터의 한 비트를 옮기므로 Type 3도 `accelerator`로 보일 수 있습니다. 실험은 [Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model)에 있습니다.
 
 [Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver)에서 이 객체들이 만들어지는 probe 순서를 따라갑니다.
 
@@ -176,7 +176,7 @@ nvdimm-bridge0  pmem1   port1       port2       root0
 
 ## 다음 편
 
-[Ch 3: 메모리 일관성 모델 — HDM-DB·HDM-D·Bias·BISnp](/blog/embedded/hardware/cxl/chapter03-coherency-model)에서 *Type 2 가속기의 양방향 cache coherency*가 *어떻게 유지*되는지를 본격적으로 분해합니다.
+[Ch 3: 메모리 일관성 모델 — HDM-DB·HDM-D·Bias·BISnp](/blog/embedded/hardware/cxl/chapter03-coherency-model)에서는 장치가 자기 메모리의 값을 고칠 때 host 캐시에 남은 사본을 어떻게 기억하고 거두는지 봅니다. Type 2뿐 아니라 HDM-DB를 쓰는 Type 3도 다룹니다.
 
 ## 관련 항목
 

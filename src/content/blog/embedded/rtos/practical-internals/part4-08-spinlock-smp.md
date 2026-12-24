@@ -190,7 +190,7 @@ ticket 1 s contended: per-thread acquisitions 1141198 1137561 1136952 1135190 (m
 
 ## MCS Lock — Per-CPU Cache Line
 
-MCS(Mellor-Crummey·Scott, ACM TOCS 1991)는 대기 줄을 linked list로 만들고, 각 waiter가 **자기 node의 `waiting`**만 보며 기다립니다. 앞사람이 나갈 때 뒷사람 node의 `waiting`만 false로 바꾸므로, ticket lock처럼 모든 waiter가 같은 line을 보는 일이 없습니다. node는 획득 시도마다 하나씩 필요하고 unlock이 끝날 때까지 살아 있어야 합니다. 위 stress test는 thread마다 stack에 node 하나를 둡니다.
+MCS(Mellor-Crummey·Scott, ACM TOCS 1991)는 대기 줄을 linked list로 만들고, 각 waiter가 **자기 node의 `waiting`만** 보며 기다립니다. 앞사람이 나갈 때 뒷사람 node의 `waiting`만 false로 바꾸므로, ticket lock처럼 모든 waiter가 같은 line을 보는 일이 없습니다. node는 획득 시도마다 하나씩 필요하고 unlock이 끝날 때까지 살아 있어야 합니다. 위 stress test는 thread마다 stack에 node 하나를 둡니다.
 
 ```text
 mcs    1 s contended: per-thread acquisitions 840090 840065 832563 840575 (max/min 1.01)

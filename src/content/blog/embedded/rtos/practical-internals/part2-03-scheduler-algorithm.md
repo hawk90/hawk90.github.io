@@ -138,6 +138,8 @@ vTaskCoreAffinitySet(taskHandle, 0x01);  // Core 0만
 
 mask의 bit n이 core n입니다. 묶인 task는 다른 코어가 비어 있어도 그 코어에서만 돌므로, 그 코어의 RTA에 넣어 계산합니다.
 
+이미 만든 task에 부르면 그 사이 다른 코어에서 먼저 실행될 수 있습니다. 처음부터 묶으려면 `xTaskCreateAffinitySet()`으로 만듭니다([4-07](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)).
+
 ## Cooperative Mode
 
 `configUSE_PREEMPTION = 0`이면 tick ISR은 tick을 세고 delay가 끝난 task를 ready로 옮기지만 전환은 요청하지 않습니다. task는 yield 외에도 blocking·suspend로 실행권을 넘깁니다. ISR의 `portYIELD_FROM_ISR(pdTRUE)`는 이 구성에서도 PendSV를 pend해 전환합니다(1-04의 QEMU 실험).

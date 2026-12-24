@@ -292,7 +292,7 @@ SOEM v1.4.0 소스에는 ENI를 읽는 코드가 없습니다. SOEM에서 같은
 - 소켓에는 `CAP_NET_RAW`가 필요하고, `CAP_NET_ADMIN`이 없으면 promiscuous 설정은 조용히 실패합니다.
 - SII identity 주소는 word 단위(0x0008·0x000A·0x000C)입니다.
 
-다음 편은 **Ch 6: PROFINET 개요 — RT·IRT 클래스**입니다. PROFINET이 Conformance Class와 RT·IRT로 결정성을 어떻게 나누는지 PI 자료로 봅니다.
+다음 편은 **Ch 6: PROFINET 개요 — RT·IRT 클래스**입니다. 드라이브 10대를 한 줄로 이은 설비에서 가장 늦은 도착을 계산해 보고, RT로 충분한지 IRT가 필요한지 정합니다.
 
 ## 관련 항목
 

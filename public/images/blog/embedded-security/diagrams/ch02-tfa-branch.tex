@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bx/.style={cls, text width=34mm, minimum height=13mm, font=\sffamily\footnotesize},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+\node[bx, draw=absbord, fill=absfill] (otp) at (0,2.6) {루트 공개키의 해시\\[2pt](바꿀 수 없는 저장소)};
+\node[bx, draw=absbord, fill=absfill] (bl1) at (0,0) {BL1\\[2pt]부트 ROM};
+\node[bx, draw=hibord, fill=hifill] (bl2) at (5.6,0) {BL2\\[2pt]다음 단계 로더};
+\node[bx] (bl31) at (11.4,2.2) {BL31\\[2pt]EL3 상주 펌웨어};
+\node[bx] (bl32) at (11.4,0) {BL32\\[2pt]보안 OS(선택)};
+\node[bx] (bl33) at (11.4,-2.2) {BL33\\[2pt]U-Boot 같은 부트로더};
+\draw[go] (otp.south) -- node[lab] {기준} (bl1.north);
+\draw[go] (otp.east) -| node[lab, pos=0.25] {기준} (bl2.north);
+\draw[go] (bl1.east) -- node[lab] {검증} (bl2.west);
+\draw[go] (bl2.east) -- node[lab, pos=0.55] {검증} (bl31.west);
+\draw[go] (bl2.east) -- node[lab, pos=0.55] {검증} (bl32.west);
+\draw[go] (bl2.east) -- node[lab, pos=0.55] {검증} (bl33.west);
+\end{tikzpicture}
+\end{document}

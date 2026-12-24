@@ -64,7 +64,7 @@ GCC driver는 startup을 여러 작은 object로 나눠 사용자 코드 앞뒤�
 	bl	FUNCTION (exit)		/* Should not return.  */
 ```
 
-순서는 `atexit(__libc_fini_array)` 등록 → `__libc_init_array()` → `main()` → `exit()`입니다. bare-metal 펌웨어에서는 보통 vendor startup의 `Reset_Handler`가 이 자리를 대신하고, [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)에서 본 ST startup은 `__libc_init_array`와 `main`만 부릅니다. 그 차이가 아래 5)절의 destructor 결과로 나타납니다.
+순서는 `atexit(__libc_fini_array)` 등록 → `__libc_init_array()` → `main()` → `exit()`입니다. bare-metal 펌웨어에서는 보통 vendor startup의 `Reset_Handler`가 이 자리를 대신하고, [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)에서 본 ST startup은 `__libc_init_array`와 `main`만 부릅니다. 그 차이가 아래 5)절의 destructor 결과로 나타납니다. newlib-nano도 다릅니다. Arm GNU Toolchain 14.2.Rel1(newlib 4.4.0)의 nano는 종료 처리를 줄인 판(lite exit)이라 `__libc_fini_array`가 등록되지 않습니다([Embedded C++ 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#부트-시퀀스--무엇이-언제-실행되는가)).
 
 ### 3) `.init_array` / `.fini_array`
 
@@ -276,7 +276,7 @@ GCC 매뉴얼대로 priority는 101~65535이고 작을수록 먼저입니다. pr
 
 > ⚠️ 직접 만든 startup에서 destructor가 사라짐
 
-newlib crt0는 `atexit(__libc_fini_array)`를 등록하지만, [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)의 ST startup과 이 글의 `Reset_Handler`는 그러지 않습니다. 위 실행에서 `__attribute__((destructor))` 함수가 불리지 않은 이유입니다. bare-metal에서 종료 처리가 필요하면 startup에서 이를 등록하거나, `main`에서 돌아오지 않는 구조로 정리합니다.
+newlib crt0는 `atexit(__libc_fini_array)`를 등록하지만(newlib-nano는 제외), [3-06](/blog/embedded/modern-recipes/part3-06-startup-code)의 ST startup과 이 글의 `Reset_Handler`는 그러지 않습니다. 위 실행에서 `__attribute__((destructor))` 함수가 불리지 않은 이유입니다. bare-metal에서 종료 처리가 필요하면 startup에서 이를 등록하거나, `main`에서 돌아오지 않는 구조로 정리합니다.
 
 ## 정리
 

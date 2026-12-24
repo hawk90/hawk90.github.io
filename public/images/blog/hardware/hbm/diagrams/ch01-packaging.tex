@@ -1,0 +1,53 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  B/.style={rectangle, line width=0.6pt, inner sep=2pt, align=center, font=\sffamily\footnotesize},
+  gpu/.style={B, draw=hibord, fill=hifill, minimum height=9mm},
+  mem/.style={B, draw=absbord, fill=absfill},
+  sub/.style={B, draw=neutbord, fill=neutfill, minimum height=6mm},
+  pcb/.style={B, draw=impbord, fill=impfill, minimum height=7mm},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc},
+  note/.style={font=\sffamily\footnotesize, text=conbord, align=center}
+]
+% ---- GDDR ----
+\node[ttl] at (0, 3.7) {GDDR: PCB 위에 chip을 따로 붙임};
+\node[pcb, minimum width=132mm] (pcb1) at (0, 0) {PCB};
+\node[sub, minimum width=40mm] (sub1) at (0, 0.95) {package substrate};
+\node[gpu, minimum width=26mm] (gpu1) at (0, 1.75) {GPU die};
+\node[mem, minimum width=24mm, minimum height=8mm] (m1) at (-5.0, 1.05) {GDDR chip};
+\node[mem, minimum width=24mm, minimum height=8mm] (m2) at (5.0, 1.05) {GDDR chip};
+\foreach \x in {-5.9,-5.45,-5,-4.55,-4.1,4.1,4.55,5,5.45,5.9,-1.8,-1.2,-0.6,0,0.6,1.2,1.8}
+  \fill[mutec] (\x, 0.5) circle (1.1mm);
+\draw[draw=conbord, line width=1.4pt] (-4.1, 0.5) -- (-4.1, 0.24) -- (-1.8, 0.24) -- (-1.8, 0.5);
+\draw[draw=conbord, line width=1.4pt] (4.1, 0.5) -- (4.1, 0.24) -- (1.8, 0.24) -- (1.8, 0.5);
+\node[note] at (-4.2, 2.6) {chip 하나에 데이터 선 32개};
+\node[note] at (4.2, 2.6) {선은 PCB를 지나감};
+\draw[draw=conbord, line width=0.4pt] (-3.0, 2.35) -- (-3.0, 0.32);
+\draw[draw=conbord, line width=0.4pt] (3.0, 2.35) -- (3.0, 0.32);
+
+% ---- HBM ----
+\begin{scope}[yshift=-7.2cm]
+\node[ttl] at (0, 5.7) {HBM: 패키지 안 interposer 위에 stack을 올림};
+\node[pcb, minimum width=132mm] at (0, 0) {PCB};
+\foreach \x in {-3.6,-3.0,...,3.7} \fill[mutec] (\x, 0.5) circle (1.1mm);
+\node[sub, minimum width=88mm] at (0, 0.95) {package substrate};
+\node[B, draw=prpbord, fill=prpfill, minimum width=80mm, minimum height=6mm] at (0, 1.62) {interposer};
+\node[gpu, minimum width=26mm, minimum height=20mm] at (0, 3.0) {GPU die};
+\foreach \s in {-1,1} {
+  \node[mem, minimum width=20mm, minimum height=4mm] at (\s*2.75, 2.2) {base die};
+  \foreach \i in {0,1,2,3}
+    \node[mem, minimum width=20mm, minimum height=4mm] at (\s*2.75, {2.63+0.43*\i}) {DRAM die};
+  \draw[draw=conbord, line width=2.8pt] (\s*2.0, 1.98) -- (\s*2.0, 1.74) -- (\s*1.05, 1.74) -- (\s*1.05, 1.98);
+}
+\node[note] at (-3.4, 4.75) {stack 하나에 데이터 선 1024개};
+\node[note] at (3.4, 4.75) {선은 interposer를 지나감};
+\foreach \s in {-1,1} \draw[draw=conbord, line width=0.4pt] (\s*1.52, 4.5) -- (\s*1.52, 1.8);
+\end{scope}
+\end{tikzpicture}
+\end{document}

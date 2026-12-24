@@ -185,7 +185,7 @@ waiter가 기다리다 timeout되면 `queue.c:1850-1859`가 남은 waiter 중 �
 
 ## Implementation Overhead
 
-이 글에서는 사이클을 재지 않았습니다. 이 커널을 올린 실보드가 없고, QEMU에서 잰 시간은 Cortex-M3 실리콘의 시간이 아닙니다. 그래서 예전 판의 "50 cycle" 같은 값은 지웠습니다.
+이 글에서는 사이클을 재지 않았습니다. 이 커널을 올린 실보드가 없고, QEMU에서 잰 시간은 Cortex-M3 실리콘의 시간이 아닙니다.
 
 소스로 확인되는 작업량은 다음과 같습니다. 상속 한 번은 `taskENTER_CRITICAL()` 안에서 holder 하나에 대해 비교 몇 번, `uxListRemove()` 한 번, `prvAddTaskToReadyList()` 한 번을 합니다(`tasks.c:6653-6697`). 루프나 재귀가 없으므로 chain 길이와 무관한 상수 작업입니다. 그 대가가 시나리오 3의 전파 누락입니다.
 

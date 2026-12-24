@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> USB 포트 하나가 U-Boot에서 세 가지 다른 일을 합니다. 보드가 **host**가 되어 USB 메모리를 읽거나, 보드가 **device(gadget)**가 되어 PC의 `fastboot`·DFU 도구와 이야기하거나, 보드의 저장 장치를 PC에 **USB 디스크(UMS)**로 내보입니다. 그리고 이 셋 모두 U-Boot가 이미 실행된 뒤의 일이라, ROM의 USB recovery와는 단계가 다릅니다.
+> USB 포트 하나가 U-Boot에서 세 가지 다른 일을 합니다. 보드가 **host**가 되어 USB 메모리를 읽거나, 보드가 **device**(gadget)가 되어 PC의 `fastboot`·DFU 도구와 이야기하거나, 보드의 저장 장치를 PC에 **USB 디스크**(UMS)로 내보입니다. 그리고 이 셋 모두 U-Boot가 이미 실행된 뒤의 일이라, ROM의 USB recovery와는 단계가 다릅니다.
 
 이 글은 U-Boot **v2024.04** 소스를 기준으로 합니다. USB host와 Fastboot는 실제로 실행했습니다. `qemu_arm64_defconfig`에 `CONFIG_UDP_FUNCTION_FASTBOOT`를 켜고 Fastboot 버퍼를 `0x50000000`·`0x7000000`으로 정해 빌드했습니다. QEMU 11.1.3 `virt`에 XHCI controller와 USB 저장 장치(10장과 같은 GPT·ext4 이미지)를 붙여 실행했고, host 쪽 도구는 Android platform-tools의 `fastboot` 37.0.1입니다.
 

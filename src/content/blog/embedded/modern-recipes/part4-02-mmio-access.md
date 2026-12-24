@@ -455,7 +455,7 @@ GCC 16.2는 4 bit만 선언한 volatile bit-field에 byte 접근을 냈고, 같�
 
 ## 정리
 
-- MMIO register는 **반드시 `volatile`**입니다. 없으면 `-O2`에서 store가 지워지고 polling loop가 무한 loop가 됩니다.
+- MMIO register는 **반드시 `volatile`입니다**. 없으면 `-O2`에서 store가 지워지고 polling loop가 무한 loop가 됩니다.
 - **CMSIS struct 패턴**은 member에 `__IO`가 붙어 있고, offset은 `_Static_assert(offsetof(...))`로 빌드 때 검증할 수 있습니다.
 - **BSRR**과 **bit-band alias**는 store 한 번이라 ISR과의 read-modify-write 경합이 없습니다. QEMU에서 RAM 변수의 `ldr`/`add`/`str` read-modify-write는 ISR 갱신 75번 중 45번을 잃었습니다.
 - **Bit-field는 쓰지 않습니다.** 접근 폭이 컴파일러와 선언 방식에 따라 달라집니다.

@@ -144,7 +144,7 @@ spec 13장은 성능 속성과 권고 지연 목표를 둡니다. 3.1 Table 13-1
 | Type 3 DDR (CXL.mem) | M2S MemWr → S2M NDR Cmp | 40 ns |
 | Host | S2M BISnp → M2S BIRsp | 90 ns |
 
-Type 3 목표는 DDR DIMM에 견줄 만한 단순·소형·저전력 DRAM 디바이스를 상정한 값입니다. WritePull은 보낼 데이터가 이미 출력 버퍼에 준비된 조건이며, Host BISnp 목표는 host가 해당 cache line을 캐시에 갖고 있지 않은 단순한 경우입니다. 느린 미디어나 pooled·multi-port 디바이스에 같은 목표를 강제할 수는 없습니다. 실제 디바이스 측정은 [Embedded Performance Engineering Ch 54](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)와 [Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)의 MICRO 2023 결과를 보세요.
+Type 3 목표는 DDR DIMM에 견줄 만한 단순·소형·저전력 DRAM 디바이스를 상정한 값입니다. WritePull은 보낼 데이터가 이미 출력 버퍼에 준비된 조건이며, Host BISnp 목표는 host가 해당 cache line을 캐시에 갖고 있지 않은 단순한 경우입니다. 느린 미디어나 pooled·multi-port 디바이스에 같은 목표를 강제할 수는 없습니다. 실제 디바이스의 측정값은 [Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)의 MICRO 2023 결과와, direct·switch·pool의 공개 측정값을 모은 [Embedded Performance Engineering 3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)를 보세요.
 
 spec은 이와 함께 디바이스가 CDAT로 지연·대역폭을 보고하고, *QoS Telemetry*(§3.3.4)로 host가 요청 속도를 조절할 수 있다고 설명합니다.
 
@@ -255,7 +255,7 @@ Table 13-2는 *권고 목표*이고, 측정 조건(idle, 핀 기준, IDE 끔)이
 
 다음 단계의 *CXL 깊이 학습*은 *기존 다른 시리즈*에 *분산 추가*된 챕터들이 받습니다:
 
-- [HBM·GDDR 심화 Ch 9~12](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — 메모리 산업 관점
+- [HBM·GDDR 심화 Ch 9~12](/blog/embedded/hardware/hbm/chapter09-cxl-mem) — CXL 메모리의 배치와 손익, 지연과 대역폭, 장치 유형, 풀링
 - [Embedded Performance Engineering Ch 54~56](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency) — 성능 측정·튜닝
 - [Embedded Security Ch 11~13](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide) — 보안 깊이
 - [Modern Embedded Recipes: PCIe에서 CXL로](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl) — 임베디드·implementation

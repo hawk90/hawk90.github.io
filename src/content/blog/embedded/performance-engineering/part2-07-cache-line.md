@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Cache line 활용 = spatial locality 활용"**입니다. 한 번 fetch한 line 안에서 최대한 많은 일을 처리합니다.
+> "**Cache line 활용 = spatial locality 활용**"입니다. 한 번 fetch한 line 안에서 최대한 많은 일을 처리합니다.
 
 ## Cache Line 크기
 
@@ -153,11 +153,15 @@ struct spsc_queue {
 /* Cortex-M7 + DMA receive */
 __attribute__((aligned(32))) uint8_t dma_buf[256];
 
+/* 시작 전: dirty line이 DMA 도중 쫓겨나 받은 데이터를 덮지 않게 버림 */
+SCB_InvalidateDCache_by_Addr((uint32_t *)dma_buf, 256);
 HAL_UART_Receive_DMA(&huart, dma_buf, 256);
-/* ... DMA 완료 후: DMA는 memory에 썼고 CPU cache에는 옛 값이 있을 수 있음 */
+/* ... DMA 완료 후: 그사이 cache에 다시 들어온 옛 값을 버림 */
 SCB_InvalidateDCache_by_Addr((uint32_t *)dma_buf, 256);
 process(dma_buf);
 ```
+
+수신에서는 invalidate를 두 번 합니다. 시작 전의 것은 남아 있던 dirty line이 받은 데이터를 덮는 일을, 완료 뒤의 것은 전송 도중 cache에 다시 들어온 옛 값을 읽는 일을 막습니다. 이유는 [Modern Recipes 2-06](/blog/embedded/modern-recipes/part2-06-arm-cache#dma-방향별-순서)에 있습니다.
 
 ```c
 /* DMA transmit: CPU가 쓴 내용을 memory로 내보낸 뒤 DMA 시작 */

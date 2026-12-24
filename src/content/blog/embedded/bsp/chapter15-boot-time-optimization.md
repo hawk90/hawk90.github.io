@@ -174,7 +174,7 @@ systemctl mask grub-common.service
 
 ## 다음 편 예고
 
-[Ch 16: Buildroot/Yocto와 BSP](/blog/embedded/bsp/chapter16-rootfs)에서는 BSP를 빌드 시스템(Buildroot/Yocto)에 통합하는 방법을 다룹니다. 외부 트리, 메타레이어, 보드별 오버레이를 설계합니다.
+[Ch 16: Buildroot/Yocto와 BSP](/blog/embedded/bsp/chapter16-rootfs)에서는 커널 패치와 설정, 에이전트, 보드 설정 파일을 Buildroot 외부 트리와 Yocto 레이어에 담고, 최종 이미지에 빠짐없이 들어갔는지 확인합니다.
 
 ## 관련 항목
 

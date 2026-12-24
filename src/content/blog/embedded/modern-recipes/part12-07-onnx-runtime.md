@@ -174,7 +174,7 @@ sess = ort.InferenceSession("model.onnx", providers=[trt, "CUDAExecutionProvider
 qnn = ("QNNExecutionProvider", {"backend_path": "/path/to/libQnnHtp.so"})
 ```
 
-`trt_fp16_enable`, `trt_int8_enable`, `trt_engine_cache_enable`, `trt_engine_cache_path`, dynamic shape용 `trt_profile_min_shapes` 등은 `onnxruntime/core/providers/tensorrt/`의 option 정의에 있고, QNN EP는 `backend_path`나 `backend_type` 중 하나로 backend를 고릅니다. TensorRT 11에서 바뀐 precision 처리는 [12-05](/blog/embedded/modern-recipes/part12-05-tensorrt)를 봅니다.
+`trt_fp16_enable`, `trt_int8_enable`, `trt_engine_cache_enable`, `trt_engine_cache_path`, dynamic shape용 `trt_profile_min_shapes` 등은 `onnxruntime/core/providers/tensorrt/`의 option 정의에 있고, QNN EP는 `backend_path`나 `backend_type` 중 하나로 backend를 고릅니다. TensorRT 10.3의 엔진 빌드·출력 검증 절차는 [12-05](/blog/embedded/modern-recipes/part12-05-tensorrt)를 봅니다.
 
 ## Graph 최적화와 ORT format
 

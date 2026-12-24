@@ -300,6 +300,8 @@ public:
 
 interface를 통한 의존성을 둡니다. 운영 환경에서는 `Uart0::instance()`를 주입하고 테스트에서는 `FakeUart`를 주입합니다.
 
+이 예제의 `IUart`는 인터페이스 포인터로 `delete`하지 않습니다. 이런 인터페이스는 소멸자를 `protected`이고 가상이 아니게 두면 실수로 지우는 코드를 컴파일러가 막고, `operator delete`도 링크되지 않습니다. 이때 구현 클래스는 `final`로 둡니다. [Part 5-04](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns)의 `II2c`가 그 예입니다.
+
 ## 자주 보는 함정과 안티패턴
 
 ### 1. Singleton 남용
@@ -455,7 +457,7 @@ Homebrew Clang 23.1.5와 g++-16에서 C++17·ASan·UBSan으로 실행해 둘 다
 ## 관련 항목
 
 - [Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) — Static Init Order Fiasco
-- [Part 3-10: 소유권 모델](/blog/embedded/embedded-cpp/part3-10-ownership-model) — DI와 ownership
+- [Part 3-10: 소유권 모델](/blog/embedded/embedded-cpp/part3-10-ownership-model) — 주입한 참조를 멤버로 오래 빌릴 때의 규칙
 - [C++ 객체 수명](https://eel.is/c++draft/basic.life) — 주입한 참조와 실제 객체의 수명 계약
 
 ## 다음 글 (Part 5 시작)

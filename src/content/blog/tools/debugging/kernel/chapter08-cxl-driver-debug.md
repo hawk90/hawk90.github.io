@@ -325,5 +325,5 @@ Ch 9 — drivers/cxl 코드 분석. 이 장에서 trace로 본 경로를 v6.12 �
 - [Ch 3: ftrace와 tracepoints 활용](/blog/tools/debugging/kernel/chapter03-ftrace-tracepoints)
 - [Ch 4: eBPF·bpftrace로 커널 디버깅](/blog/tools/debugging/kernel/chapter04-ebpf-kernel)
 - [Ch 6: crash와 drgn 분석](/blog/tools/debugging/kernel/chapter06-crash-drgn)
-- [Modern Embedded Recipes Ch 151: Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver)
+- [Modern Embedded Recipes 11-17: Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver)
 - [Embedded Debugging Ch 9: CXL 디바이스 트러블슈팅](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot)

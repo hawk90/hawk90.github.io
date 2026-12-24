@@ -174,7 +174,7 @@ float compute_area(const Shape& s) {
 장점은 다음과 같습니다.
 
 - 이 예제의 대안 클래스에는 가상 함수가 없어 vtable이 없습니다. variant 자체의 타입 분기는 RTTI를 요구하지 않습니다. 대안에 가상 클래스가 들어가면 그 비용은 남습니다.
-- dispatch는 variant가 저장한 index로 정해집니다. 이 글에서는 `std::visit`의 생성 코드를 재지 않았습니다(이 글의 ARM 툴체인에는 `<variant>`가 없습니다).
+- dispatch는 variant가 저장한 index로 정해집니다. 대안 두 개를 `std::visit`으로 나누는 함수를 Arm GNU Toolchain 14.2.Rel1에서 `-Os -fno-exceptions`로 컴파일하니, 번호를 읽고 두 함수 가운데 하나로 뛰는 명령 다섯 개였습니다.
 - value semantics를 가집니다.
 
 단점도 있습니다.
@@ -406,7 +406,7 @@ Homebrew Clang 23.1.5와 g++-16 모두 `-fno-rtti -Wall -Wextra -Werror`로 exit
 ## 관련 항목
 
 - [Part 1-02: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — `-fno-rtti`
-- [Part 2-08: Static Polymorphism](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP
+- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP
 - [Part 4-06: State Machine](/blog/embedded/embedded-cpp/part4-06-state-machine) — std::variant 활용
 - [GCC의 -fno-rtti 옵션과 혼합 빌드 주의](https://gcc.gnu.org/onlinedocs/gcc/C_002b_002b-Dialect-Options.html)
 

@@ -134,7 +134,7 @@ Socket이 여러 개인 시스템에서는 메모리도 socket마다 붙어 있�
 numactl --cpunodebind=0 --membind=0 ./prog
 ```
 
-C에서는 libnuma의 `numa_alloc_local()`, `numa_alloc_onnode()`, `numa_set_membind()`를 씁니다(Debian libnuma-dev 2.0.19의 `/usr/include/numa.h`에서 확인). Node 사이 비용은 이 글의 환경에서 잴 수 없었습니다. Guest의 `numactl --hardware`는 `available: 1 nodes (0)`였습니다. NUMA 배치와 측정은 [4-10](/blog/embedded/performance-engineering/part4-10-smp-analysis#numa-aware-allocation)에서 이어집니다.
+C에서는 libnuma의 `numa_alloc_local()`, `numa_alloc_onnode()`, `numa_set_membind()`를 씁니다(Debian libnuma-dev 2.0.19의 `/usr/include/numa.h`에서 확인). `numa_alloc_onnode()`와 `numa_set_membind()`는 정책을 거는 데 실패해도 반환값으로 알려 주지 않습니다. Node 사이 비용은 이 글의 환경에서 잴 수 없었습니다. Guest의 `numactl --hardware`는 `available: 1 nodes (0)`였습니다. NUMA 배치와 측정은 [4-10](/blog/embedded/performance-engineering/part4-10-smp-analysis#numa-aware-allocation)에서 이어집니다.
 
 ## CXL — Compute Express Link
 
@@ -185,11 +185,14 @@ failed: no PMU supports the memory events
 ```c
 SCB_CleanDCache_by_Addr(tx_buf, len);        /* CPU가 쓴 데이터를 메모리로 */
 start_dma_tx(tx_buf, len);
+
+SCB_InvalidateDCache_by_Addr(rx_buf, len);   /* dirty line이 받은 데이터를 덮지 않게 */
+start_dma_rx(rx_buf, len);
 /* ... DMA 수신 완료 후 ... */
 SCB_InvalidateDCache_by_Addr(rx_buf, len);   /* cache의 옛 사본 버리기 */
 ```
 
-Cortex-M7의 data cache는 DMA controller와 coherent하지 않으므로 송신 전 clean, 수신 후 invalidate를 명시합니다. 두 함수는 CMSIS 5.9.0 `cachel1_armv7.h`에 정의돼 있습니다.
+Cortex-M7의 data cache는 DMA controller와 coherent하지 않으므로 송신 전 clean, 수신 전과 후 invalidate를 명시합니다. 두 함수는 CMSIS 5.9.0 `cachel1_armv7.h`에 정의돼 있습니다.
 
 > ⚠️ False sharing 무시
 
@@ -201,7 +204,7 @@ Cortex-M7의 data cache는 DMA controller와 coherent하지 않으므로 송신 
 buf = malloc(huge);   /* 기본 정책: page를 할당(첫 접근)한 CPU의 node */
 ```
 
-v6.12 `Documentation/admin-guide/mm/numa_memory_policy.rst`에 따르면 부팅 후 기본 정책은 "local allocation"이고, 이는 "the node containing the cpu where the allocation takes place"에서 시작합니다. 그래서 초기화 thread가 버퍼 전체를 먼저 건드리면 다른 node의 worker도 그 node 메모리를 쓰게 됩니다. 다른 node의 thread가 주로 쓸 버퍼라면 `numa_alloc_onnode()`로 그 node에 할당합니다.
+v6.12 `Documentation/admin-guide/mm/numa_memory_policy.rst`에 따르면 부팅 후 기본 정책은 "local allocation"이고, 이는 "the node containing the cpu where the allocation takes place"에서 시작합니다. 그래서 초기화 thread가 버퍼 전체를 먼저 건드리면 다른 node의 worker도 그 node 메모리를 쓰게 됩니다. 다른 node의 thread가 주로 쓸 버퍼라면 그 thread가 먼저 쓰게 하거나 `mbind()`로 node를 지정합니다. `numa_alloc_onnode()`는 정책을 거는 데 실패해도 포인터를 돌려주고, 기본값이 `MPOL_BIND`라 node가 꽉 차면 프로세스가 죽을 수 있습니다. 확인하는 방법은 [8-06](/blog/embedded/modern-recipes/part8-06-numa)에 있습니다.
 
 > ⚠️ PMU 이벤트 번호를 기억으로 쓰기
 

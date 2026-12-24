@@ -185,7 +185,7 @@ pop   {r4, pc}
 .text 48 B                              .text 32 B
 ```
 
-기본 설정은 guard의 첫 바이트를 읽은 뒤 `dmb ish` 배리어를 두고, 초기화되지 않았으면 `__cxa_guard_acquire`로 들어갑니다. 이 함수는 libsupc++가 제공하며 스레드 모델에 맞는 잠금을 씁니다. 플래그를 켜면 배리어와 두 호출이 사라지고 guard에 1을 직접 씁니다. 그래서 동시에 두 실행 흐름이 처음 들어오면 `initialize_counter()`가 두 번 돌 수 있습니다.
+기본 설정은 guard의 첫 바이트를 읽은 뒤 `dmb ish` 배리어를 두고, 초기화되지 않았으면 `__cxa_guard_acquire`로 들어갑니다. 이 함수는 libsupc++가 제공합니다. 스레드를 지원하도록 빌드된 libsupc++는 다른 스레드의 초기화가 끝날 때까지 기다리지만, `arm-none-eabi-g++ -v`가 `Thread model: single`을 출력하는 베어메탈 툴체인에서는 잠그지 않고 초기화 중에 다시 들어오면 오류로 처리합니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#베어메탈의-guard는-잠그지-않습니다)). 플래그를 켜면 배리어와 두 호출이 사라지고 guard에 1을 직접 씁니다. 그래서 동시에 두 실행 흐름이 처음 들어오면 `initialize_counter()`가 두 번 돌 수 있습니다.
 
 상수 초기화의 static int counter=0은 동적 초기화 guard 비용의 예가 아닙니다. 단일 코어도 task 선점·ISR 재진입이 있으므로 동시 초기화가 없다는 근거가 필요합니다.
 

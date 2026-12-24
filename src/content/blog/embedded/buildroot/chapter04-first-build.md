@@ -39,7 +39,7 @@ QEMU는 따로 깔지 않아도 됩니다. 이 defconfig가 `BR2_PACKAGE_HOST_QE
 
 ## 클론 — 안정 릴리스 vs master
 
-매뉴얼 "Release Engineering"에 따르면 Buildroot는 분기마다 릴리스(`.02`, `.05`, `.08`, `.11`)를 내고 매달 bugfix 릴리스를 붙이며, "The first release of each year is a long term support release"입니다. LTS는 *다음 LTS의 첫 bugfix 릴리스*까지 지원되므로, 2026.02.1이 나온 지금 LTS 계열은 2026.02.x입니다. 재현성을 위해 브랜치가 아니라 정확한 태그를 고정합니다.
+Buildroot는 분기마다 릴리스(`.02`, `.05`, `.08`, `.11`)를 내고 매달 bugfix 릴리스를 붙입니다. 2025.02부터는 홀수 해의 `.02`만 LTS이고 3년 지원합니다([Buildroot LTS](https://buildroot.org/lts.html)). 나머지 릴리스는 다음 릴리스가 나올 때까지만 지원합니다. 이 시리즈가 쓴 2026.02.x는 LTS가 아니며 지원이 끝났습니다. 재현성을 위해 브랜치가 아니라 정확한 태그를 고정합니다.
 
 ```text
 $ git clone --depth=1 --branch 2026.02.3 https://gitlab.com/buildroot.org/buildroot.git

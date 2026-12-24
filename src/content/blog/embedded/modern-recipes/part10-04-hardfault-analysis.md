@@ -277,7 +277,7 @@ STM32F405/407의 backup SRAM 4 KB를 쓰려면 clock·write access·backup regul
 | BFSR `IMPRECISERR` | `DISDEFWBUF`로 precise하게 만든 뒤 다시 재현 |
 | UFSR `INVSTATE` | stacked LR 쪽의 분기, 함수 포인터 값의 bit 0(위 CASE 4) |
 | UFSR `DIVBYZERO` | `CCR.DIV_0_TRP`가 켜졌는지, 나누는 값의 출처(위 CASE 5) |
-| UFSR `UNALIGNED` | `CCR.UNALIGN_TRP`가 켜졌는지, packed 구조체 접근 |
+| UFSR `UNALIGNED` | 멈춘 명령이 `LDRD`·`LDM`·`VLDR`인지(언제나 fault), 아니면 `CCR.UNALIGN_TRP`가 켜졌는지([8-02](/blog/embedded/modern-recipes/part8-02-memory-alignment)) |
 | MMFSR `DACCVIOL` + `MMARVALID` | MMFAR 주소가 어느 MPU region인지 |
 | BFSR `STKERR` / MMFSR `MSTKERR` | 예외 진입 때 stacking 실패. stacked frame 자체를 믿지 않는다 |
 

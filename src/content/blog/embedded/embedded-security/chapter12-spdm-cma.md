@@ -77,7 +77,7 @@ lspci -n -vv -s 0000:5e:00.0
 ls /sys/bus/pci/devices/0000:5e:00.0/doe_features/
 ```
 
-명령과 BDF는 조사 예이며 실제 장치에서 실행하지 않았습니다. [Ch 11](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)의 pciutils 3.13.0 fixture에서 본 것처럼 `lspci`는 DOE register(`DOECap`·`DOECtl`·`DOESta`)만 decode하고, mailbox가 어떤 protocol을 지원하는지는 보여 주지 않습니다. 지원 목록은 kernel이 DOE discovery로 얻어 `doe_features`에 적은 값으로 봅니다. vendor ID `0001`은 PCI-SIG입니다(Linux v7.0 `include/linux/pci_ids.h:161`의 `PCI_VENDOR_ID_PCI_SIG`). 하지만 그 위에서 오가는 SPDM message는 DMTF 사양입니다.
+명령과 BDF는 조사 예이며 실제 장치에서 실행하지 않았습니다. [Ch 11](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)의 QEMU 게스트 출력(pciutils 3.13.0)에서 본 것처럼 `lspci`는 DOE register(`DOECap`·`DOECtl`·`DOESta`)만 decode하고, mailbox가 어떤 protocol을 지원하는지는 보여 주지 않습니다. 지원 목록은 kernel이 DOE discovery로 얻어 `doe_features`에 적은 값으로 봅니다. vendor ID `0001`은 PCI-SIG입니다(Linux v7.0 `include/linux/pci_ids.h:161`의 `PCI_VENDOR_ID_PCI_SIG`). 하지만 그 위에서 오가는 SPDM message는 DMTF 사양입니다.
 
 ## CMA — Component Measurement and Authentication
 
@@ -196,6 +196,6 @@ old fw, correctly signed           false
 
 - [Ch 11: PCIe·CXL IDE 분석 — 링크 무결성과 데이터 암호화](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)
 - [Ch 13: CXL TEE 확장](/blog/embedded/embedded-security/chapter13-cxl-tee) (다음 편)
-- [Ch 2: Secure Boot 분석](/blog/embedded/embedded-security/chapter02-secure-boot) — DICE와 같은 chain of trust
+- [Ch 2: Secure Boot 분석](/blog/embedded/embedded-security/chapter02-secure-boot) — 앞 단계가 다음 단계를 검증하는 신뢰 사슬과, 막는 부팅·기록하는 부팅의 차이
 - [Ch 5: OP-TEE — 호출과 저장소 경계](/blog/embedded/embedded-security/chapter05-tee)
 - [원문 — DMTF DSP0274 (SPDM)](https://www.dmtf.org/standards/spdm)

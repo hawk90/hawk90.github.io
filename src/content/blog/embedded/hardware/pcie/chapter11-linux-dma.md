@@ -85,7 +85,7 @@ SMMU가 stage 1 page table을 level 0→1→2로 내려가다 level 2 entry가 0
 
 같은 trace에는 정상 변환의 예도 있습니다. `smmuv3_translate_success ... sid=0x300 iova=0xfffff040 translated=0x8020040`는 igb(03:00.0)의 MSI 쓰기가 IOVA 0xfffff040에서 GICv2m doorbell 0x08020040으로 바뀐 기록입니다. [Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)에서 MSI-X table에 IOVA가 들어 있던 이유가 여기서 직접 보입니다.
 
-한 가지는 설명하지 못했습니다. QEMU trace에는 event queue 인터럽트 발생(`smmuv3_trigger_irq irq=0`)이 1024번 찍혔지만, 게스트의 `/proc/interrupts`에서 `arm-smmu-v3-evtq` 카운트는 실험 전후 344로 같았고 `arm-smmu-v3 ... event 0x10 received` 로그도 없었습니다. Linux v6.12 `arm_smmu_evtq_thread()`(`drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c:1820-`)는 stall이 아닌 translation fault를 rate limit 안에서 로그로 남기게 되어 있으므로, 이 VM에서 event가 커널까지 전달되지 않은 원인은 확인하지 못했습니다. 실제 시스템에서 IOMMU fault를 찾을 때 게스트 로그가 비어 있다는 사실만으로 fault가 없었다고 판단하면 안 된다는 예로 남깁니다.
+한 가지는 설명하지 못했습니다. QEMU trace에는 event queue 인터럽트 발생(`smmuv3_trigger_irq irq=0`)이 1024번 찍혔지만, 게스트의 `/proc/interrupts`에서 `arm-smmu-v3-evtq` 카운트는 실험 전후 344로 같았고 `arm-smmu-v3 ... event 0x10 received` 로그도 없었습니다. Linux v6.12 `arm_smmu_evtq_thread()`(`drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c:1820-`)는 stall이 아닌 translation fault를 rate limit 안에서 로그로 남기게 되어 있으므로, 이 VM에서 event가 커널까지 전달되지 않은 원인은 확인하지 못했습니다. QEMU 11.2.0과 커널 6.12.122로 같은 구성을 부팅하면 SMMU event가 `dmesg`에 기록됩니다([Ch 13](/blog/embedded/hardware/pcie/chapter13-virtualization-2)). 앞의 결과는 QEMU 11.1.3에서 본 것입니다. 실제 시스템에서 IOMMU fault를 찾을 때 게스트 로그가 비어 있다는 사실만으로 fault가 없었다고 판단하면 안 된다는 예로 남깁니다.
 
 ## BAR 매핑과 DMA 매핑은 반대쪽 접근을 준비한다
 
@@ -191,7 +191,7 @@ IOMMUFD는 `/dev/iommu`로 I/O 주소 공간(IOAS)과 hardware page table(HWPT) 
 
 - 변환 domain에서 EDU의 28비트 DMA 주소로 coherent·streaming 4 KiB와 SG 8 KiB 왕복의 전체 데이터가 일치했습니다.
 - IOMMU를 identity로 바꾸자 28비트 DMA mask가 RAM(0x40000000부터)에 닿지 못해 `dma_set_mask()`가 `-EIO`를 냈습니다.
-- 매핑하지 않은 IOVA로의 DMA는 SMMU translation fault 1024번으로 막혔지만, 이 VM의 게스트 로그에는 SMMU event가 나오지 않았습니다.
+- 매핑하지 않은 IOVA로의 DMA는 SMMU translation fault 1024번으로 막혔지만, QEMU 11.1.3에서는 게스트 로그에 SMMU event가 나오지 않았습니다.
 - SG는 장치에 반환 count개, unmap·sync에는 원래 `nents`를 씁니다.
 - ACS가 없는 switch port 아래 장치는 port와 같은 IOMMU group에 묶였습니다.
 - 사용한 6.12.118 커널은 SMMUv3 SVA와 IOMMUFD가 꺼져 있습니다. 배포판 전체의 기본값으로 일반화하지 않습니다.
