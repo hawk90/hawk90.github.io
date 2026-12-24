@@ -27,7 +27,7 @@ topics: ["embedded"]
 
 ### Weight 메모리
 
-llama.cpp `tools/quantize/README.md`의 Llama 3.1 8B 표와 Hugging Face의 Phi-3-mini GGUF 파일 크기입니다([12-04](/blog/embedded/modern-recipes/part12-04-quantization)).
+llama.cpp `tools/quantize/README.md`의 Llama 3.1 8B 표와 Hugging Face의 Phi-3-mini GGUF 파일 크기입니다.
 
 | 모델 | 변형 | bits/weight | 크기 |
 |------|------|------------:|-----:|
