@@ -60,14 +60,7 @@ console.log('PASS part2-03 extracted predictor-state fence and CVE distinction')
 
 // 2-04 has its own check: verify-performance-engineering-overlap.mjs
 
-const cache = readFileSync(path.join(dir, 'part2-05-cache-basics.md'), 'utf8');
-assert.match(cache, /20\s+10\s+6\s+\(가정: 64 KiB direct-mapped cache/);
-assert.match(fenceAfterHeading(cache, '## Direct Mapped Cache', 'text'), /conflict!/);
-assert.equal(64 * 1024 / 64, 1024);
-assert.equal(Math.log2(1024), 10);
-assert.notEqual(Math.log2(1024), 8);
-assert.match(cache, /Cortex-M4 코어 자체에는 L1 cache가 없습니다/);
-console.log('PASS part2-05 extracted mapping fence; negative 8-bit index rejected');
+// 2-05 has its own check: verify-performance-engineering-cache-capacity.mjs
 
 const miss = readFileSync(path.join(dir, 'part2-06-cache-miss.md'), 'utf8');
 const conflict = fenceAfterHeading(miss, '## Conflict Miss', 'c');

@@ -119,7 +119,7 @@ M2 Pro의 성능 코어는 L1 데이터 캐시 128 KB, 네 코어가 나눠 쓰�
 | 2-02 | [Pipeline Stall 분석](/blog/embedded/performance-engineering/part2-02-pipeline-stall) | data·structural·control hazard |
 | 2-03 | [Branch Prediction](/blog/embedded/performance-engineering/part2-03-branch-prediction) | 예측기 구조, misprediction 비용 |
 | 2-04 | [Speculative Execution](/blog/embedded/performance-engineering/part2-04-speculative-execution) | miss를 겹쳐 기다리는 조건, 분기와 barrier가 겹치기에 주는 영향 |
-| 2-05 | [Cache 기초](/blog/embedded/performance-engineering/part2-05-cache-basics) | L1/L2/L3, inclusive vs exclusive |
+| 2-05 | [Cache 기초](/blog/embedded/performance-engineering/part2-05-cache-basics) | 캐시를 조금 넘칠 때의 miss, set·way·교체 정책 |
 | 2-06 | [Cache Miss 분석](/blog/embedded/performance-engineering/part2-06-cache-miss) | Compulsory, capacity, conflict |
 | 2-07 | [Cache Line 최적화](/blog/embedded/performance-engineering/part2-07-cache-line) | line 수로 정하는 배치와 prefetch |
 | 2-08 | [Memory Bandwidth](/blog/embedded/performance-engineering/part2-08-memory-bandwidth) | 대역폭 측정, 병목 진단 |
