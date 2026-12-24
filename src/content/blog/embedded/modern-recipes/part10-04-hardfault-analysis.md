@@ -138,7 +138,7 @@ CFSR(Configurable Fault Status Register, `0xE000ED28`) 32비트는 세 sub-regis
 | BFSR `[15:8]` | bit 11 | `UNSTKERR` | 예외 복귀(unstacking) 중 bus fault |
 | BFSR `[15:8]` | bit 12 | `STKERR` | 예외 진입(stacking) 중 bus fault |
 | BFSR `[15:8]` | bit 15 | `BFARVALID` | BFAR에 주소 적힘 |
-| MMFSR `[7:0]` | bit 0 | `IACCVIOL` | 명령 fetch MPU violation |
+| MMFSR `[7:0]` | bit 0 | `IACCVIOL` | 실행 금지(XN) 영역이나 MPU가 막은 곳에서 명령 fetch |
 | MMFSR `[7:0]` | bit 1 | `DACCVIOL` | data access MPU violation |
 | MMFSR `[7:0]` | bit 7 | `MMARVALID` | MMAR에 주소 적힘 |
 
