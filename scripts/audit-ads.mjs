@@ -19,7 +19,7 @@
 //     takes ?giscus=<session> out of the URL before adsbygoogle.js can run.
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { load } from 'cheerio';
+import { $, $$, closest, matches, parseHtml, siblingsAfter, textOf } from '../src/lib/html-dom.mjs';
 
 const DIST = 'dist';
 
@@ -61,31 +61,30 @@ let routerPages = 0;
 for await (const file of htmlFiles(DIST)) {
   const html = await readFile(file, 'utf8');
   const page = relative(DIST, file);
-  const $ = load(html);
+  const tree = parseHtml(html);
   pages++;
 
-  const adScripts = $('script[src*="adsbygoogle.js"]').toArray();
-  const csp = $('meta[http-equiv="Content-Security-Policy" i]').first();
-  const adsPolicy = csp.is('[data-csp-ads]');
-  if ($('meta[name="astro-view-transitions-enabled"]').length) routerPages++;
+  const adScripts = $$('script[src*="adsbygoogle.js"]', tree);
+  const csp = $('meta[http-equiv="Content-Security-Policy" i]', tree);
+  const adsPolicy = csp !== null && matches(csp, '[data-csp-ads]');
+  if ($('meta[name="astro-view-transitions-enabled"]', tree)) routerPages++;
 
   if (adScripts.length) {
     adPages++;
     if (adScripts.length > 1) failures.push(`${page}: ${adScripts.length} adsbygoogle.js scripts`);
     for (const el of adScripts) {
       if (el.attribs.async === undefined) failures.push(`${page}: adsbygoogle.js is not async`);
-      if ($(el).closest('head').length === 0) failures.push(`${page}: adsbygoogle.js outside <head>`);
+      if (!closest(el, 'head')) failures.push(`${page}: adsbygoogle.js outside <head>`);
       const src = new URL(el.attribs.src, 'https://example.invalid');
       if (client && src.searchParams.get('client') !== client) {
         failures.push(`${page}: adsbygoogle.js client=${src.searchParams.get('client')} but ads.txt says ${client}`);
       }
     }
     if (excluded(page)) failures.push(`${page}: ad code on a page under ADS_CONFIG.excludePaths`);
-    if ($('.giscus-wrapper').length) {
-      const scrubber = $('head script:not([src])').filter((_, el) => /giscus-session/.test($(el).text())).first();
-      const adScript = $(adScripts[0]);
-      if (!scrubber.length) failures.push(`${page}: giscus and ad code without the ?giscus= scrubber`);
-      else if (scrubber.nextAll().filter((_, el) => el === adScripts[0]).length === 0 && adScript.length) {
+    if ($('.giscus-wrapper', tree)) {
+      const scrubber = $$('head script:not([src])', tree).find((el) => /giscus-session/.test(textOf(el)));
+      if (!scrubber) failures.push(`${page}: giscus and ad code without the ?giscus= scrubber`);
+      else if (!siblingsAfter(scrubber).includes(adScripts[0])) {
         failures.push(`${page}: ?giscus= scrubber comes after adsbygoogle.js`);
       }
     }
@@ -94,9 +93,9 @@ for await (const file of htmlFiles(DIST)) {
     failures.push(`${page}: ads CSP on a page without ad code`);
   }
 
-  if ($('ins.adsbygoogle').length) failures.push(`${page}: static ad slot <ins class="adsbygoogle">`);
+  if ($('ins.adsbygoogle', tree)) failures.push(`${page}: static ad slot <ins class="adsbygoogle">`);
 
-  const account = $('meta[name="google-adsense-account"]').attr('content');
+  const account = $('meta[name="google-adsense-account"]', tree)?.attribs.content;
   if (account !== undefined && client && account !== client) {
     failures.push(`${page}: google-adsense-account=${account} but ads.txt says ${client}`);
   }

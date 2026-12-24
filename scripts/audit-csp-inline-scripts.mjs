@@ -4,7 +4,7 @@
 //
 // src/lib/csp-inline-script-hashes.mjs adds the hashes at astro:build:done. If
 // that integration is dropped, or its output is wrong, the site still builds —
-// so this reads the built HTML independently (parse5 via cheerio, a different
+// so this reads the built HTML independently (parse5, a different
 // parser from the integration's htmlparser2) and fails when:
 //   - a page has executable inline scripts but no CSP meta in <head>, more than
 //     one CSP meta, or a script-src-elem directive (not handled by the tooling);
@@ -23,7 +23,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { load } from 'cheerio';
+import { $, $$, closest, parseHtml } from '../src/lib/html-dom.mjs';
 import { EXECUTABLE_SCRIPT_TYPES, ADS_MARKER } from '../src/lib/csp-inline-script-hashes.mjs';
 
 const DIST = 'dist';
@@ -57,11 +57,10 @@ const routerPolicies = new Map();
 for await (const file of htmlFiles(DIST)) {
   const html = await readFile(file, 'utf8');
   if (!/<script|content-security-policy/i.test(html)) continue;
-  const $ = load(html);
-  const router = $('meta[name="astro-view-transitions-enabled"]').length > 0;
+  const tree = parseHtml(html);
+  const router = $('meta[name="astro-view-transitions-enabled"]', tree) !== null;
 
-  const inline = $('script')
-    .toArray()
+  const inline = $$('script', tree)
     .filter((el) => el.attribs.src === undefined)
     .filter((el) => EXECUTABLE_SCRIPT_TYPES.has((el.attribs.type ?? '').split(';')[0].trim().toLowerCase()))
     .map((el) => el.children.map((child) => ('data' in child ? child.data : '')).join(''));
@@ -71,10 +70,9 @@ for await (const file of htmlFiles(DIST)) {
   pages++;
 
   const page = relative(DIST, file);
-  const metas = $('meta')
-    .toArray()
+  const metas = $$('meta', tree)
     .filter((el) => (el.attribs['http-equiv'] ?? '').toLowerCase() === 'content-security-policy');
-  if (metas.length !== 1 || $(metas[0]).closest('head').length === 0) {
+  if (metas.length !== 1 || !closest(metas[0], 'head')) {
     failures.push(`${page}: expected exactly one CSP meta in <head>, found ${metas.length}`);
     continue;
   }

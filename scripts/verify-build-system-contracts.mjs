@@ -43,8 +43,6 @@ include(CheckCXXSourceCompiles)
 check_cxx_source_compiles("static_assert(__cplusplus >= 201703L, \\\"C++17 required\\\"); int main(){}" HAS_CXX17)
 file(WRITE "\${CMAKE_BINARY_DIR}/result" "\${HAS_CXX17}")
 `);
-// CMake's quoted source needs literal C++ quotes after parsing.
-put('probe/CMakeLists.txt', readFileSync(join(work, 'probe/CMakeLists.txt'), 'utf8').replaceAll('\\\"', '\\"'));
 run('cmake', ['-S', 'probe', '-B', 'probe-cache', '-G', 'Ninja', '-DCMAKE_CXX_STANDARD=17']);
 assert.equal(readFileSync(join(work, 'probe-cache/result'), 'utf8'), '1');
 run('cmake', ['-S', 'probe', '-B', 'probe-cache', '-DCMAKE_CXX_STANDARD=11']);

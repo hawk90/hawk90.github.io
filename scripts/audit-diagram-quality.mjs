@@ -3,7 +3,7 @@
 // to audit-diagram-assets; this report surfaces candidates for human review.
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { relative } from 'node:path';
-import { load } from 'cheerio';
+import { $, $$, parseXml } from '../src/lib/html-dom.mjs';
 
 const root = 'public/images/blog';
 const referenceArg = process.argv.find((arg) => arg.startsWith('--reference='))?.slice(12);
@@ -18,18 +18,19 @@ async function walk(dir) {
 await walk(root);
 
 function metrics(source) {
-  const $ = load(source, { xmlMode: true });
-  const svg = $('svg').first();
-  const viewBox = (svg.attr('viewBox') || '').trim().split(/\s+/).map(Number);
+  const tree = parseXml(source);
+  const svg = $('svg', tree, { xmlMode: true });
+  const count = (selector) => $$(selector, tree, { xmlMode: true }).length;
+  const viewBox = (svg?.attribs.viewBox || '').trim().split(/\s+/).map(Number);
   const width = viewBox[2] || 0, height = viewBox[3] || 0;
   const scales = [...source.matchAll(/<use\b[^>]*(?:xlink:)?href="#glyph-[^" ]+"[^>]*transform="matrix\(([-\d.]+),\s*([-\d.]+),\s*([-\d.]+),\s*([-\d.]+),/g)]
     .map(([, a, b, c, d]) => Math.max(Math.hypot(+a, +b), Math.hypot(+c, +d)));
   const colors = new Set((source.match(/(?<!&)#(?:[0-9a-f]{3}|[0-9a-f]{6})\b/gi) || []).map((x) => x.toLowerCase()));
   return {
     width, height, aspect: width && height ? +(width / height).toFixed(3) : 0,
-    rects: $('rect').length, paths: $('path').length, glyphs: (source.match(/<use\b[^>]*(?:xlink:)?href="#glyph-/g) || []).length,
-    colors: colors.size + new Set(source.match(/rgb\([^)]*\)/gi) || []).size, gradients: $('linearGradient, radialGradient').length,
-    filters: $('filter').length, clipPaths: $('clipPath').length,
+    rects: count('rect'), paths: count('path'), glyphs: (source.match(/<use\b[^>]*(?:xlink:)?href="#glyph-/g) || []).length,
+    colors: colors.size + new Set(source.match(/rgb\([^)]*\)/gi) || []).size, gradients: count('linearGradient, radialGradient'),
+    filters: count('filter'), clipPaths: count('clipPath'),
     opacity: [...source.matchAll(/(?<![-\w])opacity\s*=\s*"([^" ]+)"/g)].filter(([, value]) => value !== '1').length,
     minGlyphScale: scales.length ? +Math.min(...scales).toFixed(3) : null,
     medianGlyphScale: scales.length ? +scales.sort((a, b) => a - b)[Math.floor(scales.length / 2)].toFixed(3) : null,
