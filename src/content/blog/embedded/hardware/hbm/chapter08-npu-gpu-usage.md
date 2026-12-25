@@ -159,7 +159,7 @@ AI 가속기 카드의 *HBM 구성*입니다. stack 구성은 벤더가 공개�
 | NVIDIA H100 SXM5 | HBM3 | 5 stack ([Hopper 구조 설명](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)) | 80 GB | 3.35 TB/s | 최대 700 W |
 | NVIDIA H200 SXM | HBM3e | — | 141 GB | 4.8 TB/s | 최대 700 W |
 | NVIDIA B200 | HBM3e | — | 180 GB | 8 TB/s | — (DGX B200 시스템 최대 ~14.3 kW) |
-| AMD Instinct MI300X | HBM3 | — | 192 GB | 5.3 TB/s | 최대 TBP 750 W |
+| AMD Instinct MI300X | HBM3 | 8 stack (8,192-bit ÷ 1,024-bit) | 192 GB | 5.3 TB/s | 최대 TBP 750 W |
 | AMD Instinct MI325X | HBM3E | — | 256 GB | 6 TB/s | TBP 1000 W peak |
 | Google TPU v5p | HBM | — | 95 GiB (물리 96 GiB) | 2,765 GB/s | — |
 
@@ -245,5 +245,5 @@ decode는 토큰마다 *weight 전체를 읽어야* 합니다. [Ch 5](/blog/embe
 ## 관련 항목
 
 - [Ch 1: HBM과 GDDR의 분기점](/blog/embedded/hardware/hbm/chapter01-overview)
-- [Ch 5: 대역폭 계산과 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
+- [Ch 5: 메모리 대역폭 병목 분석](/blog/embedded/hardware/hbm/chapter05-bandwidth-bottleneck)
 - [Ch 7: 메모리 컨트롤러 인터페이스](/blog/embedded/hardware/hbm/chapter07-memory-controller)

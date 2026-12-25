@@ -58,21 +58,9 @@ assert.match(branch, /CVE-2017-5753\/5715/);
 assert.doesNotMatch(branch, /256 entry × 4-way set associative 구조/);
 console.log('PASS part2-03 extracted predictor-state fence and CVE distinction');
 
-const rob = fenceAfterHeading(
-  readFileSync(path.join(dir, 'part2-04-speculative-execution.md'), 'utf8'),
-  '## Reorder Buffer (ROB)', 'text',
-);
-assert.ok(rob.indexOf('[ldr ⏳') < rob.indexOf('[add ✓') && rob.indexOf('[add ✓') < rob.indexOf('[sub ✓'));
-console.log('PASS part2-04 extracted ROB example preserves program order');
+// 2-04 has its own check: verify-performance-engineering-overlap.mjs
 
-const cache = readFileSync(path.join(dir, 'part2-05-cache-basics.md'), 'utf8');
-assert.match(cache, /20\s+10\s+6\s+\(가정: 64 KiB direct-mapped cache/);
-assert.match(fenceAfterHeading(cache, '## Direct Mapped Cache', 'text'), /conflict!/);
-assert.equal(64 * 1024 / 64, 1024);
-assert.equal(Math.log2(1024), 10);
-assert.notEqual(Math.log2(1024), 8);
-assert.match(cache, /Cortex-M4 코어 자체에는 L1 cache가 없습니다/);
-console.log('PASS part2-05 extracted mapping fence; negative 8-bit index rejected');
+// 2-05 has its own check: verify-performance-engineering-cache-capacity.mjs
 
 const miss = readFileSync(path.join(dir, 'part2-06-cache-miss.md'), 'utf8');
 const conflict = fenceAfterHeading(miss, '## Conflict Miss', 'c');
@@ -82,11 +70,7 @@ assert.ok(5 > 4, 'five same-set lines exceed a four-way set');
 assert.match(miss, /random access가 매번 cache miss를 일으키는 것은 아니며/);
 console.log('PASS part2-06 extracted conflict example and associativity positive/negative model');
 
-const layout = readFileSync(path.join(dir, 'part2-07-cache-line.md'), 'utf8');
-assert.match(fenceAfterHeading(layout, '## False Sharing 방지', 'c'), /atomic_int producer_count/);
-assert.match(layout, /penalty 또는 fault 여부는 target core/);
-assert.match(layout, /non-temporal hint/);
-console.log('PASS part2-07 extracted false-sharing fence and target-dependent claims');
+// part2-07 has its own check: scripts/verify-performance-engineering-cache-line.mjs
 
 const bandwidth = readFileSync(path.join(dir, 'part2-08-memory-bandwidth.md'), 'utf8');
 const roofline = fenceAfterHeading(bandwidth, '## Roofline Model', 'c');

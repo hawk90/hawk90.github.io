@@ -2,7 +2,7 @@
 title: "Practical RTOS Internals — 실시간 커널 내부 분석 시리즈 소개"
 slug: "embedded/rtos/practical-internals/00-preface"
 date: 2026-05-04T09:00:00
-description: "RTOS를 사용하는 것이 아니라 이해하고 구현하는 법. Scheduler, context switch, memory allocator의 내부 동작을 소스 코드 수준에서 분석합니다."
+description: "태스크가 왜 늦게 깨어나는지, 남은 heap이 있는데 할당이 왜 실패하는지를 커널 소스에서 찾습니다. FreeRTOS의 xSemaphoreTake()로 소스 읽는 다섯 단계를 연습하고, 본문 52편을 증상별로 안내합니다."
 series: "Practical RTOS Internals"
 seriesOrder: 0
 tags: [rtos, freertos, zephyr, scheduler, context-switch, embedded, arm, risc-v]
@@ -11,233 +11,186 @@ featured: true
 topics: ["embedded", "embedded/rtos"]
 ---
 
-## 이 시리즈를 쓰는 이유
-
 ```c
-xTaskCreate(vTaskFunction, "Task", 128, NULL, 1, NULL);
+xSemaphoreTake(xSensorReady, pdMS_TO_TICKS(10));
 ```
 
-FreeRTOS를 처음 배울 때 만나는 첫 줄입니다. Task를 만들고, Queue를 쓰고, Semaphore를 사용하는 법까지 배우면 제품 코드는 돌아갑니다. 그런데 API 사용법만으로는 아래 질문에 답할 수 없습니다.
+FreeRTOS를 쓰면 이런 줄을 하루에도 몇 번씩 적습니다. semaphore가 오면 깨어나고, 10 ms 안에 안 오면 포기한다는 뜻입니다. API 설명은 여기까지입니다. 그런데 제품에서 생기는 질문은 그다음에 있습니다.
 
-실무에서 생기는 질문은 이런 것들입니다.
+- 신호를 보냈는데 태스크가 왜 이렇게 늦게 깨어나지?
+- 검사하고 잠드는 그 사이에 신호가 오면 어떻게 되지?
+- 여러 태스크가 기다리면 누가 먼저 받지?
 
-- "context switch가 정확히 어떻게 일어나지?"
-- "이 task가 왜 이렇게 늦게 깨어나지?"
-- "메모리가 fragmentation 되는 것 같은데..."
-- "tickless 모드에서 타이머가 왜 정확하지 않지?"
+이 시리즈는 FreeRTOS와 Zephyr를 중심으로 RTOS(Real-Time Operating System)의 소스를 열어 이런 질문에 답합니다. 본문은 5개 Part 52편입니다. 이 소개 글에서는 지금 겪는 문제에 맞는 글을 고르고, 커널 소스를 읽는 순서를 함수 하나로 연습합니다.
 
-API 사용법을 아는 것과 **내부 동작을 이해하는 것**은 완전히 다른 차원의 문제입니다. 이 시리즈는 FreeRTOS, Zephyr, RT-Thread의 소스 코드를 직접 분석하며 이 질문들에 답합니다.
+## 읽기 전에 알아 둘 것
 
-## 대상 독자
+C의 포인터·구조체·함수 포인터를 읽을 수 있으면 됩니다. RTOS를 한 번이라도 써 봤다면 좋지만, 처음이라면 태스크와 스케줄러부터 설명하는 Part 1에서 시작합니다. Part 2의 컨텍스트 스위치 글은 레지스터와 스택을 다루므로 Arm이나 RISC-V 어셈블리를 조금 읽을 수 있으면 편합니다. API를 언제 어떻게 쓰는지가 먼저 궁금하면 [Modern Embedded Recipes Part 6](/blog/embedded/modern-recipes/part6-01-rtos-decision)이 더 가깝습니다.
 
-1. **RTOS 사용 경험이 있는 엔지니어**
-   - API는 쓸 줄 알지만 내부 동작이 궁금한 분
-   - "왜 이렇게 동작하지?"에 답을 찾고 싶은 분
+## 지금 겪는 문제에서 시작합니다
 
-2. **자신만의 RTOS를 만들어보고 싶은 분**
-   - 학습 목적의 mini-RTOS 구현
-   - 기존 RTOS 커스터마이징
+| 증상이나 질문 | 읽을 순서 | 그 글이 보여 주는 것 |
+|---|---|---|
+| 태스크가 늦게 깨어납니다 | [추적](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability) → [지연 구간 재기](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency) → [우선순위 역전](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) | 늦은 태스크가 아니라 그 사이에 CPU를 쓴 코드를 찾습니다 |
+| ISR(Interrupt Service Routine)에서 깨운 태스크가 다음 tick(커널의 주기 인터럽트)에야 돕니다 | [ISR-safe API](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) → [인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) | `portYIELD_FROM_ISR()`을 빠뜨렸을 때의 차이를 실행으로 확인합니다 |
+| mutex를 놓았는데도 태스크의 우선순위가 원래대로 내려오지 않습니다 | [우선순위 상속](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) | FreeRTOS는 mutex를 여러 개 쥐고 있으면 마지막 하나를 놓을 때 되돌립니다 |
+| 두 태스크만 멈추고 나머지는 멀쩡합니다 | [데드락](/blog/embedded/rtos/practical-internals/part3-10-deadlock) | 쥔 태스크는 커널 API로, 기다리는 대상은 직접 남긴 기록으로 읽어 그립니다 |
+| free heap이 충분한데 할당이 실패합니다 | [메모리 요구사항](/blog/embedded/rtos/practical-internals/part4-01-realtime-memory) → [heap_1~5](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap) → [메모리 풀](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | 남은 용량이 아니라 가장 큰 빈 block을 봅니다 |
+| 스택 검사를 켰는데 못 잡고 HardFault가 납니다 | [스택 오버플로](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) | 검사가 도는 시점과, 검사마다 놓치는 넘침이 다릅니다 |
+| 타이머 콜백이 몰려서 실행됩니다 | [Software Timer](/blog/embedded/rtos/practical-internals/part4-09-software-timer) | 콜백은 데몬 태스크 하나가 차례로 부릅니다 |
+| 저전력에서 tick이 필요 이상으로 깨웁니다 | [Tickless](/blog/embedded/rtos/practical-internals/part2-09-tickless) | 한 번에 건너뛸 수 있는 tick 수의 상한을 계산합니다 |
+| 코어를 둘로 늘리자 멀쩡하던 코드가 깨집니다 | [SMP 설계](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos) → [Spinlock](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | 인터럽트를 막아도 다른 코어는 막지 못합니다 |
+| 어느 RTOS를 쓸지 정해야 합니다 | [선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide) | 점수를 매기기 전에 못 쓰는 후보부터 뺍니다 |
 
-3. **RTOS 선택/평가를 해야 하는 분**
-   - FreeRTOS vs Zephyr vs ThreadX
-   - 프로젝트에 맞는 RTOS 선택 기준
+## 커널 소스를 읽는 다섯 단계
 
-## 시리즈 구성
+커널 소스는 함수가 서로 얽혀 있어 첫 줄부터 읽으면 길을 잃습니다. 어느 RTOS든 다음 순서로 읽으면 길을 찾기 쉽습니다. 맨 위의 `xSemaphoreTake()`로 한 번 따라가 보겠습니다. 줄 번호는 [FreeRTOS V11.2.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.2.0)이고, 포트는 Cortex-M4F용 `GCC/ARM_CM4F`입니다.
 
-**총 5개 Part의 본문 52편과 이 소개 글 1편**으로 구성됩니다.
+| 단계 | 소스에서 찾은 것 | 알게 되는 것 |
+|---|---|---|
+| 1. 공개 API의 입구 | `semphr.h:298`. `xQueueSemaphoreTake()`를 부르는 매크로입니다 | semaphore 전용 코드가 아니라 큐 코드(`queue.c`)로 들어갑니다 |
+| 2. 자료구조 | `queue.c:103`의 `QueueDefinition`. 개수 `uxMessagesWaiting`과 기다리는 태스크 목록 `xTasksWaitingToReceive`가 있습니다 | semaphore의 count는 큐에 든 항목 수입니다 |
+| 3. 임계 구역 | `queue.c:1684`에서 들어가 개수를 확인하고 줄입니다. 개수가 0이면 `1771`에서 스케줄러를 멈추고 `1772`에서 큐를 잠급니다 | 짧은 검사는 인터럽트를 막고, 긴 대기 등록은 인터럽트를 열어 둔 채 합니다 |
+| 4. 스케줄러가 끼는 곳 | `queue.c:1781`에서 비었는지 **다시** 확인하고, `1802`에서 대기 목록에 넣고, `1805`에서 스케줄러를 다시 켭니다 | 잠드는 결정은 여기서 납니다 |
+| 5. 아키텍처 코드 | `portmacro.h:88`의 `portYIELD()`가 컨텍스트 스위치에 쓰는 Cortex-M 예외인 PendSV를 요청하고, `port.c:504`의 핸들러가 레지스터를 바꿉니다 | 실제 전환은 예외 핸들러에서 일어납니다 |
 
-RTOS의 핵심 개념부터 소스 코드 분석, 직접 구현, RTOS 비교까지 체계적으로 다룹니다.
+다섯 단계를 지나면 처음 질문의 답이 보입니다.
 
----
+**검사와 잠들기 사이에 신호가 오면?** 3단계의 검사가 끝나고 4단계에서 잠들기 전에 ISR이 semaphore를 줄 수 있습니다. 그래서 커널은 먼저 큐를 잠그고(1772행), 1781행에서 개수를 한 번 더 확인합니다. 큐가 잠긴 동안 ISR이 신호를 주면 개수는 바로 늘지만, 기다리는 태스크를 깨우는 일은 `cTxLock`에 적어 두었다가 `prvUnlockQueue()`(1803행)에서 합니다. 잠그고 다시 확인하는 이 과정을 빼고 비슷한 대기 함수를 직접 만들면, 신호가 이미 와 있는데도 깨어나지 못하고 계속 자는 일이 가끔 생깁니다. 자세한 과정은 [semaphore 내부 구현](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl)에 있습니다.
 
-### Part 1: RTOS Fundamentals (10개)
+**누가 먼저 받나?** 1802행이 부르는 `vTaskPlaceOnEventList()`(`tasks.c:5296`)는 대기 목록에 우선순위 순으로 넣습니다. 먼저 기다린 태스크가 아니라 우선순위가 높은 태스크가 먼저 깨어납니다. 우선순위가 같으면 먼저 기다린 쪽이 먼저입니다.
 
-RTOS의 핵심 개념과 기초를 다룹니다.
+**왜 늦게 깨어나나?** 5단계의 PendSV는 다른 ISR이 모두 끝나고 임계 구역이 열린 뒤에야 실행됩니다. 깨우는 쪽 코드가 빨라도 그 구간이 길면 늦습니다. 전환이 일어나도 더 높은 우선순위 태스크가 준비돼 있으면 그쪽이 먼저 돕니다. 이 구간을 재는 법이 [Scheduler Latency 측정](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency)입니다.
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 1-01 | RTOS가 필요한 이유 | 슈퍼루프의 한계, 실시간 요구사항 |
-| 1-02 | Task와 Thread 개념 | TCB, 상태 머신, 생명 주기 |
-| 1-03 | 스케줄링 알고리즘 | RR, Priority-based, EDF, Rate Monotonic |
-| 1-04 | Preemption과 Cooperation | 선점형 vs 협력형, trade-off |
-| 1-05 | 인터럽트와 RTOS | ISR context, deferred processing |
-| 1-06 | 동기화 기초 | Critical section, mutual exclusion |
-| 1-07 | 세마포어 개념 | Counting, binary, 사용 패턴 |
-| 1-08 | 뮤텍스 개념 | Ownership, recursive, priority inheritance |
-| 1-09 | 큐와 메시지 패싱 | Producer-consumer, mailbox |
-| 1-10 | 실시간성 분석 | Latency, jitter, deadline, WCET |
+Zephyr의 `k_sem_take()`도 같은 다섯 가지를 찾으며 읽습니다. 비교는 [Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source)에서 합니다.
 
----
+## 어디까지 믿을 수 있나
 
-### Part 2: Scheduler & Context Switch (11개)
+소스를 읽어 알 수 있는 것과, 보드에서 제때 끝난다는 보장은 다릅니다. 글마다 어떤 방법으로 확인했는지 적으므로 아래 기준으로 읽습니다.
 
-RTOS의 심장인 스케줄러와 컨텍스트 스위치를 깊이 분석합니다.
+| 확인 방법 | 말할 수 있는 것 | 말할 수 없는 것 |
+|---|---|---|
+| 소스 읽기 | 그 버전과 설정에서 코드가 가는 길 | 걸리는 시간 |
+| QEMU나 PC에서 실행 | 실행한 입력에서의 순서와 반환값 | 보드에서의 시간 |
+| 보드에서 측정 | 그 클록·부하·기간에 본 가장 긴 시간 | 앞으로도 그보다 길지 않다는 보장 |
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 2-01 | Ready List 자료구조 | 연결 리스트, 비트맵, O(1) 스케줄러 |
-| 2-02 | Blocked List 자료구조 | 타임아웃 관리, 정렬 방식 |
-| 2-03 | Scheduler 알고리즘 구현 | 다음 task 선택 로직 |
-| 2-04 | Context Switch 원리 | 레지스터 저장/복원, 스택 프레임 |
-| 2-05 | ARM Cortex-M Context Switch | PendSV, 어셈블리 분석 |
-| 2-06 | ARMv7-A Context Switch | AArch32 모드, SVC, banked register |
-| 2-07 | RISC-V Context Switch | ECALL, mret, CSR |
-| 2-08 | Tick과 타이머 | SysTick, 하드웨어 타이머 연동 |
-| 2-09 | Tickless 모드 구현 | 저전력, 타이머 보상 알고리즘 |
-| 2-10 | Scheduler Latency 측정 | 측정 방법, 최적화 기법 |
-| 2-11 | RTOS Tracing과 Observability | Tracealyzer, SystemView, ITM/ETM |
+마지막 줄이 중요합니다. 하루 동안 잰 최댓값이 40 µs라고 해서 최악 실행 시간(WCET, Worst-Case Execution Time)이 40 µs라는 뜻은 아닙니다. 가장 나쁜 조합이 그 하루에 나오지 않았을 수 있습니다. 이 차이는 [실시간성 분석](/blog/embedded/rtos/practical-internals/part1-10-realtime-analysis)에서 다룹니다.
 
----
+## 분석하는 RTOS와 버전
 
-### Part 3: IPC & Synchronization Internals (11개)
+| RTOS | 기준 버전 | 참고 |
+|---|---|---|
+| FreeRTOS | [V11.2.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.2.0) | 단일 코어와 SMP 경로가 같은 `tasks.c`에 있습니다. `configNUMBER_OF_CORES`로 갈립니다. SMP 글([4-07](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos))만 V11.3.3을 씁니다 |
+| Zephyr | [v3.7.0](https://github.com/zephyrproject-rtos/zephyr/tree/v3.7.0) | 장기 지원 버전(LTS3)입니다 |
+| RT-Thread | [v5.1.0](https://github.com/RT-Thread/rt-thread/tree/v5.1.0) | [5-03](/blog/embedded/rtos/practical-internals/part5-03-rt-thread)에서 읽습니다 |
+| Linux PREEMPT_RT | v6.12 | 이 버전부터 x86·arm64·riscv에서 별도 패치 없이 켤 수 있습니다([5-07](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux)) |
 
-동기화 프리미티브와 IPC의 내부 구현을 분석합니다.
+Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼리 비교하는 [선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide)에서, Apache NuttX는 13.1.0을 기준으로 [5-06](/blog/embedded/rtos/practical-internals/part5-06-nuttx)에서 다룹니다. 다른 버전을 쓴다면 줄 번호는 달라지지만 위의 다섯 단계로 같은 자리를 찾을 수 있습니다.
 
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 3-01 | Critical Section 구현 | Interrupt disable, spin lock |
-| 3-02 | 세마포어 내부 구현 | 대기 큐, 카운터 관리 |
-| 3-03 | 뮤텍스 내부 구현 | Owner tracking, recursion |
-| 3-04 | Priority Inversion 문제 | 원인, 사례, Mars Pathfinder |
-| 3-05 | Priority Inheritance 구현 | 동적 우선순위 조정 |
-| 3-06 | Priority Ceiling Protocol | 정적 vs 동적 |
-| 3-07 | 큐 내부 구현 | Ring buffer, 복사 vs 참조 |
-| 3-08 | Event Group 구현 | 비트 플래그, AND/OR 대기 |
-| 3-09 | ISR-safe API 설계 | FromISR 패턴, 지연 처리 |
-| 3-10 | 데드락 탐지와 회피 | 탐지 알고리즘, timeout 활용 |
-| 3-11 | Stream Buffer와 Message Buffer | FreeRTOS 단일 writer/reader IPC, ISR·동기화 계약 |
+## 본문 52편
 
----
-
-### Part 4: Memory & Advanced Topics (13개)
-
-메모리 관리와 고급 주제를 다룹니다.
-
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 4-01 | 실시간 메모리 요구사항 | Determinism, fragmentation |
-| 4-02 | FreeRTOS heap_1~5 분석 | 각 구현의 특성 비교 |
-| 4-03 | TLSF 알고리즘 | Two-Level Segregated Fit |
-| 4-04 | 정적 메모리 할당 | Static allocation 패턴 |
-| 4-05 | 메모리 풀 구현 | Fixed-size block allocator |
-| 4-06 | 스택 오버플로우 탐지 | Canary, MPU 활용 |
-| 4-07 | SMP RTOS 설계 | 멀티코어, 로드 밸런싱 |
-| 4-08 | Spinlock과 SMP 동기화 | 멀티코어 동기화 기법 |
-| 4-09 | Software Timer 구현 | Timer task, callback |
-| 4-10 | System Call 구현 | User/Kernel 모드 분리 |
-| 4-11 | TrustZone과 TF-M 통합 | Cortex-M33 보안 격리, 태스크별 secure context, PSA |
-| 4-12 | AMP와 OpenAMP | Heterogeneous SoC, RPMsg, remoteproc |
-| 4-13 | C++ in RTOS | RAII, std::thread thunks, coroutine |
-
----
-
-### Part 5: RTOS Source Analysis & Comparison (7개)
-
-실제 RTOS 소스 코드를 분석하고 비교합니다.
-
-| # | 글 제목 | 핵심 내용 |
-|---|--------|----------|
-| 5-01 | FreeRTOS 소스 분석 | tasks.c, queue.c, port.c |
-| 5-02 | Zephyr 커널 분석 | k_thread, k_sem, 드라이버 모델 |
-| 5-03 | RT-Thread 분석 | 경량 RTOS 구조 |
-| 5-04 | RTOS 포팅 가이드 | 새 아키텍처 포팅 절차 |
-| 5-05 | RTOS 선택 가이드 | 프로젝트별 선택 기준 |
-| 5-06 | Apache NuttX 분석 | POSIX 지향 API, PX4, 빌드 모드 |
-| 5-07 | PREEMPT_RT Linux 비교 | Mainline RT (6.12), Xenomai 4 |
-
----
-
-## 분석 대상 RTOS
-
-| RTOS | 기준 tag | 비고 |
-|------|-----|------|
-| FreeRTOS | [V11.2.0](https://github.com/FreeRTOS/FreeRTOS-Kernel/tree/V11.2.0) | `tskKERNEL_VERSION_NUMBER "V11.2.0"`(`include/task.h` L56). 단일 코어와 SMP(`configNUMBER_OF_CORES > 1`) 경로가 같은 `tasks.c`에 있음 |
-| Zephyr | [v3.7.0](https://github.com/zephyrproject-rtos/zephyr/tree/v3.7.0) | release notes가 "마지막 non-maintenance 3.x release이자 다음 LTS"라고 명시 |
-| RT-Thread | [v5.1.0](https://github.com/RT-Thread/rt-thread/tree/v5.1.0) | 5-03에서 소스 인용 |
-| Linux (PREEMPT_RT) | v6.12 | v6.12에서 x86·arm64·riscv가 `ARCH_SUPPORTS_RT`를 선택해 mainline에서 `CONFIG_PREEMPT_RT`를 켤 수 있게 됨(5-07) |
-
-Eclipse ThreadX와 Apache NuttX는 비교 장(5-05, 5-06)에서 다룹니다. 이 표의 tag는 장에서 소스를 file:line으로 인용할 때의 기준입니다.
-
-> **참고**: [ARMmbed GitHub 조직 안내문](https://github.com/ARMmbed)에 따르면 Mbed는 2026년 7월에 서비스가 종료되었고 Arm은 Mbed OS를 더 이상 유지·지원하지 않습니다. 소스는 Apache 2.0으로 계속 공개되어 있고, 커뮤니티 fork인 Mbed CE가 개발을 이어 갑니다.
-
-## 학습 로드맵
-
-- **RTOS 입문자** — Part 1 (기초) → Part 2 (스케줄러) → Part 5-01 (FreeRTOS 분석)
-- **RTOS 내부 이해** — Part 2 (스케줄러) → Part 3 (IPC) → Part 4 (메모리)
-- **RTOS 개발자/포팅** — Part 2 심화 → Part 4 심화 → Part 5 (소스 분석, 포팅)
-
-## 핵심 질문
-
-이 시리즈가 답하는 질문들:
-
-- ready list는 어떤 자료구조로 유지되는가?
-- preemption point는 정확히 어디인가?
-- interrupt tail-chaining이 latency에 어떤 영향을 주는가?
-- timeout과 wake-up은 어떤 tick source를 기준으로 계산되는가?
-- heap 구현이 fragmentation, determinism, peak memory에 어떤 차이를 만드는가?
-
-이 질문에 답할 수 있으면 특정 RTOS에 묶이지 않고, 새로운 커널을 보더라도 구조를 빠르게 읽어낼 수 있습니다.
-
-## 소스 코드 분석 방법
-
-RTOS 소스는 처음 보면 함수 호출이 얽혀 있어 막막합니다. 이 시리즈에서는 다음 순서로 분석합니다:
-
-1. **Public API entry point**를 찾습니다
-2. **내부 자료구조**를 먼저 봅니다
-3. **Critical section 경계**를 표시합니다
-4. **Scheduler decision point**를 찾습니다
-5. **Architecture-dependent assembly**로 내려갑니다
-
-즉, `xTaskCreate()`나 `k_sem_take()` 같은 API에서 시작하되, 결국은 **list, queue, bitmap, stack frame, interrupt mask**까지 내려가서 이해하는 흐름으로 설명합니다.
-
-## 구현 확인과 실시간 보장의 경계
-
-소스를 읽거나 호스트에서 API의 성공·실패를 확인하는 것과 타깃의 deadline을 검증하는 것은 다른 단계입니다. 각 예제의 kernel tag·port·config를 먼저 맞추고, 단일 코어·SMP·IRQ priority·메모리 수명 조건을 확인합니다.
-
-| 확인 방법 | 근거로 쓸 수 있는 범위 |
+| 목적 | 읽는 순서 |
 |---|---|
-| 소스 대조 | 고정한 버전·설정의 API와 내부 경로 |
-| 호스트 기능 검사 | 실행한 입력과 시나리오의 상태·반환값 |
-| 교차 컴파일 | 지정한 타깃 헤더·명령 생성과 문법 |
-| 실제 보드 계측 | 기록한 clock·IRQ·부하·기간에서 관측한 결과 |
+| RTOS가 처음입니다 | Part 1 → [2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch) → [5-01](/blog/embedded/rtos/practical-internals/part5-01-freertos-source) |
+| 쓰고 있는 RTOS의 동작을 이해하고 싶습니다 | Part 2 → Part 3 → Part 4 |
+| 새 칩에 포팅하거나 커널을 고칩니다 | [2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch)와 자기 아키텍처 글([2-05](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context)·[2-06](/blog/embedded/rtos/practical-internals/part2-06-cortex-a-context)·[2-07](/blog/embedded/rtos/practical-internals/part2-07-riscv-context)) → [2-08](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) → [5-04](/blog/embedded/rtos/practical-internals/part5-04-porting) |
 
-호스트의 실행 시간이나 에뮬레이터 시간은 보드 성능으로 대체하지 않습니다. 보드의 관측 최대값도 WCET 상한 증명과 구분하며, binary·입력·부하·계측 구간과 원자료를 함께 남깁니다.
+### Part 1: RTOS Fundamentals (10편)
 
-## 사전 지식
+태스크, 스케줄링, 동기화가 왜 필요한지부터 시작합니다. 뒤 Part에서 쓰는 말을 여기서 정합니다.
 
-- C 프로그래밍 (포인터, 구조체, 함수 포인터)
-- ARM Cortex-M 기초 (레지스터, 인터럽트, 예외)
-- 기본적인 RTOS 개념 (task, scheduler, preemption)
-- 어셈블리 기초 (ARM 또는 RISC-V)
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 1-01 | [RTOS가 필요한 이유](/blog/embedded/rtos/practical-internals/part1-01-why-rtos) | 슈퍼루프의 한계, 실시간 요구사항 |
+| 1-02 | [Task와 Thread 개념](/blog/embedded/rtos/practical-internals/part1-02-task-thread) | TCB, 상태 머신, 생명 주기 |
+| 1-03 | [스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) | RR, Priority-based, EDF, Rate Monotonic |
+| 1-04 | [Preemption과 Cooperation](/blog/embedded/rtos/practical-internals/part1-04-preemption) | 선점형 vs 협력형, trade-off |
+| 1-05 | [인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) | ISR context, deferred processing |
+| 1-06 | [동기화 기초](/blog/embedded/rtos/practical-internals/part1-06-sync-basics) | Critical section, mutual exclusion |
+| 1-07 | [Semaphore 개념](/blog/embedded/rtos/practical-internals/part1-07-semaphore) | Counting, binary, 사용 패턴 |
+| 1-08 | [Mutex 개념](/blog/embedded/rtos/practical-internals/part1-08-mutex) | Ownership, recursive, priority inheritance |
+| 1-09 | [큐와 메시지 패싱](/blog/embedded/rtos/practical-internals/part1-09-queues) | Producer-consumer, mailbox |
+| 1-10 | [실시간성 분석](/blog/embedded/rtos/practical-internals/part1-10-realtime-analysis) | Latency, jitter, deadline, WCET |
+
+### Part 2: Scheduler & Context Switch (11편)
+
+다음에 돌 태스크를 고르는 코드와, 실제로 바꾸는 코드를 나누어 봅니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 2-01 | [Ready List 자료구조](/blog/embedded/rtos/practical-internals/part2-01-ready-list) | 연결 리스트·비트맵·O(1) 선택 |
+| 2-02 | [Blocked List 자료구조](/blog/embedded/rtos/practical-internals/part2-02-blocked-list) | 깨어날 시각 순 정렬·tick wraparound |
+| 2-03 | [Scheduler 알고리즘 구현](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm) | 다음 태스크를 고르는 코드 |
+| 2-04 | [Context Switch 원리](/blog/embedded/rtos/practical-internals/part2-04-context-switch) | 레지스터 저장/복원, 스택 프레임 |
+| 2-05 | [ARM Cortex-M Context Switch](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context) | PendSV, 어셈블리 분석 |
+| 2-06 | [ARMv7-A Context Switch](/blog/embedded/rtos/practical-internals/part2-06-cortex-a-context) | AArch32 모드, SVC, banked register |
+| 2-07 | [RISC-V Context Switch](/blog/embedded/rtos/practical-internals/part2-07-riscv-context) | ECALL, mret, CSR |
+| 2-08 | [Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) | SysTick, 하드웨어 타이머 연동 |
+| 2-09 | [Tickless 모드 구현](/blog/embedded/rtos/practical-internals/part2-09-tickless) | 쉬는 동안 tick 멈추기·시간 보정 |
+| 2-10 | [Scheduler Latency 측정](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency) | 시작·종료 지점 정하기·GPIO·DWT·cyclictest |
+| 2-11 | [RTOS Tracing과 Observability](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability) | 이벤트 기록·잃은 개수·SystemView |
+
+### Part 3: IPC & Synchronization Internals (11편)
+
+태스크가 서로 기다리고 깨우는 코드입니다. FreeRTOS의 semaphore와 mutex는 큐 코드에서 갈라져 나옵니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 3-01 | [Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) | Interrupt disable, spin lock |
+| 3-02 | [Semaphore 내부 구현](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) | 대기 큐, 카운터 관리 |
+| 3-03 | [Mutex 내부 구현](/blog/embedded/rtos/practical-internals/part3-03-mutex-impl) | Owner tracking, recursion |
+| 3-04 | [Priority Inversion 문제](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) | 원인, 사례, Mars Pathfinder |
+| 3-05 | [Priority Inheritance 구현](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) | 상속·복원 시점·여러 mutex |
+| 3-06 | [Priority Ceiling Protocol](/blog/embedded/rtos/practical-internals/part3-06-priority-ceiling) | original·immediate ceiling |
+| 3-07 | [큐 내부 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) | Ring buffer, 복사 vs 참조 |
+| 3-08 | [Event Group 구현](/blog/embedded/rtos/practical-internals/part3-08-event-group) | 비트 플래그, AND/OR 대기 |
+| 3-09 | [ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) | FromISR 패턴, 지연 처리 |
+| 3-10 | [데드락 탐지와 회피](/blog/embedded/rtos/practical-internals/part3-10-deadlock) | wait-for graph·lock ordering·timeout |
+| 3-11 | [Stream Buffer와 Message Buffer](/blog/embedded/rtos/practical-internals/part3-11-stream-message-buffer) | 바이트 흐름·메시지 경계·단일 writer/reader |
+
+### Part 4: Memory & Advanced Topics (13편)
+
+메모리 할당의 최악 시간에서 시작해 멀티코어와 보안 영역까지 갑니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 4-01 | [실시간 메모리 요구사항](/blog/embedded/rtos/practical-internals/part4-01-realtime-memory) | Determinism, fragmentation |
+| 4-02 | [FreeRTOS heap_1~5 분석](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap) | 구현 다섯 가지의 차이와 고르는 기준 |
+| 4-03 | [TLSF 알고리즘](/blog/embedded/rtos/practical-internals/part4-03-tlsf) | Two-Level Segregated Fit |
+| 4-04 | [정적 메모리 할당](/blog/embedded/rtos/practical-internals/part4-04-static-allocation) | Static allocation 패턴 |
+| 4-05 | [메모리 풀 구현](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | Fixed-size block allocator |
+| 4-06 | [스택 오버플로 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) | Canary, MPU 활용 |
+| 4-07 | [SMP RTOS 설계](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos) | 멀티코어, 로드 밸런싱 |
+| 4-08 | [Spinlock과 SMP 동기화](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | ticket lock·MCS·WFE/SEV |
+| 4-09 | [Software Timer 구현](/blog/embedded/rtos/practical-internals/part4-09-software-timer) | Timer task, callback |
+| 4-10 | [System Call 구현](/blog/embedded/rtos/practical-internals/part4-10-syscall) | User/Kernel 모드 분리 |
+| 4-11 | [TrustZone과 TF-M 통합](/blog/embedded/rtos/practical-internals/part4-11-trustzone-tfm) | Cortex-M33 보안 격리, 태스크별 secure context, PSA |
+| 4-12 | [AMP와 OpenAMP](/blog/embedded/rtos/practical-internals/part4-12-amp-openamp) | Heterogeneous SoC, RPMsg, remoteproc |
+| 4-13 | [C++ in RTOS](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) | RAII·std::thread·coroutine |
+
+### Part 5: RTOS Source Analysis & Comparison (7편)
+
+RTOS를 하나씩 통째로 읽고 비교합니다.
+
+| 번호 | 글 | 다루는 것 |
+|---|---|---|
+| 5-01 | [FreeRTOS 소스 분석](/blog/embedded/rtos/practical-internals/part5-01-freertos-source) | tasks.c, queue.c, port.c |
+| 5-02 | [Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source) | k_thread, k_sem, 드라이버 모델 |
+| 5-03 | [RT-Thread 분석](/blog/embedded/rtos/practical-internals/part5-03-rt-thread) | 경량 RTOS 구조 |
+| 5-04 | [RTOS 포팅 가이드](/blog/embedded/rtos/practical-internals/part5-04-porting) | 새 아키텍처 포팅 절차 |
+| 5-05 | [RTOS 선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide) | 프로젝트별 선택 기준 |
+| 5-06 | [Apache NuttX 분석](/blog/embedded/rtos/practical-internals/part5-06-nuttx) | POSIX API·PX4·빌드 모드 |
+| 5-07 | [PREEMPT_RT Linux 비교](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux) | mainline 6.12·Xenomai 4·남는 비선점 구간 |
 
 ## 레퍼런스
 
-**서적**
-- *Operating System Concepts* (10th ed) - Silberschatz
-- *Real-Time Systems* (Prentice Hall, 2000) - Jane W. S. Liu
-- *Hard Real-Time Computing Systems* (Springer, 2011) - Buttazzo
-- *MicroC/OS-III: The Real-Time Kernel* - Jean Labrosse
-
-**소스 코드**
-- [FreeRTOS Kernel](https://github.com/FreeRTOS/FreeRTOS-Kernel)
-- [Zephyr Project](https://github.com/zephyrproject-rtos/zephyr)
-- [RT-Thread](https://github.com/RT-Thread/rt-thread)
-
-**문서**
-- [FreeRTOS Documentation](https://www.freertos.org/Documentation/00-Overview)
-- [Zephyr Documentation](https://docs.zephyrproject.org/)
-- [AOSA Book Vol. 2 - FreeRTOS Chapter](https://aosabook.org/en/v2/freertos.html)
-
-## 이 시리즈의 목표
-
-이 시리즈를 완주하면:
-
-- **Scheduler 지연 원인**을 자료구조 수준에서 설명할 수 있다
-- **Context switch 비용**을 architecture 관점에서 추적할 수 있다
-- **동기화 프리미티브**를 직접 구현할 수 있다
-- **Allocator/IPC 선택**이 실시간성에 미치는 영향을 비교할 수 있다
-- **FreeRTOS와 Zephyr**를 "기능 표"가 아니라 내부 구조 관점에서 평가할 수 있다
-- **새로운 RTOS를 분석**할 때 핵심 포인트를 빠르게 파악할 수 있다
+- Richard Barry 등, [FreeRTOS 문서](https://www.freertos.org/Documentation/00-Overview)와 [FreeRTOS-Kernel 소스](https://github.com/FreeRTOS/FreeRTOS-Kernel)
+- [Zephyr 문서](https://docs.zephyrproject.org/)와 [Zephyr 소스](https://github.com/zephyrproject-rtos/zephyr), [RT-Thread 소스](https://github.com/RT-Thread/rt-thread)
+- Christopher Svec, ["FreeRTOS"](https://aosabook.org/en/v2/freertos.html), *The Architecture of Open Source Applications*, Vol. 2 — 커널 구조를 처음 훑을 때
+- Giorgio C. Buttazzo, *Hard Real-Time Computing Systems*, 3rd ed., Springer, 2011 — 스케줄 가능성 분석(Part 1)과 우선순위 프로토콜(Part 3)
+- Jane W. S. Liu, *Real-Time Systems*, Prentice Hall, 2000 — 같은 주제의 교과서
+- Jean J. Labrosse, *µC/OS-III: The Real-Time Kernel*, Micriµm Press — 다른 커널의 설계를 책 한 권으로 따라갈 때
+- Abraham Silberschatz, Peter B. Galvin, Greg Gagne, *Operating System Concepts*, 10th ed., Wiley, 2018 — 범용 운영체제와 비교할 때
 
 ---
 

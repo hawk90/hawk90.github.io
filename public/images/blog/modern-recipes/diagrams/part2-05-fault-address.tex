@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bit/.style={cls, align=center, font=\footnotesize, text width=50mm, minimum height=13mm},
+  where/.style={cls, align=center, font=\footnotesize, text width=52mm, minimum height=13mm, draw=okbord, fill=okfill!40},
+  none/.style={where, draw=warnbord, fill=warnfill!40},
+  head/.style={font=\footnotesize\bfseries}
+]
+\node[head] at (0, 1.2) {CFSR에 켜진 비트};
+\node[head] at (7.6, 1.2) {문제의 주소가 있는 곳};
+\node[bit] (a1) at (0, 0)    {PRECISERR (bit 9)\\[1pt]\scriptsize 데이터 접근의 버스 오류};
+\node[bit] (a2) at (0, -1.7) {DACCVIOL (bit 1)\\[1pt]\scriptsize 데이터 접근을 MPU가 막음};
+\node[bit] (a3) at (0, -3.4) {IACCVIOL (bit 0), IBUSERR (bit 8)\\[1pt]\scriptsize 명령을 가져오지 못함};
+\node[bit] (a4) at (0, -5.1) {UNALIGNED (bit 24)\\[1pt]\scriptsize 어긋난 주소};
+\node[bit] (a5) at (0, -6.8) {IMPRECISERR (bit 10)\\[1pt]\scriptsize 버퍼를 거친 쓰기의 버스 오류};
+\node[where] (b1) at (7.6, 0)    {BFAR\\[1pt]\scriptsize bit 15가 1일 때};
+\node[where] (b2) at (7.6, -1.7) {MMFAR\\[1pt]\scriptsize bit 7이 1일 때};
+\node[where] (b3) at (7.6, -3.4) {스택에 저장된 pc};
+\node[where] (b4) at (7.6, -5.1) {pc의 명령이 쓴 주소 레지스터};
+\node[none]  (b5) at (7.6, -6.8) {남지 않음\\[1pt]\scriptsize 쓰기 버퍼를 끄고 다시 재현};
+\foreach \i in {1,...,5} \draw[-{Stealth[length=2.4mm]}, thick, draw=mutec] (a\i.east) -- (b\i.west);
+\end{tikzpicture}
+\end{document}

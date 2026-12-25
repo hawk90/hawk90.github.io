@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\begin{document}
+\input{../../../_design.tex}
+% x: 1 cm = 1 Gbps. Bars end at the best published grade of each generation.
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec},
+  dot/.style={circle, draw=hibord, fill=hibord, minimum size=2.4mm, inner sep=0pt}]
+\foreach \x in {0,2,4,6,8,10,12} {
+  \draw[draw=gridc] (\x,0.35) -- (\x,-10.35);
+  \node[ax, anchor=south] at (\x,0.4) {\x};
+}
+\node[lab, anchor=south west] at (0,0.95) {pin rate (Gbps)};
+% generation, grade, first row y, last row y
+\foreach \g/\r/\a/\b in {HBM/1.0/0/0, HBM2/2.4/-0.85/-1.6, HBM2E/3.6/-2.45/-2.45,
+  HBM3/6.4/-3.3/-4.05, HBM3E/9.6/-4.9/-7.15, HBM4/11.7/-8.0/-8.75} {
+  \draw[draw=absbord, fill=absfill] (0,\a+0.3) rectangle (\r,\b-0.3);
+  \node[lab, anchor=west] at (\r+0.1,{(\a+\b)/2}) {\g\ \r};
+}
+\foreach \n/\v/\y in {R9 Fury X/1.00/0, V100 16GB/1.76/-0.85, A100 40GB/2.43/-1.6, A100 80GB/3.19/-2.45,
+  H100 SXM/5.23/-3.3, MI300X/5.18/-4.05, MI325X/5.86/-4.9, H200/6.25/-5.65, B200/7.81/-6.4, MI355X/7.81/-7.15,
+  MI455X/7.58/-8.0, Rubin/9.38/-8.75} {
+  \node[lab, anchor=east] at (-0.2,\y) {\n};
+  \node[dot] at (\v,\y) {};
+}
+\foreach \v/\y in {5.23/-3.3, 5.18/-4.05, 5.86/-4.9, 6.25/-5.65, 7.81/-6.4, 7.81/-7.15, 7.58/-8.0, 9.38/-8.75}
+  \node[lab, anchor=east] at (\v-0.15,\y) {\v};
+\draw[draw=prpbord, dashed, line width=0.8pt] (6.4,-4.35) -- (6.4,-7.45);
+\draw[draw=prpbord, dashed, line width=0.8pt] (9.6,-7.45) -- (9.6,-9.05);
+\node[dot] at (0.2,-9.85) {};
+\node[lab, anchor=west] at (0.4,-9.85) {계산한 카드의 속도};
+\draw[draw=absbord, fill=absfill] (3.9,-10.0) rectangle (4.5,-9.7);
+\node[lab, anchor=west] at (4.6,-9.85) {세대의 등급};
+\draw[draw=prpbord, dashed, line width=0.8pt] (8.0,-9.85) -- (8.6,-9.85);
+\node[lab, anchor=west] at (8.7,-9.85) {앞 세대의 등급};
+\end{tikzpicture}
+\end{document}

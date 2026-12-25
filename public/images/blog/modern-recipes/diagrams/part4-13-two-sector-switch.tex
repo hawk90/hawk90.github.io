@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+  sec/.style={draw, rounded corners=2pt, minimum width=3.4cm, minimum height=1.5cm, align=center, inner sep=4pt},
+  live/.style={sec, draw=absbord, fill=absfill, line width=1.1pt},
+  idle/.style={sec, draw=neutbord, fill=neutfill},
+  lab/.style={align=center, inner sep=2pt}]
+% columns: x = 0, 4.2, 8.4, 12.6
+\node[lab] at (0,2.0)    {\textbf{꽉 찬 상태}};
+\node[lab] at (4.2,2.0)  {\textbf{① B를 지운다}};
+\node[lab] at (8.4,2.0)  {\textbf{② 최신 값을 옮긴다}};
+\node[lab] at (12.6,2.0) {\textbf{③ B의 헤더를 쓴다}};
+\node[lab, anchor=east] at (-2.1,0.5)  {섹터 A};
+\node[lab, anchor=east] at (-2.1,-1.5) {섹터 B};
+\node[live] at (0,0.5)    {헤더 순번 3\\[2pt]기록 2,047개};
+\node[live] at (4.2,0.5)  {헤더 순번 3\\[2pt]기록 2,047개};
+\node[live] at (8.4,0.5)  {헤더 순번 3\\[2pt]기록 2,047개};
+\node[idle] at (12.6,0.5) {헤더 순번 3\\[2pt]옛 기록};
+\node[idle] at (0,-1.5)   {헤더 순번 2\\[2pt]옛 기록};
+\node[idle] at (4.2,-1.5) {지우는 중};
+\node[idle] at (8.4,-1.5) {헤더 없음\\[2pt]값 32개};
+\node[live] at (12.6,-1.5) {헤더 순번 4\\[2pt]값 32개};
+\node[lab, text=absbord] at (4.2,-3.0) {전원이 꺼지면 A를 읽는다\\[2pt](옛 값)};
+\node[lab, text=absbord] at (8.4,-3.0) {전원이 꺼지면 A를 읽는다\\[2pt](옛 값)};
+\node[lab, text=absbord] at (12.6,-3.0) {다 쓴 뒤에는 B를 읽는다\\[2pt](새 값)};
+\end{tikzpicture}
+\end{document}

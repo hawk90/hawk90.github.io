@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  q/.style={draw=absbord, fill=absfill, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=4.6cm, minimum height=1.15cm, inner sep=4pt},
+  a/.style={draw=clibord, fill=clifill, rounded corners=2pt, line width=0.5pt, text=inkc, align=left, text width=6.4cm, minimum height=1.15cm, inner sep=5pt},
+  flow/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt},
+  tag/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\node[q] (v) at (0,0) {타깃 전압이\\[2pt]보드의 VDD로 나오는가};
+\node[q] (d) at (0,-2.0) {\texttt{SWD DPIDR} 줄이\\[2pt]나오는가};
+\node[q] (s) at (0,-4.0) {100 kHz에서는\\[2pt]DPIDR이 나오는가};
+\node[q] (r) at (0,-6.0) {리셋을 잡은 채로는\\[2pt]DPIDR이 나오는가};
+\node[q] (w) at (0,-8.0) {같은 프로브와 케이블이\\[2pt]다른 보드에는 붙는가};
+\node[a] (va) at (8.2,0) {아니요: 보드 전원, VTref 배선, GND};
+\node[a] (da) at (8.2,-2.0) {예: SWD 두 선은 통신함\\[2pt]다음 오류 줄에서 설정·보호·저전력을 가림};
+\node[a] (sa) at (8.2,-4.0) {예: 케이블 길이, GND, 신호 품질};
+\node[a] (ra) at (8.2,-6.0) {예: 펌웨어가 핀을 바꿨거나 저전력 진입};
+\node[a] (wa) at (8.2,-8.0) {예: 이 보드의 SWD 배선, RDP Level 2\\[2pt]아니요: 프로브나 케이블};
+\draw[flow] (v) -- node[tag, right] {예} (d);
+\draw[flow] (d) -- node[tag, right] {아니요} (s);
+\draw[flow] (s) -- node[tag, right] {아니요} (r);
+\draw[flow] (r) -- node[tag, right] {아니요} (w);
+\foreach \x in {v,d,s,r,w} \draw[flow] (\x) -- (\x a);
+\end{tikzpicture}
+\end{document}

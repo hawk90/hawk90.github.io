@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  ev/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc, minimum width=2.5cm, minimum height=1.1cm},
+  fm/.style={ev, draw=hibord, fill=hifill},
+  ho/.style={ev, draw=absbord, fill=absfill},
+  row/.style={font=\sffamily\small\bfseries, text=inkc, anchor=east, align=right},
+  val/.style={font=\sffamily\small, text=inkc, align=center}
+]
+\node[row] at (-0.3, 4.4) {한 일};
+\node[row] at (-0.3, 2.8) {FM이 받은 답};
+\node[row] at (-0.3, 1.7) {extent 목록};
+\node[row] at (-0.3, 0.6) {host의 읽기};
+\node[fm] (a) at (2.8, 4.4)  {FM: 제안\\[2pt]5604h};
+\node[ho] (b) at (6.4, 4.4)  {host: 수락\\[2pt]4802h};
+\node[fm] (c) at (10.0, 4.4) {FM: 반환 요청\\[2pt]5605h};
+\node[ho] (d) at (13.6, 4.4) {host: 반납\\[2pt]4803h};
+\foreach \x in {2.8, 6.4, 10.0, 13.6} \draw[draw=neutbord, dashed, line width=0.6pt] (\x, 3.8) -- (\x, 0.1);
+\node[val, fill=white] at (2.8, 2.8) {Success};
+\node[val, fill=white] at (10.0, 2.8) {Success};
+\draw[draw=neutbord, fill=neutfill] (0, 1.35) rectangle (6.4, 2.05);
+\draw[draw=impbord, fill=impfill] (6.4, 1.35) rectangle (13.6, 2.05);
+\draw[draw=neutbord, fill=neutfill] (13.6, 1.35) rectangle (15.6, 2.05);
+\draw[draw=warnbord, fill=warnfill] (0, 0.25) rectangle (6.4, 0.95);
+\draw[draw=okbord, fill=okfill] (6.4, 0.25) rectangle (13.6, 0.95);
+\draw[draw=warnbord, fill=warnfill] (13.6, 0.25) rectangle (15.6, 0.95);
+\node[val] at (4.6, 1.7) {0개}; \node[val] at (8.2, 1.7) {1개}; \node[val] at (14.6, 1.7) {0개};
+\node[val] at (4.6, 0.6) {실패}; \node[val] at (8.2, 0.6) {성공}; \node[val] at (14.6, 0.6) {실패};
+\draw[-{Stealth[length=2.6mm]}, draw=edgec, line width=1pt] (0, -0.2) -- (15.6, -0.2);
+\node[val, anchor=west] at (15.7, -0.2) {시간};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{kotex}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+    box/.style={rectangle, rounded corners=3pt, draw=absbord, fill=absfill,
+                minimum width=36mm, minimum height=13mm, align=center, font=\sffamily\small},
+    lost/.style={box, draw=conbord, fill=confill},
+    arr/.style={->, >={Stealth[length=2.4mm]}, draw=edgec, line width=0.6pt},
+    row/.style={font=\sffamily\small\bfseries, anchor=west}
+]
+\node[row] at (-1.8, 1.25) {바로 찍음};
+\node[box]  (s1) at (0, 0)    {정지 이벤트\\[2pt]report() 실행};
+\node[box]  (c1) at (5.2, 0)  {continue 명령이\\[2pt]아직 실행 중};
+\node[lost] (l1) at (10.4, 0) {출력을 가로챔\\[2pt]기록 파일에만 남음};
+\draw[arr] (s1) -- (c1);
+\draw[arr] (c1) -- (l1);
+
+\node[row] at (-1.8, -1.75) {post\_event()로 미룸};
+\node[box] (s2) at (0, -3)    {정지 이벤트\\[2pt]report() 예약};
+\node[box] (c2) at (5.2, -3)  {continue 명령이\\[2pt]끝남};
+\node[box] (l2) at (10.4, -3) {report() 실행\\[2pt]편집기 콘솔에 나옴};
+\draw[arr] (s2) -- (c2);
+\draw[arr] (c2) -- (l2);
+\end{tikzpicture}
+\end{document}

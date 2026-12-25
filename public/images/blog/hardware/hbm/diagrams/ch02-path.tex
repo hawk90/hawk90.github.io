@@ -1,0 +1,52 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, anchor=east, text=inkc},
+  note/.style={font=\sffamily\footnotesize, text=mutec, anchor=west, align=left},
+  part/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% DRAM dies: 0.7 high, 1.15 pitch
+\foreach \i in {0,1,2,3} {
+  \draw[draw=absbord, fill=absfill, line width=0.5pt] (0, 1.6+1.15*\i) rectangle (9.4, 2.3+1.15*\i);
+  \foreach \x in {3.5, 4.2, 4.9} {
+    % the top die has nothing above it, so no via goes through it
+    \ifnum\i<3 \draw[draw=hibord, fill=hifill, line width=0.4pt] (\x-0.11, 1.6+1.15*\i) rectangle (\x+0.11, 2.3+1.15*\i);\fi
+    \draw[draw=mutec, fill=neutbord, line width=0.4pt, rounded corners=1.2pt] (\x-0.17, 1.15+1.15*\i) rectangle (\x+0.17, 1.6+1.15*\i);
+  }
+}
+\node[lab] at (-0.25, 5.40) {맨 위 DRAM die};
+\node[lab] at (-0.25, 1.95) {맨 아래 DRAM die};
+% base die with regions
+\draw[draw=conbord, fill=confill, line width=0.6pt] (0, 0.15) rectangle (9.4, 1.15);
+\node[lab] at (-0.25, 0.65) {base die};
+\draw[draw=conbord, line width=0.4pt, dashed] (2.9, 0.15) -- (2.9, 1.15);
+\draw[draw=conbord, line width=0.4pt, dashed] (5.6, 0.15) -- (5.6, 1.15);
+\node[part] at (1.45, 0.65) {시험 회로};
+\node[part] at (8.1, 0.65) {PHY};
+\node[part] at (3.75, 0.45) {TSV 영역};
+% bumps below base die and GPU
+\foreach \x in {0.6, 1.8, 3.0, 4.2, 5.4, 6.8, 8.4, 11.2, 12.2, 13.2} {
+  \draw[draw=mutec, fill=neutbord, line width=0.4pt, rounded corners=1.2pt] (\x-0.17, -0.30) rectangle (\x+0.17, 0.15);
+}
+% interposer
+\draw[draw=clibord, fill=clifill, line width=0.6pt] (-0.4, -1.1) rectangle (14.0, -0.30);
+\node[lab] at (-0.65, -0.70) {interposer};
+% GPU
+\draw[draw=impbord, fill=impfill, line width=0.6pt] (10.5, 0.15) rectangle (13.8, 5.75);
+\node[part, font=\sffamily\bfseries] at (12.15, 3.0) {GPU};
+% data path
+\draw[draw=focusc, line width=1.6pt, -{Stealth[length=3mm]}, rounded corners=3pt]
+  (4.9, 5.2) -- (4.9, 0.88) -- (6.8, 0.88) -- (6.8, -0.62) -- (11.2, -0.62) -- (11.2, 1.2);
+\fill[focusc] (4.9, 5.2) circle (0.09);
+% callouts
+\node[note] at (5.3, 4.82) {층 사이: microbump와 underfill};
+\node[note] at (5.3, 3.1) {주황 기둥: die를 뚫는 TSV};
+\node[note, text=focusc] at (5.3, 5.4) {데이터가 나오는 곳};
+\end{tikzpicture}
+\end{document}

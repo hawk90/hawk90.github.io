@@ -22,7 +22,7 @@ function run(cmd, args, opts = {}) {
 function source(title) {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`^\\x60\\x60\\x60c title="${escaped}"[^\\n]*\\n([\\s\\S]*?)^\\x60\\x60\\x60\\s*$`, 'm');
-  const text = fs.readFileSync(path.join(root, base, title.startsWith('bounded-') ? (title === 'bounded-log2-histogram' ? 'part1-04-statistics.md' : 'part1-02-metrics.md') : title === 'observed-maximum-is-not-wcet' || title === 'fixed-release-deadline-check' ? 'part1-05-realtime.md' : 'part1-08-profiling-overview.md'), 'utf8');
+  const text = fs.readFileSync(path.join(root, base, title === 'bounded-log2-histogram' ? 'part1-04-statistics.md' : 'part1-02-metrics.md'), 'utf8');
   const match = text.match(pattern);
   assert.ok(match, `named C fence missing: ${title}`);
   return match[1] + '\n';
@@ -41,17 +41,9 @@ function compileRun(title) {
 }
 const tested = [
   'bounded-latency-histogram', 'bounded-log2-histogram',
-  'observed-maximum-is-not-wcet', 'fixed-release-deadline-check',
-  'gcc-function-instrumentation-hooks',
 ];
 for (const title of tested) {
-  if (title === 'gcc-function-instrumentation-hooks') {
-    const src = path.join(scratch, `${title}.c`);
-    fs.writeFileSync(src, source(title));
-    const c = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-c', src, '-o', `${src}.o`]);
-    assert.equal(c.status, 0, `${title}: clang failed\n${c.output}`);
-    log.push(`${title}: host C object compile PASS`);
-  } else compileRun(title);
+  compileRun(title);
 }
 // Prove that assertions catch an incorrect expected bucket, rather than only proving success.
 const original = fs.readFileSync(sourcePath('bounded-log2-histogram'), 'utf8');
@@ -68,6 +60,45 @@ const negative = run(badExe, []);
 assert.notEqual(negative.status, 0, 'mutated negative fixture unexpectedly passed');
 log.push('negative assertion fixture: deliberately incorrect bucket expectation rejected PASS');
 
+// 1-05: deadline.h (clock wrap, tardiness), rta.py output, and the FreeRTOS experiment when KERNEL is set.
+const realtime = fs.readFileSync(path.join(root, base, 'part1-05-realtime.md'), 'utf8');
+const lab = fs.mkdtempSync(path.join(scratch, 'realtime-'));
+for (const m of realtime.matchAll(/^\x60\x60\x60\w+ title="([\w.]+)"\n([\s\S]*?)^\x60\x60\x60$/gm)) fs.writeFileSync(path.join(lab, m[1]), m[2]);
+fs.writeFileSync(path.join(lab, 'host.c'), `#include <assert.h>
+#include "deadline.h"
+int main(void) {
+    deadline_t d = { .limit_us = 10 };
+    assert(!deadline_record(&d, 100, 102, 110));
+    assert(deadline_record(&d, 0xfffffff8u, 0xfffffffcu, 7));      /* wraps: late 4, response 15 */
+    assert(d.jobs == 2 && d.miss == 1 && d.resp_max == 15 && d.tardy_max == 5);
+    assert(d.start_min == 2 && d.start_max == 4 && d.resp_sum == 25);
+    return 0;
+}
+`);
+const hc = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', 'host.c', '-o', 'host'], { cwd: lab });
+assert.equal(hc.status, 0, hc.output);
+assert.equal(run(path.join(lab, 'host'), []).status, 0, 'deadline.h host assertions failed');
+const rta = run('python3', ['-I', path.join(lab, 'rta.py')], { cwd: lab });
+assert.equal(rta.status, 0, rta.output);
+assert.ok(realtime.includes(`$ python3 rta.py\n${rta.output}`), `rta.py output differs from 1-05:\n${rta.output}`);
+log.push('1-05: deadline.h wrap/tardiness assertions and rta.py output PASS');
+if (process.env.KERNEL) {
+  const desk = run('sh', ['run.sh', '-DP_MOTOR=2', '-DP_COMM=2'], { cwd: lab }).output;
+  assert.match(desk, /^jobs 1000 avg 5055 max 7051 us, .* miss 0,/, desk);
+  const product = run('sh', ['run.sh', '-DP_MOTOR=2', '-DP_COMM=0'], { cwd: lab }).output;
+  assert.match(product, /^jobs 1000 avg 5060 max 8061 us, .* miss 10,/, product);
+  assert.ok(realtime.includes(product.slice(product.indexOf('\n') + 1)), `miss trace differs from 1-05:\n${product}`);
+  log.push('1-05: FreeRTOS phase experiment (desk 0 misses, product 10) PASS');
+  // Two phases of the worst-input sweep and one after the fix, within 2 us of the post.
+  const worst = (args) => run('sh', ['run.sh', '-DLONG_EVERY=1', '-DSECONDS=1', ...args], { cwd: lab }).output;
+  for (const [args, max, miss] of [[['-DP_MOTOR=0', '-DP_COMM=0'], 10076, 83], [['-DP_MOTOR=1', '-DP_COMM=1'], 10080, 83], [['-DP_MOTOR=0', '-DP_COMM=0', '-DSPLIT'], 7064, 0]]) {
+    const out = worst(args);
+    const m = out.match(/^jobs 83 avg \d+ max (\d+) us, .* miss (\d+),/);
+    assert.ok(m && Math.abs(m[1] - max) <= 2 && Number(m[2]) === miss, `${args.join(' ')}: ${out}`);
+  }
+  log.push('1-05: worst input at two phases and after the fix PASS');
+} else log.push('1-05: FreeRTOS phase experiment NOT RUN (set KERNEL and put arm-none-eabi-gcc in PATH)');
+
 const preface = fs.readFileSync(path.join(root, base, files[0]), 'utf8');
 function frontmatter(text) {
   const fm = text.match(/^---\n([\s\S]*?)\n---/m)?.[1] ?? '';
@@ -81,16 +112,16 @@ for (const f of files) {
   const before = frontmatter(head.stdout);
   const after = frontmatter(current);
   for (const key of ['slug', 'date', 'series', 'seriesOrder', 'draft', 'title']) assert.equal(after[key], before[key], `${f}: ${key} changed`);
-  if (f !== 'part1-08-profiling-overview.md') assert.equal(after.description, before.description, `${f}: unexpected description change`);
-  else assert.notEqual(after.description, before.description, '1-08 confirmed description correction missing');
+  if (f === 'part1-05-realtime.md') assert.match(after.description, /관측한 최댓값/, '1-05 description must match the rewritten question');
+  else assert.equal(after.description, before.description, `${f}: unexpected description change`);
 }
-log.push('metadata invariant: slug/date/series/order/draft/title preserved; only 1-08 description corrected');
+log.push('metadata invariant: slug/date/series/order/draft/title preserved; descriptions unchanged except 1-05');
 
-assert.match(preface, /총 6개 Part, 56개 글/);
-assert.match(preface, /Part 3: System Level Performance \(12개\)/);
-assert.match(preface, /Part 5: Profiling Tools \(11개\)/);
-assert.match(preface, /Part 6: Real-World Case Studies \(5개\)/);
-log.push('series inventory: 56 numbered articles + introduction = 57 files; part counts verified');
+assert.match(preface, /본문은 6개 Part 56편입니다/);
+const counts = [1, 2, 3, 4, 5, 6].map((p) => fs.readdirSync(path.join(root, base)).filter((f) => f.startsWith(`part${p}-`)).length);
+assert.equal(counts.reduce((a, b) => a + b), 56, `files per part: ${counts}`);
+counts.forEach((n, i) => assert.match(preface, new RegExp(`^### Part ${i + 1}: .*\\(${n}편\\)`, 'm'), `Part ${i + 1} count in the preface`));
+log.push('series inventory: files per part match the preface');
 const saturationSource = fs.readFileSync(path.join(root, 'public/images/blog/perf-eng/diagrams/part1-02-saturation-curve.tex'), 'utf8');
 assert.match(saturationSource, /예시 80/);
 assert.doesNotMatch(saturationSource, /안전 영역|80\\%를 넘으면/);

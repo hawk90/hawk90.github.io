@@ -1,0 +1,43 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=0.0725cm, y=1cm]
+% one unit = one byte
+\newcommand{\bx}[5]{\node[#1, rounded corners=0pt, minimum width={(#4-#3)*0.0725cm}, inner sep=0pt, outer sep=0pt,
+  anchor=west, minimum height=8mm, text width=, align=center, font=\sffamily\small] at (#3,#2) {#5};}
+\foreach \x/\t in {0/0,64/64,128/128,192/192}{
+  \node[font=\sffamily\small] at (\x,1.0) {\t};}
+\node[font=\sffamily\small, anchor=west] at (196,1.0) {바이트};
+% packed
+\node[font=\sffamily\bfseries, anchor=east] at (-4,0) {48 B 간격};
+\foreach \i in {0,1,2,3}{
+  \pgfmathtruncatemacro{\a}{48*\i}\pgfmathtruncatemacro{\b}{48*\i+36}\pgfmathtruncatemacro{\c}{48*\i+48}
+  \bx{hi}{0}{\a}{\b}{}
+  \node[font=\sffamily\small] at (\a+8,0) {항목 \i};
+  \bx{neut}{0}{\b}{\c}{}}
+% aligned
+\node[font=\sffamily\bfseries, anchor=east] at (-4,-1.8) {64 B 정렬};
+\foreach \i in {0,1,2}{
+  \pgfmathtruncatemacro{\a}{64*\i}\pgfmathtruncatemacro{\b}{64*\i+36}\pgfmathtruncatemacro{\c}{64*\i+48}\pgfmathtruncatemacro{\d}{64*\i+64}
+  \bx{hi}{-1.8}{\a}{\b}{항목 \i}
+  \bx{neut}{-1.8}{\b}{\c}{}
+  \node[font=\sffamily\small] at (\c+8,-1.8) {빈칸};}
+% split
+\node[font=\sffamily\bfseries, anchor=east] at (-4,-3.6) {시각만 분리};
+\foreach \i in {0,1}{
+  \pgfmathtruncatemacro{\a}{64*\i}\pgfmathtruncatemacro{\b}{64*\i+32}\pgfmathtruncatemacro{\c}{64*\i+44}
+  \bx{hi}{-3.6}{\a}{\b}{항목 \i}
+  \bx{neut}{-3.6}{\b}{\c}{}}
+\foreach \i in {0,...,15}{
+  \pgfmathtruncatemacro{\a}{128+4*\i}\pgfmathtruncatemacro{\b}{132+4*\i}
+  \bx{imp}{-3.6}{\a}{\b}{}}
+\node[font=\sffamily\small] at (160,-4.45) {다른 배열: 시각 16개가 line 하나};
+\node[font=\sffamily\small] at (96,-0.75) {항목 1과 2는 line 두 개에 걸침};
+\foreach \x in {0,64,128,192} \draw[dashed, line width=0.7pt] (\x,0.75) -- (\x,-4.9);
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\newcommand{\lab}[2]{\node[font=\sffamily\small, anchor=east] at (-0.3,#1) {#2};}
+\newcommand{\res}[2]{\node[font=\sffamily\small, anchor=west] at (8.0,#1) {#2};}
+% sampling edges
+\foreach \x in {4.4,7.2}{\draw[dashed, gray] (\x,0.9) -- (\x,-4.6);}
+\node[font=\sffamily\small, anchor=south] at (4.4,0.95) {상승 에지 A};
+\node[font=\sffamily\small, anchor=south] at (7.2,0.95) {상승 에지 B};
+% clock
+\lab{0.25}{클록}
+\draw[thick] (0,0) -- (1.6,0) -- (1.6,0.5) -- (3.0,0.5) -- (3.0,0) -- (4.4,0) -- (4.4,0.5) -- (5.8,0.5) -- (5.8,0) -- (7.2,0) -- (7.2,0.5) -- (7.8,0.5);
+% pulse at pin
+\lab{-0.95}{핀의 pulse}
+\draw[thick] (0,-1.2) -- (3.1,-1.2) -- (3.1,-0.7) -- (7.8,-0.7);
+% arrival at last
+\lab{-2.15}{last에 도착}
+\draw[thick] (0,-2.4) -- (4.1,-2.4) -- (4.1,-1.9) -- (7.8,-1.9);
+\res{-2.15}{에지 A에서 1을 봄}
+% rise at ticks: high only between arrival and update of last
+\lab{-3.55}{ticks에 도착}
+\draw[thick] (0,-3.8) -- (4.8,-3.8) -- (4.8,-3.3) -- (5.7,-3.3) -- (5.7,-3.8) -- (7.8,-3.8);
+\res{-3.3}{에지 A에는 아직 0}
+\res{-3.8}{에지 B에는 이미 0}
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\newcommand{\bx}[4]{\node[#1, rounded corners=0pt, minimum width=2.9cm, inner sep=0pt, outer sep=0pt,
+  anchor=west, minimum height=6mm, text width=, align=center, font=\sffamily\small] at (#2,#3) {#4};}
+% list
+\node[font=\sffamily\bfseries, anchor=west] at (0,1.0) {리스트: 다음 번호가 레코드 안에 있음};
+\foreach \i in {0,1,2,3}{
+  \pgfmathsetmacro{\x}{3*\i}\pgfmathsetmacro{\y}{-0.75*\i}
+  \pgfmathtruncatemacro{\n}{\i+1}
+  \bx{neut}{\x}{\y+0.3}{레코드 \n\ 대기}}
+\foreach \i in {0,1,2}{
+  \pgfmathsetmacro{\x}{3*\i+2.95}\pgfmathsetmacro{\y}{-0.75*\i}
+  \draw[arr] (\x,\y) -- (\x+0.0,\y-0.15) -- (\x+0.0,\y-0.42);}
+\node[font=\sffamily\small, anchor=west] at (0,-2.0) {도착해야 다음 번호를 앎};
+% table
+\node[font=\sffamily\bfseries, anchor=west] at (0,-3.2) {번호표: 다음 번호가 따로 있음};
+\foreach \i in {0,1,2,3}{
+  \pgfmathsetmacro{\x}{0.25*\i}\pgfmathsetmacro{\y}{-0.75*\i-3.9}
+  \pgfmathtruncatemacro{\n}{\i+1}
+  \bx{hi}{\x}{\y}{레코드 \n\ 대기}}
+\node[font=\sffamily\small, anchor=west] at (4.6,-5.0) {요청을 잇달아 보내고 함께 기다림};
+\draw[arr] (0,-7.0) -- (12.2,-7.0);
+\node[font=\sffamily\small, anchor=west] at (12.3,-7.0) {시간};
+\end{tikzpicture}
+\end{document}

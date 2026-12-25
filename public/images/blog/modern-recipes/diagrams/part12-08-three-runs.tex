@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\begin{document}
+\input{../../_design.tex}
+% x: 1 cm = 1 minute of model time, y: 1 cm = 10 degrees Celsius from 20
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec}]
+\foreach \y/\t in {0/20,2/40,4/60,6/80,8/100} {
+  \draw[draw=gridc] (0,\y) -- (12.2,\y);
+  \node[ax, anchor=east] at (-0.1,\y) {\t};
+}
+\foreach \x in {0,2,4,6,8,10,12} \node[ax, anchor=north] at (\x,-0.1) {\x};
+\node[ax, anchor=north] at (6,-0.6) {지난 시간(분)};
+\node[ax, anchor=south west] at (-0.6,8.3) {칩 온도(°C)};
+\draw[draw=conbord, dashed, line width=0.8pt] (0,7.5) -- (12.2,7.5);
+\node[lab, anchor=west] at (12.3,7.45) {critical 95};
+\draw[draw=hibord, dashed, line width=0.8pt] (0,6.5) -- (12.2,6.5);
+\node[lab, anchor=west] at (12.3,6.55) {passive 85};
+\draw[draw=absbord, line width=1.2pt] (0.000,0.500) -- (0.500,2.870) -- (1.000,3.580) -- (1.500,4.190) -- (2.000,4.730) -- (2.500,5.190) -- (3.000,5.600) -- (3.500,5.950) -- (4.000,6.250) -- (4.517,6.350) -- (5.017,6.500) -- (5.517,6.380) -- (6.017,6.400) -- (6.517,6.430) -- (7.017,6.450) -- (7.517,6.450) -- (8.017,6.470) -- (8.517,6.460) -- (9.017,6.460) -- (9.517,6.460) -- (10.017,6.460) -- (10.517,6.410) -- (11.017,6.470) -- (11.517,6.460) -- (12.017,6.500);
+\draw[draw=conbord, line width=1.2pt] (0.000,2.500) -- (0.500,4.860) -- (1.000,5.570) -- (1.500,6.190) -- (2.000,6.450) -- (2.500,6.430) -- (3.000,6.610) -- (3.500,6.770) -- (4.000,6.910) -- (4.500,7.030) -- (5.000,7.130) -- (5.500,7.230) -- (6.000,7.300) -- (6.517,7.370) -- (7.017,7.430) -- (7.517,7.480) -- (8.017,7.530) -- (8.517,7.560) -- (9.017,7.610) -- (9.517,7.630) -- (10.017,7.670) -- (10.517,7.690) -- (11.017,7.700) -- (11.517,7.720) -- (12.017,7.740);
+\draw[draw=impbord, line width=1.2pt] (0.000,2.500) -- (0.500,3.570) -- (1.000,3.890) -- (1.500,4.170) -- (2.000,4.410) -- (2.500,4.620) -- (3.000,4.810) -- (3.500,4.970) -- (4.000,5.100) -- (4.500,5.220) -- (5.000,5.330) -- (5.500,5.420) -- (6.017,5.500) -- (6.517,5.570) -- (7.017,5.630) -- (7.517,5.680) -- (8.017,5.730) -- (8.517,5.770) -- (9.017,5.800) -- (9.517,5.830) -- (10.017,5.860) -- (10.517,5.880) -- (11.017,5.900) -- (11.517,5.920) -- (12.017,5.930);
+\node[lab, anchor=west, align=left, text=conbord] at (12.3,8.15) {공기 45 °C, 한도 없음};
+\node[lab, anchor=west, align=left, text=impbord] at (12.3,5.75) {공기 45 °C, 3단계로 제한};
+\node[lab, anchor=west, align=left, text=absbord] at (2.6,3.6) {공기 25 °C, 한도 없음};
+\end{tikzpicture}
+\end{document}

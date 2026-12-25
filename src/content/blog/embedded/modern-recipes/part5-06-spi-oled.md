@@ -34,11 +34,11 @@ SSD1306은 BS[2:0] 핀으로 interface를 고르므로, 같은 controller라도 
 | D/C# | PA3 | "A LOW in D/C# indicates COMMAND read/write and HIGH in D/C# indicates DATA read/write." |
 | RES# | PA2 | LOW면 chip 초기화, 동작 중에는 HIGH |
 
-rising edge에서 읽고 MSB부터이므로 STM32 SPI mode 0, MSB-first, 8-bit입니다. SPI·GPIO 초기화는 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver)의 `spi_init_master()`를 씁니다.
+rising edge에서 읽고 MSB부터이므로 STM32 SPI mode 0, MSB-first, 8-bit입니다. SPI·GPIO 초기화는 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver#화면과-센서-글이-쓰는-한-바이트-함수)의 `spi_init_master()`를 씁니다.
 
 ### SPI clock 상한
 
-datasheet Table 13-4의 4-wire serial timing(VDD 1.65 ~ 3.3 V)에서 clock cycle time tcycle이 최소 100 ns이므로 SCLK는 10 MHz 이하입니다. PCLK2 = 84 MHz에서 4-08의 `BR` = 2는 10.5 MHz라 이 상한을 넘고, `BR` = 3이 5.25 MHz입니다. 이 글은 `BR` = 3을 씁니다.
+datasheet Table 13-4의 4-wire serial timing(VDD 1.65 ~ 3.3 V)에서 clock cycle time tcycle이 최소 100 ns이므로 SCLK는 10 MHz 이하입니다. PCLK2 = 84 MHz에서 `BR` = 2는 10.5 MHz라 이 상한을 넘고, `BR` = 3이 5.25 MHz입니다. 이 글은 `BR` = 3을 씁니다.
 
 | `BR` | SCLK | 1024 byte 전송 시간 |
 |---|---|---|
@@ -239,7 +239,7 @@ void oled_text(int16_t x, int16_t y, const char *s) {
 volatile int oled_dma_busy;
 
 void oled_dma_init(void) {
-    // SPI1_TX = DMA2 Stream3 channel 3 (same mapping as 4-08)
+    // SPI1_TX = DMA2 Stream3 channel 3
     RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;
     DMA2_Stream3->CR  = 0;
     while (DMA2_Stream3->CR & DMA_SxCR_EN);
@@ -278,7 +278,7 @@ void DMA2_Stream3_IRQHandler(void) {
 }
 ```
 
-stream·channel 번호는 4-08처럼 ST STM32F412ZG-Nucleo 예제를 따랐고, F407의 RM0090 Rev 22(st.com이 응답하지 않아 [stm32.dirba.io](https://stm32.dirba.io/rm0090-stm32f405-415-407-417-427-437-429-439/)의 본문 판으로 확인) Table 44(DMA2 request mapping)도 SPI1_TX를 channel 3의 stream 3·5로 둡니다. 완료 처리 순서는 HAL v1.8.3 `SPI_DMATransmitCplt()`를 따랐습니다. HAL도 `TXDMAEN`을 끄고 `SPI_EndRxTxTransaction()`으로 BSY를 기다린 뒤, "Clear overrun flag in 2 Lines communication mode because received data is not read" 주석과 함께 OVR을 지웁니다. `oled_dma_busy`가 1인 동안 `fb`를 고치면 전송 중인 화면이 섞이므로, 다음 그리기는 0이 된 뒤 시작합니다.
+stream·channel 번호는 ST STM32F412ZG-Nucleo 예제를 따랐고, F407의 RM0090 Rev 22(st.com이 응답하지 않아 [stm32.dirba.io](https://stm32.dirba.io/rm0090-stm32f405-415-407-417-427-437-429-439/)의 본문 판으로 확인) Table 44(DMA2 request mapping)도 SPI1_TX를 channel 3의 stream 3·5로 둡니다. 완료 처리 순서는 HAL v1.8.3 `SPI_DMATransmitCplt()`를 따랐습니다. HAL도 `TXDMAEN`을 끄고 `SPI_EndRxTxTransaction()`으로 BSY를 기다린 뒤, "Clear overrun flag in 2 Lines communication mode because received data is not read" 주석과 함께 OVR을 지웁니다. `oled_dma_busy`가 1인 동안 `fb`를 고치면 전송 중인 화면이 섞이므로, 다음 그리기는 0이 된 뒤 시작합니다.
 
 ## 측정 / 동작 확인
 

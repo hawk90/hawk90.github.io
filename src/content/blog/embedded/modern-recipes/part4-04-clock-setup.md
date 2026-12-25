@@ -160,7 +160,7 @@ _Static_assert(FLASH_ACR_LATENCY_5WS == 5u, "5WS");
 
 ### 2. QEMU에서 보는 HSE 대기 hang
 
-위 함수를 arm-none-eabi-gcc 16.2.0으로 빌드해 QEMU 11.1.3 `netduinoplus2`(STM32F405)에서 돌렸습니다. QEMU의 F4 RCC 모델(`hw/misc/stm32_rcc.c`)은 `-d unimp`로 실행하면 "The RCC peripheral only supports enable and reset in QEMU"라는 로그를 남기고 나머지 register는 값만 저장하므로, `HSERDY`가 1이 되는 일이 없습니다. 1초 뒤 monitor로 본 상태입니다.
+위 함수를 arm-none-eabi-gcc 16.2.0으로 빌드해 QEMU 11.1.3 `netduinoplus2`(STM32F405)에서 돌렸습니다. QEMU 11.1까지의 F4 RCC 모델(`hw/misc/stm32_rcc.c`)은 `-d unimp`로 실행하면 "The RCC peripheral only supports enable and reset in QEMU"라는 로그를 남기고 나머지 register는 값만 저장하므로, `HSERDY`가 1이 되는 일이 없습니다. QEMU 11.2부터는 `HSEON`을 쓰는 즉시 `HSERDY`도 1이 되므로 이 hang은 11.1 이하에서만 재현됩니다. 1초 뒤 monitor로 본 상태입니다.
 
 ```bash
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffreestanding -nostdlib -O2 -Wall \
@@ -242,7 +242,7 @@ qemu-system-arm -M netduinoplus2 -nographic -semihosting -kernel clock_safe.elf 
 HSE timeout: SYSCLK stays on HSI
 ```
 
-QEMU에서는 HSE가 뜨지 않으므로 timeout 경로만 확인됩니다. 168 MHz 경로는 이 글에서 실행하지 않았습니다. 보드에서는 아래 MCO 출력으로 확인합니다.
+QEMU 11.1에서는 HSE가 뜨지 않으므로 timeout 경로만 확인됩니다. QEMU 11.2.0에서 같은 코드를 돌리면 ready bit가 바로 서서 `SYSCLK = PLL 168 MHz`가 출력됩니다. 이 출력은 register 순서가 끝까지 진행됐다는 뜻일 뿐 실제 주파수를 확인한 것은 아닙니다. 보드에서는 아래 MCO 출력으로 확인합니다.
 
 ### 3. Peripheral clock enable 순서
 
@@ -300,7 +300,7 @@ scope가 없다면 같은 delay loop의 LED 주기를 reset 직후(HSI)와 PLL �
 
 > ⚠️ HSE crystal이 없는 보드에서 HSE를 켬
 
-위 QEMU 실행처럼 `HSERDY` 대기에서 멈춥니다. Nucleo 계열은 crystal 대신 ST-Link의 8 MHz를 HSE 입력으로 받는 구성이 있습니다. Zephyr의 `nucleo_f411re.dts`는 `&clk_hse`에 `hse-bypass;`와 `clock-frequency = <DT_FREQ_M(8)>; /* STLink 8MHz clock */`를 둡니다. 이 경우에는 `RCC_CR_HSEBYP`를 같이 켜야 하고, HAL에서는 `RCC_HSE_BYPASS`(`RCC_CR_HSEBYP | RCC_CR_HSEON`)입니다.
+위 QEMU 11.1 실행처럼 `HSERDY` 대기에서 멈춥니다. Nucleo 계열은 crystal 대신 ST-Link의 8 MHz를 HSE 입력으로 받는 구성이 있습니다. Zephyr의 `nucleo_f411re.dts`는 `&clk_hse`에 `hse-bypass;`와 `clock-frequency = <DT_FREQ_M(8)>; /* STLink 8MHz clock */`를 둡니다. 이 경우에는 `RCC_CR_HSEBYP`를 같이 켜야 하고, HAL에서는 `RCC_HSE_BYPASS`(`RCC_CR_HSEBYP | RCC_CR_HSEON`)입니다.
 
 > ⚠️ Flash latency를 나중에 설정
 

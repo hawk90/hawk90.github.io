@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  w/.style={circle, draw=#1bord, fill=#1fill, line width=0.6pt, minimum size=6mm, inner sep=0pt, font=\sffamily\scriptsize},
+  sp/.style={rectangle, rounded corners=1.5pt, draw=#1bord, fill=#1fill, line width=0.6pt, dashed, minimum width=13mm, minimum height=6mm, inner sep=0pt, font=\sffamily\scriptsize},
+  head/.style={font=\sffamily\bfseries\footnotesize, anchor=west},
+  res/.style={font=\sffamily\footnotesize, anchor=west, align=left}
+]
+\newcommand{\broken}[2]{\draw[draw=focusc, line width=1.6pt] (#1-0.24,#2-0.24) -- (#1+0.24,#2+0.24) (#1-0.24,#2+0.24) -- (#1+0.24,#2-0.24);}
+% adjacent layout
+\node[head] at (-0.4, 1.0) {이웃한 선끼리 한 묶음};
+\foreach \i in {0,...,7}  \node[w=abs] at (0.85*\i, 0) {A};
+\foreach \i in {8,...,15} \node[w=hi]  at (0.85*\i, 0) {B};
+\broken{0.85*3}{0} \broken{0.85*4}{0}
+\node[sp=abs] at (0.85*3.5, -1.0) {여분 A};
+\node[sp=hi]  at (0.85*11.5, -1.0) {여분 B};
+\node[res, text=focusc] at (0.85*4.7, -1.0) {A의 고장은 둘, 여분은 하나};
+% spread layout
+\node[head] at (-0.4, -2.4) {이웃한 선이 서로 다른 묶음};
+\foreach \i in {0,2,...,14} \node[w=abs] at (0.85*\i, -3.4) {A};
+\foreach \i in {1,3,...,15} \node[w=hi]  at (0.85*\i, -3.4) {B};
+\broken{0.85*3}{-3.4} \broken{0.85*4}{-3.4}
+\node[sp=abs] at (0.85*3.5, -4.4) {여분 A};
+\node[sp=hi]  at (0.85*11.5, -4.4) {여분 B};
+\node[res, text=okbord] at (0.85*4.7, -4.4) {묶음마다 고장이 하나씩};
+\end{tikzpicture}
+\end{document}

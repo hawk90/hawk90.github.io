@@ -70,7 +70,7 @@ trip type 네 가지는 `drivers/thermal/thermal_of.c:28-31`의 문자열 표(`a
 | `hot` | zone 드라이버의 `hot` 콜백 호출 |
 | `critical` | 시스템 정지 |
 
-critical에 도달하면 `thermal_zone_device_halt()`(`drivers/thermal/thermal_core.c:385-400`)가 `"%s: critical temperature reached"`를 찍고 `hw_protection_shutdown("Temperature too high", poweroff_delay_ms)`을 부릅니다. 지연값은 `CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS`이고, 정상 종료가 그 시간 안에 끝나지 않으면 강제 전원 차단으로 넘어갑니다.
+critical에 도달하면 `thermal_zone_device_halt()`(`drivers/thermal/thermal_core.c:385-400`)가 `"%s: critical temperature reached"`를 찍고 `hw_protection_shutdown("Temperature too high", poweroff_delay_ms)`을 부릅니다. 지연값은 `CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS`이고, 정상 종료가 그 시간 안에 끝나지 않으면 강제 전원 차단으로 넘어갑니다. 이 값이 0이면 강제 차단은 하지 않습니다.
 
 ## 온도 등급과 trip 값
 

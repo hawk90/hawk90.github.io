@@ -73,7 +73,7 @@ LTDC는 매 frame framebuffer를 처음부터 끝까지 읽어 내보냅니다. 
 
 ### 1. ILI9341 SPI driver
 
-전제는 세 가지입니다. SPI1 설정과 `spi_xfer8()`는 [4-08 SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver)의 "SPI master init"·"Polling transfer", `delay_ms()`는 [4-06 SysTick](/blog/embedded/modern-recipes/part4-06-systick-timer)의 "delay_ms"를 씁니다. 명령·데이터 송신 함수와 핀(CS = PA4, DC = PA3, RES = PA2)의 GPIO 출력 설정은 [5-06 SPI OLED](/blog/embedded/modern-recipes/part5-06-spi-oled)의 "Low-level send"·"Init"과 같고, 여기서는 송신 함수 이름만 `tft_cmd()`·`tft_data()`로 바꿔 씁니다.
+전제는 세 가지입니다. SPI1 설정과 `spi_xfer8()`는 [4-08 SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver#화면과-센서-글이-쓰는-한-바이트-함수)의 `spi-byte.c`, `delay_ms()`는 [4-06 SysTick](/blog/embedded/modern-recipes/part4-06-systick-timer)의 "delay_ms"를 씁니다. 명령·데이터 송신 함수와 핀(CS = PA4, DC = PA3, RES = PA2)의 GPIO 출력 설정은 [5-06 SPI OLED](/blog/embedded/modern-recipes/part5-06-spi-oled)의 "Low-level send"·"Init"과 같고, 여기서는 송신 함수 이름만 `tft_cmd()`·`tft_data()`로 바꿔 씁니다.
 
 SPI 분주는 `twc` ≥ 100 ns를 지키는 가장 빠른 값으로 고릅니다. SPI 클럭은 PCLK2 / 2^(BR+1)이고 BR = 3이 /16입니다(stm32f4xx-hal-driver v1.8.3 [`SPI_BAUDRATEPRESCALER_16`](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.3/Inc/stm32f4xx_hal_spi.h#L264-L265)). PCLK2 84 MHz에서 BR = 2는 10 MHz에 가까워 보여도 10.5 MHz(주기 95.2 ns)로 `twc` 위반이고, BR = 3은 5.25 MHz(주기 190.5 ns)로 통과합니다. 이 글의 SCL은 5.25 MHz입니다.
 

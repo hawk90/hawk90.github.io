@@ -13,7 +13,7 @@ const sources = {};
 for (const [, name, source] of article.matchAll(/^```c title="([^"]+)"\n([\s\S]*?)^```/gm)) {
   sources[name] = source; put(name, source);
 }
-assert.equal(Object.keys(sources).length, 4);
+assert.equal(Object.keys(sources).length, 5);
 const env = {...process.env, PATH: (process.env.ARM_TOOLCHAIN_BIN ? process.env.ARM_TOOLCHAIN_BIN + ':' : '') + process.env.PATH};
 const commands = [];
 function run(args, expected = 0) {
@@ -131,7 +131,7 @@ put('without-busy.c',sources['spi-transaction.c'].replace(removeBusy,''));
 run([cc,...hostFlags,'without-busy.c','flash-id.c','host.c','-o','without-busy']);
 const negative=run(['./without-busy','normal'],1); assert.match(negative,/CS released before BSY cleared/);
 const armFlags=['-mcpu=cortex-m4','-mthumb','-O2','-ffreestanding','-fno-builtin','-Wall','-Wextra','-Werror'];
-for(const name of ['spi-transaction','spi-f4','flash-id']) run(['arm-none-eabi-gcc',...armFlags,'-c',`${name}.c`,'-o',`${name}.o`]);
+for(const name of ['spi-transaction','spi-f4','flash-id','spi-byte']) run(['arm-none-eabi-gcc',...armFlags,'-c',`${name}.c`,'-o',`${name}.o`]);
 const asm=run(['arm-none-eabi-objdump','-d','spi-f4.o']); put('spi-f4.asm',asm);
 for(const [name,op]of [['put8','strb'],['get8','ldrb']]) {
   const section=asm.split(`<${name}>:`)[1]?.split(/\n\s*\n/)[0];assert.ok(section,name);
@@ -181,8 +181,11 @@ for(const writeOnly of [false,true]) {
  run(['arm-none-eabi-gcc',...armFlags,'-DSPI_BASE=0x40015400u',...(writeOnly?['-DWRITE_ONLY']:[]),'-nostdlib','-T','link.ld','start.S','spi-transaction.c','spi-f4.c','flash-id.c','qemu.c','-o',`${name}.elf`]);
  const output=run(['qemu-system-arm','-M','netduinoplus2','-kernel',`${name}.elf`,'-display','none','-serial','none','-monitor','none','-nic','none','-semihosting-config','enable=on,target=native','-device','w25q32,bus=ssi','-trace','m25p80_transfer']);
  const transfers=(output.match(/m25p80_transfer /g)??[]).length;
- assert.equal(transfers,writeOnly?4:8,'Observed QEMU behavior changed; inspect raw trace and update article');
- assert.match(output,writeOnly?/WRITE_ONLY_DONE/:/ID=160000/);
+ // QEMU before 11.2.0 started an extra transfer on every data register read.
+ const [major,minor]=versions.qemu.match(/version (\d+)\.(\d+)/).slice(1).map(Number);
+ const fixed=major>11||(major===11&&minor>=2);
+ assert.equal(transfers,writeOnly||fixed?4:8,'Observed QEMU behavior changed; inspect raw trace and update article');
+ assert.match(output,writeOnly?/WRITE_ONLY_DONE/:fixed?/ID=ef4016/:/ID=160000/);
  put(`${name}.log`,output);qemuResults.push({name,transfers,output});
 }
 put('report.json',JSON.stringify({status:'PASS',file,articleSha256:hash(article),sourceHashes:Object.fromEntries(Object.entries(sources).map(([n,s])=>[n,hash(s)])),versions,hostCases:15,hostOutput,negative,commandCount:commands.length,qemuRuns:2,qemuResults,limits:['Host contract model validates software sequencing, not silicon','QEMU transaction response mismatches expected ef4016; not successful flash communication','QEMU SPI address remapped and GPIO CS not wired to flash model','ARM object byte access only; no physical SCK/CS or reset recovery validation','polls bounds reads, not wall-clock time; single caller only']},null,2));

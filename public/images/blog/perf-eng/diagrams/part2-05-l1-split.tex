@@ -25,21 +25,21 @@
 \node[cache=impbord, fill=impfill] (l1d) at (1, 0.5) {L1 D};
 
 % Labels
-\node[font=\sffamily\scriptsize, text=absbord, anchor=west] at (2.8, 0.8) {instruction fetch};
-\node[font=\sffamily\scriptsize, text=impbord, anchor=west] at (2.8, 0.2) {load/store};
+\node[font=\sffamily\scriptsize, text=absbord, anchor=east] at (-3.1, 0.5) {instruction fetch};
+\node[font=\sffamily\scriptsize, text=impbord, anchor=west] at (3.1, 0.5) {load/store};
 
 % Arrows from labels
-\draw[line width=0.4pt, draw=absbord, -{Stealth[length=1.8mm]}] (2.7, 0.8) -- (l1i.east);
-\draw[line width=0.4pt, draw=impbord, -{Stealth[length=1.8mm]}] (2.7, 0.2) -- (l1d.east);
+\draw[line width=0.4pt, draw=absbord, -{Stealth[length=1.8mm]}] (-3.0, 0.5) -- (l1i.west);
+\draw[line width=0.4pt, draw=impbord, -{Stealth[length=1.8mm]}] (3.0, 0.5) -- (l1d.east);
 
 % L2 Cache
-\node[l2] (l2) at (0, -2.2) {L2 Cache};
+\node[l2] (l2) at (0, -3.3) {L2 Cache};
 
 % Connection from core to L2
-\draw[arr, line width=0.6pt] (0, -1) -- (l2.north);
+\draw[arr, line width=0.6pt] (0, -2.25) -- (l2.north);
 
 % Caption
-\node[font=\sffamily\footnotesize, text=mutec, align=center, anchor=north] at (0, -3.5) {%
+\node[font=\sffamily\footnotesize, text=mutec, align=center, anchor=north] at (0, -4.2) {%
 fetch와 load/store가 동시에 가능\\[2pt]
 structural hazard 회피};
 

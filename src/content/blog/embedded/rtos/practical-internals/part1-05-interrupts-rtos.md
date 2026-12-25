@@ -200,8 +200,8 @@ interrupt가 *너무 자주* 발생하면 main loop가 굶게 됩니다.
 
 ```c
 void NIC_IRQHandler(void) {
-    disable_nic_irq();              // 더 이상 IRQ 안 받음
-    notify_napi_task();             // poll mode로 전환
+    disable_nic_irq();              // no more IRQs for now
+    notify_napi_task();             // hand over to the polling task
 }
 
 void napi_task(void *arg) {
@@ -209,13 +209,21 @@ void napi_task(void *arg) {
         while (data_pending()) {
             read_packet();          // polling
         }
-        enable_nic_irq();           // 다시 IRQ mode
+        enable_nic_irq();           // back to IRQ mode
+        if (data_pending()) {       // arrived before the enable took effect
+            disable_nic_irq();
+            continue;
+        }
         wait_for_signal();
     }
 }
 ```
 
-위 코드는 RTOS로 옮긴 개념도이며 Linux NAPI 구현이 아닙니다. Linux NAPI 문서([v6.12 `Documentation/networking/napi.rst`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/networking/napi.rst?h=v6.12))는 두 규칙을 둡니다. poll 함수는 한 번에 `budget`개까지만 처리하고 일이 남으면 정확히 `budget`을 반환해 다시 불리기를 기다리며(L63-L81), IRQ는 `napi_complete_done()`이 성공한 뒤에만 unmask합니다(L136). 위 조각에는 budget이 없어 데이터가 계속 오면 `napi_task`보다 낮은 task가 굶습니다. 또 `enable_nic_irq()`와 `wait_for_signal()` 사이에 도착한 패킷의 신호는 task notification처럼 *기억되는* primitive여야 잃지 않습니다. 앞의 UART 실험이 budget 없는 ISR이 bottom-half를 굶긴 실제 예입니다.
+위 코드는 RTOS로 옮긴 개념도이며 Linux NAPI 구현이 아닙니다. Linux NAPI 문서([v6.12 `Documentation/networking/napi.rst`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/networking/napi.rst?h=v6.12))는 두 규칙을 둡니다. poll 함수는 한 번에 `budget`개까지만 처리하고 일이 남으면 정확히 `budget`을 반환해 다시 불리기를 기다리며(L63-L81), IRQ는 `napi_complete_done()`이 성공한 뒤에만 unmask합니다(L136). 위 조각에는 budget이 없어 데이터가 계속 오면 `napi_task`보다 낮은 task가 굶습니다.
+
+`enable_nic_irq()` 다음에 `data_pending()`을 한 번 더 보는 이유도 있습니다. 큐가 빈 것을 확인하고 인터럽트를 여는 사이에 패킷이 왔는데 장치가 그 사실을 기억하지 않는다면, 깨워 줄 인터럽트 없이 패킷만 남습니다. [Performance Engineering 3-06](/blog/embedded/performance-engineering/part3-06-interrupt-storm)에서 이 틈을 QEMU로 재현하고, budget을 정하는 법과 다른 대책도 비교합니다.
+
+`enable_nic_irq()`와 `wait_for_signal()` 사이에 도착한 패킷의 신호는 task notification처럼 *기억되는* primitive여야 잃지 않습니다. 앞의 UART 실험이 budget 없는 ISR이 bottom-half를 굶긴 실제 예입니다.
 
 ## ISR과 Task 통신 메커니즘 비교
 

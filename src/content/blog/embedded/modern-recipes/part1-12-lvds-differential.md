@@ -15,7 +15,7 @@ lastVerified: 2026-10-11
 
 > **"LVDS 수신기는 차동 전압이 문턱 ±100 mV 밖에 있고 common-mode가 입력 범위 안에 들 때만 올바른 값을 냅니다."** 이 글은 SN65LVDS31 → SN65LVDS32 조합에서 이 두 조건의 여유를 데이터시트 최소·최대로 구하고, 종단·배선·접지 전위차·eye 측정이 그 여유를 얼마나 쓰는지 셉니다.
 
-수치는 TIA/EIA-644 준수를 명시한 TI 드라이버 [SN65LVDS31 (SLLS261N, 2021-04 개정)](https://www.ti.com/lit/ds/symlink/sn65lvds31.pdf), 수신기 [SN65LVDS32 (SLLS262R, 2014-12 개정)](https://www.ti.com/lit/ds/symlink/sn65lvds32.pdf), TI(구 National) [LVDS Owner's Manual 4판 (SNLA187, 2008)](https://www.ti.com/lit/pdf/snla187)에서 가져왔습니다. 다른 부품을 쓰면 같은 계산에 그 부품의 데이터시트 값을 넣습니다. 차동 수신과 종단의 기본은 [앞 편 1-11](/blog/embedded/modern-recipes/part1-11-rs485-rs422)을, eye 가로 축이 이어지는 setup/hold는 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing#4-setup-time--hold-time)를 전제로 합니다.
+수치는 TIA/EIA-644 준수를 명시한 TI 드라이버 [SN65LVDS31 (SLLS261N, 2021-04 개정)](https://www.ti.com/lit/ds/symlink/sn65lvds31.pdf), 수신기 [SN65LVDS32 (SLLS262R, 2014-12 개정)](https://www.ti.com/lit/ds/symlink/sn65lvds32.pdf), TI(구 National) [LVDS Owner's Manual 4판 (SNLA187, 2008)](https://www.ti.com/lit/pdf/snla187)에서 가져왔습니다. 다른 부품을 쓰면 같은 계산에 그 부품의 데이터시트 값을 넣습니다. 차동 수신과 종단의 기본은 [앞 편 1-11](/blog/embedded/modern-recipes/part1-11-rs485-rs422)을, eye 가로 축이 이어지는 setup/hold는 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing#setup-time과-hold-time)를 전제로 합니다.
 
 ## 어떤 상황에서 쓰나
 

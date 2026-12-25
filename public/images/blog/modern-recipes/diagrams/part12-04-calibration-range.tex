@@ -1,0 +1,45 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  lbl/.style={font=\sffamily\footnotesize, text=inkc},
+  sub/.style={font=\sffamily\scriptsize, text=mutec},
+  tick/.style={draw=absbord, line width=0.4pt}
+]
+% x: 1.0 of the normalized input = 2 cm, origin at 0
+\draw[draw=gridc, dashed] (-4.24,-0.6) -- (-4.24,6.6);
+\draw[draw=gridc, dashed] (5.28,-0.6) -- (5.28,6.6);
+\fill[neutfill] (-4.24,5.8) rectangle (5.28,6.3);
+\node[lbl] at (0.52,6.05) {실제 입력의 범위 $-2.12$ \textasciitilde{} $2.64$};
+% correct
+\node[lbl, anchor=east] at (-4.7,4.5) {제대로 전처리};
+\draw[draw=absbord, fill=absfill] (-4.24,4.2) rectangle (5.28,4.8);
+\foreach \i in {1,...,63} \draw[tick] (-4.24+0.149*\i,4.2) -- (-4.24+0.149*\i,4.8);
+\node[sub, anchor=west] at (-4.24,3.9) {한 칸 0.0187, 256칸을 모두 씀 (눈금은 네 칸마다 하나)};
+% dark
+\node[lbl, anchor=east] at (-4.7,2.8) {어두운 사진만};
+\draw[draw=absbord, fill=absfill] (-4.24,2.5) rectangle (0,3.1);
+\foreach \i in {1,...,63} \draw[tick] (-4.24+0.0664*\i,2.5) -- (-4.24+0.0664*\i,3.1);
+\draw[draw=focusc, fill=warnfill] (0,2.5) rectangle (5.28,3.1);
+\node[sub, text=focusc] at (2.64,2.8) {모두 0으로 잘림};
+\node[sub, anchor=west] at (-4.24,2.2) {한 칸 0.0083으로 촘촘하지만, 밝은 쪽이 범위 밖};
+% raw
+\node[lbl, anchor=east] at (-4.7,1.1) {정규화를 빠뜨림};
+\draw[draw=focusc, fill=warnfill] (-4.24,0.8) rectangle (0,1.4);
+\node[sub, text=focusc] at (-2.4,1.1) {모두 0으로 잘림};
+\draw[draw=absbord, fill=absfill] (0,0.8) rectangle (6.4,1.4);
+\foreach \x in {2,4,6} \draw[draw=absbord, thick] (\x,0.8) -- (\x,1.4);
+\draw[draw=absbord, thick, -{Stealth[length=2mm]}] (6.4,1.1) -- (7.1,1.1);
+\node[sub, anchor=west] at (7.15,1.1) {255까지};
+\node[sub, anchor=west] at (-4.24,0.5) {한 칸 1.0, 실제 입력은 네 칸만 씀};
+% axis
+\draw[draw=mutec, -{Stealth[length=2mm]}] (-4.6,-0.6) -- (7.1,-0.6);
+\foreach \x/\t in {-4/-2,-2/-1,0/0,2/1,4/2,6/3} {\draw[draw=mutec] (\x,-0.68) -- (\x,-0.52); \node[sub] at (\x,-0.95) {$\t$};}
+\end{tikzpicture}
+\end{document}

@@ -390,7 +390,7 @@ consumer가 멈추면 producer도 큐가 찬 시점에 영원히 멈춥니다. t
 - Queue set은 여러 입력을 한 태스크에서 대기할 때 씁니다.
 - Stream 버퍼는 byte stream에, 큐는 record 단위에 적합합니다.
 
-다음 편은 **Event Group**입니다. 여러 비트로 multi-condition wait을 다룹니다.
+다음 편은 **Event Group**입니다. 여러 태스크에 한꺼번에 알릴 때 bit를 누가 끄는지 다룹니다.
 
 ## 관련 항목
 

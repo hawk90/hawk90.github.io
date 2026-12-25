@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc},
+  fm/.style={box, draw=hibord, fill=hifill},
+  ho/.style={box, draw=absbord, fill=absfill},
+  mem/.style={box, draw=impbord, fill=impfill},
+  ar/.style={-{Stealth[length=2.6mm]}, line width=1.2pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=2pt, align=center}
+]
+\draw[draw=neutbord, fill=nodefill, rounded corners=3pt] (-2.0, 1.1) rectangle (9.4, 3.3);
+\node[font=\sffamily\small\bfseries, text=inkc] at (3.7, 2.9) {CXL switch};
+\draw[draw=neutbord, fill=nodefill, rounded corners=3pt] (-2.0, -3.9) rectangle (9.4, -0.6);
+\node[font=\sffamily\small\bfseries, text=inkc] at (3.7, -3.5) {DCD (Type 3 메모리 장치)};
+\node[fm, minimum width=3.0cm, minimum height=1.0cm] (fm) at (0, 6.3) {Fabric Manager};
+\node[ho, minimum width=3.0cm, minimum height=1.0cm] (host) at (7.4, 6.3) {host};
+\node[fm, minimum width=3.0cm, minimum height=0.9cm] (cci) at (0, 1.9) {switch의 CCI};
+\node[ho, minimum width=3.0cm, minimum height=0.9cm] (usp) at (7.4, 1.9) {upstream port};
+\node[fm, minimum width=3.0cm, minimum height=0.9cm] (fmld) at (0, -1.4) {FM 전용 창구};
+\node[ho, minimum width=3.0cm, minimum height=0.9cm] (mb) at (7.4, -1.4) {host용 mailbox};
+\node[mem, minimum width=3.0cm, minimum height=0.9cm] (ext) at (3.7, -2.5) {extent 목록과 메모리};
+\draw[ar, draw=hibord] (fm) -- node[lab, pos=0.38] {5300h 묶음 안에\\[2pt]5604h 제안 · 5605h 반환 요청} (cci);
+\draw[ar, draw=hibord] (cci) -- node[lab, pos=0.38] {묶음을 풀어 전달} (fmld);
+\draw[ar, draw=absbord] (host) -- node[lab, pos=0.38] {4802h 수락 · 4803h 반납\\[2pt]메모리 읽기와 쓰기} (usp);
+\draw[ar, draw=absbord] (usp) -- (mb);
+\draw[ar, draw=hibord] (fmld.south) |- (ext.west);
+\draw[ar, draw=absbord] (mb.south) |- (ext.east);
+\end{tikzpicture}
+\end{document}

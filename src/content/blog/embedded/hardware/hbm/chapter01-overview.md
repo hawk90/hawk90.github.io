@@ -39,7 +39,7 @@ DRAM은 bit를 작은 capacitor의 전하로 저장합니다. 이 기본 원리�
 
 ## 대역폭을 키우는 두 가지 길
 
-메모리 대역폭은 곱셈 하나로 정해집니다. DQ는 데이터를 실어 나르는 pin이고, pin rate는 그 pin 하나가 초당 보내는 bit 수입니다. DQ 하나마다 배선이 하나씩 이어지므로, 이 글에서 DQ 수와 데이터 pin 수와 데이터 선 수는 같은 값입니다.
+메모리 대역폭은 곱셈 하나로 정해집니다. DQ는 데이터를 실어 나르는 pin이고, pin rate는 그 pin 하나가 초당 보내는 bit 수입니다. DQ 하나마다 배선이 하나씩 이어지므로, 이 글에서 DQ 수와 데이터 pin 수와 데이터 선 수는 같은 값입니다. GDDR7만은 실제 선이 사양표의 폭보다 많은데, 그 이유는 [Ch 4](/blog/embedded/hardware/hbm/chapter04-gddr)에 있습니다.
 
 $$
 \text{대역폭(GB/s)} = \text{DQ 수} \times \text{pin rate(Gbps)} \div 8

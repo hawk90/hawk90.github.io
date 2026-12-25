@@ -189,15 +189,44 @@ spi_result read_flash_id(spi_bus *bus, uint8_t id[3]) {
 }
 ```
 
+## 화면과 센서 글이 쓰는 한 바이트 함수
+
+`spi_transfer()`는 CS와 한 묶음입니다. 그런데 Part 5의 화면은 바이트 사이에 명령·데이터 구분 핀을 바꾸고, SD 카드는 응답이 올 때까지 `0xFF`를 계속 보냅니다. 이런 장치에서는 호출자가 CS를 직접 올리고 내리면서 한 바이트씩 주고받는 편이 맞습니다. [5-06](/blog/embedded/modern-recipes/part5-06-spi-oled), [5-07](/blog/embedded/modern-recipes/part5-07-tft-display), [5-08](/blog/embedded/modern-recipes/part5-08-environmental-sensors), [5-13](/blog/embedded/modern-recipes/part5-13-sd-card-fatfs)이 부르는 두 함수를 `spi-f4.c` 위에 얹습니다.
+
+```c title="spi-byte.c"
+#include "spi-transaction.h"
+
+#define SPI1_CR1 (*(volatile uint32_t *)0x40013000u)
+extern const spi_io spi_f4_io;
+void spi_f4_init(void);
+
+/* br: SPI_CR1.BR, SCK = PCLK2 / 2^(br+1) */
+void spi_init_master(uint32_t br) {
+    spi_f4_init();                          /* pins, mode 0, CS high */
+    SPI1_CR1 &= ~(1u << 6);                 /* SPE off before changing BR */
+    SPI1_CR1 = (SPI1_CR1 & ~(7u << 3)) | ((br & 7u) << 3);
+    SPI1_CR1 |= 1u << 6;
+}
+
+uint8_t spi_xfer8(uint8_t b) {
+    while (!(spi_f4_io.status() & SPI_TX_READY)) { }
+    spi_f4_io.put8(b);
+    while (!(spi_f4_io.status() & SPI_RX_READY)) { }
+    return spi_f4_io.get8();
+}
+```
+
+`spi_xfer8()`에는 대기 한도가 없습니다. SPI 클록이 꺼져 있으면 여기서 영원히 멈춥니다. 마스터는 스스로 클록을 만들기 때문에 장치가 빠져 있어도 `RXNE`는 서고, 그때는 멈추지 않고 의미 없는 값을 받습니다. 멈추면 안 되는 제품 코드에서는 앞의 `spi_transfer()`처럼 한도를 두고 실패를 돌려줍니다. 호출자는 CS를 올리기 전에 `BSY`가 0이 됐는지도 직접 확인해야 합니다.
+
 ## 계약 모델과 QEMU 결과를 구분해서 봅니다
 
-저장소 루트에서 아래 명령을 실행합니다. 호스트 C 컴파일러, Arm GNU GCC·objdump, `qemu-system-arm`이 필요합니다. `ARM_TOOLCHAIN_BIN`으로 Arm 도구의 `bin` 경로를 지정할 수 있으며, 본문의 관찰은 Arm GNU 14.2.Rel1과 QEMU 11.1.4를 기준으로 합니다.
+저장소 루트에서 아래 명령을 실행합니다. 호스트 C 컴파일러, Arm GNU GCC·objdump, `qemu-system-arm`이 필요합니다. `ARM_TOOLCHAIN_BIN`으로 Arm 도구의 `bin` 경로를 지정할 수 있으며, 기준 도구는 Arm GNU 14.2.Rel1입니다. QEMU는 11.1.4와 11.2.0의 결과가 달라 둘 다 적습니다.
 
 ```bash
 node scripts/verify-modern-recipes-spi-driver.mjs
 ```
 
-스크립트는 위 네 파일을 그대로 추출합니다. 호스트의 계약 모델은 데이터 레지스터 읽기가 새 전송을 일으키지 않고, 읽을 때 수신 상태를 지운다는 동작을 구현합니다. 상태 플래그를 지연시키거나 고정하고, 선택된 구간·송신 값·수신 소비·중단 호출을 기록해 전송 로직을 검사합니다. 이 모델의 통과는 보드 통신이나 전기적 타이밍 검증과 다릅니다.
+스크립트는 위 다섯 파일을 그대로 추출합니다. `spi-byte.c`는 Arm 대상으로 컴파일되는지만 봅니다. 따로 QEMU `netduinoplus2`에서 `spi_init_master(0)`부터 `spi_init_master(7)`까지 불러, `SPI_CR1`이 `0x344`부터 `0x37c`까지 8씩 늘어나는 것(BR 필드만 바뀜)을 확인했습니다. 호스트의 계약 모델은 데이터 레지스터 읽기가 새 전송을 일으키지 않고, 읽을 때 수신 상태를 지운다는 동작을 구현합니다. 상태 플래그를 지연시키거나 고정하고, 선택된 구간·송신 값·수신 소비·중단 호출을 기록해 전송 로직을 검사합니다. 이 모델의 통과는 보드 통신이나 전기적 타이밍 검증과 다릅니다.
 
 | 검사 | 판정할 조건 |
 | --- | --- |
@@ -209,9 +238,11 @@ node scripts/verify-modern-recipes-spi-driver.mjs
 
 QEMU 실험은 별도 관찰입니다. `netduinoplus2`에서 SPI 주소만 `0x40015400`으로 바꾸고 `w25q32` 모델을 연결합니다. 이 주소는 F407 SPI1 주소의 검증이 아니며, GPIO CS도 플래시 모델의 선택 입력에 연결하지 않습니다. 따라서 CS가 프레임을 실제로 구분하는지 이 실행으로 확인할 수 없습니다.
 
-설치된 QEMU 11.1.4에서는 명령과 더미를 네 번 쓰고 네 번 읽는 실행에 플래시 전송 trace가 8번 기록되고, 정상 식별자 `ef 40 16` 대신 `16 00 00`이 나왔습니다. 데이터 레지스터를 읽지 않고 네 번 쓰기만 하는 진단에서는 trace가 4번입니다. 전송 함수가 `SPI_OK`를 반환하는 것과 장치 응답이 기대대로 맞는 것은 다릅니다. 이 관측에서는 정상 통신으로 판정하지 않으며, QEMU에서 응답을 맞추기 위해 STM32용 드라이버의 바이트 접근이나 응답 위치를 바꾸지 않습니다.
+QEMU 11.1.4에서는 명령과 더미를 네 번 쓰고 네 번 읽는 실행에 플래시 전송 trace가 8번 기록되고, 정상 식별자 `ef 40 16` 대신 `16 00 00`이 나왔습니다. 데이터 레지스터를 읽지 않고 네 번 쓰기만 하는 진단에서는 trace가 4번입니다. 전송 함수가 `SPI_OK`를 반환하는 것과 장치 응답이 기대대로 맞는 것은 다릅니다. 원인은 드라이버가 아니라 QEMU의 SPI 모델이었습니다. 11.1.4의 모델은 데이터 레지스터를 읽을 때도 전송을 한 번 더 일으켰습니다.
 
-작업 폴더에는 추출 소스·호스트 결과·Arm 역어셈블리·QEMU trace와 해시를 남깁니다. 정상 CS 종료는 호스트 모델로, 바이트 접근은 Arm 생성 코드로, QEMU 모델의 전송·응답 불일치는 실제 trace로 각각 확인합니다. 실제 보드의 SCK·CS 타이밍과 오버런·리셋 복구는 여전히 별도 확인 대상입니다.
+QEMU는 이 동작을 [2026년 11월에 고쳤습니다](https://github.com/qemu/qemu/commit/df6cdfb3c3). 같은 코드를 11.2.0에서 실행하면 전송 trace는 4번이고 식별자도 `ef 40 16`으로 나옵니다. 11.1.4에서 응답을 맞추려고 받는 위치를 옮겼다면, 실제 보드와 새 QEMU에서는 오히려 틀린 드라이버가 됐을 것입니다. 에뮬레이터의 결과가 데이터시트와 다르면 드라이버를 고치기 전에 전송 횟수부터 셉니다.
+
+작업 폴더에는 추출 소스·호스트 결과·Arm 역어셈블리·QEMU trace와 해시를 남깁니다. 정상 CS 종료는 호스트 모델로, 바이트 접근은 Arm 생성 코드로, QEMU 모델의 전송 횟수와 응답은 실제 trace로 각각 확인합니다. 실제 보드의 SCK·CS 타이밍과 오버런·리셋 복구는 여전히 별도 확인 대상입니다.
 
 ## 다음 드라이버로 이어가기
 

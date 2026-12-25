@@ -1,0 +1,46 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% Curves computed by gddr-replay.mjs in the post. x = (noise% - 2) * 2.1, y = GB/s * 0.0045
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\draw[draw=gridc] (0,0.000) -- (10.5,0.000);
+\node[ax, anchor=east] at (-0.1,0.000) {0};
+\draw[draw=gridc] (0,0.900) -- (10.5,0.900);
+\node[ax, anchor=east] at (-0.1,0.900) {200};
+\draw[draw=gridc] (0,1.800) -- (10.5,1.800);
+\node[ax, anchor=east] at (-0.1,1.800) {400};
+\draw[draw=gridc] (0,2.700) -- (10.5,2.700);
+\node[ax, anchor=east] at (-0.1,2.700) {600};
+\draw[draw=gridc] (0,3.600) -- (10.5,3.600);
+\node[ax, anchor=east] at (-0.1,3.600) {800};
+\draw[draw=gridc] (0,4.500) -- (10.5,4.500);
+\node[ax, anchor=east] at (-0.1,4.500) {1,000};
+\node[ax, anchor=north] at (0.000,-0.1) {2\%};
+\node[ax, anchor=north] at (2.100,-0.1) {3\%};
+\node[ax, anchor=north] at (4.200,-0.1) {4\%};
+\node[ax, anchor=north] at (6.300,-0.1) {5\%};
+\node[ax, anchor=north] at (8.400,-0.1) {6\%};
+\node[ax, anchor=north] at (10.500,-0.1) {7\%};
+\draw[draw=inkc, line width=0.7pt] (0,5) -- (0,0) -- (10.5,0);
+\node[lab, anchor=south] at (0,5.05) {유효 대역폭, GB/s};
+\node[lab, anchor=north] at (5.25,-0.7) {잡음의 크기(전체 전압 폭 대비)};
+\draw[draw=conbord, line width=1.3pt] (0.000,4.500) -- (0.210,4.500) -- (0.420,4.500) -- (0.630,4.500) -- (0.840,4.500) -- (1.050,4.500) -- (1.260,4.500) -- (1.470,4.500) -- (1.680,4.500) -- (1.890,4.500) -- (2.100,4.500) -- (2.310,4.500) -- (2.520,4.499) -- (2.730,4.497) -- (2.940,4.494) -- (3.150,4.489) -- (3.360,4.478) -- (3.570,4.461) -- (3.780,4.432) -- (3.990,4.388) -- (4.200,4.323) -- (4.410,4.231) -- (4.620,4.106) -- (4.830,3.944) -- (5.040,3.742) -- (5.250,3.504) -- (5.460,3.235) -- (5.670,2.944) -- (5.880,2.642) -- (6.090,2.341) -- (6.300,2.052) -- (6.510,1.780) -- (6.720,1.533) -- (6.930,1.312) -- (7.140,1.117) -- (7.350,0.947) -- (7.560,0.801) -- (7.770,0.675) -- (7.980,0.568) -- (8.190,0.477) -- (8.400,0.400) -- (8.610,0.335) -- (8.820,0.279) -- (9.030,0.232) -- (9.240,0.193) -- (9.450,0.159) -- (9.660,0.131) -- (9.870,0.107) -- (10.080,0.088) -- (10.290,0.071) -- (10.500,0.057);
+\draw[draw=hibord, line width=1.3pt] (0.000,4.500) -- (0.210,4.500) -- (0.420,4.500) -- (0.630,4.500) -- (0.840,4.500) -- (1.050,4.500) -- (1.260,4.500) -- (1.470,4.500) -- (1.680,4.500) -- (1.890,4.500) -- (2.100,4.500) -- (2.310,4.500) -- (2.520,4.500) -- (2.730,4.500) -- (2.940,4.500) -- (3.150,4.500) -- (3.360,4.500) -- (3.570,4.500) -- (3.780,4.500) -- (3.990,4.500) -- (4.200,4.500) -- (4.410,4.500) -- (4.620,4.500) -- (4.830,4.500) -- (5.040,4.500) -- (5.250,4.500) -- (5.460,4.500) -- (5.670,4.499) -- (5.880,4.499) -- (6.090,4.498) -- (6.300,4.497) -- (6.510,4.494) -- (6.720,4.491) -- (6.930,4.486) -- (7.140,4.479) -- (7.350,4.468) -- (7.560,4.454) -- (7.770,4.434) -- (7.980,4.407) -- (8.190,4.372) -- (8.400,4.327) -- (8.610,4.270) -- (8.820,4.200) -- (9.030,4.114) -- (9.240,4.012) -- (9.450,3.893) -- (9.660,3.757) -- (9.870,3.604) -- (10.080,3.436) -- (10.290,3.256) -- (10.500,3.065);
+\node[lab, text=conbord, anchor=east] at (5.922,2.6) {PAM4};
+\node[lab, text=hibord, anchor=east] at (10.395,2.95) {PAM3};
+\node[circle, draw=conbord, fill=white, line width=0.9pt, minimum size=2.4mm, inner sep=0pt] at (0.588,4.5) {};
+\node[circle, draw=hibord, fill=white, line width=0.9pt, minimum size=2.4mm, inner sep=0pt] at (2.984,4.5) {};
+\draw[draw=conbord, dotted, line width=0.8pt] (0.588,4.38) -- (0.588,1.55);
+\node[lab, text=conbord, anchor=north west, align=left, fill=white, inner sep=1.5pt] at (0.15,1.5) {PAM4가 초당 한 번\\[2pt]다시 보내는 지점};
+\draw[draw=hibord, dotted, line width=0.8pt] (2.984,4.38) -- (2.984,3.35);
+\node[lab, text=hibord, anchor=north, align=center, fill=white, inner sep=1.5pt] at (2.835,3.3) {PAM3이 초당 한 번\\[2pt]다시 보내는 지점};
+\end{tikzpicture}
+\end{document}

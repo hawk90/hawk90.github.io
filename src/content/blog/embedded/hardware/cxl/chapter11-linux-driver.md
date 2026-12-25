@@ -93,7 +93,7 @@ Call trace:
  commit_store+0xc8/0x100
 ```
 
-[`commit_store()`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/core/region.c)(353행)는 385행에서 `cxl_region_invalidate_memregion()`을 먼저 부르고, 성공해야 390행에서 `cxl_region_decode_commit()`으로 넘어갑니다. 이 함수(226-243행)는 `cpu_cache_has_invalidate_memregion()`이 거짓이고 `CONFIG_CXL_REGION_INVALIDATION_TEST`가 꺼져 있으면 경고를 찍고 `-ENXIO`를 돌려줍니다. v6.12에서 `ARCH_HAS_CPU_CACHE_INVALIDATE_MEMREGION`을 select하는 곳은 `arch/x86/Kconfig:76` 하나라서 arm64에서는 이 경로를 통과할 수 없습니다. 이 함수와 행 번호는 6.12.116에서도 같습니다.
+[`commit_store()`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/core/region.c)(353행)는 385행에서 `cxl_region_invalidate_memregion()`을 먼저 부르고, 성공해야 390행에서 `cxl_region_decode_commit()`으로 넘어갑니다. 이 함수(226-243행)는 `cpu_cache_has_invalidate_memregion()`이 거짓이고 `CONFIG_CXL_REGION_INVALIDATION_TEST`가 꺼져 있으면 경고를 찍고 `-ENXIO`를 돌려줍니다. v6.12에서 `ARCH_HAS_CPU_CACHE_INVALIDATE_MEMREGION`을 select하는 곳은 `arch/x86/Kconfig:76` 하나라서 arm64에서는 이 경로를 통과할 수 없습니다. 펌웨어가 미리 commit한 decoder를 받아들이는 경로는 `commit_store()`를 거치지 않아 이 제한을 받지 않습니다([Kernel Debugging Ch 9](/blog/tools/debugging/kernel/chapter09-drivers-cxl-walkthrough)). 이 함수와 행 번호는 6.12.116에서도 같습니다.
 
 ### 실제로 막힌 지점 — cache 무효화
 
@@ -182,7 +182,7 @@ cxl_pci 0000:10:00.0: mem1: error resume successful
 pcieport 0000:0e:01.0: AER: device recovery successful
 ```
 
-명시적 파일 로그로 실행한 `cxl monitor`에는 `cxl_aer_uncorrectable_error` event가 `"status":128,"first_error":128`과 QMP로 넣은 header log(3, 4, …, 18)를 담아 기록됐습니다. 128은 bit 7이고, CXL 3.1 §8.2.4.17.1에서 Uncorrectable Error Status의 bit 7은 Mem_Data_ECC입니다. correctable event의 `"status":2`는 §8.2.4.17.4의 bit 1, Mem_Data_ECC입니다.
+명시적 파일 로그로 실행한 `cxl monitor`에는 `cxl_aer_uncorrectable_error` event가 `"status":128,"first_error":128`과 QMP로 넣은 header log(3, 4, …, 18)를 담아 기록됐습니다. 비트의 뜻은 [`core/trace.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/core/trace.h)에 있습니다. 128은 bit 7이고 `CXL_RAS_UC_MEM_DATA_ECC`(Memory Data ECC Error)입니다. correctable event의 `"status":2`는 bit 1인 `CXL_RAS_CE_MEM_DATA_ECC`입니다.
 
 이 순서는 v6.12 소스와 그대로 맞습니다. `cxl_error_detected()`(`core/pci.c:921`, 6.12.116에서는 `core/ras.c:142`)는 채널 상태별로 다음을 돌려줍니다.
 
