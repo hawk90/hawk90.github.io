@@ -167,11 +167,11 @@ AP 가운데 디버그에서 가장 많이 쓰는 것은 **MEM-AP**입니다. ME
 
 SWO는 칩이 trace 패킷을 UART나 Manchester 방식으로 내보내는 한 선짜리 출력입니다. Cortex-M4에서는 TPIU가 이 출력을 맡습니다. TPIU의 ACPR 레지스터는 PRESCALER[12:0] 필드를 갖고, TRM은 "TRACECLKIN의 분주비는 Prescaler + 1"이라고 적습니다. 따라서 SWO 비트율은 TRACECLKIN을 (PRESCALER + 1)로 나눈 값이고, 받는 쪽이 이 비트율을 맞추려면 TRACECLKIN 주파수를 알아야 합니다.
 
-OpenOCD 0.12 이후에는 `tpiu create`·`<이름> configure`·`<이름> enable`이 정식 명령이고, 예전 `tpiu config`는 `DEPRECATED 'tpiu config' command:` 메시지를 남기며 새 명령으로 변환됩니다(`src/target/arm_tpiu_swo.c`). OpenOCD 매뉴얼의 STM32L152 예는 다음과 같습니다.
+OpenOCD 0.12 이후에는 `tpiu create`·`<이름> configure`·`<이름> enable`이 정식 명령이고, 예전 `tpiu config`는 `DEPRECATED 'tpiu config' command:` 메시지를 남기며 새 명령으로 변환됩니다(`src/target/arm_tpiu_swo.c`). OpenOCD 0.12.0 [매뉴얼](https://github.com/openocd-org/openocd/blob/v0.12.0/doc/openocd.texi)의 STM32L152 예는 다음과 같습니다. 이 버전의 `interface/stlink.cfg`는 ST-Link를 `hla` 드라이버로 열기 때문에 전송 방식의 이름이 `swd`가 아니라 `hla_swd`입니다.
 
 ```bash
 openocd -f interface/stlink.cfg \
--c "transport select swd" \
+-c "transport select hla_swd" \
 -f target/stm32l1.cfg \
 -c "stm32l1.tpiu configure -protocol uart" \
 -c "stm32l1.tpiu configure -traceclk 24000000 -pin-freq 12000000" \
