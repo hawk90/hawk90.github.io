@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% AM335x UART0: three "ranges" properties turn reg = <0 ...> into CPU address 0x44e09000 (fdtget on am335x-boneblack.dtb)
+\begin{tikzpicture}[blog,
+  nd/.style={cls, minimum width=62mm, minimum height=11mm, font=\ttfamily\small},
+  ad/.style={cls, draw=clibord, fill=clifill, minimum width=36mm, minimum height=11mm, font=\ttfamily\small},
+  lab/.style={text=inkc, font=\sffamily\small, anchor=west}
+]
+\node[font=\sffamily\bfseries, text=inkc] at (0, 1.2) {노드};
+\node[font=\sffamily\bfseries, text=inkc] at (6.4, 1.2) {이 층을 지난 주소};
+\node[nd] (n0) at (0, 0) {serial@0};
+\node[nd] (n1) at (0, -2.0) {target-module@9000};
+\node[nd] (n2) at (0, -4.0) {segment@200000};
+\node[nd] (n3) at (0, -6.0) {interconnect@44c00000};
+\node[ad] (a0) at (6.4, 0) {0x0};
+\node[ad] (a1) at (6.4, -2.0) {0x9000};
+\node[ad] (a2) at (6.4, -4.0) {0x209000};
+\node[ad, draw=hibord, fill=hifill] (a3) at (6.4, -6.0) {0x44e09000};
+\foreach \a/\b in {n0/n1, n1/n2, n2/n3} \draw[edge] (\a) -- (\b);
+\draw[edge, -{Stealth}] (a0) -- node[lab, right=2mm] {+ 0x9000} (a1);
+\draw[edge, -{Stealth}] (a1) -- node[lab, right=2mm] {+ 0x200000} (a2);
+\draw[edge, -{Stealth}] (a2) -- node[lab, right=2mm] {+ 0x44c00000} (a3);
+\node[lab] at (8.6, -6.0) {CPU가 보는 주소};
+\end{tikzpicture}
+\end{document}
