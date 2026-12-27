@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bx/.style={rectangle, rounded corners=3pt, draw=absbord, fill=absfill, line width=0.6pt, align=center, minimum height=13mm, text=inkc, inner sep=6pt},
+  q/.style={bx, draw=hibord, fill=hifill, minimum width=48mm},
+  ty/.style={font=\ttfamily\small, text=inkc, align=right},
+  ev/.style={font=\sffamily\footnotesize, text=inkc, inner sep=3pt},
+  tr/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=0.6pt}]
+\node[q] (A) at (0,0) {\textbf{Sensor?}\\[1pt]\footnotesize read()가 int16\_t를 돌려주나};
+\node[q] (B) at (7.6,0) {\textbf{BurstSensor?}\\[1pt]\footnotesize read\_burst(span)도 부를 수 있나};
+\node[bx, minimum width=48mm, draw=focusc] (E) at (0,-3) {\textbf{컴파일 오류}\\[1pt]\footnotesize DigitalTemp (bool을 돌려줌)};
+\node[bx, minimum width=48mm] (S) at (7.6,-3) {\textbf{하나씩 읽는 average()}\\[1pt]\footnotesize Thermistor, DigitalSensor};
+\node[bx, minimum width=48mm] (F) at (15.2,0) {\textbf{한 번에 읽는 average()}\\[1pt]\footnotesize FifoTemp};
+\node[ev] (i) at (-4.6,0) {average(sensor)};
+\draw[tr] (i) -- (A);
+\draw[tr] (A) -- node[ev, above] {예} (B);
+\draw[tr] (A) -- node[ev, right] {아니요} (E);
+\draw[tr] (B) -- node[ev, above] {예} (F);
+\draw[tr] (B) -- node[ev, right] {아니요} (S);
+\node[bx, minimum width=48mm, dashed, draw=focusc, fill=white] (N) at (15.2,-3) {\textbf{NewFifo}\\[1pt]\footnotesize read\_burst의 인자가 다름};
+\draw[tr, dashed, draw=focusc, line width=1pt] (N) -- node[ev, above, text=focusc] {조용히} (S);
+\end{tikzpicture}
+\end{document}
