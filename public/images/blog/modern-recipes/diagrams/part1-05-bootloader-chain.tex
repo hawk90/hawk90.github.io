@@ -6,49 +6,42 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog,
-  stage/.style={cls, minimum width=26mm, minimum height=14mm, align=center, font=\sffamily\bfseries\small},
-  s1/.style={stage, draw=conbord, fill=confill},
-  s2/.style={stage, draw=clibord, fill=clifill},
-  s3/.style={stage, draw=hibord, fill=hifill},
-  s4/.style={stage, draw=prpbord, fill=prpfill},
-  s5/.style={stage, draw=impbord, fill=impfill},
-  meta/.style={font=\sffamily\scriptsize, text=mutec, align=center}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  adr/.style={font=\sffamily\scriptsize, text=mutec, align=center},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  stg/.style={txt, draw, line width=0.5pt, minimum width=24mm, minimum height=12mm},
+  reads/.style={-{Stealth[length=2.4mm]}, dashed, line width=0.8pt, draw=edgec}
 ]
+% i.MX8MM EVK, U-Boot v2024.04: imx8mm_evk.rst (seek=33), imx8mm-u-boot.dtsi (0x57c00),
+% imx8mm_evk_defconfig (sector 0x300, ENV_OFFSET 0x400000). Widths are not to scale.
+\node[head] at (0,6.3) {실행 순서};
+\node[stg, draw=conbord, fill=confill] (rom) at (1.5,5.2)  {BootROM\\[1pt]칩 안 ROM};
+\node[stg, draw=clibord, fill=clifill] (spl) at (4.9,5.2)  {SPL\\[1pt]칩 안 메모리};
+\node[stg, draw=prpbord, fill=prpfill] (atf) at (8.3,5.2)  {TF-A BL31\\[1pt]칩 안 메모리};
+\node[stg, draw=hibord,  fill=hifill]  (ub)  at (11.7,5.2) {U-Boot\\[1pt]DRAM};
+\node[stg, draw=impbord, fill=impfill] (krn) at (15.1,5.2) {Linux kernel\\[1pt]DRAM};
+\draw[flow] (rom) -- (spl);
+\draw[flow] (spl) -- (atf);
+\draw[flow] (atf) -- (ub);
+\draw[flow] (ub)  -- (krn);
 
-% Title
-\node[font=\sffamily\bfseries\normalsize, text=inkc] at (7, 4.6) {Cortex-A Boot Chain — BootROM에서 init까지};
+\node[head] at (0,0.0) {SD 카드의 앞부분};
+\newcommand{\seg}[5]{\filldraw[fill=#1fill, draw=#1bord, line width=0.5pt] (#2,0.6) rectangle (#3,1.9); \node[txt] (#4) at ({(#2+#3)/2},1.25) {#5};}
+\seg{neut}{0.0}{2.2}{gpt}{파티션 표}
+\seg{cli}{2.9}{5.7}{sp}{SPL}
+\seg{hi}{6.4}{10.2}{itb}{u-boot.itb\\[1pt](BL31, U-Boot)}
+\seg{neut}{10.9}{13.1}{env}{환경 변수}
+\seg{imp}{13.8}{16.8}{part}{첫 파티션\\[1pt](kernel, DTB)}
+\node[adr] at (0.0,2.15) {0};
+\node[adr] at (2.9,2.15) {33 KB};
+\node[adr] at (6.4,2.15) {384 KB};
+\node[adr] at (10.9,2.15) {4 MB};
+\node[adr] at (13.8,2.15) {8 MB};
 
-% Five stages horizontally
-\node[s1] (rom)  at (0,    2) {BootROM};
-\node[s2] (spl)  at (3.5,  2) {SPL};
-\node[s3] (uboot) at (7,   2) {U-Boot};
-\node[s4] (krn)  at (10.5, 2) {Kernel};
-\node[s5] (init) at (14,   2) {init};
-
-% Size / location annotations under each stage
-\node[meta, below=2mm of rom]   {8--32 KB \\[2pt] mask ROM \\[2pt] internal SRAM};
-\node[meta, below=2mm of spl]   {$\sim$64 KB \\[2pt] SD/eMMC/NOR \\[2pt] SRAM 실행};
-\node[meta, below=2mm of uboot] {수 MB \\[2pt] eMMC/MMC \\[2pt] DDR 실행};
-\node[meta, below=2mm of krn]   {수십 MB \\[2pt] FIT image \\[2pt] DDR 실행};
-\node[meta, below=2mm of init]  {systemd \\[2pt] busybox \\[2pt] rootfs};
-
-% Role annotations above
-\node[font=\sffamily\footnotesize, text=conbord, above=2mm of rom]   {부트 매체 select};
-\node[font=\sffamily\footnotesize, text=clibord, above=2mm of spl]   {DDR 초기화};
-\node[font=\sffamily\footnotesize, text=hibord,  above=2mm of uboot] {Kernel/DTB 로드};
-\node[font=\sffamily\footnotesize, text=prpbord, above=2mm of krn]   {DTB 파싱, drivers};
-\node[font=\sffamily\footnotesize, text=impbord, above=2mm of init]  {응용 시작};
-
-% Arrows
-\draw[flow] (rom)   -- (spl);
-\draw[flow] (spl)   -- (uboot);
-\draw[flow] (uboot) -- (krn);
-\draw[flow] (krn)   -- (init);
-
-% Bottom note
-\node[font=\sffamily\footnotesize, text=focusc, anchor=west, text width=14cm]
-  at (0, -1.6) {각 stage는 *환경을 점진적으로 확장* — SRAM only $\to$ DDR available $\to$ filesystem mount $\to$ user space.};
-
+\draw[reads] (rom.south) -- (1.5,3.4) -- (4.3,3.4) -- (4.3,1.95);
+\draw[reads] (spl.south) -- (4.9,3.0) -- (8.3,3.0) -- (8.3,1.95);
+\draw[reads] (ub.south)  -- (11.7,3.4) -- (15.3,3.4) -- (15.3,1.95);
+\node[adr, anchor=south] at (2.9,3.42) {다음 단계를 읽음};
 \end{tikzpicture}
 \end{document}
