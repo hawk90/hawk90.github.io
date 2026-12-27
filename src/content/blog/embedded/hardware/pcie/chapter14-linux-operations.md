@@ -2,7 +2,7 @@
 title: "Ch 14: Linux Operations — Hot-plug·AER Recovery·DPC·ARI"
 slug: "embedded/hardware/pcie/chapter14-linux-operations"
 date: 2026-05-19T09:14:00
-description: "PCIe 운영 — pciehp surprise·orderly hot-plug·AER recovery callback chain·DPC integration·ARI 8-bit function 식별·EEH."
+description: "운영 중에 PCIe 장치가 사라졌을 때 누가 뺀 것인지 link가 끊긴 것인지 커널 로그로 구분합니다. hot-plug가 진행되는 단계와 멈춘 곳을 찾는 법, AER·DPC 복구와의 관계, PF 제거와 ARI까지 따라갑니다."
 series: "PCIe Deep Dive"
 seriesOrder: 14
 tags: [pcie, hotplug, aer-recovery, dpc, ari, linux-operations]
@@ -12,56 +12,52 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"운영 중인 시스템에서 PCIe 장치가 붙고 떨어지는 일은 slot 레지스터의 이벤트 → pciehp → PCI core 열거 → 드라이버 probe/remove의 사슬로 처리됩니다."** 오류 복구는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)의 AER 흐름을, function 번호 확장은 ARI를 탑니다. 이 장은 시리즈 VM에서 장치를 실제로 붙였다 떼고, VF가 살아 있는 PF를 뽑아 봅니다.
+> **Linux는 link가 끊긴 것과 카드를 뺀 것을 똑같이 "제거"로 처리합니다.** 그래서 장치가 사라졌다는 사실만으로는 원인을 알 수 없습니다. `Button press`가 찍혔는지 `Link Down`이 찍혔는지로 먼저 나누고, 지금 slot에 카드가 있는지, 있다면 같은 카드인지를 따로 확인합니다.
 
-실험은 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)에서 QEMU monitor의 `device_add`·`device_del`로 했습니다. 6.12.118 게스트에서도 같은 topology를 새로 열거해 추가·제거·PF/VF 수명주기를 재검증했습니다.
+## 어떤 문제를 푸는가
 
-## Hot-plug 종류
+돌고 있던 서버에서 PCIe 장치가 `lspci`에서 사라졌습니다. 누군가 정상으로 뺐을까요, 예고 없이 뽑았을까요, 아니면 카드는 그대로인데 link가 끊겼을까요? 새로 꽂았는데 나타나지 않는다면 어디까지 가다 멈췄을까요?
 
-Linux v6.12 pciehp의 `pciehp_ctrl.c:107` 주석은 제거를 "safely removed"와 "surprise removed" 두 가지로 나눕니다. 이 VM에서 실행한 것은 앞의 경우입니다. QEMU 11.1.3은 `device_add`·`device_del`을 slot의 Attention Button 누름으로 전달합니다(`hw/pci/pcie.c:528-575`의 plug callback이 `PCI_EXP_HP_EV_PDC | PCI_EXP_HP_EV_ABP` 이벤트를, unplug 요청이 666행에서 `pcie_cap_slot_push_attention_button()`을 부름). 예고 없이 장치가 사라지는 surprise removal은 이 VM에서 재현하지 않았습니다.
+답은 대부분 `dmesg`의 `pciehp` 줄에 있습니다. `pciehp`는 PCIe slot에서 일어나는 일을 맡는 커널 드라이버입니다. 이 글은 시리즈 VM의 빈 slot에 장치를 붙였다 떼며 로그를 한 줄씩 읽고, 정상 제거와 다른 경우를 커널 소스로 비교합니다.
 
-| 메커니즘 | Linux 드라이버 | 시리즈 VM |
-|------|------|------|
-| Native PCIe hot-plug | `pciehp` | root port 다섯 개와 switch downstream port 둘에 등록 ([Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)의 `pcie004`·`pcie204`) |
-| ACPI hot-plug | `acpiphp` | `_OSC`로 OS가 `PCIeHotplug`를 넘겨받아 pciehp가 맡음 |
+VM은 [Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116)이고, 장치는 QEMU monitor의 `device_add`와 `device_del`로 붙이고 뗐습니다. 예고 없이 뽑기와 DPC는 이 VM에서 실행하지 않았으므로 Linux v6.12 소스에서 확인한 동작으로 설명합니다.
 
-## Slot Capabilities·Status·Control
+## slot은 여섯 상태를 오갑니다
 
-slot이 달린 포트는 PCI Express Capability 안에 Slot Capabilities·Control·Status를 가집니다. pciehp는 초기화 때 Slot Capabilities를 한 줄로 찍습니다(`pciehp_hpc.c:1033`).
+카드를 꽂을 수 있는 root port나 switch의 downstream port에는 slot 레지스터가 있습니다. `pciehp`는 여기서 세 가지 신호를 받습니다.
+
+| 신호 | Slot Status 비트 | 언제 켜지나 |
+|---|---|---|
+| Attention Button | `PCI_EXP_SLTSTA_ABP` | 사람이 slot 옆의 버튼을 누름 |
+| Presence Detect Changed | `PCI_EXP_SLTSTA_PDC` | 카드가 꽂히거나 빠짐 |
+| Data Link Layer State Changed | `PCI_EXP_SLTSTA_DLLSC` | link가 올라오거나 내려감 |
+
+신호를 받으면 slot의 상태를 바꿉니다.
+
+![pciehp의 slot 상태. 꺼짐에서 버튼을 누르면 켜기 예고로 5초 기다린 뒤 켜는 중, 켜짐으로 간다. 켜짐에서 버튼을 누르면 끄기 예고를 거친다. 카드나 link가 나타나거나 사라지면 예고 없이 바로 켜는 중이나 끄는 중으로 간다](/images/blog/hardware/pcie/diagrams/ch14-slot-states.svg)
+
+바깥쪽 길은 사람이 버튼으로 예고한 경우입니다. 기다리는 5초 동안 slot의 전원 표시등(Power Indicator)이 깜빡입니다. 5초 안에 다시 누르면 취소되어 원래 상태로 돌아갑니다. 안쪽 길은 예고 없이 신호가 온 경우입니다. 주황색 화살표가 장애를 볼 때 중요합니다. **카드가 빠진 것과 link만 끊긴 것이 같은 길로 들어갑니다**(`pciehp_ctrl.c:226-253`).
+
+slot이 무엇을 갖췄는지는 부팅 때 한 줄로 찍힙니다.
 
 ```text
 pcieport 0000:00:03.0: pciehp: Slot #1 AttnBtn+ PwrCtrl+ MRL- AttnInd+ PwrInd+ HotPlug+ Surprise+ Interlock+ NoCompl- IbPresDis- LLActRep+
 ```
 
-| 표시 | `pci_regs.h` 비트 | 뜻 |
-|------|------|------|
-| `AttnBtn+` | `PCI_EXP_SLTCAP_ABP` 0x01 | Attention Button Present |
-| `PwrCtrl+` | `PCI_EXP_SLTCAP_PCP` 0x02 | Power Controller Present |
-| `HotPlug+` | `PCI_EXP_SLTCAP_HPC` 0x40 | Hot-Plug Capable |
-| `Surprise+` | `PCI_EXP_SLTCAP_HPS` 0x20 | Hot-Plug Surprise |
-| `LLActRep+` | (Link Capabilities) | [Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)의 DL_Active 보고 |
+| 표시 | 뜻 | 운영에서 달라지는 것 |
+|---|---|---|
+| `AttnBtn+` | 버튼이 있음 | 버튼으로 5초 예고를 할 수 있음. `-`면 꽂는 즉시 켬. `+`면 카드 감지 신호는 켜지 않음(`pciehp_hpc.c:793-802`) |
+| `PwrCtrl+` | slot 전원을 소프트웨어로 끌 수 있음 | 제거할 때 전원까지 내림 |
+| `MRL+` | 카드를 고정하는 걸쇠의 센서가 있음 | 걸쇠가 열려 있으면 켜지 않고 `Latch open`을 남김 |
+| `HotPlug+` | hot-plug를 지원 | 없으면 `pciehp`가 맡지 않음 |
+| `Surprise+` | 예고 없이 빠질 수 있다고 알림 | 뽑아도 데이터가 안전하다는 뜻은 아님 |
+| `LLActRep+` | link가 살아 있는지 보고함 | Link Status의 `DLActive`를 믿을 수 있음 |
 
-(`pci_regs.h:587-598`.) root port rp5(00:07.0)의 Slot Status와 Link Status를 장치를 꽂은 뒤와 뗀 뒤에 읽었습니다.
+이 줄이 아예 없으면 `pciehp`가 그 port를 맡지 않은 것입니다. 펌웨어가 hot-plug 제어권을 넘겨주지 않았거나([Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)의 `_OSC`), port가 hot-plug를 지원하지 않는 경우입니다. 펌웨어가 ACPI로 hot-plug를 맡는 slot은 `acpiphp`라는 다른 드라이버가 처리하므로, 카드를 붙이고 떼도 `pciehp` 줄이 나오지 않습니다.
 
-```text
-		LnkSta:	Speed 2.5GT/s (overdriven), Width x1 (overdriven)
-			TrErr- Train- SlotClk- DLActive+ BWMgmt- ABWMgmt-
---
-		SltSta:	Status: AttnBtn- PowerFlt- MRL- CmdCplt- PresDet+ Interlock-
-```
+## 붙일 때 — 로그 한 줄이 한 단계입니다
 
-```text
-		LnkSta:	Speed 2.5GT/s (overdriven), Width x1 (overdriven)
-			TrErr- Train- SlotClk- DLActive- BWMgmt- ABWMgmt-
---
-		SltSta:	Status: AttnBtn- PowerFlt- MRL- CmdCplt- PresDet- Interlock-
-```
-
-(각각 `lspci -s 00:07.0 -vv | grep -E "SltSta|LnkSta:" -A1` 발췌.) 꽂은 뒤에는 Presence Detect State(`PCI_EXP_SLTSTA_PDS`, 0x40)와 DL_Active가 함께 켜져 있고, 뗀 뒤에는 둘 다 꺼졌습니다. `(overdriven)`은 이 시점 rp5의 Link Capabilities 값이 0x00300000(속도·폭 0)이라 pciutils가 붙인 표시입니다. 부팅 직후에는 64 GT/s x16이었고([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)), 그 사이 언제 왜 바뀌었는지는 확인하지 않았습니다. 6.12.118의 새 실행에서는 hot-add 뒤 LnkCap `00300506`으로 64 GT/s x16 값이 유지됐습니다. 이전 값이 변한 원인을 해결했다는 증거로 쓰지는 않습니다.
-
-## Hot-plug 시퀀스 — 추가
-
-빈 rp5에 packed virtio-net을 붙인 로그입니다. [Ch 13](/blog/embedded/hardware/pcie/chapter13-virtualization-2)에서도 같은 종류의 장치를 꽂지만, 그 장의 VM은 구성이 달라 자리가 rp4이고 주소가 04:00.0입니다.
+비어 있던 7번 slot(root port `00:07.0`)에 virtio-net을 붙였습니다.
 
 ```text
 (qemu) device_add virtio-net-pci,id=vn5,bus=rp5,packed=on,disable-legacy=on
@@ -80,77 +76,147 @@ virtio-pci 0000:08:00.0: enabling device (0000 -> 0002)
 virtio_net virtio3 ens7: renamed from eth0
 ```
 
-재검증 명령은 외부 net backend 없이 실행했습니다. `netdev=n5`를 추가하려면 먼저 같은 ID의 backend를 만들어야 합니다. 이 시험의 범위는 PCI 열거·driver probe이며 네트워크 패킷 송수신은 포함하지 않습니다. QMP `device_add` 성공 응답 뒤에는 guest의 BDF와 `virtio-pci` driver symlink가 나타날 때까지 기다렸습니다. 단계로 나누면 다음과 같습니다.
+QEMU는 `device_add`를 받으면 카드를 꽂고 버튼까지 누른 것으로 slot에 알립니다(`hw/pci/pcie.c`의 `pcie_cap_slot_plug_cb()`). 그래서 명령이 성공했다고 나온 직후의 `lspci`에는 장치가 없습니다. 5초를 기다려야 합니다.
 
-| 단계 | 로그 | 담당 |
-|------|------|------|
-| 1 | `Button press: will power on in 5 sec` | pciehp가 Attention Button 이벤트를 받음 (`pciehp_ctrl.c:173`) |
-| 2 | `Card present`, `Link Up` | Presence Detect와 링크 확인 (280-283행) |
-| 3 | `[1af4:1041] type 00 ... PCIe Endpoint` | PCI core가 bus 8을 다시 훑음 |
-| 4 | `BAR ... assigned`, `PCI bridge to [bus 08]` | rp5 window 안에 BAR 배치 |
-| 5 | `Adding to iommu group 13` | IOMMU group 생성 |
-| 6 | `enabling device`, `renamed from eth0` | virtio-pci·virtio_net 드라이버 probe |
+장치가 끝내 나타나지 않으면 마지막으로 찍힌 줄을 찾습니다. 다음에 나와야 할 줄 대신 무엇이 찍혔는지가 멈춘 이유입니다.
 
-rp5 window는 장치가 없을 때부터 잡혀 있었습니다. 부팅 뒤 `/proc/iomem`에 비어 있는 bus 8의 `10a00000-10bfffff`와 `8000c00000-8000dfffff : PCI Bus 0000:08`이 있었고, 새 BAR가 그 안에 들어갔습니다. 이 시험에서는 미리 확보된 window가 새 BAR를 수용했습니다. 예약이 부족할 때의 재배치·상위 window 확장 가능성은 커널 정책과 주변 자원에 달려 있으므로, 사전 예약이 없으면 항상 실패한다고 일반화하지 않습니다.
+| 단계 | 정상일 때 | 멈췄을 때의 줄 | 볼 곳 |
+|---|---|---|---|
+| 신호 | `Button press` 또는 `Card present` | 아무 줄도 없음 | 부팅 로그의 `Slot #7` 줄이 있는지. `AttnBtn+ PwrCtrl+`면 버튼을 눌렀는지 |
+| 카드 확인 | `Card present` | `Card not present`, `Latch open` | 카드가 끝까지 꽂혔는지, 걸쇠가 닫혔는지 |
+| link | `Link Up` | `No link`, `Cannot train link` | 카드 접점, slot 전원, 배선, [Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer) |
+| 응답 | `[1af4:1041] type 00` | `No device found` | link는 살았지만 카드가 config 읽기에 답하지 않음 |
+| 전원 | (줄 없음) | `Power fault` | slot 전원, 카드의 소비 전력 |
+| 주소 | `BAR 4 [...]: assigned` | `can't assign; no space` | 아래의 bridge window |
+| 드라이버 | `enabling device` | `probe ... failed` 또는 줄 없음 | [Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics) |
 
-## Hot-plug 시퀀스 — 제거
+`Card present`와 `Link Up`은 전원을 켜기 전에 읽은 상태라서 둘 중 하나만 찍힐 수도 있습니다. `Link Up`이 없다는 것만으로 실패라고 보지 말고 `No link`가 있는지를 봅니다.
 
-같은 장치를 `device_del`로 뗐습니다.
+### 주소가 모자라 멈추는 경우
+
+BAR는 위쪽 port가 가진 주소 범위(bridge window) 안에 놓입니다. 이 VM은 slot이 비어 있을 때부터 `/proc/iomem`에 7번 slot 몫으로 `10a00000-10bfffff`와 `8000c00000-8000dfffff`를 잡아 두었습니다. 각각 2 MB입니다. 나중에 꽂을 카드를 위해 커널이 빈 slot마다 예약하는 [기본 크기](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/kernel-parameters.txt#L4604-L4609)와 같습니다.
+
+virtio-net은 16 KB만 쓰므로 문제가 없었습니다. BAR가 수백 MB인 카드라면 2 MB에 들어가지 않습니다. 커널은 창을 키워서 한 번 더 시도하지만(`setup-bus.c:2230-2301`), 더 위쪽 port의 범위도 모자라면 `can't assign; no space`를 남깁니다. 부팅할 때 꽂혀 있으면 되고 나중에 꽂으면 안 되는 카드가 있다면 이 줄부터 찾습니다. 커널 인자 `pci=hpmmioprefsize=1G`처럼 예약을 늘리고 재부팅하는 방법이 있습니다.
+
+## 정상으로 뗄 때 — 로그가 한 줄이거나 없습니다
+
+같은 장치를 `device_del vn5`로 뗐습니다. 커널 로그는 한 줄뿐입니다.
 
 ```text
 pcieport 0000:00:07.0: pciehp: Slot(7): Button press: will power off in 5 sec
 ```
 
-`device_del`은 비동기 제거 요청입니다. 재검증에서는 QMP의 `DEVICE_DELETED` 이벤트와 guest에서 BDF가 사라지는 것을 확인한 뒤 다음 단계로 갔습니다. 최초 실행에서는 이 줄 뒤에 커널 로그가 더 남지 않았지만, `lspci -tv`에서 bus 8이 다시 비고(`\-07.0-[08]--`), Slot Status는 `PresDet-`, Link Status는 `DLActive-`로 돌아갔습니다. 버튼 이벤트 뒤 5초를 기다리는 것은 사용자가 버튼을 다시 눌러 취소할 시간입니다. 같은 파일 193-199행에 "canceling request to power off/on" 메시지가 있습니다.
+5초 뒤 드라이버가 내려가고 slot의 전원이 꺼지지만, 성공했다는 줄은 없습니다. 전원을 끄면 link도 끊어지는데 `Link Down`도 찍히지 않습니다. `pciehp`가 스스로 끈 결과로 생긴 신호는 버리기 때문입니다(`pciehp_ctrl.c`의 `remove_board()`). 제거가 끝났는지는 레지스터로 확인합니다.
 
-## PF를 뽑으면 VF도 사라진다
+```bash
+sudo lspci -s 00:07.0 -vv | grep -E "SltSta|LnkSta:" -A1
+```
 
-VF 두 개를 켠 igb(03:00.0)를 `device_del igb0`로 뗐습니다.
+| | 꽂은 뒤 | 뗀 뒤 |
+|---|---|---|
+| Slot Status의 `PresDet` (카드가 있음) | `PresDet+` | `PresDet-` |
+| Link Status의 `DLActive` (link가 살아 있음) | `DLActive+` | `DLActive-` |
+
+실제 서버에서 버튼이 없거나 멀리 있으면 sysfs로 같은 일을 합니다. 디스크라면 먼저 unmount합니다.
+
+> ⚠️ slot 번호를 잘못 고르면 돌고 있는 다른 장치의 전원이 꺼집니다. `address`에 나온 주소가 뗄 장치인지 확인한 뒤에 씁니다.
+
+```bash
+cat /sys/bus/pci/slots/7/address            # 0000:08:00, check before you cut power
+echo 0 | sudo tee /sys/bus/pci/slots/7/power
+```
+
+이 길은 5초를 기다리지 않고, 명령은 제거가 끝난 뒤에 돌아옵니다(`pciehp_sysfs_disable_slot()`). **그리고 `pciehp` 줄을 하나도 남기지 않습니다.** 카드를 뽑지 않았다면 같은 파일에 1을 써서 다시 켭니다. 부팅 때 `Slot #` 줄이 있던 slot에서 로그 없이 장치가 사라졌다면, 누군가 이 파일이나 장치의 `remove` 파일에 쓴 것인지 셸 기록과 자동화 도구를 확인합니다. `remove`는 장치 객체만 지우고 slot 전원은 그대로 두므로 카드를 뽑을 준비가 된 것이 아닙니다([Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)).
+
+## 예고 없이 사라질 때
+
+카드를 그냥 뽑거나 link가 끊기면 5초 예고가 없습니다. `pciehp`는 `Link Down`이나 `Card not present`를 남기고 곧바로 장치를 지웁니다. 정상 제거와 다른 점은 순서입니다.
+
+| | 정상 제거 | 예고 없는 제거 |
+|---|---|---|
+| 드라이버가 내려갈 때 장치는 | 아직 응답함 | 이미 없음 |
+| 드라이버의 마지막 쓰기 | 장치에 도착함 | 사라짐 |
+| 장치에서 읽은 값 | 정상 | 모든 비트가 1 (`0xffffffff`) |
+| 처리하던 I/O | 끝내고 내려갈 수 있음 | 실패로 끝남 |
+
+커널은 드라이버를 내리기 전에 장치마다 "연결 끊김" 표시를 합니다(`pciehp_pci.c`의 `pciehp_unconfigure_device()`). 이 표시가 있으면 config 읽기는 버스로 나가지 않고 바로 모두 1을 돌려줍니다. 드라이버가 BAR를 직접 읽는 것까지 막아 주지는 않습니다. 그래서 상태 레지스터의 특정 비트가 1이 되기를 기다리는 코드는 없는 장치를 보고도 "준비됐다"고 믿을 수 있습니다. 드라이버를 쓴다면 읽은 값 전체가 모두 1인지부터 확인합니다.
+
+이제 처음 질문에 답할 수 있습니다. 사라진 장치의 바로 위 port에서 찍힌 줄을 봅니다.
+
+| `pciehp` 로그 | 알 수 있는 것 | 다음에 할 일 |
+|---|---|---|
+| `Button press: will power off in 5 sec` | 버튼으로 정상 제거 | 누가 눌렀는지 확인 |
+| 없음. 부팅 때 `Slot #` 줄은 있었음 | sysfs의 `power`나 `remove`로 제거, 또는 더 위쪽 port가 통째로 사라짐 | 셸 기록, 자동화 도구, 위쪽 port의 로그 |
+| 없음. 부팅 때 `Slot #` 줄도 없었음 | `pciehp`가 맡지 않은 port라 이 로그로는 모름 | `acpiphp` slot인지, 카드가 꽂혀 있는지 |
+| `Link Down`만 있고 끝 | 제거한 뒤 카드도 link도 보이지 않음. 뽑았을 때 흔한 모습 | slot을 눈으로 확인 |
+| `Link Down`, `Card not present`로 끝 | 카드 감지 신호도 바뀌었고, 제거한 뒤 카드와 link가 보이지 않음 | 꽂힌 상태, 고정 장치 |
+| 그 뒤에 `Card present`, 새 장치의 `[1af4:1041]` 같은 줄 | 카드가 있고 다시 등록됨. 같은 카드인지는 모름 | serial number 비교, AER 로그, 전원, 배선 |
+| 그 뒤에 `Card present`, `No link` | 그 순간 카드는 감지됐는데 link가 없음 | 지금의 `PresDet`, 카드의 전원과 고장 |
+
+줄의 이름을 글자 그대로 믿으면 두 곳에서 틀립니다. 첫째, `Card not present`는 카드가 없다고 확인한 결과가 아닙니다. **켜져 있던 slot에서 카드 감지 신호가 바뀌었다는 뜻**이고, 실제로 있는지는 그다음에 읽습니다. 그래서 카드를 재빨리 바꿔 꽂으면 `Card not present` 바로 뒤에 `Card present`가 나올 수 있습니다. 둘째, 뽑아도 이 줄이 없을 수 있습니다. 버튼이 있는 slot은 카드 감지 신호를 켜지 않습니다. 커널 커밋에 남은 [뽑은 기록](https://github.com/torvalds/linux/commit/2ae8fbbe1cd4)도 `Link Down` 한 줄뿐입니다.
+
+`Card present`도 "카드는 그대로였다"는 증거가 아닙니다. 커널 주석은 다시 채워진 slot을 두고 "we cannot assume the card is the same"이라고 적습니다(`pciehp_ctrl.c:230-233`). 뽑는 도중에 link가 먼저 끊기면 아직 닿아 있는 카드를 감지해 `Card present`와 `No link`를 남기기도 합니다. 같은 카드인지는 serial number로 가립니다. `lspci -vv`의 `Device Serial Number`나 NVMe의 serial을 평소에 적어 두고 비교합니다.
+
+어느 쪽이든 커널은 link가 잠깐 끊겼다 돌아온 장치를 **지운 뒤 새 장치로 다시 등록합니다.** `lspci`에는 멀쩡하게 다시 보이지만 드라이버는 처음부터 시작했고, 열려 있던 파일과 연결은 이미 실패했습니다. 이때 `Link Up`이 없어도 이상하지 않습니다. `PwrCtrl+`인 slot은 제거하면서 전원을 끄므로, 다시 켜기 전에 읽는 link는 꺼져 있습니다. `Card present`만 찍히고 바로 장치가 나타납니다. `PwrCtrl-`인 slot에서는 읽는 순간 link가 돌아와 있으면 `Link Up`도 찍힙니다.
+
+이 표의 순서는 v6.12의 `pciehp_ctrl.c`를 하드웨어를 읽고 쓰는 함수만 대역으로 바꿔 PC에서 실행해 확인했습니다. 어떤 신호가 함께 오는지는 손으로 골라 넣었습니다. 실제 slot에서 카드를 뽑은 기록은 아니므로, 한 번 뽑을 때 신호가 여러 번 나뉘어 오면 줄이 더 늘 수 있습니다.
+
+## 장치가 보고한 오류는 복구를 먼저 시도합니다
+
+장치가 치명적인 오류를 보고하면 제거하기 전에 복구를 시도합니다. 오류를 알리는 AER은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 봤습니다. 커널은 장치마다 드라이버의 `error_detected()`를 불러 어떻게 할지 묻고, 대답을 모아 다음 단계를 고릅니다(`err.c:191-278`).
+
+| 드라이버의 대답 | 다음 단계 |
+|---|---|
+| `CAN_RECOVER` | `mmio_enabled()`를 부름. 치명적이지 않은 오류라면 link를 다시 세우지 않음. 치명적 오류라면 이 대답과 상관없이 link를 이미 reset한 뒤임 |
+| `NEED_RESET` | `slot_reset()`을 부름. 드라이버가 장치를 처음부터 설정 |
+| `RECOVERED` | `resume()`을 부르고 다시 I/O 시작 |
+| `DISCONNECT` | 포기. `device recovery failed` |
+| 콜백이 없음 | 포기. 같은 port 아래 다른 장치까지 복구하지 못함 |
+
+마지막 줄이 흔한 실패입니다. 이 VM에서도 콜백이 없는 virtio-net은 `can't recover (no error_detected callback)`과 `device recovery failed`로 끝났습니다. 콜백이 있는 igb가 끝까지 복구하는 로그는 [Ch 15](/blog/embedded/hardware/pcie/chapter15-tools)에 있습니다. 실패해도 장치가 바로 `lspci`에서 사라지지는 않습니다. 보이는데 동작하지 않는 장치가 있으면 이 줄을 찾습니다.
+
+DPC(Downstream Port Containment)가 있는 port는 한발 더 나갑니다. 치명적 오류가 오면 하드웨어가 link를 먼저 끊어 잘못된 데이터가 퍼지지 않게 합니다. 그런데 link가 끊기면 `pciehp`에도 `Link Down` 신호가 갑니다. 그대로 두면 복구하려던 장치를 `pciehp`가 지워 버리므로 둘은 이렇게 맞춥니다.
+
+| 상황 | 커널이 하는 일 | 로그 |
+|---|---|---|
+| DPC 뒤 link가 돌아옴 | `pciehp`가 최대 4초 기다렸다가 신호를 버림. 장치는 그대로 | `containment event`, `Link Down/Up ignored (recovered by DPC)` |
+| DPC 뒤 link가 돌아오지 않음 | `pciehp`가 제거로 처리 | `containment event`, `Link Down` |
+| 카드를 뽑아서 DPC가 걸렸고, 오류가 Surprise Down으로 기록됨 | 오류로 보지 않고 DPC만 해제한 뒤 제거 | `containment event` 없이 `Link Down` |
+
+(`dpc.c:103-127, 177-183, 337-371`, `pciehp_hpc.c:732-740`.) 첫 줄의 기준은 link뿐입니다. 드라이버의 콜백이 실패해도 link가 돌아왔으면 `pciehp`는 신호를 버립니다. 이때 장치는 `lspci`에 남은 채 `device recovery failed`가 찍힙니다.
+
+`Link Down` 앞에 `containment event`나 `AER:` 줄이 있으면 오류가 먼저 보고된 것입니다. 그래도 사람이 뽑지 않았다고 단정할 수는 없습니다. **뽑는 것 자체가 Surprise Down이라는 치명적 오류로 보고될 수 있기 때문입니다.** AER의 자세한 줄에 `SDES`가 있으면 이 오류입니다. 앞의 커널 커밋에는 이 처리를 넣기 전에 카드를 뽑았을 때 `containment event`와 `SDES`가 함께 찍힌 로그가 있습니다. 다른 오류가 적혀 있고 카드가 그대로 있다면 link 쪽 원인을 찾습니다.
+
+시리즈 VM의 port에는 DPC가 없어 실행하지 못했습니다. IBM POWER 서버는 EEH라는 별도 하드웨어로 같은 일을 하고, 드라이버의 콜백은 같은 것을 씁니다.
+
+## PF를 떼면 VF도 사라집니다
+
+SR-IOV 장치는 실제 기능인 PF가 가상 기능 VF를 만듭니다([Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)). VF 두 개를 켠 igb(`03:00.0`)를 `device_del igb0`으로 뗐습니다.
 
 ```text
 pcieport 0000:00:05.0: pciehp: Slot(3): Button press: will power off in 5 sec
-igbvf 0000:03:10.2: Link is Up 1000 Mbps Full Duplex
-igbvf 0000:03:10.0: Link is Up 1000 Mbps Full Duplex
 igb 0000:03:00.0: removed PHC on ens3
 igb 0000:03:00.0: IOV Disabled
----
-no bus 03 devices
 ```
 
-(VF의 MAC filter 경고 줄을 뺀 발췌.) 버튼 이벤트 뒤 PF 드라이버의 `igb_remove()`(`igb_main.c:3847-`)가 `igb_disable_sriov()`를 부르고, 그 함수가 `pci_disable_sriov()`를 부른 뒤 `IOV Disabled`를 남겼습니다(3692-3720행). 그 결과 VF 03:10.0·03:10.2도 PF와 함께 사라져 bus 3에 아무 장치도 남지 않았습니다. 이것은 같은 Linux guest에서 PF·VF 드라이버가 함께 내려가는 orderly 제거입니다. 다른 VM에 VF를 할당한 상태의 제거·회수·복구는 실행하지 않았으므로, 이 로그로 그 상황의 안전성을 판단하지 않습니다.
+(VF의 link·MAC filter 줄을 뺀 발췌입니다.) PF의 드라이버가 내려가면서 `pci_disable_sriov()`를 불렀고, VF `03:10.0`과 `03:10.2`도 함께 사라져 bus 3이 비었습니다.
 
-다시 `device_add igb,id=igb0,bus=rp3`로 붙이자 PF가 열거되면서 VF BAR가 미리 배치됐습니다.
+VF를 `vfio-pci`로 가상 머신에 넘겼다면 순서가 달라집니다. `vfio`는 VF를 쓰는 프로그램에 내놓으라고 요청하고, 놓을 때까지 제거를 붙잡아 둡니다([`vfio_unregister_group_dev()`](https://github.com/torvalds/linux/blob/v6.12/drivers/vfio/vfio_main.c#L385-L429)). 가상 머신이 VF를 내놓으면 그 안의 네트워크 카드가 사라지고, 내놓지 않으면 PF 제거가 끝나지 않습니다. PF가 꽂힌 slot의 전원을 끄기 전에 VF를 쓰는 가상 머신부터 옮깁니다. 이 실험의 VF는 호스트가 쓰고 있었고, 가상 머신에 넘긴 상태로는 떼 보지 않았습니다.
+
+다시 붙이면 VF를 켜지 않아도 PF를 열거할 때 VF 8개분의 주소를 함께 잡습니다.
 
 ```text
 pci 0000:03:00.0: VF BAR 0 [mem 0x00000000-0x0001ffff 64bit pref]: contains BAR 0 for 8 VFs
 pci 0000:03:00.0: VF BAR 0 [mem 0x8000400000-0x800041ffff 64bit pref]: assigned
 ```
 
-VF를 켜지 않았어도 PF 열거 때 TotalVFs 8개분(128 KiB)의 VF BAR 공간을 잡습니다. [Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)의 계산과 같은 값입니다.
+앞에서 본 2 MB 예약이 SR-IOV 카드에서 더 빨리 모자라는 이유입니다. 카드 자신의 BAR에 VF 몫이 더해집니다.
 
-## AER Recovery Callback Chain
+## ARI — 꽂은 카드에 따라 port의 설정이 바뀝니다
 
-복구 순서는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 QEMU 주입으로 따라갔습니다. callback 반환값은 Linux v6.12 `include/linux/pci.h:846-864`에 정의돼 있고, `err.c:191-278`이 그 값으로 다음 단계를 고릅니다.
+장치 하나는 원래 function을 8개까지 가집니다. 주소에서 function이 3비트이기 때문입니다. ARI(Alternative Routing-ID Interpretation)는 device 5비트까지 function 번호로 써서 256개로 늘립니다. VF를 많이 만드는 카드에 필요합니다.
 
-| 반환값 | `err.c`가 하는 일 |
-|------|------|
-| `PCI_ERS_RESULT_CAN_RECOVER` | callback 결과를 합친 값이 이 상태이면 `mmio_enabled` 단계로. bridge의 `NONE`은 무시될 수 있음 |
-| `PCI_ERS_RESULT_NEED_RESET` | recovery 흐름에서 `slot_reset` callback 단계가 필요하다는 결과. 이 반환값만으로 물리 link reset 실행을 증명하지는 않음 |
-| `PCI_ERS_RESULT_RECOVERED` | `resume` 단계로 |
-| `PCI_ERS_RESULT_DISCONNECT` | 복구 실패로 끝냄 |
-| `PCI_ERS_RESULT_NO_AER_DRIVER` | 비 bridge 장치의 driver 또는 `error_detected` 부재가 실패 결과에 반영됨. callback 없는 bridge는 `NONE`일 수 있음 |
-
-시리즈 VM에서 callback이 없는 virtio-net은 `device recovery failed`, 장치 없는 root port는 `device recovery successful`로 끝났습니다. QEMU 장치 측 주입만으로는 igb의 전체 callback 사슬을 관측하지 못했습니다. 별도의 Linux `aer_inject` 경로에서는 igb의 Non-Fatal 복구와 Fatal link reset·복구를 재현했습니다([Ch 15](/blog/embedded/hardware/pcie/chapter15-tools)). 두 주입 경로와 정상 트래픽 복구의 증거를 구분합니다.
-
-## DPC Integration
-
-이번 QEMU 11.1.3 topology에는 DPC Capability를 가진 장치가 없어 DPC는 실행하지 않았습니다. Linux v6.12 `drivers/pci/pcie/dpc.c`에서 DPC 인터럽트는 `dpc_handler()`(351행)를 거쳐 `dpc_process_error()`(260행)로 가고, 복구는 AER과 같은 `pcie_do_recovery()`를 씁니다. Debian 커널은 `CONFIG_PCIE_DPC=y`이고, 시리즈 VM의 `/sys/bus/pci_express/drivers`에도 `dpc`가 등록돼 있지만 붙은 장치는 없습니다.
-
-## ARI — Alternative Routing-ID Interpretation
-
-기존 devfn은 Device 5비트와 Function 3비트로 나뉩니다. ARI는 이 8비트를 모두 Function 번호로 씁니다([Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)). 장치에 ARI Capability가 있어도, 위 포트가 ARI Forwarding을 켜야 의미가 있습니다.
-
-Linux v6.12 `pci_configure_ari()`(`drivers/pci/pci.c:3540-3565`)는 ARI 비활성 정책·PCIe 여부·function 0(`devfn=0`)·상위 bridge 존재를 먼저 검사합니다. 이어 bridge의 DevCap2에 ARI Forwarding 지원이 있고 아래 장치에 ARI Extended Capability가 있으면 bridge의 DevCtl2 ARI 비트를 켭니다. 지원 가능한 bridge라도 자식의 ARI capability가 없으면 해당 비트를 끄며 내부 `ari_enabled`도 갱신합니다. 시리즈 VM에서 두 root port가 그 차이를 보입니다.
+ARI는 카드와 위쪽 port가 모두 지원해야 켜집니다. 커널은 카드를 열거할 때마다 확인해 port의 ARI Forwarding을 켜거나 끕니다(`pci.c:3540-3565`의 `pci_configure_ari()`). 시리즈 VM에서 두 root port가 갈립니다.
 
 ```text
 == 00:03.0
@@ -161,49 +227,41 @@ Linux v6.12 `pci_configure_ari()`(`drivers/pci/pci.c:3540-3565`)는 ARI 비활�
 		IOVCtl:	Enable- Migration- Interrupt- MSE- ARIHierarchy+ 10BitTagReq-
 ```
 
-NVMe가 달린 00:03.0은 `ARIFwd-`, ARI를 가진 igb 위 00:05.0은 `ARIFwd+`입니다. igb의 SR-IOV Control에는 `ARIHierarchy+`가 켜졌는데, `iov.c:762-764`가 bus의 ARI 상태(`pci_ari_enabled()`)를 보고 `PCI_SRIOV_CTRL_ARI`를 씁니다. 같은 파일 876-877행 주석은 이 비트가 First VF Offset과 Stride 값에 영향을 준다고 적습니다. 시리즈 VM의 VF offset 128은 QEMU igb 모델의 고정값(`hw/net/igb.c:85` `IGB_VF_OFFSET 0x80`)이고, QEMU는 ARI 비트에 따라 이 값을 바꾸지 않습니다.
-
-## EEH — POWER Architecture
-
-IBM POWER 계열의 EEH는 Linux v6.12 `Documentation/arch/powerpc/eeh-pci-error-recovery.rst`가 설명하는 별도 오류 처리 하드웨어이고, `Documentation/PCI/pci-error-recovery.rst`(13-26행)는 PCI-E chipset과 Power4·5·6 pSeries host bridge를 같은 오류 복구 API로 다룬다고 적습니다. 이 VM에서는 실행하지 않았습니다.
+(`00:05.0` 아래의 `ARICap`과 `IOVCtl`은 그 slot에 꽂힌 igb의 값입니다.) NVMe가 꽂힌 `00:03.0`은 꺼져 있고 igb가 꽂힌 `00:05.0`은 켜져 있습니다. 같은 slot이라도 카드를 바꿔 꽂으면 이 값이 바뀝니다. SR-IOV 카드에서 VF가 기대한 수만큼 나오지 않으면 카드보다 먼저 위쪽 port의 `ARIFwd`를 확인합니다. port가 ARI를 모르면 그 slot에서는 켤 수 없습니다.
 
 ## 자주 하는 실수
 
-### "Hot-plug는 꽂으면 바로 붙는다"
+### "lspci에 다시 보이니 괜찮다"
 
-이 QEMU slot의 Attention Button 경로에서는 pciehp가 5초를 기다리고, 그 사이 다시 누르면 취소합니다. 장치가 보이지 않으면 Slot Status의 `PresDet`, Link Status의 `DLActive`, 그리고 포트에 미리 잡힌 bridge window를 차례로 봅니다.
+link가 잠깐 끊겨도 커널은 장치를 지우고 새로 등록합니다. `dmesg`에 `Link Down`이 있으면 그 시각에 장치를 쓰던 프로그램은 오류를 받았습니다. 반복되면 카드보다 link를 의심합니다.
 
-### "PF와 VF는 따로 관리된다"
+### "Surprise+니까 그냥 뽑아도 된다"
 
-PF를 떼자 VF도 함께 사라졌습니다. VF를 guest에 넘길 때는 PF가 뽑히거나 PF 드라이버가 내려갈 때의 영향까지 포함해 계획해야 합니다.
+slot이 예고 없는 제거를 알아챌 수 있다는 뜻입니다. 쓰던 데이터를 지켜 주지는 않습니다. 디스크는 unmount하고 slot 전원을 끈 뒤 뽑습니다.
 
-### "ARI = SR-IOV"
+### "device_del이 끝났으니 지워졌다"
 
-ARI는 Routing ID 해석이고, SR-IOV는 VF를 만드는 기능입니다. 시리즈 VM에서는 ARI가 켜져 있었고 VF offset은 128이었습니다. 두 기능은 함께 쓰이지만 같은 것은 아닙니다.
-
-### "AER recovery는 자동"
-
-비 bridge 장치에 필요한 driver/error callback이 없으면 `NO_AER_DRIVER`가 복구 실패에 반영됩니다. 시리즈 VM의 virtio-net이 그 예입니다.
+QEMU의 `device_del`은 버튼을 누를 뿐이고, 켜져 있는 slot이라면 게스트가 slot 전원을 꺼야 실제로 빠집니다. 자동화한다면 QMP(QEMU에 명령을 JSON으로 보내는 통로)의 `DEVICE_DELETED` 이벤트를 기다립니다. 게스트가 응답하지 않으면 이 이벤트는 오지 않습니다.
 
 ## 정리
 
-- QEMU의 `device_add`·`device_del`은 Attention Button 이벤트로 전달되고, pciehp는 5초 뒤 전원을 켜거나 끕니다.
-- 붙일 때는 Card present → Link Up → 열거 → BAR 배치 → IOMMU group → 드라이버 probe 순서로 로그가 남았습니다.
-- 이번 hotplug는 사전 예약된 bridge window에 BAR를 배치했습니다. 다른 환경에서는 재배치 가능성과 상위 자원을 함께 확인합니다.
-- VF가 켜진 PF를 떼면 `pci_disable_sriov()`로 VF가 함께 사라집니다.
-- ARI는 포트의 ARI Forwarding과 장치의 ARI Capability가 함께 있어야 켜지고, SR-IOV의 offset·stride에 영향을 줍니다.
+- 장치가 사라지면 바로 위 port의 `pciehp` 줄을 찾습니다. `Button press`면 정상 제거, `Link Down`이면 예고 없는 제거입니다. 줄이 없으면 부팅 때 `Slot #` 줄이 있었는지부터 봅니다. 있었다면 sysfs를, 없었다면 `pciehp`가 맡지 않은 slot인지를 확인합니다.
+- `Link Down` 뒤에 `Card present`가 와도 같은 카드가 그대로 있었다는 뜻은 아닙니다. 지금의 `PresDet`과 serial number로 확인합니다.
+- 앞에 `AER:`나 `containment event`가 있으면 오류 종류를 읽습니다. `SDES`라면 뽑아서 생긴 오류일 수 있습니다.
+- 꽂은 장치가 나타나지 않으면 카드 확인, link, 응답, 주소, 드라이버 순서로 마지막에 찍힌 줄을 찾습니다.
+- PF를 떼면 VF가 모두 사라집니다. VF를 쓰는 쪽부터 비웁니다.
 
 ## 다음 편
 
-[Ch 15: Tools — lspci·setpci·pcimem·protocol analyzer](/blog/embedded/hardware/pcie/chapter15-tools)에서 이 시리즈에서 쓴 도구를 정리하고, 도구가 보여 주지 않는 것을 짚습니다.
+[Ch 15: Tools — lspci·setpci·pcimem·protocol analyzer](/blog/embedded/hardware/pcie/chapter15-tools)에서는 여기서 쓴 `lspci`와 오류 주입을 포함해 시리즈에서 쓴 도구를 정리합니다. 도구가 보여 주지 않는 것도 짚습니다.
 
 ## 관련 항목
 
-- [Ch 7: Error Handling](/blog/embedded/hardware/pcie/chapter07-error-handling) — AER 주입과 복구
-- [Ch 10: Linux PCI Basics](/blog/embedded/hardware/pcie/chapter10-linux-basics) — pcie-portdrv
-- [Ch 12: Virtualization I](/blog/embedded/hardware/pcie/chapter12-virtualization-1) — PF·VF와 소유권
-- [Ch 13: Virtualization II](/blog/embedded/hardware/pcie/chapter13-virtualization-2) — packed virtio 장치의 기능 비트와 DMA 주소
+- [Ch 7: Error Handling](/blog/embedded/hardware/pcie/chapter07-error-handling) — 오류가 AER 로그로 올라오기까지와 복구가 실패하는 경우
+- [Ch 9: Physical Layer](/blog/embedded/hardware/pcie/chapter09-physical-layer) — `No link`가 찍혔을 때 link가 올라오는 과정
+- [Ch 12: Virtualization I](/blog/embedded/hardware/pcie/chapter12-virtualization-1) — PF가 VF를 만들고 가상 머신에 넘기는 방법
+- [Ch 16: Troubleshooting](/blog/embedded/hardware/pcie/chapter16-troubleshooting) — hot-plug 밖의 증상까지 모은 진단 순서
 
 ## 시리즈 자료 출처 안내
 
-이 글의 소스 인용은 Linux v6.12와 QEMU 11.1.3 기준이고 실행은 Ch 1의 시리즈 VM에서 했습니다. 자료 정책은 [Ch 1 footer](/blog/embedded/hardware/pcie/chapter01-fundamentals#시리즈-자료-출처-안내)에 있습니다.
+이 글의 소스 인용은 Linux v6.12와 QEMU 11.1.3 기준입니다. hot-plug 코드는 [`drivers/pci/hotplug/pciehp_ctrl.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/hotplug/pciehp_ctrl.c)에서 읽기 시작하면 됩니다. 자료 정책은 [Ch 1의 시리즈 자료 출처 안내](/blog/embedded/hardware/pcie/chapter01-fundamentals#시리즈-자료-출처-안내)에 있습니다.
