@@ -340,7 +340,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 12-07 | [ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime) | EP·CUDA/TensorRT/DML·minimal |
 | 12-08 | [Thermal Management](/blog/embedded/modern-recipes/part12-08-thermal) | 10분 뒤의 처리량·trip point·전력 한도 고르기·nvpmodel·fan |
 | 12-09 | [Jetson](/blog/embedded/modern-recipes/part12-09-jetson) | Orin 가속기 유무·GPU/DLA 비교·공유 메모리 |
-| 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import |
+| 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import·버퍼 반납 시점 |
 | 12-11 | [온디바이스 LLM](/blog/embedded/modern-recipes/part12-11-on-device-llm) | llama.cpp·GGUF·KV cache·MLX |
 | 12-12 | [TF-M·TrustZone](/blog/embedded/modern-recipes/part12-12-tfm-trustzone) | Cortex-M33 secure·PSA·MCUboot |
 | 12-13 | [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread) | IoT 통합·commissioning·multi-fabric |
