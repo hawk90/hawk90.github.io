@@ -266,8 +266,10 @@ extra=swiotlb=force run owner virt 1G      # force bounce buffers
 | 방향 | CPU가 만지기 전 | 장치에 다시 넘기기 전 |
 |---|---|---|
 | `DMA_TO_DEVICE` (송신) | 장치가 다 읽은 뒤 `dma_sync_single_for_cpu()` | 고친 뒤 `dma_sync_single_for_device()` |
-| `DMA_FROM_DEVICE` (수신) | 장치가 다 쓴 뒤 `dma_sync_single_for_cpu()` | 생략 가능. CPU는 이 방향의 버퍼에 쓰지 않습니다. |
+| `DMA_FROM_DEVICE` (수신) | 장치가 다 쓴 뒤 `dma_sync_single_for_cpu()` | `dma_map_single()` 버퍼는 생략 가능. CPU는 이 방향의 버퍼에 쓰지 않습니다. |
 | `DMA_BIDIRECTIONAL` | 장치가 끝난 뒤 `dma_sync_single_for_cpu()` | 고친 뒤 `dma_sync_single_for_device()` |
+
+`dma_alloc_noncoherent()`로 받은 버퍼는 방향과 관계없이 장치에 넘기기 전에 `dma_sync_single_for_device()`를 부릅니다([dma-api.rst](https://github.com/torvalds/linux/blob/v6.12/Documentation/core-api/dma-api.rst)).
 
 한 번 보내고 끝나는 버퍼라면 map 전에 다 쓰고 unmap 뒤에 다시 만지는 것으로 충분하고, sync는 필요 없습니다. 옮겨 쓸 기본형은 다음과 같습니다.
 
