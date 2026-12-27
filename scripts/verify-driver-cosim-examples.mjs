@@ -92,14 +92,14 @@ try {
   }
 
   for (const [chapter, needles] of [
-    ['01', ['주입할 실패', '같은 프로세스가 cosim 정의의 필수조건은 아닙니다', '실제 RTL·Linux·board 실행']],
-    ['02', ['ceil(N/32)', 'little-endian byte 계약', 'len < 0 || len > 32', 'host sleep이나 별도 thread는 simulation clock을 자동 진행시키지 않습니다']],
-    ['03', ['--top-module top', 'cycle < 100', 'wave.fst', 'eventsPending/nextTimeSlot']],
+    ['01', ['버그 네 개를 돌려 봅니다', '소켓으로 다른 프로그램과 잇기도 합니다', 'FPGA와 실제 칩은 문서로만 비교했습니다']],
+    ['02', ['`words[0]`이 최하위 32 bit', 'little-endian byte 계약', 'len < 0 || len > 32', 'thread는 simulation clock을 한 tick도 진행시키지 않습니다']],
+    ['03', ['--top-module top', 'cycle < 100', 'wave.fst', 'top->eventsPending()', 'top->nextTimeSlot()']],
     ['04', ['Clock(dut.clk, 10, unit="ns")', 'await event.wait()', 'cocotb_tools.runner', '동기 ctypes callback은 Python coroutine을 await할 수 없습니다']],
     ['05', ['delay += sc_core::sc_time(10, sc_core::SC_NS)', '같은 시간을 두 번 셌습니다', 'value |= CFG_BUSY', 'AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았습니다']],
-    ['06', ['aw_done', 'w_done', 'AXI write address/data timeout', 'AWREADY와 WREADY가 동시에 올라오는 경우만 가정하지 않고']],
-    ['07', ['svOpenArrayHandle', 'svGetArrayPtr', 'svLeft(A, 1) != 0', 'SIZE_MAX / (size_t)k', 'golden vector']],
-    ['08', ['newly_pending(cur, prev)', 'ctypes.CDLL("./libcosim.so")', '실행 파일을 임의로 shared library처럼 불러오지 않습니다']],
+    ['06', ['dut.bready  = aw_done && w_done', 'BVALID dropped before BREADY', 'BVALID before both AW and W', 'AWVALID or AWADDR changed before AWREADY', '&& !(awvalid && wvalid && !ready && !bvalid)', 'assign addr    = write ? awaddr : araddr']],
+    ['07', ['svOpenArrayHandle', 'svGetArrayPtr', 'svSize(a, 1) != svSize(b, 1)', 'n < 1 || n > 512', 'golden vector', 'compared != asked', 'if (j.y != want[i])']],
+    ['08', ['newly_pending(cur, prev_irq)', '`ctypes`로 `libcosim.so`를 엽니다', '실행 파일은 `ctypes.CDLL`로 열 수 없으므로']],
   ]) {
     const source = docs[Number(chapter) - 1];
     for (const needle of needles) expect(source.includes(needle), `chapter ${chapter} missing contract: ${needle}`);
@@ -124,20 +124,30 @@ try {
   expect(result.status === 0, `C callback FFI fixture failed:\n${result.output}`);
   record('04', result.output.trim());
 
+  // Chapter 7 prints the reference with its rounding bug and then the one-line
+  // fix. The golden vectors must reject the first and accept the second.
   const ref = docs[6];
-  const matmul = block(ref, 'matmul_ref.c');
-  const checked = block(ref, 'checked-count.c');
-  fs.writeFileSync(path.join(tmp, 'matmul_ref.c'), matmul);
-  fs.writeFileSync(path.join(tmp, 'checked-count.c'), checked);
-  fs.writeFileSync(path.join(tmp, 'matmul-test.c'), `#include <assert.h>\n#include <stdint.h>\nint matmul_ref(const int16_t*,const int16_t*,int32_t*,int,int,int);\nint main(void){int16_t a[]={1,2,3,4},b[]={5,6,7,8}; int32_t c[4]={0}; assert(matmul_ref(a,b,c,2,2,2)==0); assert(c[0]==19 && c[1]==22 && c[2]==43 && c[3]==50); int16_t big[]={32767,32767,32767}; int32_t out=0; assert(matmul_ref(big,big,&out,1,1,3)==-2); assert(matmul_ref(a,b,c,0,2,2)==-1); return 0;}\n`);
-  result = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', 'matmul_ref.c', 'checked-count.c', 'matmul-test.c', '-o', 'matmul-test'], { cwd: tmp });
-  expect(result.status === 0, `C reference compile failed:\n${result.output}`);
-  result = run(path.join(tmp, 'matmul-test'), [], { cwd: tmp });
-  expect(result.status === 0, `C reference checks failed:\n${result.output}`);
-  record('07', 'C matmul reference golden vector, accumulator overflow, and invalid-dimension checks passed');
+  const golden = (source) => {
+    fs.writeFileSync(path.join(tmp, 'accel_ref.c'), source);
+    const built = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', 'golden.c', 'accel_ref.c', '-o', 'golden'], { cwd: tmp });
+    expect(built.status === 0, `C reference compile failed:\n${built.output}`);
+    return run(path.join(tmp, 'golden'), [], { cwd: tmp });
+  };
+  for (const name of ['accel_ref.h', 'golden.c']) fs.writeFileSync(path.join(tmp, name), block(ref, name));
+  const buggy = block(ref, 'accel_ref.c');
+  const buggyLine = 'return (sum + 128) >> 8;';
+  const fixedLine = ref.match(/^return sum < 0 \?.*;$/m)?.[0];
+  expect(buggy.includes(buggyLine) && fixedLine, 'chapter 07 rounding line or its fix not found');
+  result = golden(buggy);
+  const failed = result.output.split('\n').filter((line) => line.startsWith('FAIL'));
+  expect(result.status === 1 && failed.length === 1 && failed[0].includes('-0.5 -> -1'), `golden vectors must reject only -0.5:\n${result.output}`);
+  result = golden(buggy.replace(buggyLine, fixedLine));
+  expect(result.status === 0 && !result.output.includes('FAIL'), `golden vectors must accept the fix:\n${result.output}`);
+  record('07', 'golden vectors reject the printed rounding bug (-0.5 only) and accept the printed fix');
 
   const e2e = docs[7];
-  const mask = block(e2e, 'irq-mask.cpp');
+  const mask = `#include <cstdint>\n${e2e.match(/^static uint8_t newly_pending\([\s\S]*?^}$/m)?.[0] ?? ''}`;
+  expect(mask.includes('newly_pending'), 'newly_pending function not found in chapter 08');
   fs.writeFileSync(path.join(tmp, 'irq-mask.cpp'), `${mask}\nint main(){return newly_pending(0x03,0x01)==0x02 && newly_pending(0x08,0x00)==0x08 && newly_pending(0x01,0x01)==0 ? 0 : 1;}\n`);
   result = run('clang++', ['-std=c++17', '-Wall', '-Wextra', '-Werror', 'irq-mask.cpp', '-o', 'irq-mask-test'], { cwd: tmp });
   expect(result.status === 0, `IRQ mask fixture compile failed:\n${result.output}`);

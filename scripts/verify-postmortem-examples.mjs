@@ -15,6 +15,8 @@ const names = [
   'chapter05-cxl-device-postmortem.md', 'chapter06-cxl-fabric-postmortem.md',
 ];
 const paths = names.map((name) => `${base}/${name}`);
+// Directory that holds pyelftools 0.32: python3 -m pip install --target DIR pyelftools==0.32
+const pyelftools = process.env.POSTMORTEM_PYELFTOOLS ?? '/private/tmp/adsense-pyelftools-2026-10-22';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'postmortem-examples-'));
 const logs = [];
 const checks = new Map(names.map((_, i) => [String(i + 1).padStart(2, '0'), []]));
@@ -183,27 +185,26 @@ try {
     const old = head(paths[i]);
     expect(stableFrontmatter(docs[i]) === stableFrontmatter(old), `slug/date/series/order/draft changed: ${paths[i]}`);
     expect(frontmatterField(docs[i], 'title') === frontmatterField(old, 'title'), `title changed unexpectedly: ${paths[i]}`);
-    if (i !== 3) expect(frontmatterField(docs[i], 'description') === frontmatterField(old, 'description'), `description changed unexpectedly: ${paths[i]}`);
-    else expect(frontmatterField(docs[i], 'description') !== frontmatterField(old, 'description'), 'chapter04 confirmed description correction missing');
+    expect(frontmatterField(docs[i], 'description') === frontmatterField(old, 'description'), `description changed unexpectedly: ${paths[i]}`);
     record(String(i + 1).padStart(2, '0'), 'slug/date/series/seriesOrder/draft match HEAD');
   }
 
   const [ch1, ch2, ch3, ch4, ch5, ch6] = docs;
-  expect(ch1.includes('PR_SET_DUMPABLE, 0') && ch1.includes('PR_SET_DUMPABLE, 1') && !/PR_SET_DUMPABLE\s*,\s*2/.test(ch1), 'chapter01 dumpable API values incorrect');
+  expect(ch1.includes('PR_SET_DUMPABLE, 0') && ch1.includes('PR_GET_DUMPABLE=1, set 2 -> -1') && ch1.includes('값 2는 거부됐습니다(-1)'), 'chapter01 must show that PR_SET_DUMPABLE rejects 2');
   expect(ch1.includes('suid_dumpable') && ch1.includes('core_pipe_limit'), 'chapter01 distinction/pipe contract missing');
-  record('01', 'static API contract passed: PR_SET_DUMPABLE 0/1 separated from suid_dumpable; pipe limit caveat present');
+  record('01', 'static API contract passed: PR_SET_DUMPABLE rejects 2, separate from suid_dumpable; pipe limit caveat present');
 
   for (const needle of ['3 (SEGV_BNDERR)', '4 (SEGV_PKUERR)', '5 (ILL_PRVOPC)', '6 (ILL_PRVREG)']) expect(ch2.includes(needle), `chapter02 missing ${needle}`);
-  for (const needle of ['3=SEGV_BNDERR', '4=SEGV_PKUERR']) expect(ch3.includes(needle), `chapter03 missing ${needle}`);
+  expect(ch3.includes('| SIGSEGV | 1 MAPERR, 2 ACCERR, 3 BNDERR, 4 PKUERR,'), 'chapter03 SIGSEGV code row missing');
   expect(!/SEGV_BNDERR\s*[=|: ]+6|SEGV_PKUERR\s*[=|: ]+7/.test(ch2 + ch3), 'stale SIGSEGV codes remain');
   record('02', 'Linux si_code values checked against official signal documentation');
   record('03', 'Linux si_code values checked; series handoff points to chapters 5 and 6');
 
   const yaml = code(ch4, 'yaml', 'test.yml');
-  expect(yaml.includes('if: always()') && !yaml.includes('|| true') && yaml.includes('shopt -s nullglob'), 'CI failure path contract not repaired');
-  expect(ch4.includes('20바이트') && ch4.includes('비대화형 실행에서는 필요한 경우 명시적으로 활성화'), 'Build-ID/debuginfod qualification missing');
-  expect(ch4.includes('frame.split()[1:3]') && ch4.includes('" ".join(parts)') && !ch4.includes('"|".join(frame.split()[1:3]'), 'stack grouping join repair missing');
-  expect(ch4.includes('개념 예시') && ch4.includes('minidump의 크기와 포함 정보'), 'minidump limits not qualified');
+  expect(yaml.includes('if: ${{ !cancelled() }}') && !yaml.includes('|| true') && yaml.includes('shopt -s nullglob'), 'CI failure path contract not repaired');
+  expect(ch4.includes('| `sha1` | 160비트 |') && ch4.includes("-iex 'set debuginfod enabled on'"), 'Build-ID/debuginfod qualification missing');
+  expect(code(ch4, 'python', 'analyze.py').includes('"|".join(x for x in frames if not x.endswith("@?"))') && !ch4.includes('frame.split()[1:3]'), 'stack grouping must join frame names, not split bt text');
+  expect(ch4.includes('크래시 순간의 스레드·모듈·예외와 스택 일부만 담는 별도 포맷'), 'minidump limits not qualified');
   record('04', 'static contracts passed: CI step ordering, Python string grouping, SHA-1 length, debuginfod defaults and variable minidump scope');
 
   const cc = run('clang', ['--version'], { cwd: root });
@@ -224,7 +225,7 @@ try {
     record(chapter, `named ${title} extracted from article and bash -n passed`);
   }
 
-  for (const [chapter, title] of [['04', 'analyze-and-alert.py'], ['04', 'core-notes.py'], ['05', 'drgn-cxl-region.py'], ['05', 'drgn-cxl-nodes.py'], ['06', 'drgn-fabric-concept.py']]) {
+  for (const [chapter, title] of [['04', 'analyze.py'], ['04', 'core-notes.py'], ['05', 'drgn-cxl-region.py'], ['05', 'drgn-cxl-nodes.py'], ...['addr.py', 'where.py', 'naive.py', 'clock.py', 'records.py', 'fabric_pm.py', 'kvd.py'].map((title) => ['06', title])]) {
     const markdown = docs[Number(chapter) - 1];
     const source = code(markdown, 'python', title);
     const script = write(`${title.replaceAll('/', '-')}` , source);
@@ -237,26 +238,28 @@ try {
   fs.writeFileSync(path.join(tmp, 'synthetic-core.elf'), makeElfNoteFixture());
   result = run('python3', [notes, path.join(tmp, 'synthetic-core.elf')], {
     cwd: root,
-    env: { ...process.env, PYTHONPATH: '/private/tmp/adsense-pyelftools-2026-10-22' },
+    env: { ...process.env, PYTHONPATH: pyelftools },
   });
   expect(result.status === 0 && result.output.includes('NT_PRSTATUS') && result.output.includes('description-bytes= 4'), `synthetic PT_NOTE parse failed: ${result.output}`);
   record('04', 'named pyelftools example parsed a synthetic ELF64 PT_NOTE fixture with pyelftools 0.32; not a Linux core test');
 
-  const dumpable = code(ch1, 'c', 'dumpable-values.c');
-  expect(dumpable.includes('PR_SET_DUMPABLE, 0') && dumpable.includes('PR_SET_DUMPABLE, 1') && !dumpable.includes('PR_SET_DUMPABLE, 2'), 'dumpable example includes invalid API value');
+  const dumpable = code(ch1, 'c', 'nodump.c');
+  expect(dumpable.includes('PR_SET_DUMPABLE, 0') && dumpable.includes('PR_GET_DUMPABLE'), 'dumpable example must clear and read the flag');
   record('01', 'named Linux C sample source checked; Linux headers/runtime unavailable, so no compile or execution');
 
   expect(ch5.includes('실제 장치 대신 QEMU의 가상 CXL 장치를 썼습니다') && ch5.includes('일으켜 보지 못해 커널 소스로 예상한 것'), 'chapter05 runtime caveat missing');
-  expect(ch6.includes('실제 vmcore에서 확인되지 않았습니다') && ch6.includes('환경별 편차 있음') && !ch6.includes('kernel 6.5+ 필요'), 'chapter06 unassessed caveat incomplete');
+  expect(ch6.includes('FM이 메모리를 붙이고 떼는 부분은 실행하지 못했습니다') && ch6.includes('실제 제품의 로그가 아니며') && ch6.includes('**링크를 실제로 끊지는 않았습니다.**') && !ch6.includes('kernel 6.5+ 필요'), 'chapter06 synthetic-evidence caveat missing');
   record('05', 'QEMU vmcore source and unobserved device-loss case explicitly stated; no hardware validation claimed');
-  record('06', 'concept-only scope explicit; unverified runtime identifiers are not marked as verified');
+  record('06', 'synthetic fabric-manager log and not-run steps stated; no hardware validation claimed');
 
   const gateArgs = paths;
   const gate = run('bash', ['scripts/audit-publish-gate.sh', ...gateArgs], { cwd: root });
   expect(gate.status === 0, `publish gate failed: ${gate.output}`);
   const upstreamSkipped = gate.output.includes('SKIPPED — upstream clone이 없어 아무것도 검사하지 않음');
-  expect(upstreamSkipped, 'expected upstream symbol check to explicitly report SKIPPED');
-  for (const chapter of ['01', '02', '03', '04', '05', '06']) record(chapter, 'article publish gate blocking checks PASS; upstream cited-symbol audit SKIPPED (not a pass)');
+  const upstreamRan = /MISSING: \d+/.test(gate.output);
+  expect(upstreamSkipped !== upstreamRan, 'upstream symbol check must report either SKIPPED or a result');
+  const upstreamNote = upstreamSkipped ? 'SKIPPED because upstream clones are unavailable (SKIPPED is not a pass)' : 'ran against the local upstream clones; read its warnings in the gate output';
+  for (const chapter of ['01', '02', '03', '04', '05', '06']) record(chapter, `article publish gate blocking checks PASS; upstream cited-symbol audit ${upstreamNote}`);
 
   const math = run('node', ['scripts/check-inline-math.mjs', ...gateArgs], { cwd: root });
   expect(math.status === 0, `inline math check failed: ${math.output}`);
@@ -282,9 +285,9 @@ try {
     'Postmortem debugging article example verification',
     'date: 2026-10-22',
     `compiler: ${compiler}`,
-    'pyelftools: 0.32 (PYTHONPATH=/private/tmp/adsense-pyelftools-2026-10-22)',
+    `pyelftools: 0.32 (PYTHONPATH=${pyelftools})`,
     'NOT RUN: Linux core generation, GDB, coredumpctl, systemd, debuginfod server, CI runner, Breakpad/crashpad runtime, CXL hardware/fabric, CXL vmcore/drgn runtime.',
-    'PUBLISH GATE: blocking checks PASS; upstream cited-symbol audit SKIPPED because upstream clones are unavailable (SKIPPED is not a pass).',
+    `PUBLISH GATE: blocking checks PASS; upstream cited-symbol audit ${upstreamNote}.`,
     'INLINE MATH: PASS for all six chapters.',
     'GIT DIFF CHECK: PASS for all six chapters and verifier script.',
     ...logs,

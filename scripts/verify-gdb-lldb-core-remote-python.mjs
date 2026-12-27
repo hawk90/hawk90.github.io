@@ -45,21 +45,11 @@ int main(void) {
  free(small);free(big);return result!=24 || p.x+list.size+m.size+root->value!=11 || strlen(utf8)!=6;
 }
 `);
-write('server-excerpt.cpp',named(core,'server.cpp (발췌)'));
-write('server.cpp',`#include <vector>
-#include <cstring>
-#include <cstdlib>
-#include <sys/prctl.h>
-struct Config { int entries; };
-${named(core,'server.cpp (발췌)')}
-int main(int argc,char** argv) {
- if(argc<2)return 1;
- if(!strcmp(argv[1],"length")){Config config{-1};load_config(config);}
- else if(!strcmp(argv[1],"accerr"))write_rodata();
- else {if(!strcmp(argv[1],"nodump"))prctl(PR_SET_DUMPABLE,0);bad_pointer();}
- return 0;
-}
-`);
+// The chapter prints the whole program; the lab adds one mode that turns core dumps off.
+const maperrLine='    if (!std::strcmp(mode, "maperr"))\n';
+const serverSource=named(core,'server.cpp');assert.ok(serverSource.includes(maperrLine),'server.cpp maperr branch');
+write('server.cpp',serverSource.replace(maperrLine,'    if (!std::strcmp(mode, "nodump")) { prctl(PR_SET_DUMPABLE, 0); bad_pointer(); }\n'+maperrLine)
+ .replace('#include <vector>\n','#include <vector>\n#include <sys/prctl.h>\n'));
 write('uaf.c','#include <stdlib.h>\nint main(void){int* p=malloc(sizeof(int));*p=7;free(p);return *p;}\n');
 write('maplab.c',`#include <sys/mman.h>
 #include <fcntl.h>
