@@ -3,28 +3,25 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog,
-  box/.style={cls, minimum width=32mm, minimum height=20mm, align=left, inner sep=4pt}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  stg/.style={cls, align=center, font=\small, text width=33mm, minimum height=13mm, draw=absbord, fill=absfill},
+  fin/.style={cls, align=center, font=\small, text width=33mm, minimum height=13mm, draw=okbord, fill=okfill},
+  lost/.style={cls, align=center, font=\footnotesize, text width=33mm, minimum height=15mm, draw=conbord, fill=confill},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.6pt}
 ]
-
-\node[font=\sffamily\bfseries] at (4.5, 3.5) {CTest 흐름};
-
-\node[font=\sffamily\footnotesize, anchor=south] at (0, 2.3) {CMakeLists.txt};
-\node[box, fill=absfill, draw=absbord] (cml) at (0, 1.0) {enable\_testing()\\add\_test(\ldots)\\add\_test(\ldots)};
-
-\node[font=\sffamily\footnotesize, anchor=south] at (4.5, 2.3) {ctest 실행};
-\node[box, fill=impfill, draw=impbord] (run) at (4.5, 1.0) {테스트 자동 발견\\병렬 실행\\타임아웃};
-
-\node[font=\sffamily\footnotesize, anchor=south] at (9, 2.3) {결과 리포트};
-\node[box, fill=clifill, draw=clibord] (rep) at (9, 1.0) {PASS: 42\\FAIL: 2\\Time: 3.2s};
-
-\draw[arr, line width=0.8pt] (cml.east) -- (run.west);
-\draw[arr, line width=0.8pt] (run.east) -- (rep.west);
-
-\node[font=\sffamily\footnotesize\itshape, anchor=west] at (-1, -0.8) {\textbf{gtest\_discover\_tests()} → TEST 단위 자동 등록};
-
+\node[stg] (a) at (0, 0) {1. 등록\\[2pt]\footnotesize add\_test()};
+\node[stg] (b) at (4.6, 0) {2. 빌드\\[2pt]\footnotesize cmake -{}-build};
+\node[stg] (c) at (9.2, 0) {3. 실행\\[2pt]\footnotesize ctest};
+\node[fin] (d) at (13.8, 0) {4. 판정\\[2pt]\footnotesize 종료 코드 0};
+\node[lost] (la) at (0, -2.3) {등록된 테스트가\\[2pt]0개다};
+\node[lost] (lb) at (4.6, -2.3) {빌드가 실패해\\[2pt]옛 파일이 남았다};
+\node[lost] (lc) at (9.2, -2.3) {assert가 빠졌거나\\[2pt]스스로 건너뛰었다};
+\draw[arr] (a.east) -- (b.west);
+\draw[arr] (b.east) -- (c.west);
+\draw[arr] (c.east) -- (d.west);
+\foreach \x/\y in {a/la, b/lb, c/lc} \draw[arr, draw=conbord, dashed] (\x.south) -- (\y.north);
 \end{tikzpicture}
 \end{document}
