@@ -10,12 +10,12 @@
   chk/.style={font=\sffamily\footnotesize, text=inkc, anchor=west, align=left}
 ]
 
-\node[font=\sffamily\bfseries\large, text=inkc] at (5.0,3.0) {Gateway로 두 망을 연결할 때};
+\node[font=\sffamily\bfseries\large, text=inkc] at (5.0,3.0) {게이트웨이로 두 망을 연결할 때};
 
 \node[cls, draw=impbord, fill=impfill, minimum width=32mm, minimum height=16mm, align=center] (na) at (0,1.2)
   {\textbf{망 A}\\[2pt]\footnotesize 자체 주기·시간 기준};
 \node[cls, draw=hibord, fill=hifill, minimum width=30mm, minimum height=16mm, align=center] (gw) at (5.0,1.2)
-  {\textbf{Gateway}\\[2pt]\footnotesize 데이터 매핑·변환};
+  {\textbf{게이트웨이}\\[2pt]\footnotesize 데이터 매핑·변환};
 \node[cls, draw=prpbord, fill=prpfill, minimum width=32mm, minimum height=16mm, align=center] (nb) at (10.0,1.2)
   {\textbf{망 B}\\[2pt]\footnotesize 자체 주기·시간 기준};
 
@@ -29,7 +29,7 @@
 
 \node[cls, draw=absbord, fill=absfill, minimum width=60mm, minimum height=26mm] (chk) at (8.4,-2.0) {};
 \node[font=\sffamily\bfseries\small, text=absbord, anchor=north west] at (chk.north west) {따로 설계하고 시험할 것};
-\node[chk] at (5.6,-2.2) {· 재전송·queue·변환으로 늘어난 지연\\[2pt]· 오래된 값의 표시\\[2pt]· 한쪽이 끊겼을 때 다른 쪽에 남는 값};
+\node[chk] at (5.6,-2.2) {· 재전송·큐·변환으로 늘어난 지연\\[2pt]· 오래된 값의 표시\\[2pt]· 한쪽이 끊겼을 때 다른 쪽에 남는 값};
 
 \draw[alt] (gw.south) -- ++(0,-0.8) -| (no.north);
 \draw[alt] (gw.south) -- ++(0,-0.8) -| (chk.north);
