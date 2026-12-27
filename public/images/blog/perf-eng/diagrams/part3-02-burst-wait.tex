@@ -1,0 +1,35 @@
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc,decorations.pathreplacing,decorations.pathmorphing}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog, x=3.6mm, y=10mm,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  num/.style={font=\sffamily\footnotesize, text=conbord}
+]
+% #1 y, #2 start, #3 length, #4 border, #5 fill, #6 text
+\newcommand{\bur}[6]{\draw[draw=#4, fill=#5] (#2,#1) rectangle ++(#3,0.8);
+  \node[lab] at ({#2+#3/2},{#1+0.4}) {#6};}
+
+\node[lab, anchor=west] at (0,5.6) {DMA 버스트 16번 전송, CPU가 최우선};
+\bur{4.4}{0}{16}{absbord}{absfill}{DMA}
+\bur{4.4}{16}{4}{hibord}{hifill}{CPU}
+\bur{4.4}{20}{16}{absbord}{absfill}{DMA}
+\draw[-{Stealth}, draw=conbord, thick] (2,3.6) -- (2,4.35);
+\node[num, anchor=north] at (2,3.6) {CPU 요청};
+\draw[<->, draw=conbord] (2.1,4.0) -- (16,4.0);
+\node[num, anchor=north] at (9.6,3.95) {14주기 대기};
+
+\node[lab, anchor=west] at (0,2.4) {DMA 버스트 4번 전송, CPU가 최우선};
+\bur{1.2}{0}{4}{absbord}{absfill}{DMA}
+\bur{1.2}{4}{4}{hibord}{hifill}{CPU}
+\foreach \s in {8,12,16,20,24,28,32} {\bur{1.2}{\s}{4}{absbord}{absfill}{DMA}}
+\draw[-{Stealth}, draw=conbord, thick] (2,0.4) -- (2,1.15);
+\node[num, anchor=north] at (2,0.4) {CPU 요청};
+\draw[<->, draw=conbord] (2.1,0.8) -- (4,0.8);
+\node[num, anchor=west] at (4.3,0.75) {2주기 대기};
+\end{tikzpicture}
+\end{document}
