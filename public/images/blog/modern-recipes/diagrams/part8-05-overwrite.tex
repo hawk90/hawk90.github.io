@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={rounded corners=2pt,minimum width=3.1cm,minimum height=8mm,inner sep=2pt,align=center,line width=0.5pt,font=\sffamily\small},
+ org/.style={cell,draw=absbord,fill=absfill}, new/.style={cell,draw=hibord,fill=hifill}, rcv/.style={cell,draw=impbord,fill=impfill},
+ ref/.style={cell,draw=nodebord,fill=nodefill,dashed},
+ hd/.style={font=\sffamily\bfseries\small,text=inkc}, st/.style={font=\sffamily\small,text=inkc,anchor=east,align=right},
+ cp/.style={-{Stealth[length=2.2mm]},line width=0.9pt,draw=edgec}, rf/.style={cp,dashed}, no/.style={font=\sffamily\footnotesize,text=mutec}]
+\foreach \y/\t in {0/{read + write},-5.6/{sendfile}}{
+  \node[hd,anchor=east] at (-2.4,\y) {\t};
+  \node[hd] at (0,\y) {파일의 페이지};
+  \node[hd] at (5.4,\y) {소켓이 가진 것};
+  \node[hd] at (10.8,\y) {받는 쪽};
+}
+\node[st] at (-2.4,-1.1) {1. 보냄};
+\node[org] (a) at (0,-1.1) {A}; \node[org] (b) at (5.4,-1.1) {A의 사본};
+\draw[cp] (a) -- node[above,no] {복사} (b);
+\node[st] at (-2.4,-2.4) {2. 파일을 덮어씀};
+\node[new] at (0,-2.4) {B}; \node[org] at (5.4,-2.4) {A의 사본};
+\node[st] at (-2.4,-3.7) {3. 상대가 읽음};
+\node[new] at (0,-3.7) {B}; \node[org] (c) at (5.4,-3.7) {A의 사본}; \node[rcv] (d) at (10.8,-3.7) {A를 받음};
+\draw[cp] (c) -- node[above,no] {복사} (d);
+\node[st] at (-2.4,-6.7) {1. 보냄};
+\node[org] (e) at (0,-6.7) {A}; \node[ref] (f) at (5.4,-6.7) {페이지의 위치};
+\draw[rf] (f) -- node[above,no] {가리킴} (e);
+\node[st] at (-2.4,-8.0) {2. 파일을 덮어씀};
+\node[new] (g) at (0,-8.0) {B}; \node[ref] (h) at (5.4,-8.0) {페이지의 위치};
+\draw[rf] (h) -- (g);
+\node[st] at (-2.4,-9.3) {3. 상대가 읽음};
+\node[new] (i) at (0,-9.3) {B}; \node[ref] (j) at (5.4,-9.3) {페이지의 위치}; \node[new] (k) at (10.8,-9.3) {B를 받음};
+\draw[rf] (j) -- (i);
+\draw[cp] (i.south) -- ++(0,-.45) -| node[pos=0.25,below,no] {복사} (k.south);
+\end{tikzpicture}
+\end{document}
