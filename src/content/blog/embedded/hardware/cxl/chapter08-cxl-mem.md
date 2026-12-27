@@ -36,18 +36,18 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 메시지 채널
 
-[CXL 3.1 §3.3](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf) 기준 CXL.mem은 *방향마다 세 채널*, 모두 6개입니다(§3.3.2, Figure 3-18). Direct P2P를 지원하는 장치는 방향을 뒤집은 6개를 더 가집니다. HDM-DB를 지원하는 디바이스는 BI* 두 채널(S2M BISnp·M2S BIRsp)을 반드시 지원하고, HDM-D만 쓰는 Type 2는 BI* 채널이 없을 수 있습니다.
+CXL.mem은 CXL 3.0부터 *방향마다 세 채널*, 모두 6개입니다([Hot Chips 2022 Coherence Deep Dive](https://hc34.hotchips.org/assets/program/tutorials/CXL/Hot%20Chips%202022%20CXL3%20Coherence%20Deep%20Dive.pdf) 25쪽). 그 전에는 방향마다 두 채널이었고, 3.0이 HDM-DB의 일관성을 관리하려고 BI* 두 채널(S2M BISnp·M2S BIRsp)을 더했습니다. 아래 메시지 이름은 [Linux v6.12 `cxl_pmu.c` 380~414행](https://github.com/torvalds/linux/blob/v6.12/drivers/perf/cxl_pmu.c#L380-L414)이 성능 이벤트로 나열한 opcode와 대조할 수 있습니다.
 
 | 방향 | 채널 | 메시지 | 의미 |
 |------|------|--------|------|
-| Host → Device | M2S Req | MemRd·MemRdData·MemInv | host의 *read·invalidate* 요청 |
+| Host → Device | M2S Req | MemRd·MemRdData·MemInv | host의 *read* 요청. MemInv는 data 없이 메타 상태만 읽거나 고침 |
 | Host → Device | M2S RwD | MemWr·MemWrPtl | host의 *write* 요청 + data |
-| Device → Host | S2M NDR | Cmp·Cmp-S·Cmp-E·Cmp-M 등 | no-data completion·상태 응답. Cmp-M은 host가 선택적으로 지원하고, device는 이 응답을 끌 수 있어야 함 (§3.3.9) |
+| Device → Host | S2M NDR | Cmp·Cmp-S·Cmp-E 등 | no-data completion·상태 응답 |
 | Device → Host | S2M DRS | MemData | *data response* (read 결과 64 B) |
 | Device → Host | S2M BISnp | BISnp | *Back-Invalidate Snoop* (HDM-DB 영역) |
 | Host → Device | M2S BIRsp | BIRsp | BISnp에 대한 host 응답 (HDM-DB 영역) |
 
-Cmp-S·Cmp-E·Cmp-M은 장치의 DCOH가 host에 줄의 상태를 알리는 응답이라(§3.3.9), HDM-D/HDM-DB 영역에서는 read에 DRS 데이터와 NDR 상태 응답이 함께 올 수 있습니다. BISnp는 *HDM-DB* 영역에서 씁니다. §3.3.2는 Type 3가 CXL.io의 peer-to-peer를 위해, MLD와 G-FAM 장치가 multi-host 일관성과 CXL.mem peer-to-peer를 위해 HDM-DB를 쓸 수 있다고 씁니다([Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model)).
+read의 응답은 장치 유형에 따라 다릅니다. [CXL 소개 논문](https://arxiv.org/abs/2306.11227) 6.3절에 따르면 Type 3의 read에는 DRS의 MemData가 돌아오고, Type 2의 read에는 여기에 NDR의 completion이 하나 더 붙습니다. BISnp는 *HDM-DB* 영역에서 씁니다. 같은 논문 5.3절은 그 쓰임으로 CXL.io UIO를 이용한 peer-to-peer 접근, Type 2의 snoop filter, 여러 host 사이의 하드웨어 일관성 공유 메모리를 듭니다([Ch 3](/blog/embedded/hardware/cxl/chapter03-coherency-model)).
 
 ## Read 트랜잭션 흐름
 
@@ -63,7 +63,7 @@ Cmp-S·Cmp-E·Cmp-M은 장치의 DCOH가 host에 줄의 상태를 알리는 응�
 | 6 | Device → Host: *S2M DRS* MemData, tag=42, payload 64 B |
 | 7 | CPU 데이터 수령, load 완료 |
 
-*Tag*는 요청을 보낸 쪽(Master)이 붙이는 16 bit 필드입니다(§3.3.5). 디바이스(Subordinate)는 NDR·DRS 응답에 이 값을 그대로 돌려주고(§3.3.9·§3.3.10), host는 그것으로 응답을 원래 요청에 연결합니다. 식당 주문표 번호처럼 음식이 나오는 순서가 아니라 번호로 짝을 맞춥니다. §3.3.2는 한 채널 안에 순서 규칙이 없다고 쓰므로(예외는 §3.3.11), 응답이 요청 순서대로 온다고 가정할 수 없습니다.
+*Tag*는 요청에 붙는 번호입니다. CXL.mem 트랜잭션을 중계하는 장치를 설명한 [공개 특허 US20250199969A1](https://patents.google.com/patent/US20250199969A1/en)의 흐름을 보면, host가 `Addr`와 `Tag`를 담아 M2S 요청을 보내고 같은 `Tag`가 DRS 데이터와 NDR `Cmp`에 실려 돌아옵니다. host는 그것으로 응답을 원래 요청에 연결합니다. 식당 주문표 번호처럼 음식이 나오는 순서가 아니라 번호로 짝을 맞춥니다. 소개 논문 3.5절은 채널 사이에 순서가 없다고 쓰고, Hot Chips 자료 25쪽은 순서 규칙을 일부 경우로 한정합니다. 그래서 응답이 요청 순서대로 온다고 가정할 수 없습니다.
 
 ## Write 트랜잭션 흐름
 
@@ -76,9 +76,7 @@ Write는 *RwD 채널*로 *명령과 데이터를 함께* 보냅니다:
 | 3 | Device DRAM write |
 | 4 | Device → Host: *S2M NDR* Cmp, tag=43 (write completion) |
 
-RwD는 write 명령과 데이터를 함께 전달하고 NDR의 Cmp가 해당 트랜잭션을 완료합니다(§3.3.9의 Cmp: "writeback·read·invalidate의 완료").
-
-`MemWrPtl` (Partial Write)은 64 B 줄의 일부만 쓸 때 씁니다. §3.3.6의 TRP 비트(이전 이름 BEP)가 서면 byte enable이 trailer로 붙고, 256B flit에서 byte enable 필드는 64 bit, 곧 64 B의 byte마다 1 bit입니다(§3.3.6.1, Table 3-43).
+RwD는 write 명령과 데이터를 함께 전달하고 NDR의 Cmp가 해당 트랜잭션을 완료합니다(소개 논문 6.3절). Hot Chips 자료 26쪽의 write 예는 이 완료를 쓴 데이터가 이후의 read에 보이게 된 시점에 보낸다고 표시합니다. RwD에는 `MemWr` 말고 partial write용 opcode `MemWrPtl`도 있습니다(`cxl_pmu.c:391`).
 
 ## HDM Decoder — 주소 매핑의 핵심
 
@@ -158,7 +156,7 @@ CXL.mem 메시지는 *flit (flow control unit)*에 packing되어 *PCIe PHY*로 �
 
 | Flit 모드 | 크기 | 비고 |
 |---------|----------|-----|
-| 68B flit | 68 B | link layer flit 528 bit(16 B slot 4개 + CRC 2 B) + Protocol ID 2 B. 1.1·2.0 |
+| 68B flit | 68 B | Protocol ID 2 B + payload 64 B(16 B slot 4개) + CRC 2 B. 1.0·1.1·2.0 |
 | 256B flit | 256 B | 3.0에서 추가. 4.0의 128 GT/s도 사용 |
 
 자세한 flit 구조는 [Ch 9 Flit Format](/blog/embedded/hardware/cxl/chapter09-flit-format)에서.
@@ -229,7 +227,7 @@ bash: line 17: echo: write error: No such device or address
 
 ### "CPU load마다 CXL.mem 요청 하나가 나간다"
 
-CXL.mem 요청을 내는 쪽은 CPU 명령이 아니라 host의 coherency engine입니다. §3.3.1은 CPU coherency engine을 CXL.mem Master로 부릅니다. CPU 캐시에서 끝나는 load는 링크로 나가지 않고, write-back처럼 명령과 직접 대응하지 않는 요청도 있습니다.
+CXL.mem 요청을 내는 쪽은 CPU 명령이 아니라 host 안의 Home Agent입니다. 소개 논문 3.6절은 CXL.mem이 host 캐시들의 일관성을 푸는 Home Agent 뒤에 놓인다고 설명합니다. CPU 캐시에서 끝나는 load는 링크로 나가지 않고, write-back처럼 명령과 직접 대응하지 않는 요청도 있습니다.
 
 ### "Type 3 디바이스는 BISnp와 무관하다"
 
@@ -265,4 +263,4 @@ QEMU 게스트에서 `region0`은 sysfs에 생겼고 경로의 decoder 값도 �
 
 ## 시리즈 자료 출처 안내
 
-이 글은 CXL 3.1 §3.3.1~§3.3.11, Linux v6.12 `drivers/cxl/` 소스와 ABI 문서, ndctl v81 문서, Sun et al. MICRO '23, QEMU 11.1.3 게스트의 sysfs·dmesg 출력과 Node.js 24.21.0 실행 결과를 근거로 합니다. 시리즈 전체의 자료 정책은 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내)에 있습니다.
+이 글은 CXL 소개 논문(arXiv 2306.11227), Hot Chips 2022 Coherence Deep Dive, 공개 특허 US20250199969A1, Linux v6.12 `drivers/cxl/`·`drivers/perf/cxl_pmu.c` 소스와 ABI 문서, ndctl v81 문서, Sun et al. MICRO '23, QEMU 11.1.3 게스트의 sysfs·dmesg 출력과 Node.js 24.21.0 실행 결과를 근거로 합니다. 시리즈 전체의 자료 정책은 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내)에 있습니다.
