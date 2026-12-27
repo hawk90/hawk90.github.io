@@ -1,0 +1,28 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  st/.style={cls, font=\sffamily\small, minimum width=44mm, minimum height=12mm, align=center},
+  tool/.style={abs, font=\sffamily\small, minimum width=44mm, minimum height=16mm, align=center},
+  hot/.style={st, draw=focusc}
+]
+\node[st, minimum width=62mm] (bind) at (0,0) {\texttt{echo BDF > .../bind}\\[2pt]\texttt{cxl\_pci\_probe()}가 다시 돎};
+\node[st]  (ok)   at (-5.4,-2.4) {성공으로 끝남};
+\node[hot] (err)  at (0,-2.4)    {오류로 끝남};
+\node[hot] (hang) at (5.4,-2.4)  {명령이 돌아오지 않음};
+\node[tool] (t1) at (-5.4,-4.7) {이 드라이버는 통과\\[2pt]\texttt{mem0} 다음 단계를 봄\\[2pt]drgn, Ch 9};
+\node[tool] (t2) at (0,-4.7)    {어디서 포기했나\\[2pt]ftrace, dynamic debug\\[2pt]bpftrace};
+\node[tool] (t3) at (5.4,-4.7)  {무엇을 기다리나\\[2pt]다른 터미널에서\\[2pt]\texttt{trace} 읽기};
+\draw[arr] (bind.south) -- ++(0,-0.45) -| (ok.north);
+\draw[arr] (bind.south) -- (err.north);
+\draw[arr] (bind.south) -- ++(0,-0.45) -| (hang.north);
+\draw[arr] (ok) -- (t1);
+\draw[arr] (err) -- (t2);
+\draw[arr] (hang) -- (t3);
+\end{tikzpicture}
+\end{document}
