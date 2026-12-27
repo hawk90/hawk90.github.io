@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  lane/.style={draw=nodebord, fill=neutfill, line width=0.4pt},
+  win/.style={fill=hifill, draw=hibord, line width=0.4pt},
+  pr/.style={draw=absbord, fill=absfill, line width=0.4pt},
+  lbl/.style={anchor=east, text=inkc, align=right},
+  irq/.style={->, draw=mutec, line width=0.7pt},
+  hit/.style={->, draw=focusc, line width=1.2pt}
+]
+% the same six interrupts in both rows
+\node[lbl] at (-0.3,1.15) {펄스 인터럽트};
+\node[lbl] at (-0.3,0.3) {\texttt{printf} 없음};
+\draw[lane] (0,0) rectangle (12,0.6);
+\foreach \i in {0,...,23} { \draw[win] (0.2+0.5*\i,0) rectangle (0.29+0.5*\i,0.6); }
+\foreach \x in {1.05,3.0,4.95,8.95,11.0} { \draw[irq] (\x,1.35) -- (\x,0.65); }
+\draw[hit] (6.745,1.35) -- (6.745,0.65);
+\node[anchor=south, text=focusc] at (6.745,1.35) {잃음};
+
+\node[lbl] at (-0.3,-1.15) {펄스 인터럽트};
+\node[lbl] at (-0.3,-2.0) {\texttt{printf} 있음};
+\draw[lane] (0,-2.3) rectangle (12,-1.7);
+\foreach \i in {0,...,3} {
+  \draw[win] (0.2+3*\i,-2.3) rectangle (0.29+3*\i,-1.7);
+  \draw[pr] (0.45+3*\i,-2.3) rectangle (3.0+3*\i,-1.7);
+  \node at (1.72+3*\i,-2.0) {\texttt{printf}};
+}
+\foreach \x in {1.05,3.0,4.95,6.745,8.95,11.0} { \draw[irq] (\x,-0.95) -- (\x,-1.65); }
+
+\draw[win] (0,-3.15) rectangle (0.09,-2.8);
+\node[anchor=west, text=mutec] at (0.2,-2.97) {읽기와 쓰기 사이의 틈(폭은 과장)};
+\draw[->, draw=mutec] (9.5,-2.97) -- (12,-2.97) node[midway, above=-1pt, text=mutec] {시간};
+\end{tikzpicture}
+\end{document}
