@@ -60,6 +60,25 @@ const negative = run(badExe, []);
 assert.notEqual(negative.status, 0, 'mutated negative fixture unexpectedly passed');
 log.push('negative assertion fixture: deliberately incorrect bucket expectation rejected PASS');
 
+// 1-03: grain.py output, short.c on the host, cycles.h for Cortex-M4 when CMSIS_DEVICE_INCLUDE is set.
+const measurement = fs.readFileSync(path.join(root, base, 'part1-03-measurement.md'), 'utf8');
+const clocks = fs.mkdtempSync(path.join(scratch, 'measurement-'));
+for (const m of measurement.matchAll(/^\x60\x60\x60\w+ title="([\w.]+)"\n([\s\S]*?)^\x60\x60\x60$/gm)) fs.writeFileSync(path.join(clocks, m[1]), m[2]);
+const grain = run('python3', ['-I', path.join(clocks, 'grain.py')], { cwd: clocks });
+assert.equal(grain.status, 0, grain.output);
+assert.ok(measurement.includes(`$ python3 grain.py\n${grain.output}`), `grain.py output differs from 1-03:\n${grain.output}`);
+const shortBuild = run('clang', ['-O2', '-Wall', '-Wextra', '-Werror', 'short.c', '-o', 'short'], { cwd: clocks });
+assert.equal(shortBuild.status, 0, shortBuild.output);
+assert.match(run(path.join(clocks, 'short'), []).output, /^one call:.*\nbatch: .* difference .* ns\n$/);
+log.push('1-03: grain.py output and short.c host run PASS; timing not checked');
+if (process.env.CMSIS_DEVICE_INCLUDE) {
+  fs.writeFileSync(path.join(clocks, 'use.c'), '#include "cycles.h"\nbool on(void) { return cycles_init(); }\nuint32_t cost(void) { return cycles_cost(); }\n');
+  const arm = run('arm-none-eabi-gcc', ['-std=c11', '-O2', '-mcpu=cortex-m4', '-mthumb', '-Wall', '-Wextra', '-Werror', '-DSTM32F407xx',
+    '-isystem', path.resolve(process.env.CMSIS_DEVICE_INCLUDE), '-c', 'use.c', '-o', 'use.o'], { cwd: clocks });
+  assert.equal(arm.status, 0, arm.output);
+  log.push('1-03: cycles.h Cortex-M4 compile PASS; not run on a board');
+}
+
 // 1-05: deadline.h (clock wrap, tardiness), rta.py output, and the FreeRTOS experiment when KERNEL is set.
 const realtime = fs.readFileSync(path.join(root, base, 'part1-05-realtime.md'), 'utf8');
 const lab = fs.mkdtempSync(path.join(scratch, 'realtime-'));
