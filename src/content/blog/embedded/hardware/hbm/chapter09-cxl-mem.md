@@ -557,7 +557,7 @@ index    node0 200.0 MB  node1   0.0 MB  not in RAM   0.0 MB
 | SSD로 내려가는가 | `vmstat 1` | `si`, `so`가 0 |
 | 커널이 옮기는 양 | `grep -E 'pgdemote\|pgpromote' /proc/vmstat` | 시간에 따른 증가량 |
 
-카드를 나중에 떼거나 `devdax`로 바꿀 계획이라면 region을 만들기 전에 `echo online_movable > /sys/devices/system/memory/auto_online_blocks`를 실행합니다. 이 설정은 옮길 수 있는 페이지만 노드 1에 두게 합니다. v6.17의 페이지 할당 문서는 이렇게 하면 CXL 노드에 바로 할당되지 않는다고 적지만, 이 글의 v6.12 게스트에서는 프로그램의 데이터가 그대로 노드 1로 넘쳤습니다. 설정한 뒤 `numastat -p`로 확인합니다.
+카드를 나중에 떼거나 `devdax`로 바꿀 계획이라면 region을 만들기 전에 `echo online_movable > /sys/devices/system/memory/auto_online_blocks`를 실행합니다. 이 설정은 옮길 수 있는 페이지만 노드 1에 두게 합니다. v6.17의 페이지 할당 문서는 이렇게 하면 CXL 노드에 바로 할당되지 않는다고 적지만, 이 글의 v6.12 게스트에서는 프로그램의 데이터가 그대로 노드 1로 넘쳤습니다. 설정한 뒤 `numastat -p`로 확인합니다. GPU가 읽도록 고정(pin)하는 버퍼를 둘 카드라면 이 설정을 쓰지 않습니다. 고정한 페이지는 옮길 수 없어서 노드 1에 남지 못합니다([PE 6-05](/blog/embedded/performance-engineering/part6-05-case-cxl-llm-kv-cache)).
 
  기본 설정으로 프로그램을 몇 번 돌린 게스트에서는 `daxctl reconfigure-device --mode=devdax --force dax0.0`이 `Device or resource busy`로 실패했고, 이 설정을 쓴 게스트에서는 성공했습니다. `--force`는 그 노드의 메모리를 먼저 비우려 하므로, 노드 0에 받을 자리가 있는지 보고 서비스를 멈춘 뒤에 합니다.
 

@@ -133,16 +133,16 @@ CPU 바깥의 병목인 버스, DMA, 인터럽트, 클록, 온도를 봅니다. 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
 | 3-01 | [Bus Architecture](/blog/embedded/performance-engineering/part3-01-bus-architecture) | AHB, AXI, 버스 대역폭 |
-| 3-02 | [Bus Contention](/blog/embedded/performance-engineering/part3-02-bus-contention) | Arbitration, 우선순위, starvation |
+| 3-02 | [Bus Contention](/blog/embedded/performance-engineering/part3-02-bus-contention) | 버스트 길이·전송 간격·우선순위로 CPU 대기 줄이기 |
 | 3-03 | [DMA 전송 설계](/blog/embedded/performance-engineering/part3-03-dma-performance) | 버스트·연결 목록·버퍼 재사용 |
-| 3-04 | [DMA vs CPU Copy](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu) | 언제 DMA가 유리한가 |
+| 3-04 | [DMA vs CPU Copy](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu) | 몇 바이트부터 DMA가 이득인지 계산하고 재기 |
 | 3-05 | [Interrupt Latency](/blog/embedded/performance-engineering/part3-05-interrupt-latency) | ISR 진입 시간, tail-chaining |
 | 3-06 | [Interrupt Storm](/blog/embedded/performance-engineering/part3-06-interrupt-storm) | 처리량이 0이 되는 이유, 세 가지 대책, 한계 빈도 계산 |
 | 3-07 | [Memory-Mapped I/O](/blog/embedded/performance-engineering/part3-07-mmio) | 읽기 부작용·W1C·순서와 완료 |
 | 3-08 | [Peripheral Clock](/blog/embedded/performance-engineering/part3-08-peripheral-clock) | 클록 소스·통신 속도·전류 |
 | 3-09 | [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance) | 같은 작업의 완료 기한·총 에너지·전환 비용 |
-| 3-10 | [Thermal Throttling](/blog/embedded/performance-engineering/part3-10-thermal) | trip point·냉각·클록 제한 |
-| 3-11 | [CXL·Interconnect](/blog/embedded/performance-engineering/part3-11-cxl-interconnect) | CXL 프로토콜·메모리 대역폭 확장 |
+| 3-10 | [Thermal Throttling](/blog/embedded/performance-engineering/part3-10-thermal) | 느려진 까닭이 열인지 확인하기 |
+| 3-11 | [CXL·Interconnect](/blog/embedded/performance-engineering/part3-11-cxl-interconnect) | 복사와 CXL.cache 비교, 장치 Type 고르기 |
 | 3-12 | [CXL 메모리 지연](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency) | 기다리는 시간의 비율로 감속 계산 |
 
 ### Part 4: Concurrency & Synchronization (10편)

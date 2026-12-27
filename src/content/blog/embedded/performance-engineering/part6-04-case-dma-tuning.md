@@ -153,7 +153,7 @@ dma_async_issue_pending(chan);                     /* start */
 
 측정 소스는 `dblbuf.c`(`./dblbuf <nbuf> <period_us> <proc_us> <frames>`)와 `chunkcopy.c`(`./chunkcopy <chunk_bytes> <frames>`)입니다.
 
-다음 사례는 [CXL.mem 기반 LLM KV cache 분석](/blog/embedded/performance-engineering/part6-05-case-cxl-llm-kv-cache)입니다.
+다음 사례는 [CXL.mem과 LLM inference KV cache](/blog/embedded/performance-engineering/part6-05-case-cxl-llm-kv-cache)입니다.
 
 ## 관련 항목
 
