@@ -193,7 +193,7 @@ QEMU의 지원 범위와, QEMU에서 통과한 결과 가운데 실제 장치에
 - 자주 걸리는 지점은 q35 미사용, `memdev=` 사용, FMW 크기, guest 커널 6.3 미만입니다.
 - mock 토폴로지는 `tools/testing/cxl/`의 `cxl_test`로, `modprobe cxl_test`로 QEMU 없이 올립니다.
 
-다음 편은 [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) — `drivers/cxl/` 디렉터리의 코드를 진입점부터 sysfs까지 분해합니다.
+다음 편은 [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) — 카드는 보이는데 메모리가 늘지 않을 때 멈춘 층을 찾고, 나중에 뺄 수 있게 올립니다.
 
 ## 관련 항목
 
