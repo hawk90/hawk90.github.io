@@ -122,6 +122,24 @@ try {
 }
 console.log('PASS part4-01 count.c: atomic, batch and local count every item with 4 threads; timing not checked');
 
+const coherency = docs.get('part4-09-cache-coherency.md');
+const coherencyDir = mkdtempSync(path.join(os.tmpdir(), 'perf-coherency-'));
+try {
+  for (const name of ['mesi.py', 'handoff.c']) {
+    const block = fences(coherency).find(({ info }) => info.includes(`title="${name}"`));
+    assert.ok(block, `part4-09: ${name} found`);
+    writeFileSync(path.join(coherencyDir, name), block.body);
+  }
+  const moves = execFileSync('python3', ['-I', path.join(coherencyDir, 'mesi.py')], { encoding: 'utf8' });
+  assert.ok(coherency.includes(`$ python3 mesi.py\n${moves}`), 'part4-09: mesi.py output differs from the article');
+  const exe = path.join(coherencyDir, 'handoff');
+  execFileSync('clang', ['-O2', '-Wall', '-Wextra', '-Werror', '-pthread', path.join(coherencyDir, 'handoff.c'), '-o', exe], { stdio: 'inherit' });
+  assert.match(execFileSync(exe, [], { encoding: 'utf8' }), /ns per handoff/);
+} finally {
+  rmSync(coherencyDir, { recursive: true, force: true });
+}
+console.log('PASS part4-09 mesi.py output equals the article; handoff.c builds and ends, timing not checked');
+
 const mutex = docs.get(names[4]);
 assert.match(mutex, /pthread_mutexattr_setpshared\(&attr, PTHREAD_PROCESS_SHARED\)/);
 assert.match(mutex, /EOWNERDEAD.*pthread_mutex_consistent/s);
