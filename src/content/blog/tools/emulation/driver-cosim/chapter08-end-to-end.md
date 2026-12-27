@@ -23,7 +23,7 @@ topics: ["tools", "tools/emulation"]
   - register read/write 인코딩
   - DMA descriptor ring 한 바퀴
   - IRQ delivery + ISR 분기
-  - matmul reference 일치 (7장의 C reference)
+  - matmul 결과가 reference와 일치 (비교 방법은 7장)
   - 긴 stress test
   - GitHub Actions에서 매 push마다 smoke
 
@@ -40,7 +40,7 @@ topics: ["tools", "tools/emulation"]
 
 ![Cosim Process — End-to-End](/images/blog/driver-cosim/diagrams/ch08-cosim-process.svg)
 
-요지는 *하나의 프로세스 안*에 driver·RTL·BFM이 모두 들어 있고, pytest가 시나리오를 흘린다는 것입니다. 2장과 6장에서 본 대로 Verilator 5.054는 시간 제어가 있는 DPI export task를 거부하므로, 이 축소판은 SV BFM 대신 **C++ BFM**을 씁니다. driver가 `readl`을 부르면 C++ BFM이 AXI-Lite 핀을 직접 구동하고 handshake가 끝날 때까지 model을 tick합니다. thread는 하나뿐입니다.
+요지는 *하나의 프로세스 안*에 driver·RTL·BFM이 모두 들어 있고, pytest가 시나리오를 흘린다는 것입니다. 2장에서 본 대로 Verilator 5.054는 시간 제어가 있는 DPI export task를 거부하므로, 이 축소판도 6장처럼 **C++ BFM**을 씁니다. driver가 `readl`을 부르면 C++ BFM이 AXI-Lite 핀을 직접 구동하고 handshake가 끝날 때까지 model을 tick합니다. thread는 하나뿐입니다.
 
 ## Step 1 — RTL → Verilator
 
@@ -296,7 +296,7 @@ cosim의 근본 제약은 RTL이 cycle 단위로 계산된다는 점입니다. �
 | 7 | UVM C reference | single source of truth |
 | 8 | end-to-end | 통합 청사진 |
 
-8장이 끝났을 때 머릿속에 남아야 할 것은 *조립 사고*입니다. cosim은 단일 도구가 아니라 *Verilator + driver shim + BFM + reference + pytest + CI*의 조립체입니다. 어느 부품이 도구의 한계에 막히면 다른 부품으로 메웁니다. 이 장에서 Verilator가 timed export task를 거부하자 SV BFM을 C++ BFM으로 바꾼 것이 그 예입니다.
+8장이 끝났을 때 머릿속에 남아야 할 것은 *조립 사고*입니다. cosim은 단일 도구가 아니라 *Verilator + driver shim + BFM + reference + pytest + CI*의 조립체입니다. 어느 부품이 도구의 한계에 막히면 다른 부품으로 메웁니다. 이 장에서 Verilator가 timed export task를 거부하자 BFM을 SystemVerilog가 아니라 C++로 쓴 것이 그 예입니다.
 
 ## 정리
 
