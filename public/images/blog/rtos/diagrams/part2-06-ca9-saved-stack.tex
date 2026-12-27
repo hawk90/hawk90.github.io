@@ -1,0 +1,55 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,decorations.pathreplacing}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+ cell/.style={draw=nodebord, minimum width=42mm, inner sep=1pt, font=\sffamily\footnotesize, align=center},
+ ret/.style={cell, fill=hifill, draw=hibord},
+ sw/.style={cell, fill=impfill, draw=impbord},
+ key/.style={cell, fill=warnfill, draw=warnbord, font=\sffamily\bfseries\footnotesize},
+ off/.style={font=\sffamily\footnotesize, text=mutec, anchor=east},
+ head/.style={font=\sffamily\bfseries\small, text=inkc}]
+% low address at the bottom; offsets in words from pxTopOfStack
+\node[head] at (0,7.5) {신고하지 않은 task};
+\node[head] at (7.6,7.5) {FP를 신고한 task};
+\node[font=\sffamily\footnotesize, text=mutec] at (3.8,7.5) {높은 주소};
+% integer task
+\node[key, minimum height=6mm] at (0,0.30) {FP 표시 = 0};
+\node[sw, minimum height=6mm] at (0,0.90) {critical nesting};
+\node[sw, minimum height=11mm] at (0,1.75) {R0--R12, LR};
+\node[ret, minimum height=8mm] at (0,2.70) {PC, CPSR};
+\node[off] at (-2.25,0.20) {+0};
+\node[off] at (-2.25,0.80) {+1};
+\node[off] at (-2.25,1.40) {+2};
+\node[off] at (-2.25,2.50) {+16};
+\node[off] at (-2.25,3.10) {+18};
+% FP task
+\node[key, minimum height=6mm] at (7.6,0.30) {FP 표시 = 1};
+\node[sw, minimum height=14mm] at (7.6,1.30) {D16--D31};
+\node[sw, minimum height=14mm] at (7.6,2.70) {D0--D15};
+\node[sw, minimum height=6mm] at (7.6,3.70) {FPSCR};
+\node[sw, minimum height=6mm] at (7.6,4.30) {critical nesting};
+\node[sw, minimum height=11mm] at (7.6,5.15) {R0--R12, LR};
+\node[ret, minimum height=8mm] at (7.6,6.10) {PC, CPSR};
+\node[off] at (5.35,0.20) {+0};
+\node[off] at (5.35,0.80) {+1};
+\node[off] at (5.35,2.20) {+33};
+\node[off] at (5.35,3.60) {+65};
+\node[off] at (5.35,4.20) {+66};
+\node[off] at (5.35,4.80) {+67};
+\node[off] at (5.35,5.90) {+81};
+\node[off] at (5.35,6.50) {+83};
+\node[font=\sffamily\footnotesize, text=mutec] at (3.8,-0.45) {낮은 주소: \texttt{pxTopOfStack}이 가리키는 곳};
+% legend
+\node[ret, minimum width=5mm, minimum height=4mm] at (-1.9,6.4) {};
+\node[font=\sffamily\footnotesize, anchor=west] at (-1.5,6.4) {예외 진입 때 LR·SPSR에 있던 값};
+\node[sw, minimum width=5mm, minimum height=4mm] at (-1.9,5.8) {};
+\node[font=\sffamily\footnotesize, anchor=west] at (-1.5,5.8) {포트가 이어서 저장한 값};
+\node[key, minimum width=5mm, minimum height=4mm] at (-1.9,5.2) {};
+\node[font=\sffamily\footnotesize, anchor=west] at (-1.5,5.2) {나머지의 모양을 정하는 값};
+\end{tikzpicture}
+\end{document}

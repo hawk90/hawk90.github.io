@@ -37,8 +37,9 @@ modelRv(rv);assert.throws(()=>modelRv(rv.replace('addi sp, sp, -144','addi sp, s
 console.log('PASS RV32 source-fence model: 64 distinct register/CSR samples, call clobber, SP restored last; old 128-byte allocation is rejected. Model only: no real trap/mret execution.');
 run(cc,['--target=arm-none-eabi','-mcpu=cortex-a9','-mfpu=neon','-mfloat-abi=softfp','-marm','-c',join(kernel,'portable/GCC/ARM_CA9/portASM.S'),'-o','ca9.o']);
 const ca9=run(join(llvm,'llvm-objdump'),['-d','ca9.o']);assert.match(ca9,/srsdb/);assert.match(ca9,/rfeia/);assert.match(ca9,/FreeRTOS_SWI_Handler/);
-run(cc,['--target=aarch64-none-elf','-c','aarch64-tlbi.S','-o','tlbi.o']);
-const bad=run(cc,['--target=arm-none-eabi','-mcpu=cortex-a9','-marm','-c','aarch64-tlbi.S','-o','bad.o'],1);assert.match(bad,/invalid instruction|instruction requires|unrecognized instruction/i);
+// 2-06: integer-only mix.c uses NEON registers at -O2 but not at -O1.
+const mix=(name,flags)=>{run(cc,['--target=arm-none-eabi','-mcpu=cortex-a9','-mfpu=neon','-mfloat-abi=softfp','-marm','-ffreestanding',...flags,'-c','mix.c','-o',name]);return run(join(llvm,'llvm-objdump'),['-d',name]);};
+assert.match(mix('mix-neon.o',['-O2']),/vadd\.i32/);assert.doesNotMatch(mix('mix-int.o',['-O1']),/\tv(ld1|add|st1)/);
 writeFileSync(join(work,'FreeRTOSConfig.h'),`#define configUSE_PREEMPTION 1
 #define configUSE_IDLE_HOOK 0
 #define configUSE_TICK_HOOK 0
@@ -67,4 +68,4 @@ const cm0Order=[/subs\s+r0, #0x24/,/mov\s+r3, lr/,/stm\s+r0!, \{r3, r4, r5, r6, 
 let cm0Rest=cm0.split('<PendSV_Handler>:')[1];assert.ok(cm0Rest);
 for(const step of cm0Order){const hit=step.exec(cm0Rest);assert.ok(hit,'CM0 PendSV order: '+step);cm0Rest=cm0Rest.slice(hit.index+hit[0].length);}
 assert.equal((8+9)*4,68);assert.equal((18+16)*4,136);assert.equal((8+9+18+16)*4,204);
-console.log('PASS actual V11.2.0 port objects: CM4F saves r4-r11 with EXC_RETURN, and s16-s31; CM3 built hard-float for Cortex-M4 saves r4-r11 only and keeps EXC_RETURN on MSP; CM0 PendSV saves and restores EXC_RETURN, r4-r7 and r8-r11 in the order printed in 2-05; CA9 assembles; AArch64 TLBI accepted and AArch32 rejected. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, page-table maintenance, board latency and WCET NOT RUN.');
+console.log('PASS actual V11.2.0 port objects: CM4F saves r4-r11 with EXC_RETURN, and s16-s31; CM3 built hard-float for Cortex-M4 saves r4-r11 only and keeps EXC_RETURN on MSP; CM0 PendSV saves and restores EXC_RETURN, r4-r7 and r8-r11 in the order printed in 2-05; CA9 assembles; mix.c uses NEON at -O2 and not at -O1. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, board latency and WCET NOT RUN.');
