@@ -27,7 +27,7 @@ function run(command, args, failure) {
 }
 const cxx = process.env.EMBEDDED_CXX ?? 'clang++';
 const standard = ['05', '06', '07'].includes(chapter) ? 'c++23' : chapter === '02' ? 'c++11' : 'c++17';
-const sources = { '01': 'fixed-storage.cpp', '02': 'allocator.cpp', '03': 'pool-check.cpp', '04': 'pmr-check.cpp', '05': 'no-exception.cpp', '06': 'recovery.cpp', '07': 'expected-check.cpp', '08': 'no-rtti.cpp', '09': 'smart-pointers.cpp', '10': 'ownership.cpp' };
+const sources = { '01': 'fixed-storage.cpp', '02': 'allocator.cpp', '03': 'pool-check.cpp', '04': 'pmr-check.cpp', '05': 'no-exception.cpp', '06': 'recovery.cpp', '07': 'chain.cpp', '08': 'no-rtti.cpp', '09': 'smart-pointers.cpp', '10': 'ownership.cpp' };
 const options = ['-std=' + standard, '-Wall', '-Wextra', '-Werror', '-pedantic-errors'];
 if (['05', '06', '07'].includes(chapter)) options.push('-fno-exceptions');
 if (chapter === '08') options.push('-fno-rtti');
@@ -45,7 +45,12 @@ if (chapter === '04') {
   compile(sources[chapter], 'identity-only', ['-fno-rtti', '-DIDENTITY_ONLY', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']);
   run(join(work, 'identity-only'), []);
 }
-if (['05', '07'].includes(chapter)) compile(sources[chapter], 'ignored', ['-DIGNORE_RESULT'], /ignoring return value.*nodiscard/s);
+if (chapter === '05') compile(sources[chapter], 'ignored', ['-DIGNORE_RESULT'], /ignoring return value.*nodiscard/s);
+if (chapter === '07') {
+  assert.match(run(join(work, 'example'), []), /not ready : start read use_last -> 23\.0\ntoo early : start read use_last calibrate -> 23\.5/);
+  compile('fresh.cpp', 'fresh'); assert.match(run(join(work, 'fresh'), []), /error 101\n.* 24\.0 fresh\n.* 24\.0 old/);
+  compile('traps.cpp', 'traps'); assert.match(run(join(work, 'traps'), []), /slow_default\(\) ran\nvalue_or: 42\nbool 1, == true 0/);
+}
 if (chapter === '08') compile(sources[chapter], 'requires-rtti', ['-DREQUIRE_RTTI'], /dynamic_cast requires -frtti|use of typeid requires -frtti/);
 if (chapter === '09') compile(sources[chapter], 'copy-owner', ['-DCOPY_OWNER'], /deleted constructor|implicitly-deleted copy constructor/s);
 if (chapter === '10') compile(sources[chapter], 'assign-observer', ['-DASSIGN_OBSERVER'], /copy assignment operator is implicitly deleted|cannot be assigned/s);

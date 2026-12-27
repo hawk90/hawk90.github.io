@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  fn/.style={cls, minimum width=30mm, minimum height=12mm, text width=28mm, font=\sffamily\footnotesize},
+  good/.style={fn, draw=okbord, fill=okfill},
+  err/.style={fn, draw=warnbord, fill=warnfill},
+  ends/.style={font=\sffamily\bfseries\footnotesize, text=inkc},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\node[ends, anchor=east] at (-2.0, 2.6) {값의 길};
+\node[ends, anchor=east] at (-2.0, 0) {오류의 길};
+\node[good] (read) at (0, 2.6) {and\_then\\[2pt]read\_raw};
+\node[good] (conv) at (4.2, 2.6) {and\_then\\[2pt]convert};
+\node[good] (cal)  at (8.4, 2.6) {transform\\[2pt]calibrate};
+\node[err]  (last) at (12.6, 0) {or\_else\\[2pt]use\_last};
+\node[ends] (v) at (16.4, 2.6) {값};
+\node[ends] (e) at (16.4, 0) {오류};
+\draw[arr] (read) -- (conv);
+\draw[arr] (conv) -- (cal);
+\draw[arr] (cal) -- (v);
+\draw[arr] (read.south) |- (last.west);
+\draw[arr] (conv.south) -- (4.2, 0);
+\draw[arr] (last.north) -- node[lbl, right] {NotReady: 옛 값} (12.6, 2.6);
+\draw[arr] (last.east) -- (e.west);
+\end{tikzpicture}
+\end{document}
