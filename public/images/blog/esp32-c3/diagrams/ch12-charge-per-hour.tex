@@ -1,0 +1,23 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog]
+\draw[arr] (0,0) -- (12.6,0) node[right] {시간};
+\draw[arr] (0,0) -- (0,4.2) node[above] {전류};
+% sleep floor
+\fill[absfill, draw=absbord] (0,0) rectangle (12,0.16);
+% six measurements
+\foreach \x in {0.4,2.4,4.4,6.4,8.4,10.4}
+  \fill[impfill, draw=impbord] (\x,0) rectangle (\x+0.14,1.2);
+% one transmission
+\fill[confill, draw=conbord] (10.54,0) rectangle (11.14,3.4);
+\node[align=center] at (3.3,2.1) {측정 6번\\23 mA × 0.3초\\합계 41.4 mA·s};
+\node[anchor=east, align=right] at (10.3,3.0) {전송 1번\\80 mA × 3초\\240 mA·s};
+\node[align=center] at (6,-0.6) {Deep-sleep 0.005 mA × 약 3595초 = 18 mA·s};
+\end{tikzpicture}
+\end{document}
