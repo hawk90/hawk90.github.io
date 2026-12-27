@@ -212,7 +212,7 @@ kernel·DTB·rootfs는 슬롯마다 따로 두지만, 장치 고유 정보와 �
 
 ## 관련 항목
 
-- [Ch 13: U-Boot 환경변수 — env partition과 fw_setenv](/blog/embedded/bootloader/chapter13-env-bootcmd) — `BOOT_ORDER`·`bootcount`가 사는 곳
+- [Ch 13: U-Boot 환경 변수와 bootcmd](/blog/embedded/bootloader/chapter13-env-bootcmd) — `BOOT_ORDER`·`bootcount`가 사는 곳
 - [Ch 16: Verified Boot — RSA 서명과 public key 임베딩](/blog/embedded/bootloader/chapter16-verified-boot)
 - [Ch 18: EFI in U-Boot — bootefi와 EFI loader](/blog/embedded/bootloader/chapter18-efi-in-uboot)
 - [Ch 20: RAUC / SWUpdate — 펌웨어 업데이트 프레임워크](/blog/embedded/bootloader/chapter20-rauc-swupdate) — A/B를 *위 레이어*에서 다루는 도구

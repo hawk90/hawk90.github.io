@@ -241,7 +241,7 @@ EVK의 SPL은 MMC 드라이버로 `u-boot.itb`를 읽지 않습니다. `spl.c:27
 
 ## U-Boot 환경 설정
 
-부팅 흐름은 *환경 변수*로 정합니다. v2024.04에서 기본 환경을 정하는 방법은 두 가지입니다. `doc/usage/environment.rst:24-36, 90-99`에 따르면 `board/<vendor>/<board>/<CONFIG_ENV_SOURCE_FILE>.env` 텍스트 파일이 우선이고, 없으면 예전 방식인 `CFG_EXTRA_ENV_SETTINGS` 매크로를 씁니다(옛 이름 `CONFIG_EXTRA_ENV_SETTINGS`는 `CFG_`로 바뀌었습니다). EVK는 후자입니다. `include/configs/imx8mp_evk.h:29-41`의 일부입니다.
+부팅 흐름은 *환경 변수*로 정합니다. v2024.04에서 기본 환경을 정하는 방법은 두 가지입니다. `doc/usage/environment.rst:24-36, 90-99`에 따르면 `board/<vendor>/<board>/<CONFIG_ENV_SOURCE_FILE>.env` 텍스트 파일과, 예전 방식인 `CFG_EXTRA_ENV_SETTINGS` 매크로입니다(옛 이름 `CONFIG_EXTRA_ENV_SETTINGS`는 `CFG_`로 바뀌었습니다). 둘 다 있으면 하나만 고르지 않습니다. `include/env_default.h:115-121`은 `.env`의 내용 뒤에 매크로의 내용을 이어 붙이므로, 새로 옮길 때는 같은 변수를 양쪽에 두지 않습니다. EVK는 후자입니다. `include/configs/imx8mp_evk.h:29-41`의 일부입니다.
 
 ```c
 #define CFG_EXTRA_ENV_SETTINGS		\
