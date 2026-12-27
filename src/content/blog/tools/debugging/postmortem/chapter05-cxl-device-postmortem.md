@@ -58,7 +58,7 @@ $ readelf -lW vmcore.elf
   LOAD           0x0040a4 0x0000000040000000 0x0000000040000000 0x80000000 0x80000000     0
 ```
 
-`LOAD` 하나가 게스트의 일반 메모리 2 GB입니다. **CXL 장치의 256 MB는 없습니다.** 이 덤프 방식이 일반 메모리만 담은 결과이므로 고장의 증거가 아닙니다. CXL 메모리가 올라왔는지는 다음 절에서 커널이 세어 둔 페이지 수로 봅니다. 장치 안에 있는 이벤트 기록과 poison(읽으면 안 되는 자리라는 표시) 목록도 마찬가지입니다. 아직 살아 있는 시스템이라면 덤프를 뜨기 전에 따로 모읍니다. 이 실험에서는 QEMU로 DPA `0x1000`에 poison을 넣어 두었습니다.
+`LOAD` 하나가 게스트의 일반 메모리 2 GB입니다. **CXL 장치의 256 MB는 없습니다.** 이 덤프 방식이 일반 메모리만 담은 결과이므로 고장의 증거가 아닙니다. CXL 메모리가 올라왔는지는 다음 절에서 커널이 세어 둔 페이지 수로 봅니다. 장치 안에 있는 이벤트 기록과 poison(읽으면 안 되는 자리라는 표시) 목록도 덤프에 없습니다. 아직 살아 있는 시스템이라면 덤프를 뜨기 전에 따로 모읍니다. 이 실험에서는 QEMU로 DPA `0x1000`에 poison을 넣어 두었습니다.
 
 ```text
 # cxl list -L -m mem0 -u
@@ -86,7 +86,7 @@ cxl-2484            [003] ..... 409.076977: cxl_poison: memdev=mem0 host=0000:0d
 
 ## 1. 노드에 페이지가 있었나
 
-덤프를 뜬 때의 노드별 페이지 수를 읽습니다.
+덤프를 뜬 때의 노드별 페이지 수를 읽습니다. 디버그용 vmlinux를 기본 위치(`/usr/lib/debug`)에 설치했다면 아래처럼 덤프만 주면 됩니다. 다른 곳에 있다면 `-s <vmlinux 경로>`를 더합니다.
 
 ```python title="drgn-cxl-nodes.py"
 from drgn.helpers.linux.nodemask import for_each_online_node
@@ -142,7 +142,7 @@ decoder2.3     cxl_decoder_endpoint
 {'cxl_port': 3, 'cxl_decoder_root': 1, 'cxl_decoder_switch': 1, 'cxl_nvdimm_bridge': 1, 'cxl_memdev': 1, 'cxl_decoder_endpoint': 4}
 ```
 
-`mem0`과 `endpoint2`, 그 아래 decoder 네 개가 있습니다. 1단계는 멀쩡합니다. 그런데 `cxl_region`이 없습니다. 3단계가 비었습니다.
+`root0`과 `decoder0.0`은 펌웨어가 알려 준 CXL 주소 창이고, `port1`과 `decoder1.0`은 장치로 가는 길목인 호스트 브리지입니다. 둘은 장치가 없어도 있을 수 있으므로 여기서는 장치 쪽만 봅니다. `mem0`과 `endpoint2`, 그 아래 decoder 네 개가 있습니다. 1단계는 멀쩡합니다. 그런데 `cxl_region`이 없습니다. 3단계가 비었습니다.
 
 `endpoint2`도 단서입니다. 이 객체는 memdev의 드라이버가 떨어질 때 [함께 지워지도록 등록됩니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/port.c#L1396-L1424). 남아 있으니 덤프를 뜰 때 드라이버가 붙어 있었습니다. **장치가 건강하다는 증거는 아닙니다.** 오류가 나도 드라이버를 떼지 않는 경우가 있고, 떼었다가 다시 붙인 뒤일 수도 있습니다.
 
@@ -184,6 +184,7 @@ for dev in bus_for_each_dev(prog["cxl_bus_type"].address_of_()):
 ```
 
 ```text
+$ drgn -c vmcore.elf drgn-cxl-epdec.py
 decoder2.0 CXL_DECODER_RAM dpa 0x0-0xfffffff hpa 0x0 0xffffffffffffffff flags 0x0
 decoder2.1 CXL_DECODER_NONE dpa none hpa 0x0 0xffffffffffffffff flags 0x0
 decoder2.2 CXL_DECODER_NONE dpa none hpa 0x0 0xffffffffffffffff flags 0x0
@@ -207,6 +208,7 @@ for r in get_printk_records(prog):
 ```
 
 ```text
+$ drgn -c vmcore.elf drgn-dmesg-cxl.py
 [    0.832788] acpi ACPI0016:00: _OSC: OS supports [CXL11PortRegAccess CXL20PortDevRegAccess CXLProtocolErrorReporting CXLNativeHot]
 [    0.839021] acpi ACPI0016:00: _OSC: OS now controls [CXLMemErrorReporting]
 [   23.655602]  pci0000:0c: host supports CXL
@@ -216,7 +218,7 @@ for r in get_printk_records(prog):
 ...
 ```
 
-70초에 `region0`이 있었습니다. 덤프에 없던 그 객체입니다. 덤프를 뜨기 전에 `cxl create-region -m -d decoder0.0 -t ram -w 1 mem0`을 실행했습니다. 그 출력과 맞춰 보면 앞뒤가 이어집니다.
+처음 두 줄은 CXL 기능을 누가 맡을지 펌웨어와 커널이 나눈 기록이고, 다음 두 줄은 장치를 찾은 기록입니다. 이유는 그 뒤에 있습니다. 70초에 `region0`이 있었습니다. 덤프에 없던 그 객체입니다. 덤프를 뜨기 전에 `cxl create-region -m -d decoder0.0 -t ram -w 1 mem0`을 실행했습니다. 그 출력과 맞춰 보면 앞뒤가 이어집니다.
 
 ```text
 cxl region: create_region: region0: failed to commit decode: No such device or address
@@ -229,17 +231,19 @@ cxl region: cmd_create_region: created 0 regions
 2. 마지막의 commit(하드웨어에 변환을 켜는 단계)에서 커널이 거부했습니다. CXL 주소의 내용이 바뀌기 전에 CPU 캐시를 비워야 하는데, 이 커널에는 그 방법이 없었습니다. 그래서 [경고를 찍고 `-ENXIO`를 돌려줬습니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/region.c#L226-L244).
 3. `cxl` 명령은 실패하자 [region을 지웠습니다](https://github.com/pmem/ndctl/blob/v81/cxl/region.c#L775-L778). 이때 HPA도 지워졌고, DPA 예약은 남았습니다.
 
-같은 경고는 **commit된 region에서 장치가 빠질 때도** [나옵니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/region.c#L246-L256). 그때도 캐시를 비우려고 같은 함수를 부르기 때문입니다. 경고 뒤에 찍히는 호출 스택으로 가릅니다. `commit_store`가 있으면 도구가 commit을 켜거나 끄던 중이고, `cxl_region_detach`나 `cxl_decoder_kill_region`이 있으면 장치가 빠지던 중입니다. 이 실험에서는 스택을 남겨 두지 않았지만, `cxl` 명령의 출력이 commit 실패를 직접 알려 줍니다.
+같은 경고는 **commit된 region에서 장치가 빠질 때도** [나옵니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/region.c#L246-L256). 그때도 캐시를 비우려고 같은 함수를 부르기 때문입니다. 경고 뒤에 찍히는 호출 스택으로 가릅니다. 위의 스크립트는 `cxl`이나 `CPU cache`가 든 줄만 남기므로 스택의 `commit_store`가 빠집니다. 스택과 메모리 제거 메시지를 볼 때는 `if` 줄을 지우고 로그 전체를 찍습니다. `commit_store`가 있으면 도구가 commit을 켜거나 끄던 중이고, `cxl_region_detach`나 `cxl_decoder_kill_region`이 있으면 장치가 빠지던 중입니다. 이 실험에서는 스택을 남겨 두지 않았지만, `cxl` 명령의 출력이 commit 실패를 직접 알려 줍니다.
 
-이제 첫 질문에 답할 수 있습니다. **장치가 죽은 것이 아니라, 메모리가 올라온 적이 없습니다.** 장치를 바꿔도 낫지 않습니다. 고칠 곳은 커널입니다.
+이제 첫 질문에 답할 수 있습니다. 이 커널은 region을 commit할 방법이 없으므로, 이번에만 실패한 것이 아니라 전에도 `cxl` 명령으로는 올릴 수 없었습니다. **장치가 죽은 것이 아니라, 메모리가 올라온 적이 없습니다.** 장치를 바꿔도 낫지 않습니다. 고칠 곳은 커널입니다.
+
+다만 이것은 CXL 메모리가 왜 없는지에 대한 답입니다. 서버가 왜 멈췄는지는 로그의 panic 메시지와 멈춘 CPU의 스택에서 따로 찾습니다.
 
 캐시를 비우는 기능은 리눅스 6.12에서 [x86만 켭니다](https://github.com/torvalds/linux/blob/v6.12/arch/x86/Kconfig#L76). arm64는 [6.19부터](https://github.com/torvalds/linux/blob/v6.19/arch/arm64/Kconfig#L24) 켜지만, 그때도 캐시를 비울 수 있는 하드웨어의 드라이버가 [등록되어 있어야](https://github.com/torvalds/linux/blob/v7.4/lib/cache_maint.c#L133-L137) 합니다. 커널만 올리면 된다고 단정할 수 없습니다. x86 가상 머신에서 같은 경고가 나오는 이유는 [Memory Diagnostics Ch 6](/blog/tools/debugging/memory/chapter06-cxl-memory-diagnostics)에서 다룹니다.
 
 ## 장치가 정말 빠졌다면 무엇이 다를까
 
-이번에는 반대의 경우입니다. 직접 일으켜 보지 못했으므로, 리눅스 6.12의 소스가 하는 일을 순서대로 따라갑니다.
+이번에는 반대의 경우입니다. 이 덤프에서는 일으켜 보지 못했으므로, 리눅스 6.12의 소스가 하는 일을 순서대로 따라갑니다. 링크가 얼고 reset으로 돌아오는 로그는 [CXL Ch 15](/blog/embedded/hardware/cxl/chapter15-ras-performance)에서 QEMU로 확인했습니다. 다만 그때는 쓰던 region이 없었으므로, 페이지가 남는 모습은 여전히 예상입니다.
 
-PCIe 오류로 링크가 얼면(frozen) 커널은 [경고를 찍고 memdev의 드라이버를 떼어 냅니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/pci.c#L956-L961). 그러면 `endpoint2`와 decoder들이 지워지고, region에서 그 장치가 빠집니다. region은 commit 상태에서 내려오지만 [객체는 지워지지 않습니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/region.c#L2063-L2096).
+PCIe 오류로 링크가 얼면(frozen) 커널은 [경고를 찍고 memdev의 드라이버를 떼어 냅니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/pci.c#L956-L961). 링크가 얼지 않았어도 장치에 고칠 수 없는 오류가 기록돼 있으면 [경고 없이 드라이버를 떼어 냅니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/pci.c#L950-L954). 어느 쪽이든 `endpoint2`와 decoder들이 지워지고, region에서 그 장치가 빠집니다. region은 commit 상태에서 내려오지만 [객체는 지워지지 않습니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/region.c#L2063-L2096).
 
 노드의 메모리는 빠지지 않습니다. 커널은 이때 메모리를 오프라인으로 내려 보지도 않습니다. 빼 달라고 한 번 요청하고, 온라인이라 거절당하면 [다음 재부팅까지 뺄 수 없다는 메시지를 남깁니다](https://github.com/torvalds/linux/blob/v6.12/drivers/dax/kmem.c#L209-L235). **장치는 떨어졌는데 노드의 페이지 수는 그대로입니다.** 그 주소를 읽는 프로그램이나 커널이 다음 피해자가 됩니다.
 
@@ -257,8 +261,10 @@ PCIe 오류로 링크가 얼면(frozen) 커널은 [경고를 찍고 memdev의 �
 | 0 | region 없음, DPA `none` | 만든 적이 없거나, 만들었다가 정상적으로 치움 | `cxl destroy-region` 같은 작업 기록을 찾음 |
 | 0 | region 없음, DPA 예약이 남음 | 만들다 실패(이 덤프) | 경고를 낸 커널 코드 확인 |
 | 0 | region이 `CXL_CONFIG_COMMIT` | 만들었지만 온라인으로 올리지 않았거나 먼저 내림 | `daxctl` 설정과 작업 기록 확인 |
+| 0 | region이 있지만 commit이 아님 | 만드는 중이었거나, 온라인이 아닌 상태에서 장치가 빠짐 | 로그에서 commit 실패와 장치 오류를 찾음 |
 | 있음 | region이 commit이 아니거나 `targets`가 줄어듦 | 쓰던 장치가 빠짐 | 링크, 장치, PCIe 오류 기록 확인 |
 | 있음 | region이 `CXL_CONFIG_COMMIT`, `targets` 그대로 | 이어져 있음. 장치가 건강한지는 모름 | 아래의 로그와 장치 기록 확인 |
+| 있음 | region 없음 | 온라인인 채로 region을 강제로 지웠거나, CXL 드라이버가 만들지 않은 메모리 | `cxl destroy-region --force` 기록과 펌웨어 설정 확인 |
 
 만든 적이 없는 것과 정상적으로 치운 것은 덤프로 가르기 어렵습니다. `cxl destroy-region`은 [DPA 예약까지 지우고](https://github.com/pmem/ndctl/blob/v81/cxl/region.c#L856-L895), 기본 로그 수준에서는 CXL 드라이버의 흔적도 남지 않습니다. 셸 기록이나 배포 도구의 로그가 필요합니다.
 
@@ -280,7 +286,7 @@ PCIe 오류로 링크가 얼면(frozen) 커널은 [경고를 찍고 memdev의 �
 
 mailbox는 커널이 장치에 명령을 보내는 창구입니다. 그 timeout 메시지는 짧은 시간에 되풀이되면 커널이 일부를 생략합니다. **한 줄이라고 한 번 일어난 것은 아닙니다.**
 
-메시지가 없다고 오류가 없었던 것도 아닙니다. 이 실험에서 QEMU로 장치 오류(`cxl-inject-uncorrectable-errors`, `cxl-inject-correctable-error`)도 넣어 봤지만, 게스트의 로그와 추적 이벤트에는 아무것도 남지 않았습니다. 이유는 확인하지 못했습니다. 실제 서버라면 BMC(Baseboard Management Controller)의 기록까지 함께 봅니다.
+메시지가 없다고 오류가 없었던 것도 아닙니다. 이 실험에서 QEMU로 장치 오류(`cxl-inject-uncorrectable-errors`, `cxl-inject-correctable-error`)도 넣어 봤지만, 게스트의 로그와 추적 이벤트에는 아무것도 남지 않았습니다. 이 가상 머신에서는 이유를 확인하지 못했습니다. [CXL Ch 15](/blog/embedded/hardware/cxl/chapter15-ras-performance)의 게스트에서는 AER의 내부 오류가 기본으로 가려져 있었고, 가린 것을 풀자 같은 주입이 로그에 나타났습니다. 실제 서버라면 BMC(Baseboard Management Controller)의 기록까지 함께 봅니다.
 
 ## 도구가 먼저 막힐 때
 

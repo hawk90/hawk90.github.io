@@ -20,7 +20,7 @@
 \node[head] at (-1.9,-2.2) {쓰던 장치가 빠진 직후: 소스로 예상한 모습};
 \node[box]  (n2) at (0,-3.7)    {노드 1\\[2pt]페이지 수 그대로};
 \node[box]  (r2) at (4.6,-3.7)  {region0\\[2pt]target이 줄어듦};
-\node[gone] (e2) at (9.2,-3.7)  {endpoint decoder\\[2pt]없음 (reset 뒤 복구)};
+\node[gone] (e2) at (9.2,-3.7)  {endpoint decoder\\[2pt]없음 (reset 뒤 다시 생김)};
 \node[box]  (m2) at (13.8,-3.7) {mem0\\[2pt]드라이버 떨어짐};
 \foreach \a/\b in {n1/r1,r1/e1,n2/r2,r2/e2,e2/m2} \draw[dashed, draw=focusc] (\a) -- (\b);
 \draw (e1) -- (m1);
