@@ -387,4 +387,4 @@ pkt_count = xSemaphoreCreateCounting(64, 64);   /* starts with 64 phantom events
 - [6-05: Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) — 자원 보호에 필요한 소유권과 우선순위 상속을 다룹니다.
 - [6-06: Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) — 알림과 함께 데이터를 전달하는 방법을 다룹니다.
 - [6-07: Event Group 활용](/blog/embedded/modern-recipes/part6-07-event-group) — 여러 조건을 비트로 기다리는 방법을 다룹니다.
-- [6-09: ISR-Safe API 설계](/blog/embedded/modern-recipes/part6-09-isr-api) — ISR에서 호출 가능한 API와 전환 조건을 정리합니다.
+- [6-09: ISR-Safe API 설계](/blog/embedded/modern-recipes/part6-09-isr-api) — ISR과 태스크가 함께 쓰는 변수를 나누거나 보호하고, ISR에서 부를 수 있는 함수를 고릅니다.
