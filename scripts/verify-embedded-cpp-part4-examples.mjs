@@ -35,10 +35,14 @@ if (chapter === '02') {
   assert.match(build('etl-fsm-check.cpp', 'etl-fsm-check', etl()), /etl fsm start\/unknown\/stop passed/);
 }
 if (chapter === '03') {
-  assert.match(build('atomic-check.cpp', 'atomic-check'), /publication=42 cas-mismatch=7 cas-success=9/);
-  for (const cpu of ['cortex-m0', 'cortex-m4']) run(cxx, ['--target=arm-none-eabi', '-mcpu=' + cpu, '-mthumb', '-std=c++17', '-O2', '-c', 'arm-atomic.cpp', '-o', cpu + '.o']);
-  const m4 = run('llvm-objdump', ['-d', 'cortex-m4.o']); assert.match(m4, /ldrex/); assert.match(m4, /strex/);
-  assert.match(run('llvm-nm', ['-u', 'cortex-m0.o']), /__atomic_fetch_add_4/);
+  assert.match(build('counter.cpp', 'counter'), /store\(0\):  first 3, second 0\nexchange\(0\):     first 3, second 1\nsubtract:        first 3, second 1/);
+  assert.match(build('lost.cpp', 'lost', ['-DEXCHANGE']), /reported 10000000 of 10000000/); build('lost.cpp', 'lost');
+  assert.match(build('saturate.cpp', 'saturate'), /saw 5\nsaw 6\nstored 7/);
+  assert.match(build('mailbox-check.cpp', 'mailbox-check'), /1000000 messages, 0 mixed/);
+  // Arm GNU 14.2: put the toolchain's bin directory first in PATH.
+  for (const cpu of ['cortex-m0plus', 'cortex-m4']) run('arm-none-eabi-g++', ['-std=c++17', '-mcpu=' + cpu, '-mthumb', '-Os', '-c', 'arm-atomic.cpp', '-o', cpu + '.o']);
+  const m4 = run('arm-none-eabi-objdump', ['-d', 'cortex-m4.o']); assert.match(m4, /ldrex/); assert.match(m4, /strex/);
+  assert.match(run('arm-none-eabi-nm', ['-u', 'cortex-m0plus.o']), /__atomic_fetch_add_4/);
 }
 if (chapter === '04') {
   assert.match(build('spsc-check.cpp', 'spsc-check'), /10000000 events, 0 wrong/); fail('spsc-check.cpp', 'BAD_CAPACITY', /static assertion failed/);
