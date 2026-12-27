@@ -229,7 +229,7 @@ dtschema를 설치해 보드의 DTB를 바인딩과 대조하고 `compatible` �
 | `imx8mp-evk.dts` | NXP EVK 보드 (메인라인) |
 | `acme-cam.dts` | 우리 보드. 우리가 작성 |
 
-우리 dts가 `imx8mp.dtsi`만 include하고, EVK 노드를 *복사하지 않습니다*. EVK의 좋은 부분만 *참고*해서 우리 보드의 토폴로지를 적습니다.
+우리 dts가 `imx8mp.dtsi`만 include하고, EVK 노드를 *복사하지 않습니다*. EVK의 좋은 부분만 *참고*해서 우리 보드의 토폴로지를 적습니다. 콘솔이 EVK의 UART2가 아니라 UART3이고 pad 이름이 `ECSPI1_*`인 이유는 [Ch 2](/blog/embedded/bsp/chapter02-datasheet)에서 회로도를 따라가며 확인했습니다.
 
 ```text
 /dts-v1/;
@@ -247,9 +247,9 @@ dtschema를 설치해 보드의 DTB를 바인딩과 대조하고 `compatible` �
     };
 };
 
-&uart2 {
+&uart3 {
     pinctrl-names = "default";
-    pinctrl-0 = <&pinctrl_uart2>;
+    pinctrl-0 = <&pinctrl_uart3>;
     status = "okay";
 };
 
@@ -262,10 +262,10 @@ dtschema를 설치해 보드의 DTB를 바인딩과 대조하고 `compatible` �
 };
 
 &iomuxc {
-    pinctrl_uart2: uart2grp {
+    pinctrl_uart3: uart3grp {
         fsl,pins = <
-            MX8MP_IOMUXC_UART2_RXD__UART2_DCE_RX    0x140
-            MX8MP_IOMUXC_UART2_TXD__UART2_DCE_TX    0x140
+            MX8MP_IOMUXC_ECSPI1_SCLK__UART3_DCE_RX  0x140
+            MX8MP_IOMUXC_ECSPI1_MOSI__UART3_DCE_TX  0x140
         >;
     };
 
@@ -419,7 +419,7 @@ make ARCH=arm64 dtbs_check
 
 ## 작은 예시 — 우리 보드의 *완성도 있는* dts skeleton
 
-i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 노드는 EVK(`imx8mp-evk.dts:451-457`)의 PCA9450C를 따랐고, `/* ... */` 자리는 회로도에 맞춰 채울 곳입니다. 핀 그룹이 비어 있으므로 이 골격은 그대로 컴파일하지 않았습니다.
+i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 노드는 EVK(`imx8mp-evk.dts:451-457`)의 PCA9450C를 따랐고, `/* ... */` 자리는 회로도에 맞춰 채울 곳입니다. 이대로도 `dtc`로 컴파일되지만 핀 그룹이 비어 있어 핀 설정은 DTB에 들어가지 않습니다.
 
 ```text
 /dts-v1/;
@@ -432,7 +432,7 @@ i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 
     compatible = "acme,imx8mp-cam", "fsl,imx8mp";
 
     chosen {
-        stdout-path = &uart2;
+        stdout-path = &uart3;
     };
 
     memory@40000000 {
@@ -450,9 +450,9 @@ i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 
     };
 };
 
-&uart2 {
+&uart3 {
     pinctrl-names = "default";
-    pinctrl-0 = <&pinctrl_uart2>;
+    pinctrl-0 = <&pinctrl_uart3>;
     status = "okay";
 };
 
@@ -501,14 +501,14 @@ i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 
 };
 
 &iomuxc {
-    pinctrl_uart2: uart2grp { /* ... */ };
+    pinctrl_uart3: uart3grp { /* ... */ };
     pinctrl_i2c1:  i2c1grp  { /* ... */ };
     pinctrl_usdhc3: usdhc3grp { /* ... */ };
     pinctrl_fec:   fecgrp   { /* ... */ };
 };
 ```
 
-fixed regulator의 `gpio` 속성 이름은 v6.12 `regulator/fixed-regulator.yaml:59`에 있고, PHY의 `reset-assert-us`·`reset-deassert-us`는 `net/ethernet-phy.yaml:187,192`에 있습니다. `chosen`의 `stdout-path = &uart2`는 커널 console 경로를 지정하며, EVK도 같은 줄을 씁니다.
+fixed regulator의 `gpio` 속성 이름은 v6.12 `regulator/fixed-regulator.yaml:59`에 있고, PHY의 `reset-assert-us`·`reset-deassert-us`는 `net/ethernet-phy.yaml:187,192`에 있습니다. `chosen`의 `stdout-path = &uart3`은 커널 console 경로를 지정합니다. EVK는 같은 자리에 `&uart2`를 적습니다.
 
 ## 정리
 
@@ -529,7 +529,7 @@ fixed regulator의 `gpio` 속성 이름은 v6.12 `regulator/fixed-regulator.yaml
 ## 관련 항목
 
 - [Ch 1: BSP란 무엇인가](/blog/embedded/bsp/chapter01-what-is-bsp)
-- [Ch 2: SoC 데이터시트 읽기](/blog/embedded/bsp/chapter02-datasheet)
+- [Ch 2: SoC 데이터시트 읽기](/blog/embedded/bsp/chapter02-datasheet) — 이 장의 `fsl,pins`에 적은 pad와 값을 회로도와 매뉴얼에서 찾는 방법
 - [Ch 4: Pin Mux와 Clock](/blog/embedded/bsp/chapter04-pinmux-clock)
 - [Ch 6: U-Boot 보드 포팅](/blog/embedded/bsp/chapter06-u-boot-porting)
 - [원문 — Kernel Device Tree Usage Model](https://www.kernel.org/doc/html/latest/devicetree/usage-model.html)

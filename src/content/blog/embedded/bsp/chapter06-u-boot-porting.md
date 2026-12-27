@@ -323,7 +323,7 @@ i.MX 8M Plus SD 부팅은 32 KB입니다(`imx8mp_evk.rst:55`). 다른 SoC의 값
 
 ### 콘솔 UART가 단계마다 다름
 
-SPL의 `init_uart_clk()` 인자, DT의 `stdout-path`, 환경의 `console=ttymxcN`, debug UART 주소가 모두 같은 UART를 가리켜야 합니다. EVK는 넷 다 UART2입니다(`init_uart_clk(1)`, `&uart2`, `ttymxc1`, `0x30890000`).
+SPL의 `init_uart_clk()` 인자, DT의 `stdout-path`, 환경의 `console=ttymxcN`, debug UART 주소가 모두 같은 UART를 가리켜야 합니다. EVK는 넷 다 UART2입니다(`init_uart_clk(1)`, `&uart2`, `ttymxc1`, `0x30890000`). 콘솔이 UART3인 보드라면 넷을 모두 `init_uart_clk(2)`, `&uart3`, `ttymxc2`, `0x30880000`으로 바꿉니다.
 
 ### `saveenv`를 안 함
 
