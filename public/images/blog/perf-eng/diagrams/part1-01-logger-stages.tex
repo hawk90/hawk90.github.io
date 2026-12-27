@@ -1,0 +1,52 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% x = microseconds * 0.16. Medians of logger.c, M2 Pro, clang -O2 (round 3 of 5).
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\foreach \v in {0,20,40,60} {
+  \draw[draw=gridc] (\v*0.16,-0.2) -- (\v*0.16,4.5);
+  \node[ax, anchor=north] at (\v*0.16,-0.25) {\v};
+}
+\node[ax, anchor=north] at (5.0,-0.75) {묶음 하나의 처리 시간 ($\mu$s, 중앙값)};
+
+% before
+\node[lab, anchor=east] at (-0.2,3.8) {처음};
+\filldraw[draw=prpbord, fill=prpfill] (0,3.4) rectangle (0.193,4.2);
+\filldraw[draw=absbord, fill=absfill] (0.193,3.4) rectangle (4.766,4.2);
+\filldraw[draw=hibord, fill=hifill] (4.766,3.4) rectangle (10.040,4.2);
+\node[lab] at (2.48,3.8) {format 28.6};
+\node[lab] at (7.4,3.8) {crc 33.0};
+\node[lab, anchor=west] at (10.2,3.8) {62.8};
+
+% table CRC
+\node[lab, anchor=east] at (-0.2,2.3) {CRC를 표로};
+\filldraw[draw=prpbord, fill=prpfill] (0,1.9) rectangle (0.193,2.7);
+\filldraw[draw=absbord, fill=absfill] (0.193,1.9) rectangle (4.780,2.7);
+\filldraw[draw=hibord, fill=hifill] (4.780,1.9) rectangle (6.466,2.7);
+\node[lab] at (2.48,2.3) {format 28.7};
+\node[lab] at (5.8,2.3) {crc 10.5};
+\node[lab, anchor=west] at (6.6,2.3) {40.4};
+
+% own integer formatter
+\node[lab, anchor=east] at (-0.2,0.8) {sprintf도 교체};
+\filldraw[draw=prpbord, fill=prpfill] (0,0.4) rectangle (0.193,1.2);
+\filldraw[draw=absbord, fill=absfill] (0.193,0.4) rectangle (0.959,1.2);
+\filldraw[draw=hibord, fill=hifill] (0.959,0.4) rectangle (2.639,1.2);
+\node[lab] at (0.58,0.8) {4.8};
+\node[lab] at (1.8,0.8) {crc 10.5};
+\node[lab, anchor=west] at (2.75,0.8) {16.5};
+
+% target
+\draw[dashed, draw=focusc, line width=1pt] (5.023,-0.2) -- (5.023,4.75);
+\node[lab, text=focusc, anchor=south] at (5.023,4.75) {목표 31.4};
+\node[lab, text=prpbord, anchor=south west] at (-0.1,4.25) {filter 1.2};
+\end{tikzpicture}
+\end{document}
