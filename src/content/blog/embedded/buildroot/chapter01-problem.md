@@ -155,7 +155,7 @@ $ bitbake core-image-minimal
 - **외부 개발자에게 확장 가능한 SDK를 배포**해야 할 때. eSDK에서 `devtool`로 recipe를 추가할 수 있습니다.
 - **vendor BSP가 Yocto 레이어로 배포**되는 경우. OpenEmbedded Layer Index에 `meta-freescale`, `meta-ti-bsp`, `meta-xilinx-core`, `meta-qcom` 같은 vendor 레이어가 등록돼 있습니다.
 
-조직이 커지고 제품 라인이 늘어나면 Buildroot의 단순함이 *제약*으로 바뀝니다. 그 신호를 읽는 법은 Ch 20에서 다룹니다.
+조직이 커지고 제품 라인이 늘어나면 Buildroot의 단순함이 *제약*으로 바뀝니다. 옮길 때가 됐는지는 Ch 20에서 지난 릴리스 기록으로 판단합니다.
 
 ## 실제로 어디에 쓰이는가
 
@@ -263,7 +263,7 @@ Buildroot를 처음 접하면 흔히 빠지는 오해가 몇 가지 있습니다
 - [Ch 2: 디렉터리 구조](/blog/embedded/buildroot/chapter02-directory-structure)
 - [Ch 4: 첫 빌드 — QEMU에서 동작하는 시스템](/blog/embedded/buildroot/chapter04-first-build)
 - [Ch 10: 실전 — BeagleBone Black 시스템 처음부터 끝까지](/blog/embedded/buildroot/chapter10-real-board)
-- [Ch 20: Yocto로의 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — 두 도구의 개념 매핑과 이전 신호
+- [Ch 20: Yocto로의 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — 반복 작업으로 이전 여부를 판단하고 앱 하나를 옮기는 절차
 - [BSP Development Ch 16: RootFS 통합](/blog/embedded/bsp/chapter16-rootfs) — 같은 보드 조각을 Buildroot와 Yocto 양쪽에 담아 비교하고 고르는 기준
 - [원문 — Buildroot Manual](https://buildroot.org/downloads/manual/manual.html)
 - [원문 — Buildroot FAQ: Why doesn't Buildroot generate binary packages?](https://buildroot.org/downloads/manual/manual.html#faq-no-binary-packages)

@@ -635,7 +635,7 @@ Dec 22 18:26:02 mybsp daemon.notice mybsp-agent: started, uid=999, server=10.0.2
 
 ## 어느 쪽을 고를까
 
-새 제품을 시작할 때의 순서입니다. 위에서부터 차례로 답하고, 답이 나오면 멈춥니다. 이 글의 실험이 보여 준 것은 보드 하나에 이미지 하나라면 두 시스템 모두 같은 결과를 만든다는 것까지입니다. 1~3번은 각 문서에 적힌 구조의 차이로 고른 기준입니다. 이미 Buildroot로 만든 제품을 옮길지는 드는 비용이 달라서 [Buildroot Ch 20](/blog/embedded/buildroot/chapter20-yocto-migration)의 신호를 함께 봅니다.
+새 제품을 시작할 때의 순서입니다. 위에서부터 차례로 답하고, 답이 나오면 멈춥니다. 이 글의 실험이 보여 준 것은 보드 하나에 이미지 하나라면 두 시스템 모두 같은 결과를 만든다는 것까지입니다. 1~3번은 각 문서에 적힌 구조의 차이로 고른 기준입니다. 이미 Buildroot로 만든 제품을 옮길지는 드는 비용이 달라서 [Buildroot Ch 20](/blog/embedded/buildroot/chapter20-yocto-migration)의 릴리스 기록 점검표를 함께 봅니다.
 
 1. **칩 공급자가 BSP를 어떤 형태로 주는가.** 공급자의 커널과 펌웨어가 Yocto 레이어로만 나온다면 Yocto에서 시작합니다. NXP의 `meta-imx`, TI의 `meta-ti`가 그런 레이어입니다. Buildroot로 하려면 그 레이어의 커널 주소와 패치, 펌웨어를 직접 옮기고 새 버전마다 다시 따라가야 합니다. 반대로 Buildroot에 보드 defconfig가 이미 있거나, ST의 STM32MP처럼 외부 트리를 구할 수 있으면 이 질문은 어느 쪽도 막지 않습니다. `make list-defconfigs`로 확인합니다.
 2. **제품을 일부만 갱신해야 하는가.** 현장의 제품에 패키지 하나씩 보내려면 Yocto입니다. 이미지 레시피에 `IMAGE_FEATURES += "package-management"`를 더하면 패키지 관리 도구와 설치 기록이 이미지에 남습니다. 이 글의 이미지에는 넣지 않았고, 새 패키지를 나눠 줄 서버도 따로 준비해야 합니다. Buildroot 매뉴얼은 바이너리 패키지를 만들지 않는 것이 의도된 선택이고, 갱신은 이미지 전체로 하라고 설명합니다. [A/B 파티션](/blog/embedded/bsp/chapter18-ota-recovery)으로 이미지를 통째로 바꾸는 제품이라면 이 차이는 없습니다.
