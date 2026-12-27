@@ -345,7 +345,7 @@ DT `ethernet-phy@N`의 `reg`가 보드의 PHY strap 주소와 다르면 link가 
 
 ## 다음 편
 
-[Ch 7 — TF-A와 TrustZone 통합](/blog/embedded/bsp/chapter07-tfa-trustzone)에서는 TF-A를 사용하는 보드의 firmware 단계와 U-Boot BL33 handoff를 다룹니다. TF-A 사용 여부와 역할은 SoC·boot chain 및 firmware 구성에서 확인합니다.
+[Ch 7 — TF-A와 TrustZone 통합](/blog/embedded/bsp/chapter07-tfa-trustzone)에서는 이 보드에 빠져 있는 `bl31.bin`을 만듭니다. EVK용 BL31에서 무엇을 바꾸는지 정하고, 바꾼 값이 파일에 들어갔는지 확인합니다.
 
 ## 관련 항목
 
