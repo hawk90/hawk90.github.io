@@ -388,7 +388,7 @@ SPSC는 정확히 한 producer/consumer라는 제약을 확인할 수 있을 때
 - SPSC queue는 CAS 없이 동작해, producer·consumer가 하나씩인 ISR과 task 통신에 맞습니다.
 - index별 writer가 하나여서 CAS가 필요 없지만 서로의 index를 읽어 게시와 slot 재사용을 동기화합니다.
 - false sharing 정렬은 target 간격을 확인해 선택하며 64바이트를 모든 CPU의 고정값으로 쓰지 않습니다.
-- MPMC는 복잡하므로 검증된 라이브러리(Boost, moodycamel)를 사용합니다.
+- MPMC는 용량이 있는 mutex 큐로 시작하고, lock 대기가 크다는 측정이 있을 때 검증된 라이브러리(Boost, moodycamel)를 검토합니다. 고르는 순서는 [Modern Recipes 9-10](/blog/embedded/modern-recipes/part9-10-mpmc-queue)에 있습니다.
 - ABA problem에는 tagged pointer나 hazard pointer를 쓰거나 MPMC 자체를 회피합니다.
 - M0의 exclusive 명령 부재와 atomic API/helper 지원을 구분하고 ISR에서의 진행성을 따로 검증합니다.
 

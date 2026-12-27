@@ -988,7 +988,7 @@ Cortex-M7 쪽도 같은 QEMU로 돌렸습니다.
 ## 관련 항목
 
 - [8-03: Cache Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment) — 캐시를 켠 채로 DMA 버퍼를 쓸 때의 line 단위 관리
-- [8-05: Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy) — DMA-BUF로 버퍼를 다른 장치와 공유하기, `io_uring`과 DPDK의 버퍼
+- [8-05: Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy) — 원본을 다시 써도 되는 때를 `sendfile`, `io_uring`, DMA-BUF에서 확인하기
 - [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) — 전송이 끝났음을 확인하는 방법
 - [7-11: UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) — 사용자 공간에서 DMA 주소를 등록하기
 - [PCIe Ch 11: DMA·IOMMU](/blog/embedded/hardware/pcie/chapter11-linux-dma) — 같은 API로 데이터를 왕복시키고 IOMMU fault를 추적한 실험
