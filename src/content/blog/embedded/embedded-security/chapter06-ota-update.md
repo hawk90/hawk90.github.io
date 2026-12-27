@@ -259,7 +259,7 @@ Assertion failed: (rc == 0), function boot_swap_image, file loader.c, line 1117.
 
 이것도 [이슈 #3010](https://github.com/mcu-tools/mcuboot/issues/3010)으로 보고되어 v2.5.1에서 고쳐졌습니다. v2.5.2의 소스([커밋 d7a6b3d9](https://github.com/mcu-tools/mcuboot/tree/d7a6b3d9f4e3c3781c27bf7b6c401fff9c6d4b46))로 `sweep2`를 다시 돌리면 두 방식 모두 전부 1.0.0으로 돌아옵니다.
 
-드문 조합이지만 수만 대를 배포하면 드문 일도 일어납니다. 먼저 부트로더를 v2.5.2 이상으로 올립니다. 이미 판 장치의 부트로더를 바꿀 수 없거나 배터리로 도는 제품이라면 잔량이 충분할 때만 교체를 시작하고, 슬롯이 모두 못 쓰게 된 장치를 살릴 복구 경로(시리얼 복구, 공장 이미지)를 따로 둡니다. Linux 보드의 복구 파티션과 USB 복구는 [BSP Ch 18](/blog/embedded/bsp/chapter18-ota-recovery#recovery-파티션)에 있습니다.
+드문 조합이지만 수만 대를 배포하면 드문 일도 일어납니다. 먼저 부트로더를 v2.5.2 이상으로 올립니다. 이미 판 장치의 부트로더를 바꿀 수 없거나 배터리로 도는 제품이라면 잔량이 충분할 때만 교체를 시작하고, 슬롯이 모두 못 쓰게 된 장치를 살릴 복구 경로(시리얼 복구, 공장 이미지)를 따로 둡니다. Linux 보드의 복구 파티션과 USB 복구는 [BSP Ch 18](/blog/embedded/bsp/chapter18-ota-recovery#recovery에-무엇을-넣나)에 있습니다.
 
 ## 옛 버전 거부 — 진짜 서명이 붙은 옛 이미지
 
