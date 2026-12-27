@@ -2,7 +2,7 @@
 title: "부트로그 디버깅 — earlyprintk·loglevel·serial 추적"
 slug: "embedded/bsp/chapter11-bootlog-debugging"
 date: 2026-05-18T09:11:00
-description: "부트 실패 패턴을 카탈로그로 정리합니다. 시리얼 garbage, hang, panic, late hang의 진단과 대응을 살펴봅니다."
+description: "Starting kernel 뒤로 화면이 조용하면 커널이 죽은 것일까요, 콘솔만 안 보이는 것일까요. earlycon과 watchdog으로 둘을 가르고, 멈춘 초기화 함수와 panic, Oops의 원인을 로그에서 찾습니다."
 series: "BSP Development"
 seriesOrder: 11
 tags: [embedded, bsp, debugging, bootlog]
@@ -12,31 +12,11 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-**부팅 실패는 마지막 줄로 분류합니다.** 시리얼이 깨지는가, 특정 줄에서 멈추는가, panic 메시지가 나오는가, userspace에서 멈추는가에 따라 볼 곳이 다릅니다.
+> **조용하다고 죽은 것은 아닙니다.** `Starting kernel ...` 뒤가 비면 `earlycon`으로 먼저 보이게 만들고, 그래도 비면 60초를 기다려 watchdog이 보드를 reset하는지 봅니다. 글자가 나오기 시작하면 마지막 줄이 원인을 알려 줍니다.
 
-[Ch 10](/blog/embedded/bsp/chapter10-first-boot)이 정상 부팅을 따라갔다면, 이 장은 실패를 일부러 만들어 봅니다. 같은 QEMU 체인(TF-A v2.15.0 → U-Boot v2024.04 → Linux 6.12 `defconfig` → Debian 13 rootfs)에서 커널 인자와 DT를 하나씩 틀리게 바꿔, 각 실패가 시리얼에 무엇을 남기는지 기록했습니다. 시리얼 깨짐처럼 QEMU에서 재현할 수 없는 경우는 그렇다고 적었습니다.
+## 어떤 문제를 푸는가
 
-## 모드 1 — 시리얼 garbage
-
-시리얼에 깨진 문자가 나오는 경우입니다. QEMU의 가상 UART는 baud rate를 흉내 내지 않으므로 이 글에서는 재현하지 않았습니다. 그래서 "어떤 garbage면 어떤 baud"라는 대응표는 싣지 않습니다.
-
-원인 후보는 이 시리즈의 앞 장에서 소스로 확인한 것들입니다.
-
-- **baud rate**: U-Boot 기본값은 `CONFIG_BAUDRATE` 115200(Ch 4)이고, 커널은 `console=ttymxc1,115200`처럼 인자로 받습니다(Ch 6).
-- **UART 클록**: i.MX 8M Plus 콘솔은 24 MHz 오실레이터를 직접 받고, U-Boot의 `imx_get_uartclk()`는 `24000000U`를 상수로 돌려줍니다(Ch 4). 보드 crystal이 다르면 모든 baud가 같은 비율로 어긋납니다.
-- **pinmux**: UART pad의 mux 레지스터를 U-Boot `md.l`로 읽어 mux mode를 봅니다. i.MX 8M Plus UART2_RXD는 `0x30330228`입니다(Ch 4).
-
-## 모드 2 — hang (정지)
-
-특정 줄까지 나오고 멈추는 경우입니다. 멈춘 *마지막 줄*이 가장 큰 단서입니다.
-
-### 패턴 2a — SPL 다음에 멈춤
-
-i.MX 8M Plus EVK의 SPL은 DDR 초기화 뒤 `Trying to boot from BOOTROM`으로 ROM API를 통해 U-Boot를 받습니다(Ch 6). 여기서 멈추면 `flash.bin` 안의 `u-boot.itb`와 `bl31.bin`이 실제로 들어 있는지(binman의 "non-functional" 경고, Ch 6), BL31 적재 주소 `0x970000`이 TF-A `BL31_BASE`와 같은지(Ch 7)를 봅니다.
-
-### 패턴 2b — `Starting kernel ...` 다음에 침묵
-
-`console=ttyS0`만 주고(이 머신의 UART는 `ttyAMA0`) earlycon 없이 부팅한 결과입니다.
+[Ch 10](/blog/embedded/bsp/chapter10-first-boot)의 표를 따라가다 가장 답답한 줄을 만났습니다.
 
 ```text
 Starting kernel ...
@@ -45,34 +25,87 @@ Starting kernel ...
 [chain-run] stop-pattern NOT matched after 30.4s wall
 ```
 
-`Starting kernel ...`(QEMU 시작 후 3.1초) 뒤로 약 27초 동안 한 글자도 없었습니다. 커널은 돌고 있지만 출력할 콘솔이 없는 상태입니다. 첫 의심은 earlycon입니다. 인자 없이 `earlycon`만 주면 DT의 `stdout-path`를 따르고(`kernel-parameters.txt:1256`), Ch 10의 실행에서는 `earlycon: pl11 at MMIO 0x0000000009000000`이 찍혔습니다. 주소를 직접 줄 때의 이름은 UART 드라이버가 정합니다. PL011은 `pl011,<addr>`(1283행), i.MX는 `ec_imx6q,<addr>`(1359행, `drivers/tty/serial/imx_earlycon.c:45`)입니다.
+U-Boot는 할 일을 마쳤고 그 뒤로 한 글자도 없습니다. 마지막 줄은 스크립트가 30.4초에 기다리기를 그만두며 남긴 것입니다. **커널이 죽었을까요, 살아 있는데 보이지 않는 것일까요?** 둘은 볼 곳이 전혀 다릅니다. 죽었다면 DTB와 커널 설정, DRAM을, 살아 있다면 콘솔 설정을 고칩니다.
+
+이 로그의 답은 "살아 있다"입니다. UART가 `ttyAMA0`인 QEMU 머신에 일부러 `console=ttyS0`를 주고 `earlycon`은 뺐습니다. 이 글은 이것을 어떻게 알아내는지부터 시작해, 글자가 나온 뒤에 만나는 세 가지 멈춤을 차례로 봅니다. 실행 결과는 Ch 10과 같은 QEMU 구성에서 커널 인자를 하나씩 틀리게 주고 받은 것입니다. i.MX 8M Plus EVK의 동작은 U-Boot v2024.04와 Linux v6.12의 소스로 따라갑니다.
+
+## 조용할 때 — 살아 있는지부터 봅니다
+
+두 번만 물으면 갈립니다.
+
+![earlycon을 넣고 다시 부팅해 글자가 나오면 로그의 마지막 줄로 찾는다. 안 나오면 60초 뒤 U-Boot 배너가 다시 나오는지 본다. 다시 나오면 커널이 멈춘 것이라 DTB, 커널 설정, DRAM을, 안 나오면 살아 있으니 콘솔 이름과 주소를 본다](/images/blog/bsp/diagrams/ch11-silence-tree.svg)
+
+### 첫째, `earlycon`을 넣습니다
+
+`console=`에 적은 콘솔은 UART 드라이버가 올라온 뒤에야 글자를 냅니다. 그 전에 멈추면 아무것도 볼 수 없습니다. `earlycon`은 부트로더가 켜 둔 UART에 바로 글자를 쓰는 임시 콘솔이라 훨씬 일찍 나옵니다. U-Boot에서 인자를 더해 다시 부팅합니다.
+
+```text
+=> setenv bootargs ${bootargs} earlycon
+```
+
+값 없이 쓰면 DTB의 `stdout-path`가 가리키는 UART를 씁니다. DTB를 믿기 어려울 때는 주소를 직접 적습니다. EVK의 콘솔 UART2라면 다음과 같습니다.
 
 ```text
 earlycon=ec_imx6q,0x30890000,115200
 ```
 
-i.MX 8M Plus EVK의 U-Boot 환경에 들어 있는 값이 바로 이것입니다(Ch 6).
+앞의 이름은 UART 드라이버가 정합니다. i.MX는 `ec_imx6q`, QEMU의 PL011은 `pl011`입니다. `ec_imx6q0`처럼 숫자를 붙이면 [일치하는 이름이 없어](https://github.com/torvalds/linux/blob/v6.12/drivers/tty/serial/earlycon.c#L186-L217) 조용히 무시됩니다. 옛 글에 나오는 `earlyprintk=`도 arm64에서는 소용이 없습니다. [커널 문서](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/kernel-parameters.txt#L1389)의 지원 목록에 arm64가 없습니다.
 
-### 패턴 2c — PSCI에서 멈춤
+### 둘째, 60초를 기다립니다
 
-DT의 PSCI `method`가 firmware와 다르면 커널은 첫 PSCI 호출에서 죽습니다. 실제 출력은 Ch 9에 있습니다. 마지막 정상 줄은 `psci: probing for conduit method from DT.`입니다.
+`earlycon`을 넣어도 조용하면 화면 말고 다른 증거가 필요합니다. EVK에서는 watchdog이 그 역할을 합니다. U-Boot는 부팅하면서 60초짜리 watchdog을 켜 두고 끄지 않은 채 커널로 넘어갑니다. 살아 있는 커널은 watchdog 드라이버(`imx2_wdt`)를 올려 신호를 이어 보냅니다([Ch 14](/blog/embedded/bsp/chapter14-thermal-watchdog)).
 
-### 패턴 2d — driver probe에서 멈춤
+- **60초쯤 뒤 `U-Boot SPL`이 다시 나온다.** 신호를 이어 보낼 커널이 없었습니다. 커널이 드라이버를 올리기 전에 멈췄거나 panic으로 끝났습니다.
+- **2분이 지나도 그대로다.** 누군가 신호를 보내고 있습니다. 커널은 돌고 있고 콘솔이 문제입니다. 네트워크가 되는 보드라면 `ping`이나 `ssh`로 한 번 더 확인합니다.
 
-특정 장치의 probe가 끝나지 않으면 그 다음 줄이 나오지 않습니다. 어느 initcall에서 멈췄는지는 `initcall_debug`로 봅니다. 이 출력은 debug 레벨이라 `ignore_loglevel`도 함께 줘야 콘솔에 나옵니다. 같은 커널을 `initcall_debug`만 주고 부팅했을 때 콘솔의 `calling` 줄은 1개였고, `ignore_loglevel`을 더하니 1,801개가 됐습니다. initcall 로그가 `printk(KERN_DEBUG "calling  %pS @ %i\n", ...)`로 찍히기 때문입니다(`init/main.c:1215`, `:1225`).
+이 판단에는 조건이 둘 있습니다. U-Boot 로그에 `WDT:   Started ...` 줄과 `60s timeout`이 있어야 하고, 커널에 `CONFIG_IMX2_WDT=y`가 있어야 합니다. 드라이버가 모듈이면 살아 있는 커널도 rootfs에서 모듈을 읽기 전에 reset될 수 있습니다. 새 보드에서 U-Boot의 watchdog을 껐다면 이 방법은 쓸 수 없습니다. QEMU `virt`에도 이 watchdog이 없어 여기서 실행해 보이지는 못했습니다.
+
+### 멈췄다면 `booti`가 확인한 것부터 뺍니다
+
+커널이 멈췄다면 DTB나 커널 파일이 깨졌다고 생각하기 쉽습니다. 그러나 `Starting kernel ...`이 나왔다면 큰 실수는 이미 걸러졌습니다. U-Boot의 `booti`는 이 줄을 찍기 전에 커널 파일과 DTB의 형식을 보고, 둘이 [메모리에서 겹치는지](https://github.com/u-boot/u-boot/blob/v2024.04/boot/bootm.c#L456-L546)도 봅니다. 문제가 있으면 다음 가운데 하나를 찍고 넘어가지 않습니다.
+
+```text
+Bad Linux ARM64 Image magic!
+Could not find a valid device tree
+ERROR: FDT image overlaps OS image (OS=...)
+```
+
+`booti`가 볼 수 없는 것은 내용입니다. 다음 순서로 확인합니다.
+
+1. **다른 보드의 DTB인가.** 형식은 맞으므로 통과합니다. 값 없는 `earlycon`은 그 DTB의 `stdout-path`를 따라가 엉뚱한 UART에 글자를 쓸 수 있습니다. `fdt addr ${fdt_addr_r}`와 `fdt print / model`로 이름을 보고, `earlycon`에는 주소를 직접 적습니다.
+2. **이 CPU에서 돌 수 있는 커널인가.** 페이지 크기를 바꿔 빌드했는데 CPU가 그 크기를 지원하지 않으면, 커널은 [첫 글자를 찍기 전에 스스로 멈춥니다](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/kernel/head.S). 4 KB인 `defconfig`로 되돌려 비교합니다.
+3. **DRAM이 맞는가.** U-Boot 로그의 `DRAM:` 크기를 회로도와 비교하고, 같은 이미지가 부팅마다 다르게 멈추는지 봅니다([Ch 5](/blog/embedded/bsp/chapter05-ddr-params)).
+
+### 살아 있다면 콘솔 이름을 봅니다
+
+`console=`에 적은 이름과 실제 UART가 다르면 도입의 로그가 됩니다. i.MX의 UART는 `ttymxc0`부터 세므로 EVK의 UART2는 `ttymxc1`입니다. QEMU의 PL011은 `ttyAMA0`입니다.
+
+`earlycon`을 넣었을 때는 끊기는 자리가 단서입니다. 정식 콘솔이 등록되면 커널은 임시 콘솔을 [끄면서](https://github.com/torvalds/linux/blob/v6.12/kernel/printk/printk.c#L4062-L4080) `bootconsole [...] disabled`를 찍습니다. 이 줄이 마지막이라면 커널이 고른 정식 콘솔이 지금 보고 있는 UART가 아닙니다. 반대로 커널 로그는 끝까지 나왔는데 `Warning: unable to open an initial console.`이 보이고 login이 없다면, `console=`의 이름에 맞는 장치가 하나도 없는 것입니다.
+
+임시 콘솔을 끄지 않게 하는 `keep_bootcon` 인자도 있습니다. 같은 줄이 두 번씩 나와 지저분하지만, 콘솔이 바뀐 뒤의 메시지를 놓치지 않습니다.
+
+## 중간에 멈출 때 — 끝나지 않은 함수를 찾습니다
+
+로그가 잘 나오다가 어느 줄에서 멈추면, 그 줄이 아니라 **그다음에 하던 일**이 범인입니다. 문제는 다음 줄이 없으니 무엇을 하고 있었는지 모른다는 것입니다.
+
+커널은 부팅하면서 드라이버와 하위 시스템의 초기화 함수를 차례로 부릅니다. 이 함수를 initcall이라고 하고, 커널에 넣은(`=y`) 드라이버의 probe도 대개 이 안에서 일어납니다. `initcall_debug`를 주면 함수를 부를 때와 끝날 때 한 줄씩 남깁니다.
 
 ```text
 [    0.283749] calling  of_platform_default_populate_init+0x0/0x118 @ 1
 [    0.329547] initcall of_platform_default_populate_init+0x0/0x118 returned 0 after 36000 usecs
 ```
 
-멈췄다면 마지막 `calling` 줄 뒤에 짝이 되는 `returned` 줄이 없습니다. 그 함수가 범인입니다.
+정상이면 `calling`마다 `returned`가 짝을 이룹니다. 멈췄다면 마지막 `calling`에 짝이 없습니다. 그 함수가 끝나지 않은 것입니다. 함수 이름을 커널 소스에서 찾으면 어느 드라이버인지 나오고, DT에서 그 장치의 클록과 전원을 봅니다. 꺼진 블록의 레지스터를 읽다가 멈추는 경우가 있기 때문입니다.
 
-## 모드 3 — Kernel panic
+**`ignore_loglevel`을 꼭 함께 줍니다.** 이 줄들은 가장 낮은 등급(`KERN_DEBUG`)이라 평소에는 콘솔에 나오지 않습니다. 같은 커널에서 `initcall_debug`만 주면 `calling`이 1줄, 둘 다 주면 1,801줄이었습니다.
 
-panic은 메시지가 원인을 직접 말해 주는 편입니다. 실제로 일으킨 두 가지입니다.
+맨 처음 PSCI를 부르다 죽는 경우는 [Ch 9](/blog/embedded/bsp/chapter09-smp-bringup)에, 장치 하나만 붙지 않고 부팅은 계속되는 경우는 [Ch 12](/blog/embedded/bsp/chapter12-driver-add)에 있습니다.
 
-### "Unable to mount root fs"
+## panic으로 끝날 때 — 메시지의 값을 읽습니다
+
+panic은 커널이 더 갈 수 없어 스스로 멈춘 것입니다. 원인을 직접 말해 주므로 가장 쉬운 편입니다. 마지막의 `Kernel panic` 줄보다 **그 앞줄의 값**을 봅니다.
+
+### root를 mount하지 못했습니다
 
 `root=`를 주지 않고 부팅했습니다.
 
@@ -89,15 +122,21 @@ panic은 메시지가 원인을 직접 말해 주는 편입니다. 실제로 일
 [    0.606214]  kernel_init_freeable+0x254/0x278
 ```
 
-두 줄은 `init/do_mounts.c`의 220행(`VFS: Cannot open root device ...`)과 236행(`VFS: Unable to mount root fs on %s`)에서 나옵니다. `""`는 `root=`가 비었다는 뜻이고 `error -6`은 `-ENXIO`입니다. 이 메시지가 보이면 세 가지를 확인합니다.
+첫 줄의 따옴표 안이 커널이 받은 `root=` 값입니다. 여기서는 비어 있습니다. `-6`은 `ENXIO`(그런 장치가 없음)입니다. 값에 따라 볼 곳이 갈립니다.
 
-1. `root=`가 실제 장치를 가리키는가. Ch 10의 성공한 부팅은 `root=PARTUUID=1f342af3-...`였고, 커널은 `vda: vda1 vda15`로 그 디스크를 찾았습니다.
-2. 그 장치의 드라이버와 파일시스템이 빌트인인가. Ch 8의 `defconfig`에는 `CONFIG_VIRTIO_BLK=y`, `CONFIG_EXT4_FS=y`, i.MX용 `CONFIG_MMC_SDHCI_ESDHC_IMX=y`가 있습니다.
-3. 장치가 늦게 나타나는 경우를 위해 `rootwait`가 있는가.
+| 따옴표 안 | 로그에 디스크가 보임 | 볼 곳 |
+|---|---|---|
+| 비어 있음 | 상관없음 | U-Boot의 `bootargs` |
+| 맞는 장치 이름 | 예 | 파일 시스템 드라이버가 `=y`인지, 파티션 번호 |
+| 맞는 장치 이름 | 아니요 | 저장 장치 드라이버가 `=y`인지, DT, `rootwait` |
 
-### "Requested init failed"
+"디스크가 보임"은 `mmcblk1: p1 p2`나 `vda: vda1 vda15` 같은 줄이 있다는 뜻입니다. 어제까지 되던 보드라면 장치 번호가 바뀌었는지도 봅니다. `mmcblk1` 같은 번호는 장치를 찾은 순서에 따라 달라질 수 있어 `root=PARTUUID=...`로 적는 편이 안전합니다([Ch 17](/blog/embedded/bsp/chapter17-image-packaging)).
 
-rootfs는 마운트됐지만 init이 없는 경우입니다. `init=/sbin/nonexistent`를 줬습니다.
+`rootwait`를 주면 장치가 나타날 때까지 끝없이 기다립니다. 그래서 드라이버가 없으면 panic 대신 `Waiting for root device ...`에서 멈춥니다. 원인은 같습니다. 빈 디스크를 주었을 때의 로그는 [Recipe 7-01](/blog/embedded/modern-recipes/part7-01-linux-boot-flow)에 있습니다.
+
+### init을 실행하지 못했습니다
+
+root는 mount됐지만 실행할 프로그램이 없는 경우입니다. `init=/sbin/nonexistent`를 줬습니다.
 
 ```text
 [    0.694862] VFS: Mounted root (ext4 filesystem) readonly on device 254:1.
@@ -105,11 +144,11 @@ rootfs는 마운트됐지만 init이 없는 경우입니다. `init=/sbin/nonexis
 [    0.786976] Kernel panic - not syncing: Requested init /sbin/nonexistent failed (error -2).
 ```
 
-`init=`를 명시하면 `init/main.c:1512`의 이 panic이 나고, 명시하지 않았는데 기본 후보가 모두 없으면 1531행의 `No working init found.  Try passing init= option to kernel.`가 납니다. `error -2`는 `-ENOENT`입니다.
+`-2`는 `ENOENT`(파일이 없음)입니다. 파일이 분명히 있는데 `-2`라면 그 프로그램이 쓰는 동적 링커가 rootfs에 없는지 봅니다. 다른 CPU용으로 빌드한 파일이면 `-8`(`ENOEXEC`)입니다. `init=`를 주지 않았을 때는 `/sbin/init`부터 `/bin/sh`까지 찾아보고 모두 실패하면 `No working init found.`로 끝납니다.
 
 ### Oops — PC를 소스 줄로
 
-Oops의 `pc :`와 `lr :` 줄은 `함수+오프셋/크기` 형식입니다. 빌드할 때 남긴 `vmlinux`(Ch 8)와 커널 트리의 `scripts/faddr2line`으로 소스 줄을 찾습니다. Ch 9의 PSCI `method` 오류 Oops로 해 본 결과입니다.
+Oops는 커널 코드가 잘못된 주소나 명령을 만났을 때 남기는 기록입니다. `pc :` 줄이 문제가 난 자리이고 `lr :` 줄이 그 함수를 부른 자리입니다. `함수+오프셋/크기` 모양이라 그대로는 읽기 어렵습니다. 커널 소스에 든 `scripts/faddr2line`이 소스 줄로 바꿔 줍니다. Ch 9의 PSCI Oops에 써 본 결과입니다.
 
 ```text
 $ ./scripts/faddr2line vmlinux __arm_smccc_hvc+0x4/0x30 __invoke_psci_fn_hvc+0x40/0x70
@@ -120,88 +159,93 @@ __invoke_psci_fn_hvc+0x40/0x70:
 __invoke_psci_fn_hvc at drivers/firmware/psci/psci.c:120
 ```
 
-KASLR가 켜져 있어도(Ch 10 로그의 `KASLR enabled`) `함수+오프셋` 형식은 그대로 쓸 수 있습니다. 실행 주소가 아니라 심볼 기준이기 때문입니다.
+인자의 `vmlinux`는 그 커널을 빌드할 때 함께 나온 파일이어야 합니다. 다시 빌드한 것을 쓰면 엉뚱한 줄이 나옵니다. 보드에 올린 이미지마다 `vmlinux`를 함께 보관합니다. 커널의 주소는 부팅마다 바뀔 수 있지만(KASLR, Kernel Address Space Layout Randomization), 함수의 시작에서 센 오프셋은 바뀌지 않아 이 방법은 그대로 됩니다. 모듈에서 난 Oops는 [커널 디버깅 Ch 7](/blog/tools/debugging/kernel/chapter07-panic-oops)에서 다룹니다.
 
-## 모드 4 — late hang (userspace 단계)
+## 글자가 깨질 때 — 어디서부터 깨지는지 봅니다
 
-커널은 `Run /sbin/init`까지 왔는데 login이 안 나오는 경우입니다. Ch 10의 정상 로그에서 시리얼 login은 `serial-getty@ttyAMA0.service`가 띄웠습니다. 그 unit이 콘솔 이름(`ttyAMA0`, i.MX라면 `ttymxc1`)과 맞는지가 첫 확인입니다. userspace가 어디서 시간을 쓰는지는 `systemd-analyze blame`과 `critical-chain`으로 봅니다(Ch 10, Ch 15).
+콘솔이 조용하지 않고 이상한 글자를 쏟는 경우입니다. QEMU의 가상 UART는 통신 속도를 흉내 내지 않아 재현할 수 없습니다. 대신 깨지기 시작하는 자리로 범위를 좁힙니다.
 
-## 진단 도구들
+| 깨지는 자리 | 뜻 | 볼 곳 |
+|---|---|---|
+| 첫 글자부터 | PC와 보드의 속도나 전압이 다름 | 터미널의 115200 8N1, 어댑터의 전압과 GND, 보드의 오실레이터가 24 MHz인지 |
+| U-Boot는 정상, 커널부터 | 케이블과 터미널은 맞음 | `console=ttymxc1,115200`의 속도, 커널이 UART에 주는 클록 |
 
-### dmesg와 /proc
+U-Boot의 글자가 읽혔다면 케이블과 터미널은 더 볼 필요가 없습니다. 커널의 정식 드라이버는 DT의 클록 값으로 속도를 다시 계산합니다. 그 값이 실제와 다르면 `bootconsole ... disabled` 근처부터 글자가 깨집니다. 핀과 클록을 확인하는 방법은 [Ch 4](/blog/embedded/bsp/chapter04-pinmux-clock)에 있습니다.
+
+## login이 안 나올 때
+
+`Run /sbin/init`까지 왔다면 커널은 끝났고 rootfs의 일입니다. 두 갈래입니다.
+
+- **systemd의 글자가 나온다.** 마지막으로 시작한 서비스나 `A start job is running for ...` 줄이 기다리는 대상을 말해 줍니다. login만 없다면 `serial-getty@<콘솔>.service`의 이름이 콘솔과 같은지 봅니다.
+- **아무 글자도 없다.** 커널 인자에 `init=/bin/sh`를 주고 부팅합니다. 셸이 뜨면 커널과 콘솔은 정상이고 init의 설정이 문제입니다.
+
+셸까지 들어갔다면 커널이 실제로 받은 것을 확인합니다. U-Boot에서 넣었다고 생각한 값과 다를 수 있습니다.
 
 ```bash
-dmesg                          # 커널 메시지
-dmesg -l err,warn              # 오류·경고만
-cat /proc/cmdline              # 실제로 받은 커널 인자
-cat /proc/device-tree/...      # 커널이 받은 DT (Ch 3)
+cat /proc/cmdline                          # arguments the kernel really got
+tr -d '\0' < /proc/device-tree/model; echo # DT the kernel really got
+dmesg -l err,warn                          # what the console may have hidden
 ```
 
-Ch 10에서 `/proc/cmdline`은 U-Boot `bootargs`와 같은 문자열이었습니다. 다르면 부트로더가 인자를 덮어쓰거나 DT `chosen/bootargs`가 쓰인 것입니다.
+`init=/bin/sh`로 들어왔다면 `/proc`이 아직 없으므로 `mount -t proc proc /proc`부터 합니다.
 
-### debugfs
+## 증상으로 찾기
 
-이 시리즈에서 실제로 읽은 debugfs 파일은 `clk/clk_summary`(Ch 4), `regulator/regulator_summary`(Ch 12), `devices_deferred`(Ch 12), `wakeup_sources`(Ch 13), `pinctrl/`(Ch 4)입니다. 모두 `CONFIG_DEBUG_FS=y`가 필요하고, Ch 8의 arm64 `defconfig`에는 켜져 있습니다.
+앞의 갈래를 증상별로 모았습니다. 보드 앞에서는 이 표부터 봐도 됩니다.
 
-### earlyprintk와 earlycon
+| 보이는 것 | 먼저 할 일 |
+|---|---|
+| `Starting kernel ...` 뒤로 조용함 | `earlycon`을 넣음 |
+| `earlycon`을 넣어도 조용하고 60초 뒤 reset | DTB가 이 보드의 것인지, 커널의 페이지 크기, DRAM |
+| `earlycon`을 넣어도 조용하고 reset도 없음 | `earlycon`의 이름과 주소, `console=`의 이름 |
+| `bootconsole ... disabled`에서 끊김 | `console=`의 이름 |
+| 중간에 멈추고 오류가 없음 | `initcall_debug ignore_loglevel` |
+| `Unable to mount root fs` | 앞줄 따옴표 안의 `root=` 값 |
+| `Requested init ... failed` | 오류 번호. `-2`는 없음, `-8`은 다른 형식 |
+| `Oops`나 `Internal error` | `pc`를 `faddr2line`으로 |
+| 멈추는 자리가 부팅마다 다름 | DRAM([Ch 5](/blog/embedded/bsp/chapter05-ddr-params))과 전원 |
 
-arm64에서 초기 콘솔은 `earlycon`입니다. 위 패턴 2b의 형식을 씁니다.
+## 더 알아둘 규칙
 
-### ftrace
+<details>
+<summary>콘솔을 두 곳에 띄우기</summary>
 
-`kernel-parameters.txt`에 부팅 시점부터 tracing을 켜는 인자가 있습니다. `ftrace=[tracer]`(1575행), `trace_event=[event-list]`(6811행), `trace_buf_size=nn[KMG]`(6786행)입니다. 이 글에서는 부팅 ftrace를 실행하지 않았습니다.
-
-### kgdb와 JTAG
-
-JTAG 없이도 시리얼 위에서 kgdb를 쓸 수 있습니다. `kgdboc=`(2589행)로 콘솔을 지정하고 `kgdbwait`(2614행)를 주면 커널이 초기에 멈춰 호스트 gdb를 기다립니다.
-
-```text
-kgdboc=ttymxc1,115200 kgdbwait
-```
-
-이 글에서는 kgdb 세션과 JTAG을 실행하지 않았습니다.
-
-### console muxing
-
-`console=`를 여러 번 주면 모든 콘솔에 출력하고, `/dev/console`은 마지막 `console=`이 가리키는 장치가 됩니다(`Documentation/admin-guide/serial-console.rst:39`).
+`console=`을 여러 번 적으면 커널 메시지는 모든 곳에 나오고, `/dev/console`은 [마지막에 적은 장치](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/serial-console.rst)가 됩니다. init과 서비스의 글자는 `/dev/console`로 나가므로 시리얼을 마지막에 둡니다.
 
 ```text
 console=tty0 console=ttymxc1,115200
 ```
 
-## 부팅 실패 진단 체크리스트
+커널 로그는 시리얼에 다 나오는데 systemd의 글자만 없다면 이 순서가 거꾸로인지 봅니다.
 
-- [ ] 시리얼 마지막 줄이 무엇인가 (Ch 10의 결정 트리)
-- [ ] `earlycon`이 인자에 있고 이름(`pl011`, `ec_imx6q`)과 주소가 맞는가
-- [ ] `console=` 장치 이름이 보드의 UART와 맞는가
-- [ ] `root=`가 실제 장치를 가리키고, 그 드라이버가 빌트인인가
-- [ ] `initcall_debug ignore_loglevel`로 멈춘 initcall을 찾았는가
-- [ ] Oops라면 `faddr2line`으로 PC를 소스 줄로 바꿨는가
+</details>
 
-## 흔한 실수
+<details>
+<summary>멈춘 커널 안을 들여다보는 도구</summary>
 
-- **시리얼 케이블의 TX/RX 교차**: 보드 TX → 호스트 RX, 보드 RX → 호스트 TX. BeagleBone Black J1 헤더는 4번 RX, 5번 TX입니다(Ch 1).
-- **UART 전압 불일치**: BeagleBone Black J1 신호는 3.3 V입니다(Ch 1). 어댑터 전압을 보드 문서와 맞춥니다.
-- **`initcall_debug`만 주기**: 위에서 본 것처럼 `ignore_loglevel` 없이는 1줄만 나왔습니다.
-- **`vmlinux`를 버림**: 같은 빌드의 `vmlinux` 없이는 `faddr2line`이 쓸 수 없습니다. 이미지와 함께 보관합니다.
-- **earlycon 이름 착오**: i.MX의 이름은 `ec_imx6q`입니다. `drivers/tty/serial/earlycon.c:196-207`은 이름 뒤 글자가 `,`나 문자열 끝이 아니면 그 항목을 건너뛰므로, `ec_imx6q0`처럼 숫자를 붙이면 일치하는 earlycon이 없습니다.
+아래 도구는 이 글에서 실행하지 않았습니다. 이름과 용도만 적습니다.
+
+- **kgdb**: 시리얼로 gdb를 붙입니다. `kgdboc=ttymxc1,115200 kgdbwait`를 주면 커널이 부팅 중에 멈춰 gdb를 기다립니다. 쓰는 법은 [커널 디버깅 Ch 5](/blog/tools/debugging/kernel/chapter05-kdb-kgdb)에 있습니다.
+- **부팅 중 ftrace**: `trace_event=`로 이벤트를, `ftrace=`로 추적기를 부팅 때부터 켭니다. 부팅이 끝난 뒤 읽으므로 끝까지 부팅하는 보드에서 느린 곳을 찾을 때 씁니다.
+- **debugfs**: 부팅은 됐는데 장치가 이상할 때 `/sys/kernel/debug`에서 클록(`clk/clk_summary`), 전원(`regulator/regulator_summary`), 핀(`pinctrl/`), 붙지 못한 장치(`devices_deferred`)를 봅니다.
+- **JTAG**: 콘솔도 watchdog도 단서를 주지 않을 때 코어를 세우고 지금 실행하는 주소를 읽습니다.
+
+</details>
 
 ## 정리
 
-- 시리얼 깨짐은 QEMU에서 재현할 수 없어 대응표 대신 Ch 4의 클록·pinmux 확인 절차를 씁니다.
-- `Starting kernel ...` 뒤 침묵은 콘솔 문제입니다. `earlycon`(DT `stdout-path`)으로 바로 보였습니다.
-- `VFS: Unable to mount root fs`(`do_mounts.c:236`)와 `Requested init ... failed`(`main.c:1512`)를 실제로 일으켜 원인과 메시지를 짝지었습니다.
-- `initcall_debug`는 `ignore_loglevel`과 함께 써야 콘솔에 나옵니다.
-- Oops의 `pc`는 `scripts/faddr2line vmlinux 함수+오프셋/크기`로 소스 줄이 됩니다.
+- 조용한 커널은 `earlycon`으로 보이게 하고, 그래도 조용하면 watchdog의 reset으로 살았는지 죽었는지 가릅니다.
+- `Starting kernel ...`이 나왔다면 파일의 형식과 주소는 `booti`가 이미 확인했습니다. 남은 것은 내용입니다.
+- 중간에 멈추면 짝이 없는 `calling`을, panic이면 마지막 줄보다 앞줄의 값을 봅니다.
+- 이미지마다 `vmlinux`를 보관해야 Oops를 소스 줄로 바꿀 수 있습니다.
 
 ## 다음 편 예고
 
-[Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add)에서는 보드에 칩이 늘었을 때 드라이버를 새로 써야 하는지 판단하고, 안 붙은 장치가 어디서 끊겼는지 추적합니다.
+[Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add)에서는 보드에 칩이 늘었을 때 드라이버를 새로 써야 하는지 판단하고, 부팅은 됐는데 붙지 않은 장치가 어디서 끊겼는지 추적합니다.
 
 ## 관련 항목
 
-- [Ch 10: 첫 부팅 — 0%부터 login prompt까지](/blog/embedded/bsp/chapter10-first-boot)
-- [Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add)
-- [Ch 13: Power Management](/blog/embedded/bsp/chapter13-power-management)
-- [Embedded Performance Engineering](/blog/embedded/performance-engineering/00-preface) — ftrace 활용
-- [Modern Embedded Recipes](/blog/embedded/modern-recipes/00-preface) — 양산 디버깅
+- [Ch 10: 첫 부팅 추적](/blog/embedded/bsp/chapter10-first-boot) — 정상 로그의 줄마다 무엇이 증명되는지
+- [Ch 14: Thermal과 Watchdog](/blog/embedded/bsp/chapter14-thermal-watchdog) — watchdog에 신호를 보내는 쪽이 바뀌는 과정
+- [커널 디버깅 Ch 2: printk·dmesg](/blog/tools/debugging/kernel/chapter02-printk-dmesg) — 로그 등급과 콘솔에 나오는 조건
+- [커널 디버깅 Ch 7: Panic·Oops 메시지 해석](/blog/tools/debugging/kernel/chapter07-panic-oops) — Oops의 나머지 줄 읽기
