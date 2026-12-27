@@ -169,6 +169,22 @@ print("shim.c passes 32-bit values and the -1 of a failed access")
     rewrite('test_pytest.py', '"test_driver", 4', '"test_driver", 2');
     result = pytest();
     expect(result.status === 0 && result.output.includes('4 passed'), `chapter 04 must accept the driver that waits:\n${result.output}`);
+    // The coverage snippet replaces log_writes(): the library bus must leave gap 3 empty.
+    if (run(path.join(cocotbBin, 'python'), ['-c', 'import importlib.util as u, sys; sys.exit(u.find_spec("cocotb_coverage") is None)']).status === 0) {
+      const snippet = cocotb.match(/^from cocotb_coverage[\s\S]*?^dut\._log\.info\("gaps[^\n]*$/m)?.[0];
+      expect(snippet, 'chapter 04 coverage snippet not found');
+      const [definitions, report] = snippet.split(/^# at the end of run\(\)[^\n]*\n/m);
+      const text = fs.readFileSync(path.join(coco, 'test_driver.py'), 'utf8');
+      const from = text.indexOf('async def log_writes');
+      const to = text.indexOf('@cocotb.test(', from);
+      const call = '    rc = await accel_run()\n';
+      expect(from > 0 && to > from && text.includes(call), 'chapter 04 log_writes or accel_run call not found');
+      fs.writeFileSync(path.join(coco, 'test_driver.py'), (text.slice(0, from) + definitions + '\n' + text.slice(to)).replace(call, `${call}    ${report}\n`).replace('wait_config=[True]', 'wait_config=[False, True]'));
+      for (const [bus, gap] of [['LibraryBus', '3: 0, 4: 1, 5: 1'], ['FastBus', '3: 1, 4: 0, 5: 1']]) {
+        result = run('make', [], { cwd: coco, env: { ...env, COCOTB_TEST_FILTER: bus }, timeout: 300000 });
+        expect(result.output.includes(gap), `chapter 04 coverage of ${bus}:\n${result.output}`);
+      }
+    }
     simulatorLimits[3] = 'RUN: cocotb on Verilator and Icarus rejects the driver that does not wait and accepts the one that does';
     record('04', simulatorLimits[3]);
   }
