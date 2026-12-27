@@ -8,51 +8,29 @@
 
 \begin{document}
 \begin{tikzpicture}[blog,
-  sig/.style={thick, draw=absbord},
-  lbl/.style={font=\sffamily\footnotesize, text=inkc},
-  sublbl/.style={font=\sffamily\scriptsize, text=mutec}
+  sig/.style={draw=absbord, line width=1pt},
+  lbl/.style={font=\sffamily\small, text=inkc},
+  dim/.style={<->, draw=mutec, line width=0.5pt}
 ]
+% Top: two periods, 0.38 cm per ms.
+\def\u{0.38}
+\node[lbl, anchor=east] at (-0.2, 0.9) {3.3 V};
+\node[lbl, anchor=east] at (-0.2, 0) {0 V};
+\draw[sig] (0,0) -- (0,0.9) -- (1.5*\u,0.9) -- (1.5*\u,0) -- (20*\u,0)
+  -- (20*\u,0.9) -- (21.5*\u,0.9) -- (21.5*\u,0) -- (25*\u,0);
+\draw[dim] (0,-0.4) -- (20*\u,-0.4)
+  node[midway, below=2pt, lbl] {주기 20 ms (50 Hz)};
+\node[lbl, anchor=west] at (1.5*\u+0.15, 0.75) {폭 1.5 ms};
 
-% Period = 20 ms; show 2 periods. Use 1 unit = 1 ms.
-% Pulse width = 1.5 ms (center).
-
-\def\T{20.0}
-\def\pw{1.5}
-
-\node[lbl, anchor=east] at (-0.3, 1.0) {Servo};
-
-% Two periods
-\foreach \i in {0, 1} {
-  \pgfmathsetmacro{\x}{\i*\T}
-  \draw[sig]
-    (\x, 0.5) -- (\x, 1.5) -- (\x + \pw, 1.5) -- (\x + \pw, 0.5) -- (\x + \T, 0.5);
-}
-% close
-\draw[sig] (2*\T, 0.5) -- (2*\T + 1.5, 0.5);
-
-% Pulse width annotation
-\draw[<->, draw=focusc, line width=0.4pt] (0, 1.85) -- (\pw, 1.85);
-\node[sublbl, text=focusc, anchor=south] at (\pw/2, 1.85) {1.5 ms (center, 0\textdegree)};
-
-% Period brace
-\draw[decorate, decoration={brace, amplitude=4pt, mirror},
-      draw=mutec, line width=0.4pt]
-  (0, 0.1) -- (\T, 0.1);
-\node[sublbl, anchor=north] at (\T/2, 0.0) {20 ms (50 Hz period)};
-
-% Voltage levels
-\node[sublbl, anchor=east] at (-0.4, 1.5) {3.3 V};
-\node[sublbl, anchor=east] at (-0.4, 0.5) {0 V};
-
-% Range table at top-right
-\node[lbl, anchor=north west] at (\T + 2.5, 2.5)
-  {pulse $\to$ 각도};
-\node[sublbl, anchor=north west] at (\T + 2.5, 2.1)
-  {1.0 ms $\to$ -45\textdegree};
-\node[sublbl, anchor=north west] at (\T + 2.5, 1.75)
-  {1.5 ms $\to$ \phantom{+}0\textdegree};
-\node[sublbl, anchor=north west] at (\T + 2.5, 1.4)
-  {2.0 ms $\to$ +45\textdegree};
-
+% Bottom: the pulse alone, 3 cm per ms.
+\begin{scope}[shift={(0,-2.5)}]
+  \node[lbl, anchor=west, font=\sffamily\bfseries\small] at (0,0.55) {펄스만 확대};
+  \foreach \w/\a/\r in {1.0/왼쪽 45\textdegree/0, 1.5/정면/1, 2.0/오른쪽 45\textdegree/2} {
+    \pgfmathsetmacro{\y}{-0.75-1.1*\r}
+    \draw[sig] (-0.3,\y) -- (0,\y) -- (0,\y+0.6) -- (3*\w,\y+0.6) -- (3*\w,\y) -- (6.5,\y);
+    \node[lbl] at (1.5*\w,\y+0.27) {\w\ ms};
+    \node[lbl, anchor=west] at (6.8,\y+0.3) {\a};
+  }
+\end{scope}
 \end{tikzpicture}
 \end{document}
