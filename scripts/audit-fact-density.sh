@@ -107,7 +107,9 @@ echo ""
 
 # Sort descending by density
 if [ "$TOP" -gt 0 ]; then
-  sort -rn "$TMP" | head -n "$TOP"
+  # Not head: it closes the pipe early, and pipefail then turns the SIGPIPE
+  # of sort into exit 141, which the publish gate reads as a broken checker.
+  sort -rn "$TMP" | awk -v n="$TOP" 'NR <= n'
 else
   sort -rn "$TMP"
 fi

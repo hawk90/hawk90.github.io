@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% scale: 256 bytes = 2.0 cm
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bar/.style={rectangle, line width=0.4pt, minimum height=11mm, inner sep=0pt, align=center, font=\footnotesize, anchor=west},
+  used/.style={bar, draw=conbord, fill=confill, minimum width=6.25mm},
+  hole/.style={bar, draw=okbord, fill=okfill, minimum width=20mm},
+  need/.style={bar, draw=hibord, fill=hifill},
+  name/.style={font=\bfseries, anchor=west}
+]
+\node[name] at (0, 1.1) {메시지를 다 처리한 뒤의 heap (앞부분)};
+\foreach \i in {0,...,3} {
+  \node[hole] at (\i*2.625, 0) {빈 256};
+  \node[used] at (\i*2.625+2.0, 0) {80};
+}
+\node[font=\footnotesize, anchor=west] at (10.7, 0) {같은 모양이 12번};
+\node[name] at (0, -1.5) {보고서 1024 바이트에 필요한 연속 공간};
+\node[need, minimum width=81.25mm] at (0, -2.6) {1040 (헤더 16 포함)};
+\node[font=\footnotesize, anchor=west, align=left] at (8.6, -2.6) {빈 공간 합계 3120\\[2pt]가장 큰 빈 칸 256};
+\node[hole, minimum width=8mm, minimum height=5mm] at (0, -4.0) {};
+\node[font=\footnotesize, anchor=west] at (0.95, -4.0) {빈 칸};
+\node[used, minimum width=8mm, minimum height=5mm] at (2.6, -4.0) {};
+\node[font=\footnotesize, anchor=west] at (3.55, -4.0) {아직 쓰는 기록};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={draw=inkc, fill=white, minimum width=34mm, minimum height=12mm, align=center, inner sep=4pt, font=\sffamily\small},
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center}
+]
+\node[box] (seq) at (0,0) {sequence\\[2pt]\footnotesize 임의의 입력};
+\node[box] (drv) at (4.6,0) {UVM driver\\[2pt]\footnotesize 레지스터 읽기와 쓰기};
+\node[box] (dut) at (11.2,0) {\texttt{accel.sv}\\[2pt]\footnotesize 시험할 RTL};
+\node[box] (mon) at (7.9,-2.4) {monitor\\[2pt]\footnotesize 버스를 보기만 함};
+\node[box, draw=focusc] (sb) at (7.9,-4.8) {scoreboard\\[2pt]\footnotesize 두 결과를 비교};
+\node[box, draw=focusc] (ref) at (1.6,-4.8) {\texttt{accel\_ref.c}\\[2pt]\footnotesize 기댓값을 계산};
+\node[box] (gold) at (1.6,-7.2) {\texttt{golden.c}\\[2pt]\footnotesize 손으로 계산한 답};
+\node[box, dashed] (fall) at (7.9,-7.2) {실제 드라이버\\[2pt]\footnotesize 장치가 멈췄을 때 대신 계산};
+\draw[arr] (seq) -- (drv);
+\draw[arr, <->] (drv) -- node[small, above=2pt] {버스} (dut);
+\draw[arr] (7.9,0) -- (mon);
+\draw[arr] (mon) -- node[small, right=3pt] {입력과 RTL의 결과} (sb);
+\draw[arr, <->] (sb) -- node[small, above=2pt] {DPI-C} (ref);
+\draw[arr] (gold) -- node[small, left=3pt] {검사} (ref);
+\draw[arr, dashed] (fall.west) -- node[small, below=5pt] {함께 씀} (ref.south east);
+\end{tikzpicture}
+\end{document}

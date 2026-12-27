@@ -278,7 +278,7 @@ Failed to load '/boot/missing'
 rc=0
 ```
 
-각 경로 안에서는 `load ... && load ... && booti ...`처럼 `&&`로 묶습니다. `;`로 이으면 앞의 `load`가 실패해도 `booti`가 실행되어, 메모리에 남아 있던 옛 kernel을 부팅할 수 있습니다.
+각 경로 안에서는 `load ... && load ... && booti ...`처럼 `&&`로 묶습니다. `;`로 이으면 앞의 `load`가 실패해도 `booti`가 실행되어, 메모리에 남아 있던 옛 kernel을 부팅할 수 있습니다. `&&`와 `||`를 한 줄에 섞지는 않습니다. 기본 해석기에서는 앞이 실패해도 `||` 뒤가 실행되지 않으므로, 위처럼 변수로 나누고 `run`으로 잇습니다. 확인한 과정은 [Modern Embedded Recipes 7-02](/blog/embedded/modern-recipes/part7-02-uboot-usage#한-줄에-풀어-쓰면-넘어가지-않습니다)에 있습니다.
 
 ### `boot.scr`는 헤더가 있어야 합니다
 
@@ -388,6 +388,6 @@ load ${devtype} ${devnum}:${distro_bootpart} ${kernel_addr_r} ${prefix}Image && 
 - [10장: 스토리지 부트](/blog/embedded/bootloader/chapter10-storage-boot) — `load`로 kernel과 DTB를 읽고 주소를 정하는 방법
 - [17장: A/B 업데이트](/blog/embedded/bootloader/chapter17-ab-update) — 저장된 환경에 슬롯 상태를 두고 되돌아가는 방법
 - [20장: RAUC와 SWUpdate](/blog/embedded/bootloader/chapter20-rauc-swupdate) — Linux에서 같은 환경을 읽고 쓰는 `fw_printenv` 설정
-- [Modern Embedded Recipes 7-02: U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) — TFTP 부팅과 boot count를 따라 하는 명령
+- [Modern Embedded Recipes 7-02: U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) — TFTP로 새 커널을 켜고, 받기에 실패했을 때를 대비하는 명령
 - [U-Boot v2024.04 `doc/usage/environment.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/environment.rst) — `.env` 파일 문법과 변수 목록
 - [U-Boot v2024.04 `env/common.c`](https://github.com/u-boot/u-boot/blob/v2024.04/env/common.c), [`env/env.c`](https://github.com/u-boot/u-boot/blob/v2024.04/env/env.c), [`env/flags.c`](https://github.com/u-boot/u-boot/blob/v2024.04/env/flags.c) — 저장된 환경을 읽고 거르는 코드

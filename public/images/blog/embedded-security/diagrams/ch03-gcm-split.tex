@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  data/.style={cls, minimum width=30mm, minimum height=11mm, align=center},
+  eng/.style={abs, font=\sffamily\small, minimum width=36mm, minimum height=14mm, align=center},
+  cpu/.style={con, minimum width=36mm, minimum height=14mm, align=center}
+]
+\node[data] (ctr) at (0,0) {nonce와\\[2pt]블록 번호};
+\node[eng]  (aes) at (5,0) {AES\\[2pt]패킷 하나에 66번};
+\node[data] (xor) at (10,0) {평문과 XOR};
+\node[data] (ct)  at (14.6,0) {암호문};
+\node[data] (aad) at (0,-3.4) {AAD(머리글)};
+\node[cpu]  (gh)  at (5,-3.4) {GHASH 곱셈\\[2pt]패킷 하나에 66번};
+\node[data] (tag) at (14.6,-3.4) {tag 16바이트};
+\draw[arr] (ctr) -- (aes);
+\draw[arr] (aes) -- node[small, above] {키스트림} (xor);
+\draw[arr] (xor) -- (ct);
+\draw[arr] (aad) -- (gh);
+\draw[arr] (ct.south) -- ++(0,-0.75) -| (gh.north);
+\draw[arr] (gh) -- node[small, below] {마지막에 AES 결과 하나를 XOR} (tag);
+\node[small, text=absbord, anchor=west] at (-1.5,1.35) {위쪽: MBEDTLS\_AES\_ALT를 켜면 엔진이 맡는다};
+\node[small, text=conbord, anchor=west] at (-1.5,-4.75) {아래쪽: MBEDTLS\_AES\_ALT를 켜도 CPU가 계산한다};
+\end{tikzpicture}
+\end{document}

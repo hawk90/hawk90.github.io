@@ -735,7 +735,7 @@ Cortex-M 보드라면 [Cortex-Debug](https://github.com/Marus/cortex-debug) 확�
 
 ## 다음 장 예고
 
-[Ch 11: 실전 팁](/blog/tools/debugging/gdb-lldb/chapter11-practical-tips)은 화면에 값이 제대로 나오지 않을 때부터 다룹니다. 최적화한 코드의 `<optimized out>`과 STL 출력 길이를 다룬 뒤, 이 장의 배치와 함께 `.gdbinit`에 둘 설정과 `record full`로 거꾸로 실행하는 방법으로 이어집니다.
+[Ch 11: 실전 팁](/blog/tools/debugging/gdb-lldb/chapter11-practical-tips)은 화면에 값이 제대로 나오지 않을 때부터 다룹니다. 최적화한 코드의 `<optimized out>`과 STL 출력 길이를 다룬 뒤, `.gdbinit`에 둘 설정과 `record full`로 거꾸로 실행하는 방법으로 이어집니다.
 
 ## 관련 항목
 

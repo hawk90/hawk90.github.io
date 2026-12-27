@@ -13,20 +13,13 @@ const tips=article('chapter11-practical-tips.md'),dwarf=article('chapter12-dwarf
 const write=(n,s)=>writeFileSync(join(lab,n),s);
 write('hello.c',named(article('chapter01-intro-and-install.md'),'hello.c'));
 write('main.c',named(dwarf,'main.c'));write('sq.cpp',named(dwarf,'sq.cpp'));
-write('tips-excerpt.cpp',named(tips,'tips.cpp (발췌)'));
-write('tips.cpp',`#include <vector>
-#include <map>
-#include <string>
-#include <cstdio>
-${named(tips,'tips.cpp (발췌)')}
-__attribute__((noinline)) void checkpoint(void){asm volatile("nop" ::: "memory");}
-int main(void){std::vector<int> v={1,2,3};v.reserve(4);std::map<int,std::string> m={{1,"one"},{2,"two"}};std::string s="hello";
- std::vector<int> huge_vector(10000);for(int i=0;i<10000;i++)huge_vector[i]=i;
- Graph g={{{7},3},"g"};Graph* graph=&g;char buf[BUF_SIZE]={};checkpoint();bump(5);bump(3);
- std::printf("%d %zu %s %d %d %d\\n",counter,v.size(),s.c_str(),graph->mid.leaf.id,buf[0],huge_vector[9]);return counter!=13;}
-`);
+// The chapter prints the whole program; the lab adds a stop where every local is live.
+const bumpCall='    bump(5);\n';
+const tipsSource=named(tips,'tips.cpp');assert.ok(tipsSource.includes(bumpCall)&&tipsSource.includes('int main() {\n'),'tips.cpp main');
+write('tips.cpp',tipsSource.replace(bumpCall,'    checkpoint();\n'+bumpCall)
+ .replace('int main() {\n','__attribute__((noinline)) void checkpoint() { asm volatile("nop" ::: "memory"); }\n\nint main() {\n'));
 const init=blocks(tips).find(b=>b[1]==='gdb');assert.ok(init);write('recommended.gdbinit',init[2]+'\necho RECOMMENDED_INIT_PASS\\n\n');
-const llinit=blocks(tips).find(b=>b[2].startsWith('settings set target.skip-prologue'));assert.ok(llinit);write('recommended.lldbinit',llinit[2]);
+assert.ok(tips.includes('(lldb) settings set target.skip-prologue false'));write('recommended.lldbinit','settings set target.skip-prologue false\n');
 const cfg=blocks(front).find(b=>b[2].startsWith('set winminheight'));assert.ok(cfg);mkdirSync(join(lab,'cgdb-config'));write('cgdb-config/cgdbrc',cfg[2]);
 write('parse-functions.py',blocks(dwarf).find(b=>b[1]==='python'&&b[2].includes('iter_CUs')).at(2).replace("'/root/ch12/main-O0'","'main-O0'"));
 write('reverse.c',`int counter=0;__attribute__((noinline)) void bump(int step){for(int i=0;i<step;i++)counter+=i;}int main(void){bump(5);bump(3);return counter!=13;}\n`);
@@ -196,7 +189,7 @@ finally:
  tmux('kill-server');(root/'terminal-cleanup.json').write_text(json.dumps({'isolatedSocket':socket,'serverKilled':True}))
 # Current excerpt plus explicit main; output settings, macros, prologue, record.
 for flags,name in [(['-g','-O0'],'tips'),(['-g3','-Og'],'tips-g3'),(['-g','-O2'],'tips-O2')]:run(['g++',*flags,'tips.cpp','-o',name])
-run(['./tips'],['13 3 hello 7 0 9'])
+run(['./tips'],['13 3 2 hello 9999 7 0'])
 gdb('tips',['b checkpoint','run','up','p v','p m','p s','p *v._M_impl._M_start@3','set print elements 10','p huge_vector','set print max-depth 1','p *graph','set print max-depth 0','p *graph'],['std::vector of length 3','std::map with 2 elements','"hello"','{1, 2, 3}','mid = {...}','= {...}'])
 gdb('tips',['b checkpoint','run','up','set print max-depth unlimited','p *graph'],['id = 7','weight = 3'])
 gdb('tips',['set print depth 1'],['Undefined set print command'],1)

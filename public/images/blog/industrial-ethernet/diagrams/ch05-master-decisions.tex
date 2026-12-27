@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  st/.style={cls, font=\sffamily\small, minimum width=36mm, minimum height=13mm, align=center},
+  ask/.style={abs, font=\sffamily\small, minimum width=40mm, minimum height=13mm, align=center},
+  stp/.style={cls, draw=focusc, font=\sffamily\small, minimum width=36mm, minimum height=13mm, align=center},
+  lab/.style={font=\sffamily\footnotesize, text=inkc}
+]
+\node[st]  (scan) at (0,0)     {망을 훑음\\[2pt]찾은 슬레이브};
+\node[ask] (same) at (5.6,0)   {설계와 같은가\\[2pt]대수, 제품 코드, WKC};
+\node[stp] (no)   at (5.6,-3.0){시작하지 않음};
+\node[st]  (cyc)  at (11.4,0)  {매 주기\\[2pt]보내고 받음};
+\node[ask] (wkc)  at (17.0,0)  {WKC가\\[2pt]설계값과 같은가};
+\node[st]  (use)  at (17.0,3.0){새 입력을 씀\\[2pt]실패 횟수 0};
+\node[ask] (cnt)  at (17.0,-3.0) {연속 실패가\\[2pt]정한 횟수 이하인가};
+\node[stp] (stop) at (22.8,-3.0){출력을 안전하게\\[2pt]Safe-Op로};
+\draw[arr] (scan) -- (same);
+\draw[arr] (same) -- node[lab, above] {예} (cyc);
+\draw[arr] (same) -- node[lab, right] {아니요} (no);
+\draw[arr] (cyc) -- (wkc);
+\draw[arr] (wkc) -- node[lab, right] {예} (use);
+\draw[arr] (wkc) -- node[lab, right] {아니요} (cnt);
+\draw[arr] (cnt) -- node[lab, above] {아니요} (stop);
+\draw[arr] (use.west) -| ([xshift=-6mm]cyc.north);
+\draw[arr] (cnt.west) -| node[lab, above, pos=0.25] {예: 지난 입력 유지} ([xshift=-6mm]cyc.south);
+\end{tikzpicture}
+\end{document}

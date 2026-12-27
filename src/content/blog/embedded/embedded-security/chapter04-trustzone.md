@@ -866,7 +866,7 @@ int ns_main(void)
 
 ## 관련 항목
 
-- [Ch 3: MCU 크립토 — HW accelerator](/blog/embedded/embedded-security/chapter03-mcu-crypto) — 이 글이 "어디에 둘 것인가"로 이어받는, 키와 알고리즘을 고르는 앞 장
+- [Ch 3: MCU 크립토 — AES·SHA API와 하드웨어 가속 검증](/blog/embedded/embedded-security/chapter03-mcu-crypto) — 이 글이 "어디에 둘 것인가"로 이어받는, 키와 알고리즘을 고르는 앞 장
 - [Ch 5: OP-TEE — CA·TA 호출과 보안 저장소](/blog/embedded/embedded-security/chapter05-tee) — 이 경계 위에서 도는 secure OS와 TA의 신뢰 경계
 - [Ch 7: 사이드채널 공격](/blog/embedded/embedded-security/chapter07-side-channel) — 경계가 막은 키를 전력·타이밍으로 우회해 빼내는 물리 공격
 - [Modern Recipes 2-09: TrustZone-M 기초](/blog/embedded/modern-recipes/part2-09-trustzone-m) — NSC·SG·SAU/IDAU의 기본 문법과 QEMU 실행

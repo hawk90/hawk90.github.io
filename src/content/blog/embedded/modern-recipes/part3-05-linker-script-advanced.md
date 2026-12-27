@@ -118,7 +118,7 @@ CFSR = 0x00010000
 
 `0x0000`은 아무 일도 하지 않는 정상 명령(`movs r0, r0`)이라, CPU가 빈 RAM을 끝까지 미끄러져 내려가다가 스택에 닿아서야 멈췄습니다. 쓰레기 값이 우연히 읽기 명령이면 CFSR에 BusFault 비트(예: `0x00008200`의 `PRECISERR`와 `BFARVALID`)가 서기도 합니다. **RAM 주소에서 멈췄다면 CFSR 값보다 먼저 그 함수가 복사됐는지 봅니다.**
 
-고침은 부팅 코드의 두 줄입니다. `copy(시작, 끝, 저장 위치)`와 뒤에 나올 `zero(시작, 끝)`은 3-04의 `copy_data()`와 `zero_bss()`가 주소를 인자로 받도록 바꾼 함수입니다.
+고침은 부팅 코드의 두 줄입니다. `copy(시작, 끝, 저장 위치)`와 뒤에 나올 `zero(시작, 끝)`은 3-04의 `Reset_Handler`에 있던 두 반복문을 주소를 인자로 받는 함수로 뺀 것입니다.
 
 ```c
 copy(&_sramfunc, &_eramfunc, &_siramfunc);
@@ -591,7 +591,7 @@ lost.elf: ok
 
 아래 파일을 새 폴더에 저장하고, 3-03의 [`elfcheck.py`](/blog/embedded/modern-recipes/part3-03-elf-format#전체-코드로-재현하기)를 같은 폴더에 둡니다. `arm-none-eabi-gcc`, `qemu-system-arm`, `python3`가 필요합니다.
 
-`app.ld`에는 3-04에서 스택과 힙 자리를 예약하던 `._user_heap_stack`이 없고, 마지막 `ASSERT`가 스택 2 KB만 확인합니다. 힙을 쓰는 프로젝트라면 `.noinit` 뒤에 그 섹션을 다시 넣습니다.
+`app.ld`에는 3-04에서 스택과 힙 자리를 예약하던 `._heap_stack`이 없고, 마지막 `ASSERT`가 스택 2 KB만 확인합니다. 힙을 쓰는 프로젝트라면 `.noinit` 뒤에 그 섹션을 다시 넣습니다.
 
 ```bash
 sh build.sh

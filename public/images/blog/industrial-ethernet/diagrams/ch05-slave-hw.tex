@@ -11,21 +11,22 @@
   rj/.style={font=\sffamily\footnotesize, text=inkc}
 ]
 
-\node[panel, minimum width=92mm, minimum height=82mm, anchor=center] (board) at (0, -3) {};
-\node[panelTitle, anchor=north] at (board.north) {EtherCAT Slave Board};
+\node[panel, minimum width=92mm, minimum height=94mm, anchor=center] (board) at (0, -2.6) {};
+\node[panelTitle, anchor=north] at (board.north) {EtherCAT 슬레이브 보드};
 
-\node[rj] (rin) at (-2.5, 0.5) {RJ45 (IN)};
-\node[rj] (rout) at ( 2.5, 0.5) {RJ45 (OUT)};
-\draw[arr] (rin) -- ++(0, -1);
-\draw[arr] ($(rout) + (0,-1)$) -- (rout);
+\node[rj] (rin) at (-2.5, 0.5) {RJ45(입력)};
+\node[rj] (rout) at ( 2.5, 0.5) {RJ45(출력)};
 
 \node[blk, fill=absfill, draw=absbord, align=center] (esc) at (0, -2.5)
-  {ESC (LAN9252) \\[2pt] \footnotesize 2 PHY embedded \\[1pt] \footnotesize FMMU, SM, DC, DPRAM};
+  {ESC (LAN9252) \\[2pt] \footnotesize PHY 두 개 내장 \\[1pt] \footnotesize FMMU, SyncManager, DC, 공유 메모리};
 
-\draw[uses] (esc.south) -- node[right, font=\sffamily\scriptsize, text=mutec] {SPI (10 MHz)} ++(0, -1);
+\draw[arr, <->] (rin) -- (rin |- esc.north);
+\draw[arr, <->] (rout) -- (rout |- esc.north);
 
-\node[blk, fill=impfill, draw=impbord, align=center] (mcu) at (0, -5.5)
-  {STM32F4 (or similar) \\[2pt] \footnotesize Application logic \\[1pt] \footnotesize Sensor/actuator drivers};
+\node[blk, fill=impfill, draw=impbord, align=center] (mcu) at (0, -5.8)
+  {MCU (STM32F4) \\[2pt] \footnotesize 애플리케이션 \\[1pt] \footnotesize 센서와 구동기 드라이버};
+
+\draw[arr, <->] (esc.south) -- node[right, font=\sffamily\scriptsize, text=mutec] {PDI(SPI)} (mcu.north);
 
 \end{tikzpicture}
 \end{document}

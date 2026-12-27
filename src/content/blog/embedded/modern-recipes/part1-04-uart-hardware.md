@@ -155,4 +155,4 @@ arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -O2 -ffreestanding -DSTM32H743xx \
 - [1-05: SPI 하드웨어 분석](/blog/embedded/modern-recipes/part1-05-spi-hardware)
 - [1-11: RS-485·RS-422 차동 신호 분석](/blog/embedded/modern-recipes/part1-11-rs485-rs422)
 - [4-07: UART 드라이버 구현](/blog/embedded/modern-recipes/part4-07-uart-driver) — polling·인터럽트·DMA 세 방식 비교(STM32F4 USART 기준)
-- [10-05: UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) — 배선 교차·레벨·클럭 enable 점검 순서
+- [10-05: UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) — 변환기, 레지스터, 핀, `printf` 순서로 글자가 어디까지 갔는지 찾기

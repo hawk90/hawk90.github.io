@@ -2,7 +2,7 @@
 title: "GDB·LLDB 실전 팁 — STL·최적화 코드·시간 역행 디버깅"
 slug: "tools/debugging/gdb-lldb/chapter11-practical-tips"
 date: 2026-05-24T09:11:00
-description: "심볼·변수 위치·초기 설정을 확인하는 실전 순서와 GDB record/rr의 실행 조건."
+description: "print가 원하는 답을 주지 않을 때 출력 문구로 원인을 가리는 법. 잘린 출력, No symbol, <optimized out>, 멀쩡해 보이는 틀린 값, 그리고 값을 마지막에 바꾼 곳을 거꾸로 찾는 record full까지 다룹니다."
 tags: [gdb, STL, Optimization, rr]
 series: "GDB and LLDB"
 seriesOrder: 11
@@ -10,259 +10,192 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-이 장에서는 매일의 답답함을 줄여 주는 작은 팁을 모았습니다. STL 출력이 너무 길거나 짧은 문제, `-O2` 코드의 `<optimized out>`, `.gdbinit`의 기본값, 그리고 GDB 자체의 *시간 역행 디버깅*입니다. 모든 출력은 Debian 13 arm64의 GDB 16.3, lldb 19.1.7, g++ 14.2.0으로 아래 `tips.cpp`를 돌려 얻었습니다.
+원하는 줄에 멈췄고 `print`도 쳤는데, 답이 이상할 때가 있습니다. 끝이 `...`로 잘리거나, `<optimized out>`이 나오거나, 값은 나오는데 말이 안 됩니다. 이때 다시 빌드부터 하면 시간을 버리기 쉽습니다. **출력 문구마다 원인이 다르고, 다시 빌드해야 풀리는 것은 일부뿐**이기 때문입니다.
 
-```cpp title="tips.cpp (발췌)"
+이 장은 디버거가 준 답을 보고 다음에 할 일을 고르는 방법을 다룹니다.
+
+| 디버거의 답 | 뜻 | 할 일 | 다시 빌드 |
+|------|------|------|------|
+| 끝이 `...` 또는 `{...}` | 값은 있고 출력만 줄임 | 출력 한도를 바꿈 (1절) | 불필요 |
+| `No symbol "x" in current context.` | 이 자리에서 그 이름을 모름 | 멈춘 자리와 빌드 옵션을 확인하고 프레임을 옮김 (2절) | `-g`가 없었거나 매크로일 때 |
+| `<optimized out>` | 이 자리에서 값의 위치를 모름 | 자리를 옮기거나 레지스터를 읽음 (3절) | 마지막 수단 |
+| 그럴듯하지만 틀린 값 | 너무 일찍 멈췄을 수 있음 | 한 줄 진행하고 다시 봄 (4절) | 불필요 |
+| 값은 맞는데 누가 바꿨는지 모름 | `print`로는 알 수 없음 | watchpoint 또는 역방향 실행 (5절) | 불필요 |
+
+함수 이름이 `??`로 나오는 것은 실행 파일이나 디버그 정보가 맞지 않는 문제이므로 [Ch 7](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)에서 다뤘습니다.
+
+## 실습 프로그램
+
+STL 컨테이너, 매크로, 중첩 구조체, 전역 변수를 하나씩 담은 프로그램입니다. 이것을 세 가지로 빌드합니다.
+
+```cpp title="tips.cpp"
+// tips.cpp: values that a debugger shows badly
+#include <cstdio>
+#include <map>
+#include <string>
+#include <vector>
+
 #define BUF_SIZE 64
+
 struct Leaf { int id; };
 struct Mid { Leaf leaf; int weight; };
 struct Graph { Mid mid; const char* name; };
+
 int counter = 0;
 
 void bump(int step) {
     for (int i = 0; i < step; i++) counter += i;   // line 16
 }
-// main: v = {1,2,3} (reserve 4), m = {1:"one", 2:"two"}, s = "hello",
-//       huge_vector = 0..9999, graph = &g, bump(5); bump(3); printf(...)  // line 31
+
+int main() {
+    std::vector<int> v = {1, 2, 3};
+    v.reserve(4);
+    std::map<int, std::string> m = {{1, "one"}, {2, "two"}};
+    std::string s = "hello";
+    std::vector<int> huge_vector(10000);
+    for (int i = 0; i < 10000; i++) huge_vector[i] = i;
+    Graph g = {{{7}, 3}, "g"};
+    Graph* graph = &g;
+    char buf[BUF_SIZE] = {};
+    bump(5);
+    bump(3);
+    std::printf("%d %zu %zu %s %d %d %d\n", counter, v.size(), m.size(),
+                s.c_str(), huge_vector[9999], graph->mid.leaf.id, buf[0]);
+    return 0;
+}
 ```
 
-## STL — 알아서 예쁘게
-
-[Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)에서 본 대로 Debian 13에서는 libstdc++ printer가 자동으로 등록되어 별 설정 없이 이렇게 나옵니다.
-
-```text
-(gdb) print v
-$1 = std::vector of length 3, capacity 4 = {1, 2, 3}
-(gdb) print m
-$2 = std::map with 2 elements = {[1] = "one", [2] = "two"}
-(gdb) print s
-$3 = "hello"
+```bash
+g++ -g  -O0 tips.cpp -o tips        # plain debug build
+g++ -g3 -Og tips.cpp -o tips-g3     # macros, light optimization
+g++ -g  -O2 tips.cpp -o tips-O2     # release-like build
 ```
 
-자동 등록이 안 되는 환경이라면 [Ch 9](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)의 `.gdbinit` 설정으로 직접 등록합니다.
+GDB 출력은 Debian 13 arm64의 GDB 16.3과 g++ 14.2.0에서 **이 프로그램의 이전 판**으로 남긴 기록입니다. 자료형, 변수, `bump()`와 줄 번호는 같고 `main()`의 나머지는 다시 썼으므로 주소는 다르게 나옵니다. `$1`처럼 붙는 번호는 GDB가 출력마다 매기는 순번인데, 기록에서 필요한 곳만 옮겨 이어지지 않으므로 뺐습니다. LLDB 출력은 위 코드를 그대로 돌린 것입니다. GDB는 프로그램을 띄울 때 주소 무작위화(ASLR)를 끄므로(`show disable-randomization`) GDB 안에서는 주소가 매번 비슷합니다. 디버거 밖에서 실행한 로그의 주소와는 맞지 않습니다.
 
-### 벡터 내용을 N개만
+## 1. 끝이 `...`로 잘린다
 
-printer를 거치지 않고 libstdc++ 내부의 시작 포인터에서 바로 N개를 읽을 수 있습니다. `@n`은 연속한 n개 원소를 배열로 보여 주는 연산자입니다([Ch 2](/blog/tools/debugging/gdb-lldb/chapter02-basic-commands)).
-
-```text
-(gdb) print *v._M_impl._M_start@3
-$4 = {1, 2, 3}
-(gdb) print *huge_vector._M_impl._M_start@10
-$5 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
-```
-
-`_M_impl._M_start`는 libstdc++ 구현의 멤버 이름이라 libc++에서는 다릅니다. `@N`이 컨테이너의 크기를 검사해 주지는 않으므로, 유효한 저장 영역 안에서만 읽어야 합니다.
-
-### 큰 컨테이너의 머리만
-
-`set print elements N`은 printer의 출력에도 적용됩니다. 0은 무제한입니다.
+값은 메모리에 멀쩡히 있고 GDB가 화면을 아낀 것입니다. GDB는 배열이나 컨테이너의 원소를 기본 200개까지 보여 줍니다. `main`에서 한도를 20개로 줄인 기록입니다(이전 판).
 
 ```text
 (gdb) set print elements 20
 (gdb) print huge_vector
-$6 = std::vector of length 10000, capacity 10000 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19...}
-(gdb) set print elements 0
+std::vector of length 10000, capacity 10000 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19...}
 ```
 
-### 깊은 중첩
-
-`set print pretty on`은 중첩 구조를 들여쓰고, 중첩 깊이 제한은 `set print max-depth N`입니다. 예전 자료에 나오는 `set print depth`는 GDB 16.3에 없습니다.
+뒤쪽 원소를 보려고 한도를 없앨 필요는 없습니다. 볼 곳만 지정하는 편이 빠릅니다. 아래 명령은 앞에서 10개를 읽습니다.
 
 ```text
-(gdb) print *graph
-$8 = {mid = {leaf = {id = 7}, weight = 3}, name = 0xaaaaaaaa3fe0 "g"}
-(gdb) set print depth 1
-Undefined set print command: "depth 1".  Try "help set print".
+(gdb) print *huge_vector._M_impl._M_start@10
+{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+```
+
+`_M_impl._M_start`는 `std::vector`의 첫 원소를 가리키는 포인터이고, `@10`은 거기서부터 10개를 배열로 보여 달라는 뜻입니다. `*(huge_vector._M_impl._M_start + 9990)@10`처럼 쓰면 끝부분을 봅니다. 이 이름은 GCC의 표준 라이브러리(libstdc++) 내부 이름이라 다른 라이브러리에서는 다릅니다. `@`는 벡터의 크기를 검사하지 않으므로, 길이를 넘겨 읽으면 남의 메모리가 값처럼 나옵니다.
+
+구조체가 `{...}`로 접혔다면 깊이 한도입니다.
+
+```text
 (gdb) set print max-depth 1
 (gdb) print *graph
-$1 = {mid = {...}, name = 0xaaaaaaaa3fe0 "g"}
-(gdb) set print max-depth 0
-(gdb) print *graph
-$2 = {...}
+{mid = {...}, name = 0xaaaaaaaa3fe0 "g"}
 ```
 
-`max-depth 0`은 구조체를 펼치지 않는 설정입니다. 제한을 없애려면 `set print max-depth unlimited`로 복원합니다. `set print elements 0`의 무제한 의미와 혼동하지 않습니다.
+두 한도는 0의 뜻이 반대입니다. `set print elements 0`은 **무제한**이지만 `set print max-depth 0`은 **하나도 펼치지 않음**입니다. 헷갈리지 않으려면 둘 다 `unlimited`라고 적습니다. 한 번만 바꿔 보고 싶을 때는 설정 대신 옵션으로 줍니다.
 
-## "value optimized out" — 최적화 코드
-
-`-O2`로 빌드한 코드에서 변수를 찍으면 자주 만나는 메시지입니다. 같은 `tips.cpp`를 `-O2`와 `-Og`로 빌드해 `break bump` → `next` → `info locals`를 비교했습니다.
-
-| 빌드 | `break bump` | `info args` | `next` 뒤 `main`의 `info locals` |
-|------|--------------|-------------|---------------------------------|
-| `-g -O2` | `bump. (2 locations)`, `bump (step=<optimized out>)` | `step = <optimized out>` | `v`는 printer가 `value has been optimized out` 예외, `g`·`graph`·`buf` = `<optimized out>` |
-| `-g -Og` | `bump (step=step@entry=5)` | `step = 5` | `v`·`m`·`s`·`huge_vector` 모두 보임, `g = <optimized out>`, `graph = <synthetic pointer>`, `buf`는 0으로 채운 배열 |
-
-`-O2`에서는 `bump`가 `main` 안에 두 번 인라인돼 breakpoint 위치가 2곳이 됐고, `-Og`에서는 함수 하나로 남았습니다. 레지스터에 있는 값도 DWARF의 레지스터 위치 식으로 읽을 수 있고, 저장 공간이 없는 값도 상수나 재계산 식으로 표현될 수 있습니다. GDB가 현재 PC에서 유효한 위치·값을 얻지 못하면 `<optimized out>`이라고 답합니다([Ch 12](/blog/tools/debugging/gdb-lldb/chapter12-dwarf)). 대처 방법은 네 가지입니다.
-
-### 1. -Og로 다시 빌드
-
-[GCC 14.2 매뉴얼](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Optimize-Options.html)은 `-Og`를 "the optimization level of choice for the standard edit-compile-debug cycle"이라고 설명합니다. 위 표처럼 `-Og`에서는 `-O2`보다 훨씬 많은 변수가 살아남았습니다. 다만 다시 빌드한 바이너리는 사고가 난 바이너리와 다른 프로그램이므로, 원본 core에 대응하는 실행 파일을 대체해서는 안 됩니다. `-Og`도 모든 변수의 생존과 원래 실행 동작을 보장하지는 않습니다.
-
-```bash
-$ g++ -Og -g3 -fno-omit-frame-pointer ...
+```gdb
+print -elements unlimited -- huge_vector
+print -max-depth unlimited -- *graph
 ```
 
-### 2. -g3로 매크로 정보 추가
+`std::vector`가 아예 `_M_impl = {...}` 같은 내부 구조로만 나온다면 출력 한도가 아니라 pretty-printer가 없는 것입니다. 등록 방법은 [Ch 9](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)에 있습니다.
 
-GCC의 `-g3`는 매크로 정의를 디버그 정보에 더합니다. `-g`로 빌드하면 `BUF_SIZE`를 모르고, `-g3`로 빌드하면 정의 위치와 값까지 압니다. `tips-g3`에는 `.debug_macro` 섹션(37,722바이트)이 생겼습니다.
+## 2. `No symbol "x" in current context.`
+
+GDB가 지금 멈춘 자리에서 그 이름을 찾지 못했습니다. 먼저 `-g`로 빌드했는지, 원하는 함수에서 정말 멈췄는지 봅니다. `-g`가 없으면 함수 이름은 보여도 변수 이름은 없습니다. `-O2`에서는 호출이 통째로 사라져, breakpoint에 한 번도 멈추지 않고 프로그램이 끝나기도 합니다. [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)의 `factorial`이 그랬습니다.
+
+둘 다 괜찮다면 이름이 있는 프레임으로 갑니다. `bump()` 안에서 `main`의 변수 `v`를 찍으면 이 문구가 나옵니다. `up`으로 `main`에 올라가면 보입니다.
+
+매크로라면 프레임을 옮겨도 소용없습니다. 보통의 `-g`는 매크로를 디버그 정보에 넣지 않습니다. `-g3`로 빌드해야 이름과 정의한 위치가 들어갑니다.
 
 ```text
-# -g
-(gdb) info macro BUF_SIZE
-The symbol `BUF_SIZE' has no definition as a C/C++ preprocessor macro
-at <user-defined>:-1
+# built with -g
 (gdb) print BUF_SIZE
 No symbol "BUF_SIZE" in current context.
 
-# -g3
+# built with -g3
+(gdb) print BUF_SIZE
+64
 (gdb) info macro BUF_SIZE
 Defined at /root/ch11/tips.cpp:7
 #define BUF_SIZE 64
-(gdb) print BUF_SIZE
-$1 = 64
 ```
 
-### 3. 레지스터 직접 보기
+`-g3`는 매크로를 보이게 할 뿐, 다음 절의 `<optimized out>`에는 도움이 되지 않습니다.
 
-`<optimized out>`은 현재 PC에서 그 변수의 위치를 디버그 정보가 설명하지 못한다는 뜻입니다. 값이 레지스터에 아직 남아 있다면 디스어셈블리로 그 레지스터를 찾아 직접 읽습니다. [Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)의 `opt.c`에서 `break *scale+20`으로 멈춰 `print $w0`가 `x = 41`을 되살린 것이 그 예입니다. arm64에서 정수 인자는 `x0`~`x7`(AAPCS64 Table 2)에 들어오므로 함수 입구 근처에서 가장 찾기 쉽습니다.
+## 3. `<optimized out>`
 
-### 4. 인라인 함수와 PC ↔ 줄 매핑
+변수가 없어진 것이 아니라 **지금 이 명령어 위치에서** 값이 어디 있는지 디버그 정보에 적혀 있지 않다는 뜻입니다. 위치가 바뀌면 답도 바뀔 수 있습니다. 같은 `tips.cpp`를 두 가지로 빌드해 `break bump`로 멈춘 기록입니다(이전 판).
 
-`-O2`에서 인라인된 함수는 호출한 쪽 코드에 섞여 들어가 `step`이 어디로 갈지 헷갈립니다. `info line *$pc`로 현재 PC가 어느 줄에 대응하는지 확인합니다. 위 `-O2` 세션에서는 `next`로 `30 bump(3);`가 표시된 뒤의 PC가 `main()+740`이었고, `info line`은 그 주소를 16행(인라인된 `bump(3)`)으로 매핑했습니다.
+| | `-g -O2` | `-g3 -Og` |
+|------|------|------|
+| breakpoint 위치 | 2곳 | 1곳 |
+| `bump`의 `step` | `<optimized out>` | 5 |
+| `main`의 `v` | 읽지 못함 | 보임 |
+| `main`의 `g` | `<optimized out>` | `<optimized out>` |
+
+`-O2`의 2곳은 호출 두 번에 하나씩이 아닙니다. 하나는 따로 남아 있는 `bump()` 본체이고, 다른 하나는 30행의 호출 자리에 복사돼 들어간 것입니다(인라인). 29행의 `bump(5)`는 컴파일러가 미리 계산해 합쳐 버려서 멈출 자리가 없습니다. 최적화한 코드에서 breakpoint가 한 번 덜 걸린다면 이런 경우입니다. 그리고 `-Og`에서도 `g`는 보이지 않습니다. `-Og`는 보이는 변수를 늘려 주지만 전부 살려 주지는 않습니다.
+
+그래서 다시 빌드하기 전에 싼 방법부터 씁니다.
+
+1. **자리를 옮깁니다.** `next`로 한 줄 진행하거나 `up`으로 호출한 쪽에서 같은 값을 찾습니다. 인자로 넘긴 값은 호출한 쪽 변수에 남아 있을 때가 많습니다.
+2. **함수 입구에서 레지스터를 읽습니다.** arm64의 정수 인자는 `x0`부터 차례로 들어옵니다. `break *bump`처럼 `*`를 붙이면 함수의 첫 명령에 멈추고, 이때 `print $w0`가 첫 번째 `int` 인자입니다. x86-64 Linux에서는 `print $edi`입니다. 인라인된 자리에는 호출이 없으므로 이 방법을 쓸 수 없습니다.
+3. **보이는 값에서 거꾸로 계산합니다.** 디스어셈블리를 보고 남은 레지스터에서 역산합니다. [Ch 3](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)의 `scale()`이 그 예입니다.
+4. **재현할 수 있으면 `-Og`로 다시 빌드합니다.** GCC 14.2 매뉴얼이 편집·컴파일·디버깅을 반복할 때 권하는 최적화 수준입니다.
+
+4번이 마지막인 이유가 있습니다. 다시 빌드한 것은 다른 프로그램입니다. 타이밍이나 초기화되지 않은 변수 때문에 생긴 버그는 `-Og`에서 사라질 수 있고, 이미 받은 core는 새로 빌드한 파일로 읽을 수 없습니다. `-Og`에서 버그가 사라졌다면 고쳐진 것이 아니라 조건이 바뀐 것입니다.
+
+최적화한 코드에서 `next`가 줄을 오르내리면 지금 명령이 소스 몇 행인지 확인합니다. `-O2` 빌드에서 GDB는 다음 줄이 30행이라고 표시했지만, 실제 명령은 인라인된 16행이었습니다(이전 판이라 주소는 다릅니다).
 
 ```text
 (gdb) info line *$pc
 Line 16 of "tips.cpp" starts at address 0xaaaaaaaa0fa4 <main()+740> and ends at 0xaaaaaaaa0fa8 <main()+744>.
 ```
 
-## frame info — 진짜 어디서 멈췄나
+## 4. 그럴듯하지만 틀린 값
 
-인라인 호출은 디버그 정보로 만든 *논리* 프레임으로 나타납니다. `info frame`의 `inlined into frame 1` 표시로 진짜 프레임인지 구분하는 방법은 [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)에서 다뤘습니다.
-
-## .gdbinit 추천
-
-아래 설정을 `~/.gdbinit`에 넣어 두면 매번 입력하지 않아도 됩니다. 같은 내용을 `-x`로 읽혀 GDB 16.3에서 오류 없이 적용되는 것을 확인했고, 끝에 `echo`를 넣어 마지막 줄까지 실행됐는지도 봤습니다.
-
-```gdb
-# 히스토리
-set history save on
-set history filename ~/.gdb_history
-set history size 10000
-
-# 출력
-set print pretty on
-set print object on
-set print array on
-set print array-indexes on
-set print elements 200
-
-# 자동 정지 동작
-set pagination off
-set confirm off
-
-# 라이브러리 자동 로드 허용 (pretty-printer 등)
-add-auto-load-safe-path /opt/myproject/debuggers
-
-# 색
-set style sources on
-
-# follow-fork
-set follow-fork-mode parent
-set detach-on-fork on
-
-# C++ STL pretty-printer (배포판이 자동 등록하지 않은 경우, Debian 13 경로)
-python
-import sys
-sys.path.insert(0, '/usr/share/gcc/python')
-try:
-    from libstdcxx.v6.printers import register_libstdcxx_printers
-    register_libstdcxx_printers(None)
-except ImportError:
-    pass
-end
-```
+`<optimized out>`보다 위험한 경우입니다. 숫자가 나오니 믿게 됩니다. macOS의 Apple LLDB(lldb-2103)로 확인했습니다. `clang++ -std=c++17 -g -O0 tips.cpp -o tips`로 빌드하고, LLDB의 breakpoint를 함수의 첫 명령에 걸어 봤습니다.
 
 ```text
-recommended.gdbinit loaded
-(gdb) show print array-indexes
-Printing of array indexes is on.
-(gdb) show confirm
-Whether to confirm potentially dangerous operations is off.
-(gdb) print v
-$1 = std::vector of length 3, capacity 4 = {
-  [0] = 1,
-  [1] = 2,
-  [2] = 3
-}
-```
-
-`set print pretty on`과 `array-indexes on`이 함께 켜져 벡터 원소가 한 줄씩 번호와 함께 나왔습니다. `set confirm off`는 `quit`·`run`·`delete` 같은 확인 질문을 모두 없애므로, 실수로 실행 중인 프로세스를 죽이지 않도록 주의합니다.
-
-LLDB는 `~/.lldbinit`입니다. 아래는 프롤로그 생략 효과를 비교한 시험 설정이며, 일상 설정에서는 `target.skip-prologue`를 기본값 `true`로 두는 편이 소스 수준 인자 조회에 맞습니다. 네 줄 자체는 lldb 19.1.7에서 오류 없이 적용됐습니다.
-
-```text
-settings set target.skip-prologue false
-settings set stop-line-count-after 5
-settings set stop-line-count-before 5
-settings set thread-format "thread #${thread.index}: tid=${thread.id}, '${thread.name}'\n"
-```
-
-```text
+(lldb) settings set target.skip-prologue false
 (lldb) b bump
-Breakpoint 1: where = tips`bump(int) at tips.cpp:15:21, address = 0x0000000000001568
+Breakpoint 1: where = tips`bump(int) at tips.cpp:15, address = 0x00000001000005d0
 (lldb) run
-    frame #0: 0x0000aaaaaaaa1568 tips`bump(step=65535) at tips.cpp:15:21
-   10  	struct Mid { Leaf leaf; int weight; };
-...
--> 15  	void bump(int step) {
-...
-   20  	    std::vector<int> v = {1, 2, 3};
-(lldb) thread list
-Process 3068 stopped
-* thread #1: tid=0x0bfc, 'tips'
+(lldb) frame variable step
+(int) step = 1
+(lldb) next
+(lldb) frame variable step
+(int) step = 5
 ```
 
-결과에 주의할 점이 있습니다. `target.skip-prologue false` 때문에 breakpoint가 함수 첫 명령(15행, 프롤로그)에 걸렸고, 인자가 아직 스택에 저장되기 전이라 `step=65535`라는 쓰레기 값이 보였습니다. 이 줄을 빼고 기본값으로 실행하면 `bump(int) + 8 at tips.cpp:16:14`에 걸려 `step = 5`가 제대로 보였습니다. 소스 문맥은 위아래 5줄씩, `thread list`는 바꾼 `thread-format`으로 나왔습니다.
+`bump(5)`를 불렀는데 `step`이 1입니다. `-O0` 코드는 인자를 레지스터로 받아 스택에 옮긴 다음 스택에서 읽습니다. 이 준비 코드를 **프롤로그**라고 합니다. 디버그 정보는 `step`이 스택에 있다고 알려 주는데, 첫 명령에서는 아직 옮기기 전이라 그 칸에 남아 있던 값이 보인 것입니다. 한 줄 진행하자 5가 됐습니다.
 
-## 빠른 작업 — 한 줄 디버깅
+디버거는 함수 이름으로 breakpoint를 걸 때 보통 프롤로그 뒤에 멈춥니다. LLDB의 `target.skip-prologue`도 기본값이 `true`이고, 그대로 두면 `bump(int) + 8`에 멈춰 처음부터 5가 나옵니다. 그래서 이 문제는 첫 명령에 직접 멈췄을 때 만납니다. `break *bump`처럼 주소로 멈추거나, `stepi`로 함수에 막 들어선 경우입니다. 3절의 2번에서 변수 `step`이 아니라 레지스터 `$w0`를 읽으라고 한 것도 같은 이유입니다.
 
-```bash
-# 핵심 함수까지 자동으로 가서 멈춤
-$ gdb -ex 'break main' -ex 'run' --args ./my_prog arg1
+한 줄 진행해도 값이 이상하면 이번에는 디버거가 아니라 프로그램을 의심합니다. 초기화하지 않은 변수는 디버거가 정확히 읽어도 이상한 값입니다.
 
-# 배치 모드 — 한 번 실행 후 종료
-$ gdb -batch -ex 'run' -ex 'bt' --args ./my_prog
+## 5. 값은 맞는데 누가 바꿨는지 모른다
 
-# 스크립트로
-$ gdb -batch -x my_script.gdb ./my_prog
-```
+프로그램이 끝날 때 `counter`는 13입니다. 이 값을 만든 것이 어느 호출인지 알고 싶습니다.
 
-CI에서 실패를 재현해 콜스택을 출력할 때 씁니다. 이 명령의 GDB 종료 코드만으로 대상 프로그램의 실패 여부를 판단하지는 않습니다. [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)의 `crash`에 그대로 적용한 결과입니다.
+### 다시 실행할 수 있으면 watchpoint
 
-```text
-$ gdb -q -batch -ex run -ex bt --args ./crash
+`main`에 멈춘 뒤 `watch counter`를 걸고 `continue`를 반복하면 **값이 바뀔 때마다** 멈춥니다. 이 프로그램에서는 1, 3, 6, 10, 11, 13으로 여섯 번 멈춥니다. `counter`에 쓰는 것은 여덟 번이지만, `i`가 0일 때는 0을 더해 값이 그대로이므로 지나칩니다. 앞의 넷은 `bump(5)`, 뒤의 둘은 `bump(3)`입니다. 준비할 것이 없으므로 재현되는 버그라면 이것부터 씁니다. 자세한 사용법은 [Ch 5](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints)에 있습니다.
 
-Program received signal SIGSEGV, Segmentation fault.
-0x0000aaaaaaaa07b8 in deepest (n=0x0) at crash.c:6
-6	void deepest(struct node* n) { printf("%d\n", n->value); }
-#0  0x0000aaaaaaaa07b8 in deepest (n=0x0) at crash.c:6
-#1  0x0000aaaaaaaa07f0 in deeper (n=0xfffffffffa90) at crash.c:7
-#2  0x0000aaaaaaaa0818 in deep (n=0xfffffffffa90) at crash.c:8
-#3  0x0000aaaaaaaa0854 in main () at crash.c:13
-```
+### 이미 지나갔으면 `record full`
 
-core 파일이 있다면 같은 방식으로 사후 분석을 자동화합니다.
+값이 바뀌는 횟수가 많고 필요한 것은 **마지막 한 번**이라면 거꾸로 가는 편이 빠릅니다. GDB의 `record full`은 명령을 하나씩 실행하며 바뀐 레지스터와 메모리를 적어 두고, 나중에 그 기록을 되감습니다.
 
-```bash
-$ gdb -batch -ex 'bt' -ex 'info locals' -ex 'quit' ./crash crash.core > postmortem.log
-```
-
-## reverse-* — GDB 자체의 시간 역행
-
-지원되는 target에서는 GDB 자체의 기록·재생 기능을 쓸 수 있습니다. `record full`은 CPU·OS·실행 명령 지원에 제한이 있고 non-stop·비동기 실행 모드에서는 사용할 수 없으므로, 모든 타깃에서 같은 명령이 동작하는 것은 아닙니다. GDB 16.3 매뉴얼 Process Record and Replay 절에 따르면 `record full`(또는 `target record-full`)은 GDB의 소프트웨어 기록 구현으로, 재생과 역방향 실행을 지원합니다.
-
-`bump(5)`에 들어가 기록을 켜고 `finish`로 함수를 끝까지 실행한 뒤, `counter`에 watchpoint를 걸고 `reverse-continue`로 거꾸로 갔습니다.
+`bump(5)`에 들어가 기록을 켜고, 함수를 끝까지 실행한 뒤 되감은 기록입니다(이전 판).
 
 ```text
 Breakpoint 1, bump (step=5) at tips.cpp:16
@@ -270,7 +203,7 @@ Breakpoint 1, bump (step=5) at tips.cpp:16
 (gdb) finish
 main () at tips.cpp:30
 (gdb) print counter
-$1 = 10
+10
 (gdb) watch counter
 Hardware watchpoint 2: counter
 (gdb) reverse-continue
@@ -280,108 +213,104 @@ Hardware watchpoint 2: counter
 Old value = 10
 New value = 6
 0x0000aaaaaaaa1590 in bump (step=5) at tips.cpp:16
-(gdb) reverse-continue
-
-Hardware watchpoint 2: counter
-
-Old value = 6
-New value = 3
-0x0000aaaaaaaa1590 in bump (step=5) at tips.cpp:16
-(gdb) info record
-Active record target: record-full
-Replay mode:
-Lowest recorded instruction number is 1.
-Current instruction number is 57.
-Highest recorded instruction number is 85.
-Log contains 85 instructions.
-Max logged instructions is 200000.
 ```
 
-거꾸로 갈 때는 "Old"와 "New"가 시간의 역순으로 나옵니다. 첫 `reverse-continue`는 `counter`가 6에서 10이 된 마지막 쓰기(`counter += 4`) 직전으로 돌아갔고, 두 번째는 그 앞의 쓰기(3 → 6)로 돌아갔습니다. "이 값을 마지막으로 바꾼 곳"을 찾는 질문에 직접 답하는 방법입니다. 기록이 시작된 지점보다 더 거꾸로 가면 `Reached end of recorded history; stopping.`이 나옵니다.
+시간을 거꾸로 가므로 `Old`가 나중 값, `New`가 이전 값입니다. `counter`를 6에서 10으로 바꾼 마지막 쓰기를 `reverse-continue` 한 번으로 찾았습니다. 여기서 `print i`를 하면 그때의 루프 변수를 볼 수 있습니다. 한 번 더 `reverse-continue`하면 3에서 6이 된 쓰기로 갑니다.
 
-기록에는 비용이 큽니다. 매뉴얼은 `record full insn-number-max`의 기본값을 200000으로 적고, 실제로 `info record`도 `Max logged instructions is 200000`을 보여 줬습니다. 20만 번 도는 C 루프를 기록 없이와 `record full`(한도 unlimited)로 끝까지 실행해 3회 중앙값을 비교했습니다.
+되감을 수 있는 것은 **기록을 켠 뒤의 실행뿐**입니다. 기록의 처음까지 가면 `Reached end of recorded history; stopping.`이 나옵니다. 문제가 생긴 다음에 켜면 늦습니다. 모든 환경에서 되는 것도 아닙니다. GDB가 지원하는 CPU와 Linux에서만 되고, 기록할 줄 모르는 명령을 만나면 오류를 내고 멈춥니다. non-stop이나 비동기 실행 모드에서도 쓸 수 없습니다.
 
-| 실행 | 중앙값 | 기록된 명령 수 |
+기록은 매우 느립니다. 20만 번 도는 C 루프를 세 번씩 실행한 중앙값입니다.
+
+| 실행 | 시간 | 기록한 명령 수 |
 |------|--------|----------------|
-| `break main` → `run` → `continue` | 0.083 s | — |
-| 같은 순서 + `record full` | 147.159 s | 3,202,078 |
+| 기록 없음 | 0.083초 | — |
+| `record full` | 147.159초 | 3,202,078 |
 
-이 과거 측정 조건에서는 같은 실행이 약 1,800배 느려졌습니다. 다른 CPU·가상화·명령 구성에 적용하는 고정 배율은 아닙니다. `record full`은 짧은 구간을 정해 놓고 그 안에서만 씁니다.
+이 실행에서는 약 1,800배입니다. 한도도 있습니다. 기본으로 최근 200,000개 명령만 보관하고, 가득 차면 멈춰서 계속할지 묻습니다. 계속하면 오래된 기록부터 지웁니다. 위 루프는 `set record full insn-number-max unlimited`로 한도를 풀고 쟀습니다. 그래서 프로그램 전체가 아니라 **의심하는 함수 바로 앞에서 켜고, 지나면 `record stop`으로 끕니다.** 다른 스레드와의 타이밍이 얽힌 버그는 느려진 만큼 재현되지 않을 수도 있습니다.
 
-## rr — 진짜 time-travel
+### 긴 실행이나 가끔 나는 버그는 rr
 
-긴 실행을 기록해야 한다면 [rr](https://rr-project.org/)이 대안입니다. [Ch 6](/blog/tools/debugging/gdb-lldb/chapter06-multithread-multiprocess)에서 정리한 대로 rr은 하드웨어 성능 카운터가 필요하고, 이 시리즈의 QEMU HVF 게스트에서는 rr 5.9.0이 CPU를 인식하지 못해 실행되지 않았습니다. 지원 CPU·VM 조건은 rr README의 System requirements를 봅니다.
+[rr](https://rr-project.org/)은 실행 전체를 먼저 기록하고, 그 기록을 GDB에서 몇 번이고 되감는 별도 도구입니다. 한 번만 잡아 기록하면 같은 실행이 매번 똑같이 재생되므로, 열 번에 한 번 나는 버그에 맞습니다. Linux에서 하드웨어 성능 카운터를 쓸 수 있어야 하고 지원하는 CPU가 정해져 있습니다. 쓰는 법과 제약은 [Ch 6](/blog/tools/debugging/gdb-lldb/chapter06-multithread-multiprocess)에 정리했습니다.
 
-## 자주 만나는 함정 모음
+## 답을 덜 헤매게 하는 설정
 
-이 시리즈에서 직접 만난 증상과 원인입니다.
+### `.gdbinit`
 
-| 증상 | 원인 / 해법 | 본 곳 |
-|------|-------------|-------|
-| `??` 함수 이름 | 해당 주소의 함수 심볼·이미지 매핑을 찾지 못함. `-g`로 빌드하거나 별도 debuginfo(`set debug-file-directory`, debuginfod) | Ch 4, Ch 7 |
-| `<optimized out>` | 최적화로 위치 정보 없음. `-Og` 또는 레지스터 직접 보기 | 이 장, Ch 3 |
-| `No symbol "x" in current context` | 스코프 밖이거나 `-O2`로 사라짐 | Ch 1, 이 장 |
-| breakpoint가 여러 곳에 걸림 | 인라인 사본마다 위치가 생김 (`bump. (2 locations)`) | 이 장 |
-| breakpoint 조건이 무시되고 매번 멈춤 | 디버그 타입 없는 함수(`strcmp`)를 조건에 씀. 캐스팅 또는 `$_streq` | Ch 2 |
-| 디버거 아래와 밖에서 주소가 다름 | GDB가 ASLR을 끔(`set disable-randomization`, 기본 on) | Ch 4 |
-| 무시하도록 설정한 시그널에도 멈춤 | GDB가 먼저 받음. `handle SIGPIPE nostop noprint` | Ch 5 |
+매번 치는 설정은 `~/.gdbinit`에 넣습니다. 기본값과 다른 것만 골랐습니다.
 
-## 빌드 옵션 권장 정리
+```gdb
+# keep command history between sessions
+set history save on
+set history size 10000
+
+# one member or element per line, with its index
+set print pretty on
+set print array on
+set print array-indexes on
+
+# no "Type <RET> for more" and no "are you sure?" questions
+set pagination off
+set confirm off
+```
+
+벡터가 번호와 함께 한 줄에 하나씩 나옵니다.
+
+```text
+(gdb) print v
+std::vector of length 3, capacity 4 = {
+  [0] = 1,
+  [1] = 2,
+  [2] = 3
+}
+```
+
+구조체를 펼치는 것은 `print pretty`, 배열과 벡터를 펼치는 것은 `print array`입니다. `set confirm off`는 실행 중인 프로그램을 끝낼 때도 묻지 않습니다. 운영 중인 프로세스에 붙는 일이 있다면 이 줄은 뺍니다.
+
+### 같은 질문은 스크립트로
+
+같은 자리에 멈춰 같은 값을 보는 일이 세 번째라면 파일로 남깁니다. `-batch`는 명령을 다 실행하고 GDB를 끝냅니다.
+
+```gdb title="counter.gdb"
+break bump
+run
+finish
+print counter
+```
 
 ```bash
-# 평소 디버깅 빌드
--O0 -g3 -fno-omit-frame-pointer -fno-inline -fno-optimize-sibling-calls
-
-# 최적화했지만 디버깅도 해야 할 때
--Og -g3 -fno-omit-frame-pointer
-
-# 프로덕션 + 별도 debuginfo
--O2 -g                          # 컴파일
-$ objcopy --only-keep-debug a.out a.debug
-$ strip --strip-debug a.out
-$ objcopy --add-gnu-debuglink=a.debug a.out
+gdb -q -batch -x counter.gdb ./tips
 ```
 
-`-fno-optimize-sibling-calls`는 [Ch 4](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)에서 tail call로 사라지던 `helper`를 진짜 프레임으로 되돌렸습니다. 마지막 묶음의 `--add-gnu-debuglink`는 파일 이름과 CRC로 찾는 방식이고, build-id로 찾는 방식은 별개라는 점은 [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)과 [Ch 7](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)에서 실제로 확인했습니다.
+CI(자동 빌드·테스트 서버)에서 콜스택을 남길 때도 같은 방식입니다. `gdb -q -batch -ex run -ex bt --args ./my_prog arg1`은 프로그램이 죽으면 그 자리의 스택을 찍고 끝납니다. 다만 이 명령의 종료 코드로 프로그램의 성공과 실패를 판단하지 않습니다. 테스트의 합격 여부는 디버거 없이 실행한 결과로 정합니다.
 
-## 마지막으로 — 더 깊게
+### 빌드 옵션
 
-이 시리즈 다음에 이어 볼 만한 이 블로그의 시리즈입니다.
+| 목적 | 옵션 |
+|------|------|
+| 평소 디버깅 | `-O0 -g3` |
+| 최적화한 코드에서만 나는 버그 | `-O2 -g3`로 먼저 보고, 재현되면 `-Og -g3` |
+| 배포 | `-O2 -g`로 빌드한 뒤 디버그 정보를 떼어 보관 |
 
-- [Sanitizers](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan) — ASan·UBSan·TSan으로 메모리·UB·race를 *실행하면서* 잡습니다. 디버거의 짝입니다.
-- [Valgrind](/blog/tools/debugging/valgrind/chapter02-memcheck) — 다시 빌드하지 않고 Memcheck·Helgrind로 검사합니다.
-- [Postmortem](/blog/tools/debugging/postmortem/chapter01-core-generation) — core 수집과 debuginfod 운영을 더 깊게 다룹니다.
-- [DWARF & ELF 내부](/blog/tools/debugging/dwarf-elf/chapter01-elf-overview) — [Ch 12](/blog/tools/debugging/gdb-lldb/chapter12-dwarf)의 디버그 정보를 바이트 단위로 엽니다.
+배포용도 `-g`를 붙여 빌드합니다. 디버그 정보는 배포 파일에서 떼어 낼 수 있고, 떼어 둔 파일이 있어야 사고 때 이름과 줄 번호를 볼 수 있습니다. 떼는 명령은 [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)에 있습니다.
 
 ## 정리
 
-- STL은 `print`로 충분하고, 길면 `set print elements`, 깊으면 `set print max-depth`(GDB 16.3에 `set print depth`는 없음)로 줄입니다.
-- `-O2`에서는 인자·지역 변수 다수가 `<optimized out>`이었고, `-Og`에서는 대부분 보였습니다.
-- `-g3`는 `.debug_macro`를 더해 `info macro`·`print BUF_SIZE`를 가능하게 합니다.
-- 추천 `.gdbinit`은 GDB 16.3에서 끝까지 오류 없이 적용됐습니다. LLDB의 `skip-prologue false`는 이번 스택 인자 저장 전 중단에서 잘못된 인자를 보였으므로 기본값과 비교해야 합니다.
-- `record full` + `watch` + `reverse-continue`로 마지막 쓰기를 거꾸로 찾습니다. 대신 20만 회 루프에서 약 1,800배 느렸습니다.
-- 함정 표의 증상은 모두 이 시리즈에서 직접 재현한 것입니다.
+디버거의 답이 이상하면 문구부터 읽습니다.
 
-다음 Ch 12에서는 이 증상들을 디버그 정보(DWARF)의 실제 내용과 연결합니다.
+- `...`와 `{...}`는 출력 한도입니다. 볼 범위를 지정하거나 `-elements`, `-max-depth`를 줍니다.
+- `No symbol`은 `-g`와 멈춘 자리부터 확인하고 프레임을 옮깁니다. 매크로면 `-g3`로 빌드합니다.
+- `<optimized out>`은 자리를 옮기고, 레지스터를 읽고, 그래도 안 되면 `-Og`로 다시 빌드합니다. `-Og`도 모든 변수를 살리지는 않습니다.
+- 함수 첫 명령에서 본 인자 값은 믿지 않습니다. 한 줄 진행하고 다시 봅니다.
+- 누가 바꿨는지는 재현되면 `watch`, 짧은 구간의 마지막 쓰기는 `record full`, 가끔 나는 버그는 rr로 찾습니다.
 
-## 관련 항목 (시리즈 전체)
+## 다음 장 예고
 
-- [Ch 1: 소개와 설치](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)
-- [Ch 2: 기본 명령 — 10가지](/blog/tools/debugging/gdb-lldb/chapter02-basic-commands)
-- [Ch 3: 상태 검사](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state)
-- [Ch 4: 콜스택과 프레임](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames)
-- [Ch 5: 브레이크포인트와 워치포인트](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints)
-- [Ch 6: 멀티스레드 / 멀티프로세스](/blog/tools/debugging/gdb-lldb/chapter06-multithread-multiprocess)
-- [Ch 7: core dump 분석](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)
-- [Ch 8: 원격 / 임베디드 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging)
-- [Ch 9: Python 스크립팅](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)
-- [Ch 10: TUI / 프런트엔드](/blog/tools/debugging/gdb-lldb/chapter10-tui-frontends)
-- 다음: [Ch 12: DWARF 디버그 정보](/blog/tools/debugging/gdb-lldb/chapter12-dwarf)
+[Ch 12: DWARF 디버그 정보](/blog/tools/debugging/gdb-lldb/chapter12-dwarf)는 `<optimized out>`이 나오는 이유를 디버그 정보에서 직접 확인합니다. 변수마다 "어느 명령 구간에서는 어느 레지스터에 있다"는 목록이 적혀 있고, 그 목록의 빈 구간이 이 장에서 본 문구가 됩니다.
 
-## 외부 자료
+## 관련 항목
 
-- [Sanitizer 시리즈](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)
-- [Valgrind 시리즈](/blog/tools/debugging/valgrind/chapter02-memcheck)
-- [rr 프로젝트](https://rr-project.org/)
-- [GDB 공식 매뉴얼](https://sourceware.org/gdb/current/onlinedocs/gdb.html/)
-- [LLDB 튜토리얼](https://lldb.llvm.org/use/tutorial.html)
+- [Ch 3: 디버거로 상태 들여다보기](/blog/tools/debugging/gdb-lldb/chapter03-inspecting-state) — 레지스터에서 사라진 값을 역산하는 예
+- [Ch 5: Breakpoint와 Watchpoint](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints) — watchpoint의 범위와 하드웨어 한도
+- [Ch 7: Core Dump 분석](/blog/tools/debugging/gdb-lldb/chapter07-core-dump) — 프로그램이 이미 죽었을 때
+- [ASan과 UBSan 실전 설정](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan) — 값이 망가지는 순간을 실행 중에 잡는 도구
+- [GDB 매뉴얼: Print Settings](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Print-Settings.html), [Process Record and Replay](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Process-Record-and-Replay.html)

@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  cell/.style={rectangle, draw=nodebord, line width=0.4pt, minimum width=13mm, minimum height=9mm, inner sep=2pt, font=\sffamily\footnotesize, align=center},
+  freeC/.style={cell, fill=white},
+  uart/.style={cell, fill=clifill, draw=clibord},
+  tim/.style={cell, fill=okfill, draw=okbord},
+  lost/.style={cell, fill=warnfill, draw=warnbord},
+  ptr/.style={font=\sffamily\bfseries\footnotesize, text=focusc},
+  what/.style={font=\sffamily\footnotesize, align=right, anchor=east}
+]
+% row 1
+\node[what] at (-1.1, 0) {UART가 101을 0번 칸에\\[2pt]썼고 head는 아직 0};
+\node[uart] at (0,0) {101};
+\foreach \i in {1,2,3} \node[freeC] at (\i*1.4,0) {};
+\draw[arr, draw=focusc] (0,1.0) node[ptr, above] {head} -- (0,0.5);
+% row 2
+\node[what] at (-1.1, -2.6) {타이머가 끼어들어 0번부터\\[2pt]세 개를 넣고 head = 3};
+\foreach \i/\v in {0/201,1/202,2/203} \node[tim] at (\i*1.4,-2.6) {\v};
+\node[freeC] at (4.2,-2.6) {};
+\draw[arr, draw=focusc] (4.2,-1.6) node[ptr, above] {head} -- (4.2,-2.1);
+% row 3
+\node[what] at (-1.1, -5.2) {UART가 돌아와 미리 계산한\\[2pt]head = 1을 저장};
+\node[tim] at (0,-5.2) {201};
+\foreach \i/\v in {1/202,2/203} \node[lost] at (\i*1.4,-5.2) {\v};
+\node[freeC] at (4.2,-5.2) {};
+\draw[arr, draw=focusc] (1.4,-4.2) node[ptr, above] {head} -- (1.4,-4.7);
+\node[font=\sffamily\footnotesize, anchor=west] at (5.1,-5.2) {읽히는 것은 201뿐};
+\end{tikzpicture}
+\end{document}

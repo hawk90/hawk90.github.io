@@ -33,13 +33,13 @@ FreeRTOS **V11.2.0**의 mutex는 Queue 구조를 사용하지만, 소유 task·�
 
 일반 `xSemaphoreTake()`는 `xQueueSemaphoreTake()`로 연결됩니다(3-02). mutex를 획득하면 `pvTaskIncrementMutexHeldCount()`로 holder를 기록하고 보유 수를 올리며(`queue.c` L1702-L1706), 이미 잠겨 있어 block해야 할 때만 `xTaskPriorityInherit()`가 동작합니다(L1787-L1791). timeout 0으로 즉시 실패하는 요청은 상속을 일으키지 않습니다.
 
-recursive API `xQueueTakeMutexRecursive()`(L818)는 holder가 자기 자신이면 `uxRecursiveCallCount`만 올리고(L833), 아니면 공통 `xQueueSemaphoreTake()`를 부릅니다(L840). 일반 mutex를 같은 task가 다시 take하면 이 분기가 없어 자기 자신을 기다립니다(1-08의 `mutex-check.c`: timeout 0에서 `pdFALSE`).
+recursive API `xQueueTakeMutexRecursive()`(L818)는 holder가 자기 자신이면 `uxRecursiveCallCount`만 올리고(L833), 아니면 공통 `xQueueSemaphoreTake()`를 부릅니다(L840). 일반 mutex를 같은 task가 다시 take하면 이 분기가 없어 자기 자신을 기다립니다([1-08](/blog/embedded/rtos/practical-internals/part1-08-mutex)의 표에서 "같은 task가 또 take"한 경우).
 
 ## Give와 소유자 위반
 
 recursive give `xQueueGiveMutexRecursive()`(L759)는 현재 task가 holder인지 확인하고(L774), 아니면 `pdFAIL`을 돌려줍니다(L803). holder라면 count를 줄이고, 0이 될 때만 공통 send 경로로 실제 release합니다(L786). 내부 횟수만 줄어든 상태에서는 다른 task가 획득할 수 없습니다.
 
-일반 `xSemaphoreGive()`는 다릅니다. non-owner가 부르면 `xTaskPriorityDisinherit()`의 `configASSERT( pxTCB == pxCurrentTCB )`에서 멈추고(1-08의 QEMU 실험: `tasks.c` line 6755), `configASSERT`가 없는 빌드에서는 검사 없이 진행합니다. recursive 쪽만 오류를 *반환*으로 알려 줍니다.
+일반 `xSemaphoreGive()`는 다릅니다. non-owner가 부르면 `xTaskPriorityDisinherit()`의 `configASSERT( pxTCB == pxCurrentTCB )`에서 멈추고(`tasks.c` L6755), `configASSERT`가 없는 빌드에서는 검사 없이 진행합니다. recursive 쪽만 오류를 *반환*으로 알려 줍니다.
 
 ## 작은 예제 — 일반·재귀 Mutex 계약
 
@@ -81,7 +81,7 @@ recursive give by a task that does not own r -> 0
 
 block한 높은 priority task 때문에 낮은 priority의 **holder**가 boost됩니다. 대기자의 priority를 holder 쪽으로 낮추는 동작이 아닙니다. base priority 0도 정상 priority입니다.
 
-복원 경로는 둘입니다. 일반 give의 `xTaskPriorityDisinherit()`는 `uxMutexesHeld`가 0이 될 때만 base priority로 돌아갑니다(1-08의 QEMU 실험). waiter가 timeout으로 떠날 때는 `vTaskPriorityDisinheritAfterTimeout()`(`tasks.c` L6836)이 남은 waiter 중 가장 높은 priority와 base 중 큰 값으로 낮추되, holder가 mutex를 **하나만** 들고 있을 때만 그렇게 합니다. 원문 주석은 "Only disinherit if no other mutexes are held. This is a simplification in the priority inheritance implementation."입니다(L6865-L6871).
+복원 경로는 둘입니다. 일반 give의 `xTaskPriorityDisinherit()`는 `uxMutexesHeld`가 0이 될 때만 base priority로 돌아갑니다(1-08의 실험). waiter가 timeout으로 떠날 때는 `vTaskPriorityDisinheritAfterTimeout()`(`tasks.c` L6836)이 남은 waiter 중 가장 높은 priority와 base 중 큰 값으로 낮추되, holder가 mutex를 **하나만** 들고 있을 때만 그렇게 합니다. 원문 주석은 "Only disinherit if no other mutexes are held. This is a simplification in the priority inheritance implementation."입니다(L6865-L6871).
 
 같은 QEMU 프로그램의 뒷부분이 이 조건을 보여 줍니다. low가 m1(그리고 두 번째에는 m2까지)을 쥔 채 일하고, hi가 m1을 timeout 5로 기다립니다.
 
@@ -100,7 +100,7 @@ mutex를 하나 쥐었을 때는 hi가 timeout으로 떠나자 low가 1로 내�
 
 ## ISR에서 금지되는 이유
 
-ISR은 task가 아니라서 holder로 기록될 TCB가 없고, block해서 기다릴 수도 없습니다. 그래서 FreeRTOS mutex에는 FromISR take/give를 쓰지 않습니다. `SemaphoreHandle_t`가 같은 타입이라 **컴파일은 성공합니다.** 1-08의 QEMU 실험에서 TakeFromISR은 `pdTRUE`를 돌려주고 holder 없는 mutex를 만들었고, task가 쥔 mutex의 GiveFromISR은 `queue.c` line 1356의 assert에 걸렸습니다.
+ISR은 task가 아니라서 holder로 기록될 TCB가 없고, block해서 기다릴 수도 없습니다. 그래서 FreeRTOS mutex에는 FromISR take/give를 쓰지 않습니다. `SemaphoreHandle_t`가 같은 타입이라 **컴파일은 성공합니다.** 1-08의 실험에서 TakeFromISR은 `pdTRUE`를 돌려주고 holder 없는 mutex를 만들었고, task가 쥔 mutex의 GiveFromISR은 `queue.c` line 1356의 assert에 걸렸습니다.
 
 ISR과 task 사이의 신호는 semaphore·notification·queue로 전달합니다. ISR과 공유하는 짧은 상태는 `taskENTER_CRITICAL_FROM_ISR()`로 보호합니다(3-01).
 
@@ -108,7 +108,7 @@ ISR과 task 사이의 신호는 semaphore·notification·queue로 전달합니�
 
 A가 X→Y, B가 Y→X 순서로 잠그면 circular wait가 가능합니다. 공통 lock order를 정하고 예외 경로에서도 보유 자원을 반납해야 합니다. priority inheritance는 소유자가 실행될 기회를 돕지만 circular wait를 해결하지는 않습니다.
 
-유한 timeout은 호출자의 기다림을 제한할 뿐 deadlock을 진단하지는 않습니다. 1-08의 QEMU 실험에서 B가 timeout으로 Y를 놓자 A가 진행했지만, B는 결국 일을 하지 못했습니다. 정상적인 긴 보유도 timeout을 만들므로 timeout만으로 deadlock이라고 판정할 수 없습니다. hold time은 RTA의 blocking 항으로 들어갑니다(1-10).
+유한 timeout은 호출자의 기다림을 제한할 뿐 deadlock을 진단하지는 않습니다. B가 timeout으로 물러나며 쥐고 있던 Y를 놓으면 A는 진행하지만, B는 하려던 일을 하지 못한 채입니다([3-10](/blog/embedded/rtos/practical-internals/part3-10-deadlock)). 정상적인 긴 보유도 timeout을 만들므로 timeout만으로 deadlock이라고 판정할 수 없습니다. hold time은 RTA의 blocking 항으로 들어갑니다(1-10).
 
 ## Static Allocation과 수명
 

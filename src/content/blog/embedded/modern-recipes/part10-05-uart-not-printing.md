@@ -2,7 +2,7 @@
 title: "UART 안 찍힐 때 — Bare-metal 체크리스트"
 slug: "embedded/modern-recipes/part10-05-uart-not-printing"
 date: 2026-04-19T09:04:00
-description: "UART가 안 찍힐 때 접지·교차·프레임·AF·클럭·UE/TE·baud·캡처·코드 실행을 차례로 점검하고, QEMU STM32L475에서 TE 누락과 semihosting 빌드의 동작을 실제로 확인합니다."
+description: "UART 터미널에 한 글자도 안 나올 때 길을 네 구간으로 나눠 끊긴 곳을 찾습니다. TX와 RX를 이어 PC 쪽을 확인하고, HAL의 반환값과 레지스터, 핀 토글, printf의 줄바꿈과 _write까지 차례로 가립니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 115
 tags: [recipes, uart, debugging, bare-metal]
@@ -12,274 +12,377 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"UART가 안 찍힐 때는 전기, 핀, 클럭, 주변장치 enable, baud, 코드 순으로 위에서부터 점검합니다."** 아래 단계 중 USART 설정이 출력에 미치는 영향은 QEMU의 STM32L475 머신에서 직접 확인했고, 보드에서는 실행하지 않았습니다.
+> **한 글자도 안 나오면 PC 쪽부터 확인하고 보드 쪽으로 거슬러 올라갑니다.** 변환기의 TX와 RX를 이어 보면 PC 쪽이, `HAL_UART_Transmit()`의 반환값과 레지스터를 보면 USART가, 핀을 1초마다 뒤집어 보면 전선이 살아 있는지 갈립니다.
 
-## Step 1: 전기·접지
+## 어떤 상황에서 쓰나
 
-- [ ] USB-UART 변환기의 GND와 보드 GND가 연결되어 있는가
-- [ ] 보드 전원이 켜져 있고 전압이 정상인가(멀티미터)
-- [ ] 송신만 확인할 때는 보드 TX→수신기 RX와 GND, 양방향이면 반대 방향 신호도 연결했는가
-- [ ] 변환기 신호 레벨이 보드 I/O 전압과 맞는가
+새 보드에 펌웨어를 굽고 터미널을 열었습니다. 첫 줄로 `hello`가 나와야 하는데 화면이 비어 있습니다. 펌웨어가 안 도는 것일 수도 있고, 핀 설정이 빠졌거나 전선이 뒤바뀌었거나, PC에서 다른 포트를 열었을 수도 있습니다. 어느 쪽이든 화면은 똑같이 비어 있습니다.
 
-UART는 두 신호선의 전압을 *각자의 GND에 대해* 읽습니다. GND를 잇지 않으면 수신 측이 보는 전압에 기준이 없습니다. 호환 레벨은 입력 VIH/VIL·출력 VOH/VOL과 전원 조건으로 판단합니다. 절대 최대 정격은 정상 동작 권장 전압이 아닙니다. [1-03](/blog/embedded/modern-recipes/part1-03-gpio-internals)의 DS8626 Table 11 수치도 손상 한계이며, FT 핀의 5 V 허용 여부는 analog 설정·전원 유무·주입 전류 등 해당 핀 조건을 함께 확인합니다. RS-232 레벨을 MCU logic pin에 직접 연결하지 않습니다.
+이 글의 질문은 **글자가 어디까지 갔는가**입니다. 예로 드는 구성은 STM32F407의 USART1(TX는 PA9, RX는 PA10), 115200 baud, USB-UART 변환기입니다. 코드는 ST HAL v1.8.6을 씁니다. 코드는 컴파일했고 HAL이 쓰는 레지스터 값과 `printf`의 동작은 CPU 에뮬레이터에서 확인했습니다. 실제 보드에서는 실행하지 않았습니다.
 
-## Step 2: TX·RX 교차
+글자가 나오기는 하는데 깨진다면 [맨 뒤의 표](#글자는-나오는데-깨진다면)로 바로 갑니다. 보드가 켜지지도 않는 것 같으면 [10-06](/blog/embedded/modern-recipes/part10-06-boot-failure)이 먼저입니다.
 
-보드의 TX는 변환기의 RX로, 보드의 RX는 변환기의 TX로 갑니다. 핀 이름은 각 장치 *자신의* 방향을 나타내므로, 이름이 같은 핀끼리 이으면 TX끼리 마주 보게 됩니다. 변환기 쪽 라벨이 어느 기준인지는 그 변환기 문서에서 확인하고, 출력끼리 충돌시키지 않도록 전원을 끄고 pinout을 확인한 뒤 배선을 고칩니다.
+## 글자가 지나는 길을 넷으로 나눕니다
 
-## Step 3: 프레임 설정 맞추기
+`printf`로 찍은 글자는 아래 길을 지나 화면에 닿습니다. 네 점검은 서로 다른 구간을 맡습니다.
 
-- [ ] 양쪽 baud가 같은가
-- [ ] 8N1(데이터 8, 패리티 없음, stop 1)로 같은가
-- [ ] 흐름 제어(CTS/RTS)를 양쪽 다 끄거나 다 켰는가
+![printf에서 HAL, USART1, PA9 핀, 전선, 변환기, PC 터미널로 이어지는 길. 점검 1은 변환기와 PC, 점검 2는 HAL과 USART1, 점검 3은 핀과 전선, 점검 4는 printf를 확인함](/images/blog/modern-recipes/diagrams/part10-05-tx-path.svg)
+
+번호는 확인하기 쉬운 순서입니다. 점검 1은 보드 없이 1분이면 끝나고, 여기서 걸리면 펌웨어를 아무리 고쳐도 소용이 없습니다. 고장이 둘 이상일 수도 있으므로, 하나를 고쳤는데도 조용하면 다음 점검으로 넘어갑니다.
+
+## 점검 1: 변환기의 TX와 RX를 잇습니다
+
+변환기를 보드에서 떼고, 변환기의 TX와 RX 핀을 점퍼선으로 서로 잇습니다. 터미널에서 친 글자가 변환기를 한 바퀴 돌아오게 하는 것입니다. pyserial(`pip install pyserial`)에 들어 있는 `miniterm`은 친 글자를 스스로 보여 주지 않으므로, 화면에 보이는 글자는 돌아온 글자입니다.
 
 ```bash
-# Linux 측 (USB-UART): 115200 8N1, 흐름 제어 없음
-stty -F /dev/ttyUSB0 raw -echo 115200 cs8 -parenb -cstopb -crtscts -ixon -ixoff
-screen /dev/ttyUSB0 115200
+python3 -m serial.tools.list_ports                     # find the adapter
+python3 -m serial.tools.miniterm /dev/ttyUSB0 115200   # 8N1, no flow control
 ```
 
-STM32 HAL에서는 같은 설정을 핸들 구조체에 넣습니다.
+포트 이름은 변환기와 운영체제에 따라 `/dev/ttyACM0`, `/dev/cu.usbserial-…`, `COM3`처럼 다릅니다.
 
-```c
-huart1.Init.BaudRate = 115200;
-huart1.Init.WordLength = UART_WORDLENGTH_8B;
-huart1.Init.StopBits = UART_STOPBITS_1;
-huart1.Init.Parity = UART_PARITY_NONE;
-huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
-```
+| 결과 | 뜻 | 다음 |
+|---|---|---|
+| 글자가 보이고, 점퍼를 빼면 안 보임 | 포트, 드라이버, 변환기가 정상 | 점검 2 |
+| 포트가 열리지 않음 | 권한이 없거나 다른 프로그램이 사용 중 | 오류 메시지대로 고침 |
+| 열리는데 글자가 안 보임 | 다른 포트를 열었거나 변환기, 점퍼, 드라이버의 문제 | 변환기를 뽑았다 꽂으며 목록에서 사라지는 포트를 찾음 |
+| 점퍼를 빼도 글자가 보임 | 터미널이 친 글자를 스스로 보여 줌(local echo) | echo를 끄고 다시 |
 
-## Step 4: 핀의 Alternate Function
+보내는 쪽과 받는 쪽이 같은 변환기라 속도를 잘못 골라도 글자는 돌아옵니다. 이 점검은 baud가 맞다는 증거는 아닙니다.
 
-USART 신호를 핀으로 내려면 그 핀을 alternate function으로 바꾸고 AF 번호를 골라야 합니다. STM32F407에서 USART1_TX는 PA9의 AF7입니다(DS8626 alternate function 표, HAL `GPIO_AF7_USART1` = 0x07).
+### 다시 연결할 때 볼 것
 
-```c
-GPIO_InitTypeDef gpio = {0};
-gpio.Pin = GPIO_PIN_9 | GPIO_PIN_10;
-gpio.Mode = GPIO_MODE_AF_PP;
-gpio.Pull = GPIO_PULLUP;
-gpio.Speed = GPIO_SPEED_FREQ_HIGH;
-gpio.Alternate = GPIO_AF7_USART1;
-HAL_GPIO_Init(GPIOA, &gpio);
-```
+보드에 다시 이을 때는 전원을 끄고 세 가지를 확인합니다.
 
-HAL v1.8.6 `stm32f4xx_hal_uart.c`의 사용법 주석은 `HAL_UART_MspInit()`에서 할 일을 순서대로 적습니다. USART 클럭을 켜고, GPIO 클럭을 켜고, TX/RX 핀을 "alternate function pull-up"으로 설정합니다. 위 코드의 `GPIO_PULLUP`은 이 주석을 따른 것입니다.
+- **교차:** 보드의 TX는 변환기의 RX로 갑니다. 핀 이름은 각 장치가 자기 기준으로 붙인 것이라, 같은 이름끼리 이으면 출력끼리 부딪칩니다. 라벨의 기준이 모호하면 변환기 문서를 봅니다.
+- **GND:** 받는 쪽은 신호의 전압을 자기 GND를 기준으로 읽습니다. TX 한 가닥만 이으면 기준이 없습니다.
+- **전압:** 변환기의 신호가 3.3 V인지 봅니다. 5 V 신호를 PA10에 넣어도 되는지는 핀의 조건을 따져야 합니다([1-03](/blog/embedded/modern-recipes/part1-03-gpio-internals)).
 
-## Step 5: 클럭과 주변장치 enable
+> ⚠️ RS-232 포트의 신호는 MCU 핀에 직접 잇지 않습니다. 신호 전압이 MCU의 허용 범위를 넘습니다. 사이에 RS-232 트랜시버가 있어야 합니다.
 
-```c
-__HAL_RCC_USART1_CLK_ENABLE();
-__HAL_RCC_GPIOA_CLK_ENABLE();
-```
+보드에 달린 USB 커넥터로 시리얼을 받는다면, 그 USB가 **어느 USART에 이어졌는지**도 회로도에서 봅니다. Nucleo-F446RE에서 Zephyr는 콘솔을 USART2(PA2·PA3)에 둡니다([Zephyr 보드 문서](https://docs.zephyrproject.org/4.0.0/boards/st/nucleo_f446re/doc/index.html)). 이런 보드에서 USART1로 보내면 점검 2를 깨끗하게 통과하고도 화면은 비어 있습니다.
 
-같은 HAL 주석이 첫 단계로 USART 클럭 enable을 듭니다. 그 다음이 USART 자체의 enable입니다. 레지스터 수준에서는 `CR1`의 `UE`(USART enable)와 `TE`(transmitter enable)가 모두 켜져야 TX가 동작합니다. 이 차이를 QEMU 11.1.3의 `b-l475e-iot01a`(STM32L475)에서 확인했습니다. USART1 출력을 파일로 받고, 같은 코드를 `TE`를 빼고, 또 RCC enable을 빼고 빌드했습니다.
+## 점검 2: HAL이 무엇을 돌려줬는지 봅니다
 
-```c
-// uart_l4.c — bounded emulator probe, not a complete physical GPIO/clock setup
-#include "stm32l4xx.h"
-#include <stdbool.h>
-void sh_exit(int);
-void pr(const char *, ...);
+이번에는 `printf`를 빼고 HAL을 직접 부릅니다. 인터럽트와 DMA도 쓰지 않습니다. 그래야 틀릴 수 있는 곳이 가장 적습니다.
 
-static bool wait_flag(uint32_t flag) {
-    for (unsigned attempts = 0; attempts < 100000u; ++attempts)
-        if (USART1->ISR & flag) return true;
-    return false;                              /* instruction budget, not a wall-clock timeout */
-}
-static bool uart1_putc(char c) {
-    if (!wait_flag(USART_ISR_TXE)) return false;
-    USART1->TDR = (uint8_t)c;
-    return true;
-}
-static bool uart1_puts(const char *s) {
-    while (*s) if (!uart1_putc(*s++)) return false;
-    return true;
+```c title="uart_probe.c"
+#include "stm32f4xx_hal.h"
+
+UART_HandleTypeDef huart1;
+volatile int tx_result = -1;              /* -1: HAL_UART_Transmit() never returned */
+
+void HAL_UART_MspInit(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance != USART1) return;
+    __HAL_RCC_USART1_CLK_ENABLE();
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    GPIO_InitTypeDef gpio = {
+        .Pin = GPIO_PIN_9 | GPIO_PIN_10,  /* PA9 = TX, PA10 = RX */
+        .Mode = GPIO_MODE_AF_PP, .Pull = GPIO_PULLUP,
+        .Speed = GPIO_SPEED_FREQ_HIGH, .Alternate = GPIO_AF7_USART1,
+    };
+    HAL_GPIO_Init(GPIOA, &gpio);
 }
 
-int main(void) {
-#ifndef NO_CLOCK
-    RCC->APB2ENR |= RCC_APB2ENR_USART1EN;     /* Step 5 */
-#endif
-    USART1->BRR = 80000000u / 115200u;        /* value irrelevant to QEMU */
-#ifdef NO_TE
-    USART1->CR1 = USART_CR1_UE;               /* transmitter not enabled */
-#else
-    USART1->CR1 = USART_CR1_TE | USART_CR1_UE;
-#endif
-    pr("ISR=0x%08x CR1=0x%08x\n", USART1->ISR, USART1->CR1);
-    if (!uart1_puts("Hello\r\n") || !wait_flag(USART_ISR_TC)) {
-        pr("TX incomplete\n");
-        sh_exit(2);
+int uart_probe(void)
+{
+    static const uint8_t msg[] = "hello\r\n";
+    huart1.Instance = USART1;
+    huart1.Init = (UART_InitTypeDef){
+        .BaudRate = 115200, .WordLength = UART_WORDLENGTH_8B,
+        .StopBits = UART_STOPBITS_1, .Parity = UART_PARITY_NONE,
+        .Mode = UART_MODE_TX_RX, .HwFlowCtl = UART_HWCONTROL_NONE,
+        .OverSampling = UART_OVERSAMPLING_16,
+    };
+    (void)HAL_UART_Init(&huart1);         /* fails only for a NULL handle */
+    tx_result = HAL_UART_Transmit(&huart1, msg, sizeof msg - 1, 100);
+    return tx_result;
+}
+```
+
+`main()`에서 `HAL_Init()`과 클록 설정 다음에 `uart_probe()`를 부릅니다. 잠시 뒤 디버거로 멈추고 `print tx_result`를 봅니다. 연결 방법은 [10-03](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug)에 있습니다. 디버거가 없으면 이 값에 따라 LED를 깜빡이는 횟수를 달리합니다.
+
+| `tx_result` | 뜻 | 다음에 볼 곳 |
+|---|---|---|
+| -1 | 이 줄에 오지 못했거나, 불렀는데 돌아오지 않음 | `backtrace`로 멈춘 곳. SysTick이 멈췄다면 시간 초과도 오지 않음 |
+| 0 (`HAL_OK`) | USART가 다 보냈다고 알림. **핀은 확인하지 않음** | 아래 레지스터 표, 점검 3 |
+| 1 (`HAL_ERROR`) | 보낼 길이가 0이거나 버퍼가 `NULL` | 넘긴 인자 |
+| 2 (`HAL_BUSY`) | 핸들이 준비 상태가 아님 | `HAL_UART_Init()`을 불렀는지, 앞선 인터럽트·DMA 전송이 끝났는지 |
+| 3 (`HAL_TIMEOUT`) | 100 ms 안에 송신이 끝나지 않음 | 아래 레지스터 표 |
+| 그 밖의 값 | 시작 코드가 변수를 초기화하기 전에 멈춤 | [10-06](/blog/embedded/modern-recipes/part10-06-boot-failure) |
+
+RAM의 내용은 리셋해도 남습니다. 시작 코드에서 멈췄는데도 지난번에 실행한 0이나 -1이 보일 수 있습니다. 의심스러우면 디버거에서 `set var tx_result = 99`를 하고 리셋합니다. 여전히 99라면 변수를 초기화하는 코드까지 가지 못한 것입니다.
+
+`HAL_OK`를 "핀으로 나갔다"로 읽으면 안 됩니다. 이 함수는 상태 레지스터의 `TXE`(다음 바이트를 써도 됨)와 `TC`(송신이 끝남) 두 비트만 기다립니다. 핀이 USART에 이어졌는지는 보지 않습니다([v1.8.6 `HAL_UART_Transmit()`](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.6/Src/stm32f4xx_hal_uart.c#L1135)).
+
+`HAL_TIMEOUT`에는 예외가 하나 있습니다. 시간은 메시지 전체에 적용되므로 100 ms로는 115200 baud에서 약 1,150바이트까지만 보낼 수 있습니다. 더 긴 메시지라면 회로가 정상이어도 3이 나옵니다. 3이 나왔다고 같은 메시지를 처음부터 다시 보내면 앞부분이 두 번 찍힐 수 있습니다. 시간 초과 전까지의 글자는 이미 나갔기 때문입니다.
+
+### 레지스터 여섯 개를 읽습니다
+
+0이나 3이 나왔다면 멈춘 상태에서 설정을 읽습니다. 코드에 적은 것이 아니라 칩에 들어간 값을 보는 것입니다. 상태 레지스터 바로 다음의 `DR`은 읽으면 받은 바이트가 사라지므로 건너뜁니다.
+
+```text
+(gdb) x/1wx 0x40023844        # RCC_APB2ENR
+(gdb) x/1wx 0x40023830        # RCC_AHB1ENR
+(gdb) x/1wx 0x40020000        # GPIOA_MODER
+(gdb) x/1wx 0x40020024        # GPIOA_AFRH
+(gdb) x/4wx 0x40011008        # USART1: BRR CR1 CR2 CR3
+```
+
+| 레지스터 | 볼 비트 | 정상 | 다르면 |
+|---|---|---|---|
+| `RCC_APB2ENR` | 4 | 1 | USART1의 클록이 꺼짐 |
+| `RCC_AHB1ENR` | 0 | 1 | GPIOA의 클록이 꺼짐 |
+| `GPIOA_MODER` | 19:18 | `10` | PA9가 alternate function이 아님 |
+| `GPIOA_AFRH` | 7:4 | `7` | PA9가 USART1이 아닌 다른 주변장치에 연결됨 |
+| `USART1_CR1` | 13, 3 | 둘 다 1 | `UE`(USART 켜기)나 `TE`(송신기 켜기)가 빠짐 |
+| `USART1_CR3` | 9 | 0 | `CTSE`가 켜져 CTS 핀이 0이 될 때까지 보내지 않음 |
+
+위 코드가 정상으로 끝나면 모델에서 `MODER`는 `0xa8280000`, `AFRH`는 `0x00000770`, `CR1`은 `0x0000200c`, `CR3`은 0입니다. 다른 핀을 더 설정했다면 `MODER`와 `AFRH`의 나머지 자리는 달라집니다. `BRR`은 USART1로 가는 클록이 84 MHz일 때 `0x2d9`(729)입니다. 이 값이 다르면 조용한 것이 아니라 글자가 깨지는 원인이 됩니다.
+
+### 클록과 핀이 모두 꺼져 있다면
+
+`RCC_APB2ENR`의 4번 비트가 0이면 `HAL_UART_MspInit()`이 불리지 않은 것부터 의심합니다. 이 비트는 USART1만의 것이라 믿을 수 있습니다. `RCC_AHB1ENR`의 0번 비트는 LED처럼 GPIOA의 다른 핀을 쓰는 코드가 이미 1로 만들었을 수 있습니다. 클록이 꺼진 주변장치에서 읽은 값은 근거로 쓰지 않습니다. 4번 비트가 0이면 `USART1_CR1`과 `CR3`은, 0번 비트가 0이면 `GPIOA`의 두 값은 건너뜁니다. HAL은 이 함수의 빈 판을 weak 심벌로 갖고 있습니다. weak 심벌은 같은 이름의 함수가 있으면 자리를 내주는 기본 구현입니다. 그래서 이름을 `HAL_UART_MSPInit`처럼 한 글자만 틀려도 **경고 없이 빌드되고**, 빈 함수가 대신 불립니다.
+
+위 코드의 이름을 이렇게 바꿔 보니 컴파일러도 링커도 말이 없었고, 모델에서 `RCC` 두 비트는 모두 0이었습니다. 함수 안의 `if`가 다른 USART를 가리키거나, 함수를 넣은 파일이 빌드에 빠졌을 때도 결과가 같습니다.
+
+## 점검 3: 핀을 손으로 뒤집습니다
+
+레지스터까지 정상인데 화면이 비어 있으면 핀에서 변환기까지의 길을 봅니다. 115200 baud의 신호는 멀티미터로 따라갈 수 없으니, 같은 핀을 1초마다 천천히 뒤집습니다.
+
+> ⚠️ PA9를 출력으로 바꾸기 전에 변환기의 TX가 PA9에 물려 있지 않은지 확인합니다. 출력끼리 이어지면 전류가 크게 흐를 수 있습니다.
+
+```c
+/* Test only: PA9 as a plain output, 1 s high, 1 s low. */
+void pin_test(void)
+{
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    GPIO_InitTypeDef gpio = { .Pin = GPIO_PIN_9, .Mode = GPIO_MODE_OUTPUT_PP };
+    HAL_GPIO_Init(GPIOA, &gpio);
+    for (;;) {
+        HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_9);
+        HAL_Delay(1000);
     }
-    pr("sent\n");
+}
+```
+
+멀티미터의 검은 리드는 **변환기의 GND**에, 빨간 리드는 **변환기의 RX 핀**에 댑니다. 보드 쪽에 대면 전선과 GND가 빠집니다.
+
+| 변환기 RX에서 | MCU의 PA9에서 | 끊긴 곳 |
+|---|---|---|
+| 0 V와 3.3 V를 오감 | (잴 필요 없음) | 핀에서 변환기까지 이어져 있음. 터미널을 연 **뒤에** 글자를 보냈는지 봄 |
+| 그대로 | 오감 | 전선, 커넥터, GND |
+| 그대로 | 그대로 | 다른 핀을 재고 있거나, 납땜 불량이거나, 회로의 다른 부품이 핀을 붙잡고 있음 |
+
+첫 줄은 부팅할 때 한 번만 찍는 펌웨어에서 자주 나옵니다. 글자가 나간 다음에 터미널을 열면 이미 지나간 글자는 보이지 않습니다. 터미널을 열어 둔 채 보드를 리셋하거나 `uart_probe()`를 1초마다 부릅니다.
+
+둘째와 셋째 줄에서는 PA9를 잴 때 검은 리드를 보드의 GND로 옮깁니다. 둘 다 그대로라면 `pin_test()`까지 왔는지도 디버거로 확인합니다. `HAL_Delay()`에서 돌아오지 않으면 핀은 한 번만 바뀝니다.
+
+1초마다 바뀌는 전압은 선이 이어졌다는 것만 증명합니다. 핀에 커패시터가 달려 있으면 이 점검은 통과하지만, 한 비트가 8.68 µs인 115200 baud의 파형은 뭉개집니다. PA9는 USB의 `OTG_FS_VBUS`로도 쓰는 핀입니다. USB 커넥터가 있는 보드라면 회로도에서 PA9에 커패시터나 다른 부품이 달렸는지 봅니다.
+
+logic analyzer가 있다면 이 점검 대신 PA9와 변환기 RX를 함께 캡처합니다. `uart_probe()`를 반복해 부르면서 두 곳에 같은 파형이 보이는지 비교하면 됩니다. 신호를 푸는 방법은 [10-10](/blog/embedded/modern-recipes/part10-10-protocol-analyzer)에 있습니다.
+
+## 점검 4: `hello`는 나오는데 `printf`만 조용하다면
+
+여기까지 통과하면 `uart_probe()`의 `hello`가 화면에 나옵니다. 그런데도 `printf`가 조용하면 C 라이브러리와 HAL 사이를 봅니다. newlib의 `printf`는 글자를 버퍼에 모았다가 `_write()`로 넘깁니다. 그 `_write()`를 UART에 잇는 것은 개발자의 몫입니다.
+
+```c
+#include <errno.h>
+#include "stm32f4xx_hal.h"
+extern UART_HandleTypeDef huart1;
+
+int _write(int fd, char *p, int n)
+{
+    if (fd != 1 && fd != 2) { errno = EBADF; return -1; }
+    if (n <= 0) return 0;
+    if (n > 1024) n = 1024;               /* 89 ms; newlib calls again for the rest */
+    if (HAL_UART_Transmit(&huart1, (const uint8_t *)p, (uint16_t)n, 100) != HAL_OK) {
+        errno = EIO;
+        return -1;
+    }
+    return n;
+}
+```
+
+`printf`가 돌아온 순간 `_write()`에 몇 바이트가 넘어왔는지 셌습니다. Arm GNU Toolchain 14.2.Rel1의 newlib-nano로 빌드해 Cortex-M4 명령을 에뮬레이터에서 실행한 결과입니다.
+
+| 코드 | 빌드 | 넘어온 바이트 | 화면 |
+|---|---|---:|---|
+| `printf("boot ok\n")` | 위의 `_write()` | 8 | `boot ok` |
+| `printf("waiting...")` | 위의 `_write()` | **0** | 아무것도 없음 |
+| `printf("waiting...")` 뒤에 `fflush(stdout)` | 위의 `_write()` | 10 | `waiting...` |
+| `printf("boot ok\n")` | `_write()`의 이름이 틀림 | **0** | 아무것도 없음 |
+| `printf("temp=%.1f C\n", 23.5)` | 위의 `_write()` | 8 | `temp= C` |
+| `printf("temp=%.1f C\n", 23.5)` | `-u _printf_float` 추가 | 12 | `temp=23.5 C` |
+
+- **줄바꿈이 없으면 기다립니다.** newlib는 bare-metal의 표준 출력을 줄 단위로 모으게 설정합니다([`findfp.c`의 `stdout_init()`](https://sourceware.org/git/?p=newlib-cygwin.git;a=blob;f=newlib/libc/stdio/findfp.c;hb=refs/tags/newlib-4.4.0)). `\n`을 붙이거나 `fflush(stdout)`을 부릅니다. 처음에 `setvbuf(stdout, NULL, _IONBF, 0)`으로 버퍼를 끄면 늘 바로 나갑니다. 대신 `_write()`를 훨씬 자주 부릅니다.
+- **이름이 틀리면 빈 함수가 불립니다.** `--specs=nosys.specs`로 링크하면 늘 실패하는 `_write()`가 들어갑니다. 이번에는 링커가 `_write is not implemented and will always fail`이라고 경고합니다. C++ 파일에 `extern "C"` 없이 적어도 이름이 달라져 같은 경고가 나옵니다.
+- **`%f` 자리가 비면** newlib-nano의 실수 출력이 빠진 것입니다. 링크 옵션에 `-u _printf_float`를 더합니다. newlib의 README는 이것을 빼고 `%f`를 쓰면 정의되지 않은 동작이라고 적으므로, 자리만 비는 결과에 기대지 않습니다.
+
+첫 항목은 죽은 위치를 찾을 때 사람을 속입니다. `printf("before init")` 다음에 멈추면 화면에는 그 앞의 줄까지만 보입니다. 그래서 고장이 실제보다 **앞에서** 난 것처럼 보입니다. 위치를 찾는 출력에는 꼭 `\n`을 붙입니다.
+
+이 `_write()`는 한 태스크에서만 부르고 HAL tick이 도는 상황을 가정합니다. HardFault 핸들러나 인터럽트에서 `printf`를 부르는 용도로는 쓰지 않습니다. 여러 태스크가 함께 찍는 로그는 [10-11](/blog/embedded/modern-recipes/part10-11-logging-system)에서 다룹니다.
+
+<details>
+<summary>표를 만든 파일과 실행 방법</summary>
+
+`wire`가 TX 핀을 대신하고, `main()`이 끝나는 순간 그 안을 봅니다. CPU 에뮬레이터 [Unicorn](https://www.unicorn-engine.org/) 2.1.4가 명령만 실행하므로 UART 하드웨어의 동작은 확인하지 못합니다.
+
+```c title="out.c"
+/* out.c: how many bytes have reached _write() when printf() returns? */
+#include <stdio.h>
+#include <string.h>
+
+char wire[4096];                    /* stands in for the TX pin */
+volatile int sent;
+volatile float temp = 23.5f;
+
+int _write(int fd, char *p, int n)  /* the real one calls HAL_UART_Transmit() */
+{
+    (void)fd;
+    memcpy(wire + sent, p, (size_t)n);
+    sent += n;
+    return n;
+}
+
+int main(void)                      /* returns to the emulator, not to exit() */
+{
+#if TEST == 1
+    printf("boot ok\n");
+#elif TEST == 2
+    printf("waiting...");
+#elif TEST == 3
+    printf("waiting...");
+    fflush(stdout);
+#elif TEST == 4
+    printf("temp=%.1f C\n", (double)temp);
+#endif
     return 0;
 }
 ```
 
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O1 -ffreestanding -nostdlib -DSTM32L475xx \
-  -I cmsis_device_l4/Include -I CMSIS_5/CMSIS/Core/Include -Wall \
-  -T link-l4.ld startup.c sh.c u.c -lgcc -o u.elf          # -DNO_TE / -DNO_CLOCK 변형
-qemu-system-arm -M b-l475e-iot01a -nographic -monitor none -serial file:out.bin \
-  -semihosting-config enable=on,target=native -kernel u.elf
-```
-
-```text
-=== OK
-ISR=0x022000c0 CR1=0x00000009
-sent
-serial: 00000000: 4865 6c6c 6f0d 0a                        Hello..
-=== NO_TE
-ISR=0x020000c0 CR1=0x00000001
-(TC를 기다리다 timeout)
-serial:
-=== NO_CLOCK
-ISR=0x022000c0 CR1=0x00000009
-sent
-serial: 00000000: 4865 6c6c 6f0d 0a                        Hello..
-```
-
-위 로그는 이전 무한 polling 코드의 기존 기록입니다. 수정한 예제는 시도 횟수 상한에서 실패를 반환하며 그 횟수를 실제 timeout 시간으로 해석하지 않습니다. 실제 보드용 초기화·GPIO AF·clock tree·USART source clock도 이 짧은 probe만으로 완성되지 않습니다.
-
-`TE`를 빼면 `TXE`는 서 있어서 `TDR`에 쓰기는 되지만 한 바이트도 나가지 않습니다. 출력의 ISR 0x...c0에서 `TC`(bit 6)가 서 있는 것은 첫 `TDR` 쓰기 전에 읽은 값이고, 쓴 뒤에는 `TC`가 다시 서지 않아 코드가 멈춥니다. 반대로 RCC enable을 빼도 QEMU에서는 그대로 출력됩니다. QEMU의 이 USART 모델은 RCC 클럭 게이팅을 흉내 내지 않으므로, 클럭 enable 누락은 QEMU로 재현되지 않습니다. 실제 칩에서는 HAL 주석의 첫 단계를 빠뜨린 것이므로 보드에서 따로 확인합니다.
-
-## Step 6: Baud 계산 검증
-
-여기서는 STM32F4 USART의 OVER8=0인 16배 oversampling과 USART source clock=PCLK 조건에서 BRR≈PCLK/baud를 계산합니다. OVER8=1의 bit 배치, 다른 계열의 PRESC·clock mux·LPUART 공식은 다릅니다. HAL의 `UART_BRR_SAMPLING16` 매크로가 클록별로 만드는 값은 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing)에 있습니다. 84 MHz에서 115200을 내면 다음과 같습니다.
-
-```text
-84 MHz, 115200: USARTDIV*16 = 729.1666666666666 -> BRR 729 actual 115226.34 err +0.023%
-```
-
-이 오차와 양쪽 클럭 오차의 합이 수신기 허용 오차 안에 있어야 합니다. STM32H743 USART의 형식별 허용 오차(8N1에서 3.33%)와 내부 RC로 통신할 때의 판정은 [1-04](/blog/embedded/modern-recipes/part1-04-uart-hardware)에, STM32F4의 허용 오차와 클록이 몇 배로 틀렸을 때의 진단은 1-02에 있습니다.
-
-## Step 7: Logic analyzer로 캡처
-
-115200 baud에서 한 비트는 1/115200 = 8.68 µs, 8N1 한 문자는 10비트이므로 86.8 µs입니다. 캡처에서 볼 것은 다음과 같습니다.
-
-| 관찰 | 의미하는 것 |
-|---|---|
-| 신호가 계속 high(idle)이고 변화 없음 | TX가 나가지 않음: Step 4~5와 코드 실행 여부 |
-| 비트 폭이 8.68 µs가 아님 | 송신 측 baud 설정 또는 클럭 트리 |
-| 비트 폭은 맞는데 수신 측이 깨진 문자 | 수신 측 baud·패리티·데이터 길이 설정 |
-
-logic analyzer의 UART decoder에 같은 8N1·baud를 넣고 디코드되는지 보면, 문제가 송신 쪽인지 수신 쪽인지 갈립니다.
-
-## Step 8: GPIO 토글로 코드 실행 확인
-
-```c
-while (1) {
-    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13);
-    HAL_UART_Transmit(&huart1, (uint8_t *)"Hello\r\n", 7, 100);
-    HAL_Delay(1000);
+```text title="flat.ld"
+ENTRY(main)
+SECTIONS {
+  . = 0x20000000;
+  .text : { *(.text*) *(.rodata*) }
+  .ARM.exidx : { *(.ARM.exidx*) }
+  .data : { *(.data*) }
+  .bss  : { *(.bss*) *(COMMON) . = ALIGN(8); end = .; }
 }
 ```
 
-LED 변화는 해당 코드에 도달한 한 번의 근거이지 이후 UART 호출 성공·heap/stack 무결성·다른 task의 진행을 보장하지 않습니다. `HAL_UART_Transmit()`의 반환값과 TX pin 파형도 함께 확인합니다. LED가 멈춘 원인도 pin/clock 오류나 이 루프 안의 blocking일 수 있으므로 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)이나 [10-06: 부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure)로 갑니다.
+```python title="run.py"
+"""Run main() of a Cortex-M ELF on the Unicorn CPU emulator, then show wire[]."""
+import subprocess, sys
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
+from unicorn.arm_const import UC_ARM_REG_SP, UC_ARM_REG_LR
 
-## Step 9: Polling부터
+RAM, SIZE = 0x20000000, 0x40000
+STOP = RAM + SIZE - 16
+elf = sys.argv[1]
+sym = {}
+for line in subprocess.check_output(["arm-none-eabi-nm", elf], text=True).splitlines():
+    field = line.split()
+    if len(field) == 3:
+        sym[field[2]] = int(field[0], 16)
+subprocess.check_call(["arm-none-eabi-objcopy", "-O", "binary", elf, elf + ".bin"])
 
-```c
-/* Polling */
-HAL_UART_Transmit(&huart1, data, len, HAL_MAX_DELAY);
-
-/* Interrupt: HAL_UART_IRQHandler()가 불려야 진행 */
-HAL_UART_Transmit_IT(&huart1, data, len);
-
-/* DMA */
-HAL_UART_Transmit_DMA(&huart1, data, len);
+cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+cpu.mem_map(RAM, SIZE)
+cpu.mem_write(RAM, open(elf + ".bin", "rb").read())
+cpu.reg_write(UC_ARM_REG_SP, STOP - 16)
+cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
+cpu.emu_start(sym["main"] | 1, STOP, count=5_000_000)
+n = int.from_bytes(cpu.mem_read(sym["sent"], 4), "little")
+print(f"{n:3d}  {bytes(cpu.mem_read(sym['wire'], n))!r}")
 ```
-
-interrupt 방식은 USART 인터럽트가 NVIC에서 켜져 있고 IRQ 핸들러가 `HAL_UART_IRQHandler()`를 부를 때만 진행됩니다. DMA 방식은 여기에 DMA stream 설정과 그 인터럽트가 더해집니다. 의존하는 것이 가장 적은 polling으로 먼저 출력을 확인하고, 그 다음에 interrupt·DMA로 넘어갑니다. 세 방식의 구현은 [4-07: UART 드라이버 구현](/blog/embedded/modern-recipes/part4-07-uart-driver)에 있습니다.
-
-## printf 리다이렉트
-
-newlib의 `printf`는 최종적으로 `_write()`를 부르므로, 이 함수를 UART로 보내도록 정의합니다.
-
-```c
-// uart_write.c — single-owner task-context retarget with finite HAL tick timeout
-#include "stm32f4xx_hal.h"
-#include <stdint.h>
-#include <errno.h>
-extern UART_HandleTypeDef huart1;
-int _write(int file, char *ptr, int len) {
-    if (file != 1 && file != 2) { errno = EBADF; return -1; }
-    if (len < 0 || (len != 0 && ptr == NULL)) { errno = EINVAL; return -1; }
-    if (len > UINT16_MAX) { errno = EOVERFLOW; return -1; }
-    if (len == 0) return 0;
-    if (__get_IPSR() != 0) { errno = EWOULDBLOCK; return -1; }
-    HAL_StatusTypeDef status = HAL_UART_Transmit(&huart1, (const uint8_t *)ptr, (uint16_t)len, 100u);
-    if (status == HAL_OK) return len;
-    errno = status == HAL_BUSY ? EAGAIN : status == HAL_TIMEOUT ? ETIMEDOUT : EIO;
-    return -1;
-}
-```
-
-이 예는 UART를 소유한 task 하나에서 호출하고 tick이 진행된다는 계약입니다. ISR·fault handler나 UART를 동시에 쓰는 여러 task의 일반 해법이 아닙니다. HAL timeout 중에도 일부 바이트는 이미 나갔을 수 있으므로 실패를 메시지 전체 미전송으로 보고 자동 재시도하면 중복될 수 있습니다. Newlib의 buffering 때문에 printf 반환이 곧 wire 전송 완료를 뜻하지 않으며 필요한 시점에는 fflush 결과와 driver/TC 상태를 함께 봅니다([newlib syscall 계약](https://sourceware.org/newlib/libc.html#Syscalls)).
-
-newlib-nano(`--specs=nano.specs`)를 쓰면 `%f`가 기본으로 동작하지 않습니다. newlib `README`의 `--enable-newlib-nano-formatted-io` 설명은 부동소수점 지원이 기본으로 링크되지 않는 weak 함수 `_printf_float`로 분리되어 있어, 필요하면 `-u _printf_float`로 링크를 강제하라고 적습니다. `nano-vfprintf.c`는 이 함수가 링크되지 않았으면 해당 인자를 소비만 하고 출력 길이를 0으로 둡니다. 그래서 `printf("%f", 3.14)`는 아무것도 찍지 않습니다. 기존 Mac toolchain에는 newlib이 없었습니다. 보강 검증에서는 guest의 newlib/nano toolchain으로 float 미링크/명시 링크를 따로 빌드·실행하고 toolchain 차이를 기록합니다.
-
-## SWO·ITM — UART 대신
-
-UART 핀이나 변환기가 의심스러우면 디버그 프로브의 SWO로 출력을 우회합니다. CMSIS의 `ITM_SendChar()`가 ITM stimulus port 0으로 한 글자를 보내고, 프로브가 SWO 핀으로 받습니다. 설정 방법은 [10-03의 "멈추지 않고 출력 보기"](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug#멈추지-않고-출력-보기)에 있습니다.
-
-```c
-ITM_SendChar('H');
-ITM_SendChar('i');
-```
-
-## Semihosting — 디버거가 붙어 있을 때만
-
-semihosting은 `BKPT 0xAB`로 디버거(또는 에뮬레이터)에게 입출력을 맡기는 방식입니다. 디버거가 그 breakpoint를 받아 주지 않으면 어떻게 되는지 위의 `u_OK.elf`(semihosting으로 `pr()` 출력)를 semihosting 없이 돌려 봤습니다.
 
 ```bash
-qemu-system-arm -M b-l475e-iot01a -nographic -monitor none -serial none -kernel u_OK.elf -d int
+python3 -m venv venv && venv/bin/pip install unicorn==2.1.4
+run() {
+  arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O1 -Wall -nostartfiles -T flat.ld \
+      --specs=nano.specs --specs=nosys.specs "$@" out.c -o out.elf
+  venv/bin/python run.py out.elf
+}
+run -DTEST=1
+run -DTEST=2
+run -DTEST=3
+run -DTEST=1 -D_write=uart_write      # the name newlib does not know
+run -DTEST=4
+run -DTEST=4 -u _printf_float
 ```
 
-```text
-Loaded reset SP 0x20018000 PC 0x8000043 from vector table
-Taking exception 7 [Breakpoint] on CPU 0
-```
+`_close`, `_fstat`, `_isatty`, `_lseek`, `_read`가 구현되지 않았다는 링커 경고는 늘 나옵니다. 이 가운데 `_write`가 있는지만 봅니다.
 
-첫 출력 시점에 breakpoint 예외가 나고 그 뒤로 진행하지 않습니다. ARMv7-M ARM B1.5.14는 halting debug와 DebugMonitor가 꺼진 상태에서 `BKPT`를 실행하면 HardFault로 올라간다고 적습니다(HFSR.DEBUGEVT). semihosting 빌드를 디버거 없이 양산 보드에 올리면 첫 출력에서 멈추는 이유입니다.
+</details>
 
-## 자주 하는 실수
+## 인터럽트와 DMA는 그다음입니다
 
-> ⚠️ `\n`만 보내기
+위 방식이 통과한 뒤에 `HAL_UART_Transmit_IT()`나 `_DMA()`로 바꿉니다. 바꾼 뒤에 조용해졌다면 전선과 핀은 이미 확인했으므로 새로 필요해진 것만 봅니다.
 
-LF(`\n`)는 줄 바꿈, CR(`\r`)은 커서를 줄 머리로 돌리는 문자입니다. 터미널이 LF만 받고 줄 머리로 돌아가지 않으면 `\r\n`을 보내거나 터미널 쪽에서 LF를 CRLF로 바꾸는 옵션을 켭니다. 위 QEMU 실행의 출력 `48 65 6c 6c 6f 0d 0a`가 `Hello\r\n`입니다.
+| 방식 | 더 필요한 것 | 빠졌을 때 |
+|---|---|---|
+| 인터럽트 | NVIC에서 USART1을 켬 | 첫 호출이 `HAL_OK`인데 한 글자도 안 나가고, 다음 호출은 `HAL_BUSY` |
+| 인터럽트 | `USART1_IRQHandler()`가 `HAL_UART_IRQHandler()`를 부름 | 핸들러가 없으면 시작 코드의 기본 핸들러에서 멈춤([4-05](/blog/embedded/modern-recipes/part4-05-interrupt-handling)) |
+| DMA | 위의 둘에 더해 DMA stream 설정과 그 인터럽트 | 완료 인터럽트가 빠지면 첫 메시지만 나가고 다음 호출이 `HAL_BUSY` |
 
-> ⚠️ 출력 직후 reset
+두 함수는 전송을 **시작만** 하고 돌아옵니다. 넘긴 버퍼가 지역 변수라면 다 나가기 전에 내용이 바뀔 수 있습니다. 세 방식의 구현은 [4-07](/blog/embedded/modern-recipes/part4-07-uart-driver)에 있습니다.
+
+같은 이유로 마지막 메시지가 잘리기도 합니다.
 
 ```c
-printf("error\n");
+printf("fatal: sensor missing\n");
 NVIC_SystemReset();
 ```
 
-interrupt·DMA 방식이면 `printf`가 돌아온 시점에 바이트가 아직 버퍼나 시프트 레지스터에 있을 수 있습니다. reset 전에 stdout flush와 software queue/DMA 완료를 확인한 뒤, 마지막 byte에 대한 TC를 시도 횟수·시간 상한 안에서 확인합니다. Queue가 남아 있는데 우연히 TC만 1인 상태를 완료로 오해하지 않습니다. 위 코드도 마지막에 `TC`를 기다립니다.
+앞의 `_write()`는 `TC`까지 기다리므로 안전합니다. 인터럽트나 DMA로 보내는 `_write()`라면 리셋이 먼저 일어납니다. 리셋 전에 소프트웨어 큐가 비고, DMA가 끝나고, `TC`가 1이 될 때까지 시간 제한을 두고 기다립니다. 큐가 남았는데 `TC`만 잠깐 1일 수도 있으므로 순서대로 봅니다.
 
-> ⚠️ `%f`가 빈칸
+## 글자는 나오는데 깨진다면
 
-위 printf 리다이렉트 절에서 본 대로 newlib-nano에서는 `-u _printf_float`를 링크 옵션에 넣습니다.
+길은 이어졌고 약속이 다른 것입니다. 115200 baud의 한 비트는 8.68 µs, 8N1의 한 글자는 10비트라 86.8 µs입니다. logic analyzer로 가장 짧은 펄스의 폭을 잽니다.
+
+| 비트 폭 | 볼 곳 |
+|---|---|
+| 8.68 µs가 아님 | 보내는 쪽의 클록과 `BRR`. 틀린 배수로 원인을 찾는 방법은 [1-02](/blog/embedded/modern-recipes/part1-02-clock-timing#배수로-원인-찾기) |
+| 8.68 µs | 받는 쪽의 baud, 데이터 비트, 패리티. 그다음 GND와 배선 |
+
+정상일 때의 오차도 계산해 둡니다. 84 MHz ÷ 729 = 115,226 baud이므로 목표보다 0.023% 빠릅니다. 여기에 양쪽 클록의 오차를 더한 값이 받는 쪽의 허용 범위 안이어야 합니다. 허용 범위를 계산하는 예는 [1-04](/blog/embedded/modern-recipes/part1-04-uart-hardware)에 있습니다.
+
+글자는 맞는데 줄이 계단처럼 밀리면 터미널이 `\n`만으로는 줄 머리로 돌아가지 않는 것입니다. `\r\n`을 보내거나 터미널에서 받은 `\n`을 `\r\n`으로 바꾸는 옵션을 켭니다.
+
+## QEMU에서는 나오는데 보드에서 조용하다면
+
+QEMU에서 확인한 UART 코드라도 점검 2의 레지스터는 다시 봐야 합니다. QEMU 11.1.3의 [STM32F405 USART 모델](https://github.com/qemu/qemu/blob/v11.1.3/hw/char/stm32f2xx_usart.c)은 `DR`에 쓴 바이트를 곧바로 내보냅니다. `UE`와 `TE`를 확인하지 않고 클록 입력도 없습니다. GPIO는 [구현되지 않은 장치](https://github.com/qemu/qemu/blob/v11.1.3/hw/arm/stm32f405_soc.c)로만 등록되어 있습니다. 클록, 핀 설정, `TE`를 모두 빠뜨린 코드도 QEMU에서는 글자를 찍습니다.
+
+## UART 없이 출력 보기
+
+변환기가 없거나 핀을 다른 곳에 써야 한다면 디버그 프로브로 글자를 받을 수도 있습니다. CMSIS의 `ITM_SendChar()`로 쓴 글자가 SWO(Serial Wire Output) 핀으로 나옵니다. 설정은 [10-03의 "멈추지 않고 출력 보기"](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug#멈추지-않고-출력-보기)에 있습니다. 이 출력은 USART를 거치지 않으므로, SWO에 글자가 보이면 펌웨어가 거기까지 돌았다는 증거도 됩니다.
+
+## Semihosting — 디버거가 붙어 있을 때만
+
+semihosting은 `BKPT 0xAB` 명령으로 디버거를 불러 입출력을 맡기는 방식입니다. 디버거가 없으면 이 명령을 받아 줄 곳이 없습니다. ARMv7-M 아키텍처 매뉴얼(DDI 0403, B1.5.14)에 따르면 halting debug가 꺼져 있고 DebugMonitor도 이를 처리할 수 없을 때 `BKPT`는 HardFault가 됩니다. 이때 `HFSR`의 `DEBUGEVT`가 1이 됩니다.
+
+그래서 책상에서 잘 되던 펌웨어가 디버거를 뽑으면 첫 출력에서 멈춥니다. `--specs=rdimon.specs`로 링크했다면 `printf`도 semihosting으로 나갑니다. 배포할 빌드에서는 이 옵션을 빼고 앞의 `_write()`를 넣습니다.
 
 ## 정리
 
-체크리스트:
-1. GND 공유와 신호 레벨(DS8626 Table 11)
-2. TX↔RX 교차
-3. baud·8N1·흐름 제어 일치
-4. 핀 alternate function(USART1_TX = PA9 AF7)
-5. USART·GPIO 클럭, 그리고 `CR1`의 `UE`·`TE`(QEMU에서 `TE` 없이는 한 바이트도 안 나감)
-6. BRR 오차와 클럭 오차의 합(1-02, 1-04)
-7. logic analyzer로 비트 폭 8.68 µs(115200) 확인
-8. GPIO 토글로 코드 실행 확인
-9. polling으로 먼저 확인
-10. SWO로 우회. semihosting은 디버거 없이는 BKPT에서 멈춤
+| 순서 | 점검 | 통과하면 |
+|---:|---|---|
+| 1 | 변환기의 TX와 RX를 이어 친 글자가 돌아오는지 | PC와 변환기는 정상 |
+| 2 | `HAL_UART_Transmit()`의 반환값과 레지스터 여섯 개 | 클록, 핀 설정, 송신기는 정상 |
+| 3 | PA9를 1초마다 뒤집어 변환기 RX에서 전압이 바뀌는지 | 핀에서 변환기까지 이어져 있음. 빠른 신호까지 보장하지는 않음 |
+| 4 | `\n`을 붙인 `printf`가 `_write()`까지 오는지 | 펌웨어의 출력 경로도 정상 |
 
-다음 편은 **부팅 안 될 때**입니다.
+- `HAL_OK`는 USART가 다 보냈다는 뜻이고, 핀까지 나갔다는 뜻은 아닙니다.
+- `HAL_UART_MspInit()`은 이름이 틀려도 경고 없이 빌드됩니다. `_write()`는 링커가 경고합니다.
+- 위치를 찾으려고 찍는 `printf`에는 `\n`을 붙입니다. 없으면 고장이 실제보다 앞에서 난 것처럼 보입니다.
+
+`tx_result`가 -1이거나 디버거로 봐도 `main()`에 닿지 못했다면 UART의 문제가 아닙니다. 다음 편 [부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure)에서 그 앞을 봅니다.
 
 ## 관련 항목
 
-- [UART 하드웨어 동작 분석 — Baud Rate·Framing·FIFO](/blog/embedded/modern-recipes/part1-04-uart-hardware) — 체크리스트 3·6번의 근거: STM32H743 USART의 프레임 형식별 수신 허용 오차와 BRR 반올림 오차
-- [UART 드라이버 구현 — polling·interrupt·DMA 3가지 방식 비교](/blog/embedded/modern-recipes/part4-07-uart-driver) — 9번 "polling으로 우선 검증" 다음 단계
-- [10-06: 부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure)
+- [1-02: 클록과 타이밍](/blog/embedded/modern-recipes/part1-02-clock-timing): 글자가 깨질 때 틀린 배수로 클록 설정을 찾는 방법
+- [4-07: UART 드라이버 구현](/blog/embedded/modern-recipes/part4-07-uart-driver): 폴링 다음 단계인 인터럽트와 DMA
+- [10-11: 로깅 시스템](/blog/embedded/modern-recipes/part10-11-logging-system): 출력이 나온 뒤, 실행을 덜 늦추는 로그

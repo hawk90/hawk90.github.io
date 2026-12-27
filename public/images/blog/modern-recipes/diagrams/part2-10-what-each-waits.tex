@@ -1,0 +1,51 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bar/.style={rectangle, rounded corners=2pt, line width=0.4pt, minimum height=8mm, inner sep=0pt, align=center, font=\footnotesize, anchor=west},
+  data/.style={bar, draw=absbord, fill=absfill},
+  next/.style={bar, draw=okbord, fill=okfill},
+  free/.style={bar, draw=nodebord, fill=nodefill},
+  drop/.style={bar, draw=warnbord, fill=warnfill},
+  lab/.style={font=\footnotesize, anchor=east, align=right},
+  name/.style={font=\bfseries, anchor=west},
+  wall/.style={draw=focusc, dashed, line width=0.8pt}
+]
+% DMB
+\node[name] at (-3.6, 0.95) {DMB: 메모리 접근끼리만 줄을 세움};
+\node[lab] at (-0.2, 0)    {앞의 쓰기};
+\node[lab] at (-0.2, -1.0) {뒤의 쓰기};
+\node[lab] at (-0.2, -2.0) {뒤의 덧셈};
+\node[data, minimum width=50mm] at (0, 0) {데이터가 메모리에 보임};
+\node[next, minimum width=42mm] at (5.4, -1.0) {시작 비트가 보임};
+\node[free, minimum width=30mm] at (0.8, -2.0) {먼저 실행돼도 됨};
+\draw[wall] (5.2, 0.5) -- (5.2, -1.5);
+% DSB
+\begin{scope}[yshift=-4.1cm]
+\node[name] at (-3.6, 0.95) {DSB: 뒤의 모든 명령이 완료를 기다림};
+\node[lab] at (-0.2, 0)    {앞의 쓰기};
+\node[lab] at (-0.2, -1.0) {뒤의 WFI};
+\node[lab] at (-0.2, -2.0) {뒤의 덧셈};
+\node[data, minimum width=50mm] at (0, 0) {쓰기가 끝남};
+\node[next, minimum width=42mm] at (5.4, -1.0) {실행};
+\node[next, minimum width=42mm] at (5.4, -2.0) {실행};
+\draw[wall] (5.2, 0.5) -- (5.2, -2.5);
+\end{scope}
+% ISB
+\begin{scope}[yshift=-8.2cm]
+\node[name] at (-3.6, 0.95) {ISB: 뒤의 명령을 다시 가져옴};
+\node[lab] at (-0.2, 0)    {앞의 설정};
+\node[lab] at (-0.2, -1.0) {뒤의 명령};
+\node[data, minimum width=50mm] at (0, 0) {CONTROL, FPU 설정이 바뀜};
+\node[drop, minimum width=38mm] at (1.2, -1.0) {미리 가져온 것은 버림};
+\node[next, minimum width=42mm] at (5.4, -1.0) {새 설정으로 가져와 실행};
+\draw[wall] (5.2, 0.5) -- (5.2, -1.5);
+\end{scope}
+\draw[-{Stealth[length=2.4mm]}, thick, draw=mutec] (0, -10.1) -- (9.6, -10.1) node[midway, below=2pt, font=\footnotesize, text=mutec] {시간};
+\end{tikzpicture}
+\end{document}

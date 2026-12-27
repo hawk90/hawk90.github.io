@@ -442,7 +442,7 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -Wall -Wextra -DSTM32F407xx -DHSE_
 
 이미 켜 둔 SysTick과 UART는 클록을 바꾼 뒤 다시 설정합니다. `SystemCoreClockUpdate()`는 변수만 고치고 레지스터는 건드리지 않습니다.
 
-이 코드는 ready 비트를 끝없이 기다립니다. 크리스털이 망가진 보드에서는 `HSERDY`에서 멈추므로, 제품에 넣을 때는 [시간 제한을 둔 4-04의 코드](/blog/embedded/modern-recipes/part4-04-clock-setup#2-qemu에서-보는-hse-대기-hang)를 씁니다. 그 코드는 `SystemCoreClock`을 갱신하지 않으므로, 부른 뒤에 `SystemCoreClockUpdate()`를 이어서 부릅니다. PLL 값을 고르는 식과 버스마다 다른 한계도 4-04에 있습니다.
+이 코드는 ready 비트를 끝없이 기다립니다. 크리스털이 망가진 보드에서는 `HSERDY`에서 멈추므로, 제품에 넣을 때는 [시간 제한을 둔 4-04의 코드](/blog/embedded/modern-recipes/part4-04-clock-setup#1-168-mhz로-올리기)를 씁니다. 그 코드는 `SystemCoreClock`을 갱신하지 않으므로, 부른 뒤에 `SystemCoreClockUpdate()`를 이어서 부릅니다. PLL 값을 고르는 식과 버스마다 다른 한계도 4-04에 있습니다.
 
 ## 몇 %만 틀릴 때
 

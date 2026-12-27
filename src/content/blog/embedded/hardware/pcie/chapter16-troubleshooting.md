@@ -38,7 +38,7 @@ topics: ["embedded", "embedded/hardware"]
 
 시리즈 VM에서 낮은 쪽은 장치였습니다. NVMe의 LnkCap이 2.5 GT/s x1이라 링크도 그 값입니다([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)). QEMU는 training 없이 `pcie_sync_bridge_lnk()`로 아래 장치의 Link Status를 읽고 port의 Link Capabilities 범위로 제한해 port에 반영합니다. 빈 port는 Cap 값을 Status에 넣을 수도 있으므로 속도·폭 숫자만으로 연결을 판단하지 않습니다. `LBMS=1, DLLLA=0`은 Linux의 failed-link retrain workaround가 쓰는 조건입니다. PCIe downstream port·LnkCtl2·Link Active reporting 등 선행 조건을 검사하는 특정 복구 경로이며, 모든 낮은 링크 속도의 진단 기준은 아닙니다([Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer), `quirks.c:38-135`).
 
-`lspci`가 `(overdriven)`을 붙이면 LnkSta가 LnkCap보다 큰 상태입니다(pciutils `ls-caps.c:776-779`의 `link_compare()`). 시리즈 VM의 rp5는 실험 도중 LnkCap이 0x00300000(속도·폭 0)으로 바뀌어 이 표시가 붙었고, 언제 바뀌었는지는 확인하지 않았습니다. 6.12.118의 새 hotplug 실행에서는 Cap 값이 유지됐으므로, 이전 상태의 원인을 해결했다고 계산하지 않습니다([Ch 14](/blog/embedded/hardware/pcie/chapter14-linux-operations)).
+`lspci`가 `(overdriven)`을 붙이면 LnkSta가 LnkCap보다 큰 상태입니다(pciutils `ls-caps.c:776-779`의 `link_compare()`). 시리즈 VM의 rp5는 실험 도중 LnkCap이 0x00300000(속도·폭 0)으로 바뀌어 이 표시가 붙었고, 언제 바뀌었는지는 확인하지 않았습니다. 6.12.118에서 hotplug를 다시 실행했을 때는 Cap 값이 바뀌지 않아 원인을 찾지 못했습니다.
 
 ## 시나리오 3 — 장치는 오류를 기록했는데 AER 로그가 없음
 

@@ -104,10 +104,23 @@ int main(void) {
 }
 
 const concurrency = docs.get(names[0]);
-assert.match(concurrency, /_Atomic int x = 0, y = 0/);
-assert.match(concurrency, /원자 load와 store로 데이터 race는 피하지만/);
-assert.doesNotMatch(concurrency, /ARM: seq_cst store → DMB ISH 명령 추가 \(~30 cycle\)/);
-console.log('PASS part4-01 C11 atomic race/interleaving scope; unsupported fixed ARM cycle assertion rejected');
+const countSource = fences(concurrency).find(({ info }) => info.includes('title="count.c"'));
+assert.ok(countSource, 'part4-01: count.c found');
+const countDir = mkdtempSync(path.join(os.tmpdir(), 'perf-count-'));
+try {
+  const file = path.join(countDir, 'count.c');
+  const exe = path.join(countDir, 'count');
+  writeFileSync(file, countSource.body);
+  execFileSync('clang', ['-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread', file, '-o', exe], { stdio: 'inherit' });
+  for (const mode of ['atomic', 'batch', 'local']) {
+    const out = execFileSync(exe, [mode, '4', '1', '2000000'], { encoding: 'utf8' });
+    const [, counted, expected] = out.match(/counted\s+(\d+) of\s+(\d+)/);
+    assert.equal(counted, expected, `part4-01: ${mode} counts every item`);
+  }
+} finally {
+  rmSync(countDir, { recursive: true, force: true });
+}
+console.log('PASS part4-01 count.c: atomic, batch and local count every item with 4 threads; timing not checked');
 
 const mutex = docs.get(names[4]);
 assert.match(mutex, /pthread_mutexattr_setpshared\(&attr, PTHREAD_PROCESS_SHARED\)/);
@@ -117,8 +130,8 @@ console.log('PASS part4-05 robust/process-shared API scope and negative unsuppor
 
 const rw = docs.get(names[5]);
 assert.match(rw, /PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP/);
-assert.match(rw, /PTHREAD_RWLOCK_PREFER_WRITER_NP`는 glibc에서 무시/);
-assert.match(rw, /non-PREEMPT_RT `rwlock_t`.*fair/s);
+assert.match(rw, /PTHREAD_RWLOCK_PREFER_WRITER_NP`가 "ignored by glibc"/);
+assert.match(rw, /non-PREEMPT_RT kernel의 `rwlock_t`를 "fair/);
 assert.doesNotMatch(rw, /Linux의 기본 `rwlock_t`가 unfair reader-preferring/);
 console.log('PASS part4-06 glibc and Linux kernel fairness scope assertions');
 

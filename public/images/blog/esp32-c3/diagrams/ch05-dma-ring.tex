@@ -8,23 +8,26 @@
 \input{../../_design.tex}
 \begin{tikzpicture}[blog]
 
-\node[font=\sffamily\bfseries\large] at (5,2.6) {I2S DMA Ring (Circular Linked List)};
+\node[font=\sffamily\bfseries\large] at (8.75,2.7) {I2S DMA 고리: 기본 descriptor 6개, 하나에 5.44 ms};
 
-% Three descriptors
-\node[abs, minimum width=30mm, minimum height=14mm, align=left, inner sep=4pt] (d0) at (0.5,0)
-  {\textbf{desc 0}\\\small \texttt{buf + sz}};
-\node[abs, minimum width=30mm, minimum height=14mm, align=left, inner sep=4pt] (d1) at (4.5,0)
-  {\textbf{desc 1}\\\small \texttt{buf + sz}};
-\node[abs, minimum width=30mm, minimum height=14mm, align=left, inner sep=4pt] (d2) at (8.5,0)
-  {\textbf{desc 2}\\\small \texttt{buf + sz}};
+\foreach \i in {0,2,3,4,5} {
+  \node[ok, minimum width=28mm, minimum height=14mm, align=center] (d\i) at (\i*3.5,0)
+    {\textbf{desc \i}\\\small 다음 소리};
+}
+\node[hi, minimum width=28mm, minimum height=14mm, align=center] (d1) at (3.5,0)
+  {desc 1\\\small 재생 중};
 
-% Forward arrows
-\draw[arr] (d0.east) -- (d1.west);
-\draw[arr] (d1.east) -- (d2.west);
+\foreach \a/\b in {0/1,1/2,2/3,3/4,4/5} \draw[arr] (d\a.east) -- (d\b.west);
+\draw[arr] (d5.south) -- ++(0,-0.7) -| (d0.south);
+\node[font=\sffamily\footnotesize] at (8.75,-1.75) {desc 5 다음에는 desc 0으로 돌아간다};
 
-% Wrap-around arrow
-\draw[arr] (d2.south) .. controls (8.5,-1.5) and (0.5,-1.5) .. (d0.south)
-  node[midway, below, font=\footnotesize] {wrap (순환)};
+\node[font=\sffamily\footnotesize, align=center] (w) at (0,1.8) {task가 방금 채움};
+\draw[arr] (w.south) -- (d0.north);
+\node[font=\sffamily\footnotesize, align=center] (p) at (3.5,1.8) {DMA가 읽는 곳};
+\draw[arr] (p.south) -- (d1.north);
+
+\node[font=\sffamily\small, align=center] at (8.75,-2.7)
+  {task가 desc 1을 다시 채우기 전에 DMA가 한 바퀴 돌면 옛 소리(기본값)나 무음(auto clear)이 나온다};
 
 \end{tikzpicture}
 \end{document}

@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% pciehp slot states, Linux v6.12 pciehp_ctrl.c. Top row: turning on. Bottom row: turning off.
+\begin{tikzpicture}[blog,
+  st/.style={cls, minimum width=30mm, minimum height=12mm},
+  lab/.style={text=inkc, font=\sffamily\small, align=center}
+]
+\node[st, draw=absbord, fill=absfill] (off) at (0, 0) {꺼짐};
+\node[st, draw=clibord, fill=clifill] (bon) at (4.6, 2.2) {켜기 예고\\깜빡임};
+\node[st, draw=clibord, fill=clifill] (pon) at (9.6, 2.2) {켜는 중};
+\node[st, draw=impbord, fill=impfill] (on) at (14.2, 0) {켜짐};
+\node[st, draw=clibord, fill=clifill] (bof) at (9.6, -2.2) {끄기 예고\\깜빡임};
+\node[st, draw=clibord, fill=clifill] (pof) at (4.6, -2.2) {끄는 중};
+\draw[edge, -{Stealth}] (off.north) |- node[lab, above, pos=0.72] {버튼} (bon.west);
+\draw[edge, -{Stealth}] (bon) -- node[lab, above] {5초} (pon);
+\draw[edge, -{Stealth}] (pon.east) -| node[lab, above, pos=0.25] {열거 성공} (on.north);
+\draw[edge, -{Stealth}] (on.south) |- node[lab, below, pos=0.72] {버튼} (bof.east);
+\draw[edge, -{Stealth}] (bof) -- node[lab, above] {5초} (pof);
+\draw[edge, -{Stealth}] (pof.west) -| (off.south);
+\draw[edge, -{Stealth}] ([yshift=2mm]off.east) -- node[lab, above, pos=0.25] {카드나 link 나타남} ([yshift=2mm]off.east -| pon.south) -- (pon.south);
+\draw[edge, -{Stealth}, draw=hibord] ([yshift=-2mm]on.west) -- node[lab, below, pos=0.3] {카드나 link 사라짐} ([yshift=-2mm]on.west -| pof.north) -- (pof.north);
+\end{tikzpicture}
+\end{document}

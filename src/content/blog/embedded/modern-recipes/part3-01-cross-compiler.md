@@ -266,7 +266,7 @@ hard-float 객체와 soft-float 객체를 섞으면 linker가 "uses VFP register
 
 > ⚠️ 코어별 FPU 차이를 무시
 
-Cortex-M4의 FPU는 single-precision만, Cortex-M7은 double-precision까지 옵션입니다([2-01](/blog/embedded/modern-recipes/part2-01-cortex-m-comparison) 4절). M7용으로 `-mfpu=fpv5-d16`으로 빌드한 바이너리는 M4에서 double FPU 명령을 실행하지 못합니다. 두 코어에 같은 바이너리를 쓰려면 둘 다 가진 기능으로 맞춥니다.
+Cortex-M4의 FPU는 single-precision만, Cortex-M7은 double-precision까지 옵션입니다([2-01](/blog/embedded/modern-recipes/part2-01-cortex-m-comparison) 5절). M7용으로 `-mfpu=fpv5-d16`으로 빌드한 바이너리는 M4에서 double FPU 명령을 실행하지 못합니다. 두 코어에 같은 바이너리를 쓰려면 둘 다 가진 기능으로 맞춥니다.
 
 > ⚠️ 오래된 컴파일러의 C++ 기본 모드
 

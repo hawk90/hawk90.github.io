@@ -65,14 +65,14 @@ C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트�
 
 ### 한 증상을 따라가는 예
 
-깨진 UART 글자를 표의 순서대로 따라가 보겠습니다. STM32F407의 USART1을 115200 baud로 쓰고, 펌웨어는 주변장치 클록 PCLK2가 84 MHz라고 믿고 분주비 `BRR`에 729를 넣었습니다. 글자가 나오기는 하므로, [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 앞 단계를 건너뛰고 Step 7의 캡처로 비트 하나의 폭부터 잽니다.
+깨진 UART 글자를 표의 순서대로 따라가 보겠습니다. STM32F407의 USART1을 115200 baud로 쓰고, 펌웨어는 주변장치 클록 PCLK2가 84 MHz라고 믿고 분주비 `BRR`에 729를 넣었습니다. 글자가 나오기는 하므로, [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 앞 점검을 건너뛰고 "글자는 나오는데 깨진다면" 절로 가서 비트 하나의 폭부터 잽니다.
 
 | 잰 비트 폭 | 계산으로 알 수 있는 것 | 다음에 볼 글 |
 |---|---|---|
 | 8.68 µs 근처 | 84 MHz ÷ 729 = 115,226 baud. 보내는 쪽의 속도는 맞습니다 | 양쪽의 패리티·데이터 길이, 접지, 받는 쪽 속도와 [허용 오차](/blog/embedded/modern-recipes/part1-04-uart-hardware) |
 | 45.6 µs 근처 | 16 MHz ÷ 729 = 21,948 baud. PCLK2가 리셋 직후의 내부 발진기(HSI) 16 MHz 그대로일 때 나오는 값입니다 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)에서 클록을 높이는 회로인 PLL(Phase-Locked Loop)로 바꾸는 코드가 불렸는지 |
 | 그 밖의 폭 | 729 ÷ 폭(µs) = 실제 PCLK2(MHz). 91.1 µs라면 8 MHz입니다 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)의 분주비와 크리스털 값 |
-| 변화 없음 | 이때는 글자가 깨지는 것이 아니라 아예 안 나옵니다 | [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 핀·클록·코드 실행 단계 |
+| 변화 없음 | 이때는 글자가 깨지는 것이 아니라 아예 안 나옵니다 | [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 점검 1~4. 변환기, 레지스터, 핀, `printf` 순서 |
 
 같은 "글자가 깨진다"가 폭 하나로 갈립니다. 폭이 5.25배로 늘었다면 배선을 바꾸거나 수신 코드를 고쳐도 소용이 없습니다. 원인을 찾을 때는 이렇게 **한 번 재서 층 하나를 지우는** 순서로 좁힙니다. 표의 baud와 폭은 식으로 계산한 값이고, 보드에서 잰 값이 아닙니다.
 
@@ -232,7 +232,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
 | 7-01 | [임베디드 Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) | BootROM → Kernel → Init |
-| 7-02 | [U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) | env·script·net boot·fastboot |
+| 7-02 | [U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) | TFTP 부팅·bootcmd·실패 대비·script |
 | 7-03 | [Device Tree 실전](/blog/embedded/modern-recipes/part7-03-device-tree-basics) | DTS·DTB·phandle |
 | 7-04 | [Device Tree overlay](/blog/embedded/modern-recipes/part7-04-device-tree-overlay) | symbol·fragment·동적 로딩 |
 | 7-05 | [커널 빌드](/blog/embedded/modern-recipes/part7-05-kernel-build) | menuconfig·defconfig·deb-pkg |
@@ -288,12 +288,12 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
-| 10-01 | [디버깅 마인드셋](/blog/embedded/modern-recipes/part10-01-debug-mindset) | hypothesis·이분탐색·rubber duck |
+| 10-01 | [디버깅 마인드셋](/blog/embedded/modern-recipes/part10-01-debug-mindset) | 가설·실패율·git bisect·수정 확인 |
 | 10-02 | [JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) | 핀·VTref·속도·리셋·보호 설정 |
 | 10-03 | [GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) | OpenOCD·pyOCD·script |
 | 10-04 | [하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis) | xPSR·stacked PC·CFSR·HFSR |
-| 10-05 | [UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) | 전기·핀·클록·baud·코드 |
-| 10-06 | [부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure) | 전원·reset·vector·entry point |
+| 10-05 | [UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) | 변환기 루프백·레지스터·핀 토글·printf |
+| 10-06 | [부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure) | 멈춘 pc·Default_Handler·크리스털·빈 플래시 |
 | 10-07 | [인터럽트 누락/중복 진단](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) | pending·priority·level vs edge |
 | 10-08 | [메모리 오염 진단](/blog/embedded/modern-recipes/part10-08-memory-corruption) | canary·MPU guard·watchpoint·asan |
 | 10-09 | [타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) | Heisenbug·SWO·DWT·non-intrusive |

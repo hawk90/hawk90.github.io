@@ -1,0 +1,45 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  sec/.style={line width=0.5pt, text=inkc, align=center, text width=4.8cm, minimum height=1.0cm, inner sep=4pt},
+  code/.style={sec, draw=absbord, fill=absfill},
+  data/.style={sec, draw=hibord, fill=hifill},
+  zero/.style={sec, draw=prpbord, fill=prpfill!60},
+  free/.style={sec, draw=edgec, fill=white, dashed},
+  addr/.style={font=\ttfamily\small, text=inkc},
+  flow/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=1.0pt},
+  lab/.style={font=\sffamily\small, text=inkc, align=center},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc}
+]
+% flash, low address at the bottom
+\node[ttl] at (0,5.0) {플래시: 전원이 꺼져도 남음};
+\node[code] (v) at (0,0)   {\texttt{.isr\_vector}};
+\node[code] (t) at (0,1.0) {\texttt{.text}와 \texttt{.rodata}};
+\node[data] (di) at (0,2.0) {\texttt{.data}의 초기값};
+\node[free, minimum height=1.6cm] (fe) at (0,3.3) {빈 플래시};
+\node[addr, anchor=east] at (-2.7,-0.5) {0x08000000};
+\node[addr, anchor=east] at (-2.7,0.5) {0x08000040};
+\node[addr, anchor=east] at (-2.7,1.5) {0x080000CC};
+\node[addr, anchor=east] at (-2.7,2.5) {0x080000D4};
+% sram
+\node[ttl] at (11.2,5.0) {SRAM: 켤 때마다 새로 채움};
+\node[data] (d) at (11.2,0)   {\texttt{.data}};
+\node[zero] (b) at (11.2,1.0) {\texttt{.bss}};
+\node[free] (h) at (11.2,2.0) {힙과 스택의 최소 자리};
+\node[free, minimum height=1.6cm] (s) at (11.2,3.3) {남은 자리. 스택은 위에서\\아래로 자람};
+\node[addr, anchor=west] at (13.9,-0.5) {0x20000000};
+\node[addr, anchor=west] at (13.9,0.5) {0x20000008};
+\node[addr, anchor=west] at (13.9,1.5) {0x20000028};
+\node[addr, anchor=west] at (13.9,2.5) {0x20000628};
+\node[addr, anchor=west] at (13.9,4.1) {0x20020000};
+\draw[flow] (di.east) -- node[lab, above, sloped, pos=0.35] {켤 때 복사} (d.west);
+\draw[flow] (6.9,1.0) -- node[lab, above] {0으로 채움} (b.west);
+\end{tikzpicture}
+\end{document}

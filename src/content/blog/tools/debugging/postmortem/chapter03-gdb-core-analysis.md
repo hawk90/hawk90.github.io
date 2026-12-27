@@ -33,7 +33,7 @@ static std::vector<std::string> load_config(const char *path) {
 }
 ```
 
-인자 순서는 실행 파일이 먼저, core가 나중입니다. 실행 파일을 주지 않으면 GDB는 심볼이 없어 주소만 보여 줍니다.
+인자 순서는 실행 파일이 먼저, core가 나중입니다. 실행 파일을 빼면 GDB 16.3은 core에 적힌 경로와 core가 있는 디렉터리 등에서 build-id가 같은 파일을 찾습니다. 찾지 못하면 심볼이 없어 주소만 보여 줍니다.
 
 ```bash title="open-core.gdb.sh"
 gdb ./server core.server
@@ -171,7 +171,7 @@ $2 = -6
 $3 = {si_pid = 6281, si_uid = 0}
 ```
 
-`si_code = -6`은 `SI_TKILL`입니다. 하드웨어 fault가 아니라 프로세스 6281이 스스로 `tgkill()`로 SIGABRT를 보냈다는 뜻이고, `abort()`가 그렇게 동작합니다. fault 시그널(SIGSEGV, SIGBUS, SIGILL)에서는 `si_code`가 양수이고 `_sigfault.si_addr`가 의미를 가집니다.
+`si_code = -6`은 `SI_TKILL`입니다. 하드웨어 fault가 아니라 프로세스 6281이 스스로 `tgkill()`로 SIGABRT를 보냈다는 뜻이고, `abort()`가 그렇게 동작합니다. fault 시그널(SIGSEGV, SIGBUS, SIGILL)에서는 `si_code`가 양수이고 `_sigfault.si_addr`가 의미를 가집니다. 단, x86의 일반 보호 예외처럼 `si_code`가 `SI_KERNEL`(128)이면 양수여도 `si_addr`는 0일 뿐 사고 주소가 아닙니다.
 
 ### si_code 해독
 

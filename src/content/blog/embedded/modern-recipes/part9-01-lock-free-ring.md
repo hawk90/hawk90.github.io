@@ -350,7 +350,7 @@ ISR과 task에서 쓰려면 대상 컴파일러·ABI가 해당 atomic load/store
   2e:	nop
 ```
 
-`tail`을 읽은 뒤의 `dmb`가 acquire, 바이트 쓰기(`strb`)와 `head` 쓰기(`strh.w`) 사이의 `dmb`가 release입니다. 단일 코어에서 이 `dmb`를 빼도 되는지는 C 표준이 아니라 CPU 아키텍처의 메모리 모델이 정하는 문제이고, 이 글은 ARMv7-M Architecture Reference Manual로 그 답을 확인하지 않았습니다. `_Atomic`으로 쓰면 그 답과 상관없이 컴파일러 재배치까지 포함한 순서를 표준에서 보장받고, 비용은 위처럼 `dmb` 두 개입니다.
+`tail`을 읽은 뒤의 `dmb`가 acquire, 바이트 쓰기(`strb`)와 `head` 쓰기(`strh.w`) 사이의 `dmb`가 release입니다. ISR과 메인 루프가 같은 코어에서 돈다면 이 `dmb`는 없어도 됩니다. ISR은 같은 코어가 앞에서 쓴 값을 그대로 보므로 컴파일러의 재배치만 막으면 되고, 그 방법은 [2-10](/blog/embedded/modern-recipes/part2-10-memory-barrier)의 `atomic_signal_fence()` 예제에 있습니다. 이 글은 `_Atomic`의 acquire/release를 그대로 둡니다. 비용은 위처럼 `dmb` 두 개이고, 큐를 다른 코어와 나누게 되어도 고칠 것이 없습니다.
 
 실제 ISR로도 돌려 봤습니다. QEMU `mps2-an385`(Cortex-M3)에서 SysTick 인터럽트를 200 클록마다 걸어 ISR이 producer가 되고, main 루프가 매번 길이가 다른 지연을 두며 consumer가 됩니다.
 

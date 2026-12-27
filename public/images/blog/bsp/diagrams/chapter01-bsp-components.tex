@@ -1,59 +1,48 @@
 \documentclass[border=10pt,tikz]{standalone}
-\usepackage{tikz}
 \usepackage{fontspec}
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog, node distance=4mm,
-  comp/.style={cls, minimum width=92mm, minimum height=20mm, align=left, font=\footnotesize, inner sep=6pt, text width=84mm},
-  bootB/.style={comp, fill=absfill, draw=absbord},
-  secB/.style={comp, fill=prpfill, draw=prpbord},
-  kerB/.style={comp, fill=impfill, draw=impbord},
-  dtB/.style={comp, fill=hifill, draw=hibord},
-  buildB/.style={comp, fill=tealfill, draw=tealbord},
-  appB/.style={cls, fill=neutfill, draw=neutbord, minimum width=60mm, minimum height=10mm, font=\footnotesize\itshape, align=center}
+\begin{tikzpicture}[blog,
+  fixed/.style={cls, draw=neutbord, fill=neutfill, minimum width=64mm, minimum height=13mm},
+  stage/.style={cls, draw=absbord, fill=absfill, minimum width=64mm, minimum height=13mm},
+  change/.style={cls, draw=hibord, fill=hifill, minimum width=66mm, minimum height=13mm},
+  head/.style={font=\sffamily\bfseries, text=inkc}
 ]
+\node[head] at (0, 1.3)   {전원을 켠 뒤 실행되는 순서};
+\node[head] at (8.2, 1.3) {acme/cam에서 고칠 것};
 
-\node[font=\footnotesize\bfseries\itshape] (title) at (0, 0) {BSP};
+\node[fixed] (rom) at (0, 0) {BootROM\\[2pt]SPL을 읽어 온다};
+\node[change, draw=neutbord, fill=neutfill] (crom) at (8.2, 0) {없음. SoC 안에 새겨져 있다};
 
-\node[bootB, below=4mm of title] (boot) {%
-  \textbf{[부트로더]}\\[3pt]
-  U-Boot SPL (DDR init, clk, mux)\\[2pt]
-  U-Boot proper (env, boot cmd)};
+\node[stage] (spl) at (0, -2.2) {U-Boot SPL\\[2pt]DRAM을 켜고 다음 단계를 올린다};
+\node[change] (cspl) at (8.2, -2.2) {콘솔의 클록과 핀, DDR 설정};
 
-\node[secB, below=2mm of boot] (sec) {%
-  \textbf{[Secure monitor]} \textit{(ARMv8 only)}\\[3pt]
-  TF-A BL31\\[2pt]
-  OP-TEE (선택)};
+\node[stage] (bl) at (0, -4.2) {TF-A BL31\\[2pt]코어 전원과 reset을 맡는다};
+\node[change] (cbl) at (8.2, -4.2) {콘솔 주소와 UART 접근 권한};
 
-\node[kerB, below=2mm of sec] (ker) {%
-  \textbf{[커널]}\\[3pt]
-  vmlinux + Image\\[2pt]
-  보드 패치, in-tree 드라이버\\[2pt]
-  out-of-tree 모듈 (Wi-Fi 등)};
+\node[stage] (ub) at (0, -6.2) {U-Boot\\[2pt]커널과 DTB를 메모리에 올린다};
+\node[change] (cub) at (8.2, -6.2) {디바이스 트리, DRAM 크기,\\[2pt]커널에 넘길 콘솔 이름};
 
-\node[dtB, below=2mm of ker] (dt) {%
-  \textbf{[디바이스 트리]}\\[3pt]
-  \texttt{<soc>.dtsi}\\[2pt]
-  \texttt{<board>.dts}\\[2pt]
-  \texttt{<board>-<variant>.dtso} (overlay)};
+\node[stage] (ker) at (0, -8.2) {Linux 커널과 DTB\\[2pt]드라이버를 붙이고 rootfs를 연다};
+\node[change] (cker) at (8.2, -8.2) {디바이스 트리의 UART3과 EQOS,\\[2pt]이더넷 드라이버 설정};
 
-\node[buildB, below=2mm of dt] (build) {%
-  \textbf{[빌드 통합]}\\[3pt]
-  Buildroot defconfig 또는\\[2pt]
-  Yocto \texttt{meta-<vendor>} layer};
+\node[stage] (root) at (0, -10.2) {rootfs\\[2pt]init과 login을 실행한다};
+\node[change] (croot) at (8.2, -10.2) {login을 띄울 콘솔 이름};
+
+\node[fixed] (app) at (0, -12.4) {애플리케이션\\[2pt]제품의 기능을 실행한다};
+\node[change, draw=neutbord, fill=neutfill] (capp) at (8.2, -12.4) {없음. 제품 기능에 따라 바뀐다};
+
+\foreach \a/\b in {rom/spl,spl/bl,bl/ub,ub/ker,ker/root,root/app} \draw[arr] (\a) -- (\b);
+\foreach \a/\b in {rom/crom,spl/cspl,bl/cbl,ub/cub,ker/cker,root/croot,app/capp} \draw[edge] (\a) -- (\b);
 
 \begin{scope}[on background layer]
-  \node[draw=groupbord, line width=0.5pt, rounded corners=4pt,
-        fit=(boot)(sec)(ker)(dt)(build),
-        inner sep=4mm, fill=black!2] (bsp) {};
+  \node[draw=groupbord, line width=0.6pt, rounded corners=4pt, fill=black!2,
+        fit=(spl)(root)(cspl)(croot), inner sep=3mm] (bsp) {};
 \end{scope}
-
-\node[appB, below=6mm of bsp] (app) {[애플리케이션 영역]};
-
-\draw[flow] (bsp.south) -- (app.north);
-
+\node[head, anchor=west] at ($(bsp.east)+(0.2,0)$) {BSP};
 \end{tikzpicture}
 \end{document}

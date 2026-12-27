@@ -1,53 +1,46 @@
-\documentclass[tikz,border=10pt]{standalone}
+\documentclass[border=10pt,tikz]{standalone}
 \usepackage{fontspec}
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
-\input{../../_design.tex}
-\usetikzlibrary{decorations.pathreplacing}
-
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
+\input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  task/.style 2 args={rectangle, draw=#1, fill=#2, minimum height=6mm, inner sep=2pt, font=\sffamily\scriptsize}
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  ttl/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west}
 ]
+\newcommand{\work}[3]{\draw[draw=absbord, fill=absfill, line width=0.5pt] (#1,#3-0.26) rectangle (#2,#3+0.26);}
+\newcommand{\upd}[2]{\draw[draw=conbord, fill=confill, line width=0.5pt] (#1,#2-0.26) rectangle (#1+0.6,#2+0.26);}
+\newcommand{\wait}[3]{\draw[draw=edgec, dashed, line width=0.5pt] (#1,#3-0.26) rectangle (#2,#3+0.26);}
 
-% Single core + concurrency
-\node[font=\sffamily\small\bfseries, text=inkc, anchor=west] at (0, 0) {Single core + Concurrency};
+\node[ttl] at (0,1.0) {카운터 하나를 함께 고침: 코어마다 기록 2개};
+\foreach \c in {0,1,2,3} {
+  \pgfmathsetmacro{\y}{-0.65*\c}
+  \node[txt, anchor=east] at (-0.15,\y) {코어 \c};
+  \work{0}{0.6}{\y}
+  \pgfmathsetmacro{\s}{0.6+0.6*\c}
+  \ifnum\c>0 \wait{0.6}{\s}{\y} \fi
+  \upd{\s}{\y}
+  \pgfmathsetmacro{\e}{\s+0.6}
+  \work{\e}{\e+0.6}{\y}
+  \wait{\e+0.6}{\e+2.4}{\y}
+  \upd{\e+2.4}{\y}
+}
 
-\node[font=\sffamily\scriptsize, text=mutec, anchor=west] at (0, -0.5) {Time $\rightarrow$};
+\node[ttl] at (0,-3.2) {각자 세고 끝에 한 번 합침: 코어마다 기록 7개};
+\foreach \c in {0,1,2,3} {
+  \pgfmathsetmacro{\y}{-4.15-0.65*\c}
+  \node[txt, anchor=east] at (-0.15,\y) {코어 \c};
+  \foreach \q in {0,0.6,1.2,1.8,2.4,3.0,3.6} {\pgfmathsetmacro{\r}{\q+0.6}\work{\q}{\r}{\y}}
+  \pgfmathsetmacro{\s}{4.2+0.6*\c}
+  \ifnum\c>0 \wait{4.2}{\s}{\y} \fi
+  \upd{\s}{\y}
+}
+\draw[-{Stealth[length=1.8mm]}, draw=edgec, line width=0.6pt] (0,-6.75) -- (7.4,-6.75) node[txt, anchor=west] {시간};
 
-% Timeline
-\node[task={absbord}{absfill}, minimum width=12mm, anchor=west] (a1) at (1, -0.5) {Task A};
-\node[task={impbord}{impfill}, minimum width=10mm, anchor=west] (b1) at (a1.east) {Task B};
-\node[task={absbord}{absfill}, minimum width=12mm, anchor=west] (a2) at (b1.east) {Task A};
-\node[task={clibord}{clifill}, minimum width=8mm, anchor=west] (c1) at (a2.east) {C};
-\node[task={impbord}{impfill}, minimum width=10mm, anchor=west] (b2) at (c1.east) {Task B};
-
-\node[font=\sffamily\tiny, text=mutec, anchor=north] at (4, -1) {time-slice context switch};
-
-% Multi-core + parallelism
-\node[font=\sffamily\small\bfseries, text=inkc, anchor=west] at (0, -2) {Multi-core + Parallelism};
-
-% Core 0
-\node[font=\sffamily\scriptsize, text=mutec, anchor=east] at (0.9, -2.6) {Core 0:};
-\node[task={absbord}{absfill}, minimum width=50mm, anchor=west] at (1, -2.6) {Task A continuous};
-
-% Core 1
-\node[font=\sffamily\scriptsize, text=mutec, anchor=east] at (0.9, -3.3) {Core 1:};
-\node[task={impbord}{impfill}, minimum width=50mm, anchor=west] at (1, -3.3) {Task B continuous};
-
-% Core 2
-\node[font=\sffamily\scriptsize, text=mutec, anchor=east] at (0.9, -4) {Core 2:};
-\node[task={clibord}{clifill}, minimum width=50mm, anchor=west] at (1, -4) {Task C continuous};
-
-% Annotations
-\draw[decorate, decoration={brace, amplitude=4pt, raise=2pt, mirror}, draw=hibord]
-  (1, -4.4) -- (6, -4.4);
-\node[font=\sffamily\scriptsize, text=hibord, anchor=north] at (3.5, -4.8) {정말 동시 실행};
-
-% Caption
-\node[font=\sffamily\footnotesize, text=mutec, align=left, anchor=north west] at (0, -5.5) {%
-Concurrency = 여러 일을 동시 진행 중으로 보이게\\[2pt]
-Parallelism = 정말 동시 실행 (multi-core 필요)};
-
+\work{0}{0.5}{-7.5} \node[txt, anchor=west] at (0.6,-7.5) {기록 검사};
+\wait{2.5}{3.0}{-7.5} \node[txt, anchor=west] at (3.1,-7.5) {기다림};
+\upd{4.6}{-7.5} \node[txt, anchor=west] at (5.3,-7.5) {카운터 갱신};
 \end{tikzpicture}
 \end{document}

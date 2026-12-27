@@ -329,7 +329,7 @@ DS8626의 RPU(PA12)가 이미 1.5 ~ 2.1 kΩ입니다. 외부 pull-up을 더하�
 - 빌드 결과는 **flash 12.4 KB, RAM 941 byte**(TinyUSB 0.18.0, -O2).
 - descriptor는 **host에서 byte로 풀어** 보드 없이도 확인할 수 있습니다.
 
-다음 편은 **Ethernet MAC + PHY** (lwIP)입니다. RMII, MDIO, lwIP raw API, DHCP를 다룹니다.
+다음 편은 **Ethernet MAC + PHY** (lwIP)입니다. 새 보드가 ping에 답하지 않을 때 RMII, MDIO, lwIP 가운데 어디서 끊겼는지 찾습니다.
 
 ## 관련 항목
 

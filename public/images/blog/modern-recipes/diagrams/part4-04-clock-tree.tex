@@ -1,0 +1,54 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=white, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=1.75cm, minimum height=1.1cm, inner sep=3pt},
+  src/.style={box, draw=clibord, fill=clifill},
+  leaf/.style={box, draw=impbord, fill=impfill, text width=3.4cm},
+  flow/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt},
+  hz/.style={font=\sffamily\footnotesize, text=inkc, inner sep=1pt}
+]
+\node[src] (hse) at (0,0) {HSE\\[2pt]8 MHz};
+\node[src] (hsi) at (0,2.2) {HSI\\[2pt]16 MHz};
+\node[box] (m) at (3.0,0) {$\div$ M\\[2pt]8};
+\node[box] (n) at (6.0,0) {VCO $\times$ N\\[2pt]336};
+\node[box] (p) at (9.3,0) {$\div$ P\\[2pt]2};
+\node[box] (q) at (9.3,-2.2) {$\div$ Q\\[2pt]7};
+\node[box, draw=hibord, fill=hifill] (sw) at (13.8,0) {SW\\[2pt]선택};
+\node[box] (ahb) at (17.1,0) {AHB\\[2pt]$\div$ 1};
+\node[box] (a1) at (20.5,-2.6) {APB1\\[2pt]$\div$ 4};
+\node[box] (a2) at (20.5,-6.2) {APB2\\[2pt]$\div$ 2};
+\node[leaf] (core) at (25.4,0) {CPU·GPIO·DMA\\[2pt]168 MHz};
+\node[leaf] (p1) at (25.4,-1.9) {USART2·SPI2·I2C\\[2pt]42 MHz};
+\node[leaf] (t1) at (25.4,-3.7) {TIM2$\sim$7\\[2pt]42 $\times$ 2 = 84 MHz};
+\node[leaf] (p2) at (25.4,-5.5) {USART1·SPI1·ADC\\[2pt]84 MHz};
+\node[leaf] (t2) at (25.4,-7.3) {TIM1·8\\[2pt]84 $\times$ 2 = 168 MHz};
+\node[leaf] (usb) at (13.4,-2.2) {USB OTG FS\\[2pt]48 MHz};
+\draw[flow] (hse) -- (m);
+\draw[flow] (m) -- node[hz, above=2pt] {1 MHz} (n);
+\draw[flow] (n) -- node[hz, above=2pt] {336 MHz} (p);
+\draw[flow] (7.55,0) |- (q);
+\draw[flow] (p) -- node[hz, above=2pt, xshift=6pt] {168 MHz} (sw);
+\draw[flow] (hsi) -| ([xshift=4mm]sw.north);
+\draw[flow] (hse.north) -- (0,1.25) -| node[hz, above=2pt, pos=0.25] {HSE를 바로 쓰는 길} ([xshift=-4mm]sw.north);
+\draw[flow] (sw) -- node[hz, above=2pt] {SYSCLK} (ahb);
+\draw[flow] (ahb) -- node[hz, above=2pt] {HCLK} (core);
+\draw[flow] (18.7,0) |- (a1);
+\draw[flow] (18.7,-2.6) |- (a2);
+\draw[flow] (q) -- (usb);
+\draw[flow] (a1.east) -- ++(0.7,0) |- (p1.west);
+\draw[flow] (a1.east) -- ++(0.7,0) |- (t1.west);
+\draw[flow] (a2.east) -- ++(0.7,0) |- (p2.west);
+\draw[flow] (a2.east) -- ++(0.7,0) |- (t2.west);
+\begin{scope}[on background layer]
+\node[draw=absbord, fill=absfill!55, rounded corners=3pt, line width=0.5pt, inner sep=9pt, fit=(m)(n)(p)(q)] (pll) {};
+\end{scope}
+\node[font=\sffamily\small\bfseries, text=inkc, anchor=west] at (2.0,-2.4) {PLL};
+\end{tikzpicture}
+\end{document}

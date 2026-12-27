@@ -254,7 +254,7 @@ mutex는 슬롯 조작뿐 아니라 대기 시간을 추가합니다. 이 장은
 
 ### atomic head만으로 lock-free가 되지 않는 이유
 
-Treiber 형태의 head CAS만 붙인 pool에는 ABA뿐 아니라 슬롯 재사용 중 next를 읽고 쓰는 수명·data race 문제가 있습니다. acquire/release 순서만 바꿔서 해결되지 않습니다. tagged pointer, 안전한 회수·재사용 프로토콜, 타깃에서의 원자 연산 보장까지 검토해야 합니다. 이 글은 검증되지 않은 CAS pool을 완성 예제로 제공하지 않습니다. 알고리즘의 전제는 [Part 4-03](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)에서 다룹니다.
+Treiber 형태의 head CAS만 붙인 pool에는 ABA뿐 아니라 슬롯 재사용 중 next를 읽고 쓰는 수명·data race 문제가 있습니다. acquire/release 순서만 바꿔서 해결되지 않습니다. tagged pointer, 안전한 회수·재사용 프로토콜, 타깃에서의 원자 연산 보장까지 검토해야 합니다. 이 글은 검증되지 않은 CAS pool을 완성 예제로 제공하지 않습니다. 알고리즘의 전제는 [Part 4-04](/blog/embedded/embedded-cpp/part4-04-lock-free-container#lock-free-stack-treiber-stack과-free-list)에서 다룹니다.
 
 ## 통계와 디버깅
 

@@ -1,0 +1,43 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  row/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west}
+]
+\newcommand{\slot}[5]{% x0 x1 y fill bord
+  \draw[draw=#5, fill=#4, line width=0.5pt] (#1,#3-0.35) rectangle (#2,#3+0.35);}
+\newcommand{\panelrow}[5]{% y irqpos first second title
+  \node[row] at (0,#1+1.0) {#5};
+  \foreach \k in {0,1,2} {
+    \pgfmathsetmacro{\a}{4*\k} \pgfmathsetmacro{\b}{\a+4*#2}
+    \pgfmathsetmacro{\c}{\b+0.2} \pgfmathsetmacro{\d}{4*\k+4}
+    \slot{\a}{\b}{#1}{hifill}{hibord}
+    \slot{\b}{\c}{#1}{neutfill}{edgec}
+    \slot{\c}{\d}{#1}{absfill}{absbord}
+    \draw[draw=edgec, line width=0.9pt] (\a,#1-0.6) -- (\a,#1+0.6);
+    \draw[-{Stealth[length=1.6mm]}, draw=conbord, line width=0.6pt] (\b,#1+0.75) -- (\b,#1+0.38);}
+  \draw[draw=edgec, line width=0.9pt] (12,#1-0.6) -- (12,#1+0.6);}
+
+\panelrow{0}{0.1}{}{}{타이머 인터럽트가 tick의 10\% 지점}
+\foreach \x in {2.3,6.3,10.3} \node[txt] at (\x,0) {draw 85};
+\node[txt, anchor=west] at (12.2,0) {pack 10};
+
+\panelrow{-2.5}{0.9}{}{}{타이머 인터럽트가 tick의 90\% 지점}
+\foreach \x in {1.8,5.8,9.8} \node[txt] at (\x,-2.5) {pack 90};
+\node[txt, anchor=west] at (12.2,-2.5) {draw 5};
+
+\foreach \x/\t in {0/0,4/1,8/2,12/3} \node[font=\sffamily\footnotesize, text=mutec, anchor=north] at (\x,-3.15) {tick \t};
+% legend
+\slot{0}{0.5}{-4.3}{hifill}{hibord} \node[txt, anchor=west] at (0.6,-4.3) {pack};
+\slot{2.2}{2.7}{-4.3}{neutfill}{edgec} \node[txt, anchor=west] at (2.8,-4.3) {ctrl (5)};
+\slot{4.8}{5.3}{-4.3}{absfill}{absbord} \node[txt, anchor=west] at (5.4,-4.3) {draw};
+\draw[-{Stealth[length=1.6mm]}, draw=conbord, line width=0.6pt] (7.2,-4.1) -- (7.2,-4.5);
+\node[txt, anchor=west] at (7.4,-4.3) {타이머 인터럽트};
+\end{tikzpicture}
+\end{document}

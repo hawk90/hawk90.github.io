@@ -69,7 +69,7 @@ UART를 실제 baud(115200)로 풀면 `48 65 6C 6C 6F 0D 0A`, 즉 `Hello\r\n`이
 
 ## UART decode
 
-신호 한 개(TX 또는 RX)와 GND를 잡고, baud·데이터 비트·패리티·stop 비트를 대상과 맞춥니다. 위 실행처럼 설정이 맞으면 보낸 바이트가 그대로 나옵니다. framing error가 섞이면 baud부터 대조하고, baud가 맞는데도 드물게 깨지면 [10-05](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 오차 예산과 전기적 상태(아래 오실로스코프 절)를 봅니다.
+신호 한 개(TX 또는 RX)와 GND를 잡고, baud·데이터 비트·패리티·stop 비트를 대상과 맞춥니다. 위 실행처럼 설정이 맞으면 보낸 바이트가 그대로 나옵니다. framing error가 섞이면 baud부터 대조하고, baud가 맞는데도 드물게 깨지면 [1-04](/blog/embedded/modern-recipes/part1-04-uart-hardware)의 허용 오차와 전기적 상태(아래 오실로스코프 절)를 봅니다.
 
 ## SPI decode
 

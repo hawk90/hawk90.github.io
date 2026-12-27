@@ -1,0 +1,43 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=white, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=2.1cm, minimum height=1.25cm, inner sep=3pt},
+  flow/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt},
+  chk/.style={draw=hibord, fill=hifill, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, minimum height=1.1cm, inner sep=3pt},
+  span/.style={draw=hibord, line width=1.0pt},
+  zone/.style={rounded corners=3pt, line width=0.5pt, inner sep=7pt},
+  ztitle/.style={font=\sffamily\small\bfseries, text=inkc}
+]
+\node[box] (pf)  at (0,0) {\texttt{printf}\\[2pt]stdio 버퍼};
+\node[box] (hal) at (3.0,0) {HAL\\[2pt]\texttt{Transmit}};
+\node[box] (us)  at (6.0,0) {USART1\\[2pt]송신기·AF7};
+\node[box] (pin) at (9.0,0) {PA9 핀\\[2pt]출력};
+\node[box] (wir) at (12.6,0) {전선\\[2pt]TX와 GND};
+\node[box] (ad)  at (16.2,0) {변환기\\[2pt]RX 입력};
+\node[box] (pc)  at (19.2,0) {PC\\[2pt]터미널};
+\foreach \a/\b in {pf/hal,hal/us,us/pin,pin/wir,wir/ad,ad/pc} \draw[flow] (\a) -- (\b);
+\begin{scope}[on background layer]
+\node[zone, draw=clibord, fill=clifill!45, fit=(pf)(hal)] {};
+\node[zone, draw=absbord, fill=absfill!60, fit=(us)(pin)] {};
+\node[zone, draw=prpbord, fill=prpfill!60, fit=(ad)(pc)] {};
+\end{scope}
+\node[ztitle] at (1.5,1.35) {펌웨어};
+\node[ztitle] at (7.5,1.35) {MCU 하드웨어};
+\node[ztitle] at (17.7,1.35) {받는 쪽};
+% spans: what each check covers
+\foreach \x/\y in {-1.1/1.1, 1.9/7.1, 7.9/14.9, 15.1/20.3}
+  \draw[span] (\x,-1.15) -- (\x,-1.45) -- (\y,-1.45) -- (\y,-1.15);
+\node[chk, text width=2.6cm] (c4) at (0,-2.5) {점검 4\\[2pt]줄바꿈·\texttt{\_write}};
+\node[chk, text width=3.6cm] (c2) at (4.5,-2.5) {점검 2\\[2pt]반환값과 레지스터};
+\node[chk, text width=3.6cm] (c3) at (11.4,-2.5) {점검 3\\[2pt]핀을 1초마다 뒤집기};
+\node[chk, text width=3.6cm] (c1) at (17.7,-2.5) {점검 1\\[2pt]TX와 RX를 잇기};
+\foreach \c in {c1,c2,c3,c4} \draw[span] (\c.north) -- (\c.north |- 0,-1.45);
+\end{tikzpicture}
+\end{document}
