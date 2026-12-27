@@ -76,7 +76,7 @@ Dekker 알고리즘의 핵심은 "내 flag를 세운 뒤 상대 flag를 읽는�
 | release/acquire (`-march=armv8.3-a`) | `STLR` / `LDAPR` | 0, 0, 0 |
 | seq_cst | `STLR` / `LDAR` | 0, 0, 0 |
 
-Relaxed에서는 M2 코어 위에서 SB 결과가 실제로 나왔습니다. 흥미로운 것은 release/acquire 줄입니다. C++은 이 결과를 허용하지만, gcc 기본 빌드는 acquire load를 `LDAR`로 냈고 이번 실행에서는 한 번도 나오지 않았습니다. `-march=armv8.3-a`에서 gcc는 acquire를 RCpc 명령인 `LDAPR`로 바꿉니다. Arm의 Kyrylo Tkachov가 쓴 ["Enabling the LDAPR instructions for C/C++ compilers"](https://developer.arm.com/community/arm-community-blogs/b/tools-software-ides-blog/posts/enabling-rcpc-in-gcc-and-llvm)(2023-11-15)는 `LDAPR`이 `LDAR`과 달리 "freedom to move LDAPR instructions past preceding STLR instructions to unrelated addresses"를 하드웨어에 준다고 설명합니다. 즉 SB 결과를 막아 주던 하드웨어 동작이 이 빌드에서는 보장되지 않습니다. 이번 600만 회에서는 관찰되지 않았지만, 관찰되지 않은 것은 금지된 것이 아닙니다. Dekker류 알고리즘에는 seq_cst를 써야 합니다.
+Relaxed에서는 M2 코어 위에서 SB 결과가 실제로 나왔습니다. 흥미로운 것은 release/acquire 줄입니다. C++은 이 결과를 허용하지만, gcc 기본 빌드는 acquire load를 `LDAR`로 냈고 이번 실행에서는 한 번도 나오지 않았습니다. `-march=armv8.3-a`에서 gcc는 acquire를 RCpc 명령인 `LDAPR`로 바꿉니다. Arm의 Kyrylo Tkachov가 쓴 ["Enabling the LDAPR instructions for C/C++ compilers"](https://developer.arm.com/community/arm-community-blogs/b/tools-software-ides-blog/posts/enabling-rcpc-in-gcc-and-llvm)(2023-11-15)는 `LDAPR`이 `LDAR`과 달리 "freedom to move LDAPR instructions past preceding STLR instructions to unrelated addresses"를 하드웨어에 준다고 설명합니다. 즉 SB 결과를 막아 주던 하드웨어 동작이 이 빌드에서는 보장되지 않습니다. 이번 600만 회에서는 관찰되지 않았지만, 관찰되지 않은 것은 금지된 것이 아닙니다. 실제로 macOS에서 clang으로 빌드한 [4-01](/blog/embedded/performance-engineering/part4-01-concurrency-basics)의 실험에서는 같은 `STLR`/`LDAPR` 조합에서 100만 번 중 20만 번 넘게 나왔습니다. Dekker류 알고리즘에는 seq_cst를 써야 합니다. seq_cst에서는 네 연산이 하나의 순서에 놓입니다. 맨 앞은 반드시 어느 한쪽의 쓰기이므로 상대는 그 1을 읽습니다.
 
 Message-passing(MP) 패턴(`data=1; flag=1` / `f=flag; d=data`)은 같은 조건에서 네 빌드 모두 600만 회 중 `f==1 && d==0`이 0회였습니다. Relaxed MP도 이 환경에서는 재현되지 않았다는 뜻이지 안전하다는 뜻이 아닙니다.
 
@@ -98,6 +98,8 @@ Message-passing(MP) 패턴(`data=1; flag=1` / `f=flag; d=data`)은 같은 조건
 | fence seq_cst | `dmb ish` | `dmb ish` | `dmb ish` | `lock orq $0,(%rsp)` |
 
 AArch64에서는 acquire/release가 단일 명령(`LDAR`/`STLR`)에 들어가고, ARMv7에서는 일반 `ldr`/`str` 앞뒤에 `dmb ish`가 붙습니다. x86-64에서는 acquire load와 release store가 평범한 `movl`이고, seq_cst store만 `xchgl`이 됩니다. 기본 AArch64 빌드의 RMW가 함수 호출인 이유는 [4-07](/blog/embedded/performance-engineering/part4-07-lock-free#isa와-성능을-구분)의 outline atomics입니다.
+
+x86-64에서 평범한 `movl`로 충분한 까닭은 하드웨어가 필요한 순서를 이미 지키기 때문입니다. x86-TSO 모델에서 보통의 load와 store가 뒤바뀌어 보이는 경우는 하나뿐입니다. 앞선 store보다 그 뒤의 다른 주소 load가 먼저 보이는 경우입니다([Sewell 외, CACM 2010](https://www.cl.cam.ac.uk/~pes20/weakmemory/cacm.pdf) 3.1절, 일반적인 write-back 메모리 기준). 그래서 데이터를 넘기는 release/acquire에는 추가 명령이 없지만, 앞의 SB는 x86에서도 둘 다 0이 나올 수 있습니다. seq_cst store의 `xchgl`은 store buffer를 비워 이것을 막습니다. 컴파일러가 순서를 바꾸는 것은 별개이므로 x86에서도 memory order는 적어야 합니다.
 
 ## DMB, DSB, ISB
 

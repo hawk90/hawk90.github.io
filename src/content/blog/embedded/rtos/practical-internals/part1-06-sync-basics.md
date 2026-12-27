@@ -458,4 +458,4 @@ PC의 결과는 macOS 27.2.1, M2 Pro, Apple clang 21.0.0에서 얻었습니다. 
 - [1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — `counter++`가 세 명령으로 나뉘는 역어셈블리
 - [1-07: Semaphore 개념](/blog/embedded/rtos/practical-internals/part1-07-semaphore) — 다음 편. 개수를 세고 기다리는 도구
 - [3-01: Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) — 끼어드는 상대별로 막는 방법과 막아도 되는 시간
-- [Performance Engineering 4-01: Concurrency 기초](/blog/embedded/performance-engineering/part4-01-concurrency-basics) — 여러 코어의 Linux에서 같은 손실을 잰 결과
+- [Performance Engineering 4-01: Concurrency 기초](/blog/embedded/performance-engineering/part4-01-concurrency-basics) — 여러 코어에서 같은 손실을 재고 고친 결과
