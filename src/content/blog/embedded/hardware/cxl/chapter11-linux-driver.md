@@ -222,7 +222,7 @@ journalctl -u cxl-monitor -o cat
 - mailbox는 커널의 명령 허용(`enabled_cmds`), 장치 return code, 출력 크기를 따로 검사합니다. QEMU가 CEL에 없는 Get Health Info는 `-ENOTTY`로 거부됐습니다.
 - 이번 QEMU RAS 주입은 AER internal error mask를 푼 뒤 보고됐고, fatal 주입은 frozen → slot reset → resume 경로로 복구됐습니다.
 
-다음 [Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에서 에뮬레이터의 topology와 guest driver 관측을 구분합니다.
+다음 [Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에서는 QEMU 게스트에서 CXL 메모리가 보이지 않을 때 어느 단계에서 멈췄는지 찾고, QEMU에서 통과한 결과 가운데 실제 장치에서 다시 확인할 것을 가려냅니다.
 
 ## 관련 항목
 
