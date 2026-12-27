@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  box/.style={cls, minimum width=30mm, minimum height=10mm, align=center}
+]
+\node[head] at (-1.7,1.2) {순서를 알리지 않음: add\_custom\_target만 있음};
+\node[box] (r1) at (0,0) {registers.txt};
+\node[box] (h1) at (4.6,0) {ids.h};
+\node[box] (o1) at (9.6,0) {meter.cpp.o};
+\node[box] (a1) at (14.2,0) {app};
+\draw[arr] (r1) -- node[small, above] {생성} (h1);
+\draw[dashed, draw=focusc] (h1) -- node[small, above, text=focusc] {모름} (o1);
+\draw[arr] (o1) -- node[small, above] {링크} (a1);
+\node[small, text=focusc] at (7.1,-1.05) {생성과 컴파일이 동시에 출발};
+\node[head] at (-1.7,-2.5) {순서를 알림: OUTPUT 파일을 타겟에 연결};
+\node[box] (r2) at (0,-3.7) {registers.txt};
+\node[box] (h2) at (4.6,-3.7) {ids.h};
+\node[box] (o2) at (9.6,-3.7) {meter.cpp.o};
+\node[box] (a2) at (14.2,-3.7) {app};
+\draw[arr] (r2) -- node[small, above] {DEPENDS} (h2);
+\draw[arr] (h2) -- node[small, above] {먼저 끝나야 함} (o2);
+\draw[arr] (o2) -- node[small, above] {링크} (a2);
+\end{tikzpicture}
+\end{document}
