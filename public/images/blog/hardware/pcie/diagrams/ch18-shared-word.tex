@@ -1,0 +1,30 @@
+% Device Control and Device Status share one 32-bit word; what .w and .l write (Ch 18).
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog, x=0.46cm, y=1cm,
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  span/.style={{Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}, line width=0.9pt, draw=edgec}]
+% bit n occupies x = 31-n .. 32-n
+\draw[draw=neutbord, fill=neutfill] (0,0) rectangle (16,1.1);
+\draw[draw=conbord, fill=confill] (12,0) rectangle (16,1.1);
+\draw[draw=absbord, fill=absfill] (16,0) rectangle (32,1.1);
+\draw[draw=impbord, fill=impfill] (17,0) rectangle (20,1.1);
+\node[lab] at (14,0.55) {오류 기록\\[2pt]W1C};
+\node[lab] at (18.5,0.55) {MRRS\\[2pt]RW};
+\node[lab] at (6,0.55) {나머지 비트};
+\node[lab] at (26,0.55) {나머지 설정 비트};
+\node[lab] at (8,2.05) {Device Status (CAP\_EXP+a)};
+\node[lab] at (24,2.05) {Device Control (CAP\_EXP+8)};
+\foreach \b/\x in {31/0.5, 19/12.5, 16/15.5, 14/17.5, 12/19.5, 0/31.5} \node[lab] at (\x,1.4) {\b};
+\draw[span] (16,-0.6) -- (32,-0.6);
+\node[lab] at (24,-1.0) {CAP\_EXP+8.w: 설정만 씀};
+\draw[span] (0,-1.7) -- (32,-1.7);
+\node[lab] at (16,-2.1) {CAP\_EXP+8.l: 오류 기록까지 함께 씀};
+\end{tikzpicture}
+\end{document}
