@@ -491,6 +491,8 @@ index    node0 100.0 MB  node1   0.0 MB  not in RAM   0.0 MB
 
 잘못 놓인 페이지를 커널이 고치게 하는 기능도 있습니다. 커널은 두 노드를 빠른 층과 느린 층(memory tier)으로 나눠 둡니다. `demotion_enabled`를 켜면 노드 0의 메모리를 회수할 때 안 쓰는 페이지를 노드 1로 내리고, `numa_balancing`을 2로 두면 자주 읽는 페이지를 노드 0으로 올립니다.
 
+층은 노드 번호가 아니라 추상 거리(abstract distance)라는 값으로 정합니다. CXL 메모리를 일반 메모리로 등록하는 [`dax/kmem` 드라이버](https://github.com/torvalds/linux/blob/v6.12/drivers/dax/kmem.c#L68-L93)는 `mt_calc_adistance()`로 지연과 대역폭에서 계산한 거리를 묻고, 답이 없으면 DRAM의 5배로 둡니다. 거리가 크게 다르면 다른 층이 됩니다. `numactl --hardware`의 `node distances`와는 다른 값입니다.
+
 `demotion_enabled`만 켜고 20초를 더 읽게 했을 때는 색인이 돌아오지 않아 먼 읽기 비율이 33.8%에서 움직이지 않았습니다. 다른 실행에서는 기록 일부만 내려가 25.5%가 33.5%로 오히려 나빠졌습니다. 올리는 기능까지 켜고 기록은 100 MB만 읽게 해서 1분을 지켜봤습니다.
 
 ```text
