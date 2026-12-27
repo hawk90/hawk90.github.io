@@ -1,0 +1,28 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  lab/.style={font=\sffamily\small, text=inkc, anchor=east, align=right},
+  bar/.style={draw=inkc, fill=white, minimum height=8mm, inner sep=0pt}
+]
+% 1 us = 1.2 cm
+\node[lab] at (-0.4,0) {드라이버의 시계};
+\node[lab] at (-0.4,-1.7) {장치의 시계};
+\draw[arr] (0,0) -- (9.6,0);
+\draw[thick] (0,-1.7) -- (0.25,-1.7);
+\draw[dashed] (0.25,-1.7) -- (9.6,-1.7);
+\foreach \x/\t in {0/0,6/5,9.6/8} \draw (\x,0.12) -- (\x,-0.12) node[small, above=5pt] {\t\ μs};
+\fill[inkc] (0,-1.7) circle (2pt);
+\node[small, anchor=west] at (0.1,-2.25) {0 μs에 멈춰 있음};
+\draw[draw=focusc] (6,-1.55) -- (6,-1.85);
+\node[small, text=focusc] at (6,-2.25) {완료 신호가 켜져야 할 때};
+\node[small, text=focusc, anchor=west] at (9.8,0) {시간 초과로 판정};
+\node[small] at (4.8,1.25) {장치에게 차례를 넘기지 않고 상태만 되풀이해 읽음};
+\end{tikzpicture}
+\end{document}
