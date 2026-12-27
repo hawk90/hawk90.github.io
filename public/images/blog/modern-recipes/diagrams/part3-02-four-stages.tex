@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  art/.style={cls, align=center, font=\small, text width=20mm, minimum height=11mm, draw=absbord, fill=absfill},
+  msg/.style={cls, align=center, font=\footnotesize, text width=27mm, minimum height=15mm, draw=conbord, fill=confill},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.6pt},
+  lab/.style={font=\footnotesize, align=center}
+]
+\node[art] (c) at (0, 0) {timer.c};
+\node[art] (i) at (4, 0) {timer.i};
+\node[art] (s) at (8, 0) {timer.s};
+\node[art] (o) at (12, 0) {timer.o};
+\node[art] (e) at (16, 0) {app.elf};
+\foreach \a/\b/\t/\tool in {c/i/전처리/cc1, i/s/컴파일/cc1, s/o/어셈블/as, o/e/링크/ld} {
+  \draw[arr] (\a.east) -- (\b.west);
+  \node[lab] at ($(\a.east)!0.5!(\b.west)+(0,0.95)$) {\t\\[2pt]\tool};
+}
+\node[msg] (m1) at (2, -2.2) {fatal error:\\[2pt]No such file};
+\node[msg] (m2) at (6, -2.2) {timer.c:줄:칸:\\[2pt]error:};
+\node[msg] (m3) at (10, -2.2) {xxx.s:줄:\\[2pt]Error:};
+\node[msg] (m4) at (14, -2.2) {undefined\\[2pt]reference};
+\foreach \x in {2, 6, 10, 14} \draw[draw=conbord, dashed, line width=0.6pt] (\x, -0.15) -- (\x, -1.4);
+\end{tikzpicture}
+\end{document}

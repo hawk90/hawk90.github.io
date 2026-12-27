@@ -317,7 +317,7 @@ peripheral register 접근에 `volatile`이 없으면 최적화 레벨에 따라
 
 ## 관련 항목
 
-- [3-02: 컴파일 4단계](/blog/embedded/modern-recipes/part3-02-compile-pipeline)
+- [3-02: 컴파일 4단계](/blog/embedded/modern-recipes/part3-02-compile-pipeline) — `.i`와 `.s`를 남겨 틀린 값이 생긴 단계 찾기
 - [3-08: 메모리 레이아웃](/blog/embedded/modern-recipes/part3-08-memory-layout)
 - [3-10: 맵 파일 분석](/blog/embedded/modern-recipes/part3-10-map-file-analysis)
 - 더 깊이 — [Embedded C++ for Real Systems: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags)

@@ -58,12 +58,35 @@ if (chapter === '07') {
   console.log('NOT RUN: final GNU ld placement/NOLOAD/overflow test, startup copy/zero and hardware DMA.');
 }
 if (chapter === '08') {
-  const buildRun = (standard, flags, output) => { run(cxx, [`-std=c++${standard}`, '-pedantic-errors', ...flags, 'standard-probe.cpp', '-o', output]); return run(join(work, output), []); };
-  assert.match(buildRun('17', [], 'probe17'), /cplusplus=201703/);
-  assert.match(buildRun('20', ['-DREQUIRE_SPAN'], 'probe20'), /span=42/);
-  assert.match(buildRun('23', ['-DREQUIRE_EXPECTED'], 'probe23'), /expected=42,error=5/);
-  run(cxx, ['-std=c++17', '-DREQUIRE_SPAN', 'standard-probe.cpp', '-o', 'missing-span'], { fail: /span support required/ });
-  run(cxx, ['-std=c++20', '-DREQUIRE_EXPECTED', 'standard-probe.cpp', '-o', 'missing-expected'], { fail: /expected support required/ });
-  console.log('Host language/library probes only; vendor target library and qualification not run.');
+  // Arm GNU 14.2: put the toolchain's bin directory first in PATH. HOST_GXX is a GCC with C++17 support.
+  const host = process.env.HOST_GXX ?? 'g++-16';
+  assert.match(run('arm-none-eabi-g++', ['--version']), /14\.2\.1/);
+  const table = run('bash', ['probe.sh', 'c++23']);
+  assert.equal(table.trim(), source.match(/\.\/probe\.sh c\+\+23\n([\s\S]*?)\n```/)[1]);
+  assert.match(readFileSync(join(work, 'FILESYSTEM.log'), 'utf8'), /_stat is not implemented and will always fail/);
+  const arm = ['-mcpu=cortex-m4', '-mthumb', '-Os', '-Wall', '-Wextra'];
+  run('arm-none-eabi-g++', [...arm, '-std=c++20', '-fsyntax-only', '-x', 'c++', 'require.h']);
+  run('arm-none-eabi-g++', [...arm, '-std=c++17', '-fsyntax-only', '-x', 'c++', 'require.h'], { fail: /std::span is required/ });
+  const legacy = readFileSync(join(work, 'legacy.cpp'), 'utf8');
+  writeFileSync(join(work, 'fixed.cpp'), legacy.replace('int divisor()', 'int divisor() const').replace('register ', '').replace('{ ++tick; }', '{ tick = tick + 1; }').replace('u8"', '"'));
+  const expected = { 11: [], 14: ['discards'], 17: ['discards', 'Wregister'], 20: ['discards', 'Wregister', 'Wvolatile', 'char8_t'], 23: ['discards', 'Wregister', 'Wvolatile', 'char8_t'] };
+  const texts = new Set();
+  for (const [std, names] of Object.entries(expected)) {
+    const r = spawnSync('arm-none-eabi-g++', [...arm, `-std=c++${std}`, '-c', 'legacy.cpp', '-o', 'legacy.o'], { cwd: work, encoding: 'utf8' });
+    const lines = r.stderr.split('\n').filter(l => /error|warning/.test(l));
+    assert.equal(lines.length, names.length, r.stderr); names.forEach((n, i) => assert.ok(lines[i].includes(n), lines[i]));
+    run('arm-none-eabi-g++', [...arm, '-Werror', `-std=c++${std}`, '-c', 'fixed.cpp', '-o', 'fixed.o']);
+    run('arm-none-eabi-objcopy', ['-O', 'binary', '-j', '.text', 'fixed.o', 'fixed.bin']); texts.add(readFileSync(join(work, 'fixed.bin')).toString('hex'));
+  }
+  assert.equal(texts.size, 1);
+  for (const [flags, calls] of [[['-std=c++14'], 1], [['-std=c++17'], 0], [['-std=c++17', '-DFIX'], 1]]) {
+    run(host, [...flags, 'dma.cpp', '-o', 'dma']); assert.match(run(join(work, 'dma'), []), new RegExp(`: ${calls} call`));
+  }
+  assert.match(run(host, ['-std=c++14', '-Wall', 'dma.cpp', '-o', 'dma']), /-Waligned-new=/);
+  run('arm-none-eabi-g++', [...arm, '-Werror', '-std=c++17', '-DFIX', '--specs=nosys.specs', '-Wl,--no-warn-rwx-segments', 'dma.cpp', '-o', 'dma.elf']);
+  assert.match(run('arm-none-eabi-nm', ['dma.elf']), /_ZnwjSt11align_val_t/);
+  run(host, ['-std=c++17', '-Wall', '-Wextra', '-Werror', 'compare.cpp', '-o', 'compare']); assert.equal(run(join(work, 'compare'), []).trim(), '1');
+  assert.match(run('arm-none-eabi-g++', [...arm, '-std=c++20', '-c', 'compare.cpp', '-o', 'compare.o']), /recursively with reversed arguments/);
+  console.log('Compile, link and host runs only; nothing was run on a board.');
 }
 console.log(`PASS Embedded C++ part1-${chapter} scoped examples`);

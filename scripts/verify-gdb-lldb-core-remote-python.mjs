@@ -13,38 +13,26 @@ const disk=join(lab,'guest.qcow2');assert.ok(host||!existsSync(disk),'Use a fres
 mkdirSync(lab,{recursive:true});
 const root=resolve('src/content/blog/tools/debugging/gdb-lldb');
 const article=n=>readFileSync(join(root,n),'utf8');
-const intro=article('chapter01-intro-and-install.md'),core=article('chapter07-core-dump.md'),remote=article('chapter08-remote-debugging.md'),python=article('chapter09-python-scripting.md');
+const intro=article('chapter01-intro-and-install.md'),core=article('chapter07-core-dump.md'),python=article('chapter09-python-scripting.md');
 const blocks=s=>[...s.matchAll(/^```([^\n]*)\n([\s\S]*?)^```/gm)];
 function named(s,title) {const m=blocks(s).find(b=>b[1].includes(`title="${title}"`));assert.ok(m,title);return m[2];}
-function snippet(needle) {const m=blocks(python).find(b=>b[1].startsWith('python')&&b[2].includes(needle));assert.ok(m,needle);return m[2];}
 function write(name,body) {writeFileSync(join(lab,name),body);}
 write('hello.c',named(intro,'hello.c'));
-write('rsp-check.mjs',named(remote,'rsp-check.mjs'));
-write('my_cmds.py',named(python,'my_cmds.py'));
-write('drive_lldb.py',snippet('debugger = lldb.SBDebugger.Create()'));
-write('printers.py','import gdb\nimport gdb.printing\n'+['class PointPrinter:','class MyListPrinter:','class MyMapPrinter:'].map(snippet).join('\n'));
-write('commands.py','import gdb\n'+['class HelloCmd(','class MyTop(','class StrLen(','class VizTree(','class UpperDecorator('].map(snippet).join('\n'));
-write('alloc-return.py','import gdb\n'+snippet('class MallocReturn('));
-write('alloc-size.py','import gdb\n'+snippet('class LogAllocs('));
-write('events.py','import gdb\n'+snippet('def on_new_obj(event):'));
-write('py.c',`#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-${named(python,'py.c (구조체 정의)')}
-__attribute__((noinline)) void checkpoint(void) { asm volatile("nop" ::: "memory"); }
-__attribute__((noinline)) int helper(int v) { return v*2; }
-__attribute__((noinline)) int process(const char* msg) { return helper((int)strlen(msg)); }
-int main(void) {
- struct Point p={3,4}; int values[]={10,20,30};struct MyList list={3,values};
- struct MapNode c={"baz",3,0},b={"bar",2,&c},a={"foo",1,&b};struct MyMap m={3,&a};
- struct Tree left={1,0,0},right={3,0,0},tree={2,&left,&right};struct Tree* root=&tree;
- const char* msg="hello, world";const char* utf8="한글";
- checkpoint();
- int result=process(msg);void* small=malloc(64);void* big=malloc(2097152);
- printf("small=%p big=%p result=%d\\n",small,big,result);
- free(small);free(big);return result!=24 || p.x+list.size+m.size+root->value!=11 || strlen(utf8)!=6;
-}
-`);
+// Chapter 9: every named file, plus the corrected program.
+for(const f of ['orders.c','orders_naive.py','orders.py','tree_dot.py','orders_lldb.py','check_orders_lldb.py'])write(f,named(python,f));
+// check_orders.py is printed in two parts: the class, then the run and the verdict.
+const checkParts=blocks(python).filter(b=>b[1].includes('title="check_orders.py"'));assert.equal(checkParts.length,2);
+write('check_orders.py',checkParts.map(b=>b[2]).join('\n'));
+const typo=f=>named(python,f).replace('"handle", "total"','"handel", "total"');assert.notEqual(typo('check_orders_lldb.py'),named(python,'check_orders_lldb.py'));
+write('check_typo_lldb.py',typo('check_orders_lldb.py'));
+// A mistyped variable: LLDB returns an error value instead of raising.
+mkdirSync(join(lab,'typo'),{recursive:true});
+const badName=named(python,'orders_lldb.py').replace('EvaluateExpression("pending")','EvaluateExpression("pendng")');
+assert.notEqual(badName,named(python,'orders_lldb.py'));
+write('typo/orders_lldb.py',badName);write('typo/check_orders_lldb.py',named(python,'check_orders_lldb.py'));
+const buggyCancel=/    if \(\*link != NULL\)\n        (\*link = \(\*link\)->next;)\n    q->count--;[^\n]*\n/;
+assert.match(named(python,'orders.c'),buggyCancel);
+write('orders_ok.c',named(python,'orders.c').replace(buggyCancel,'    if (*link != NULL) {\n        $1\n        q->count--;\n    }\n'));
 // The chapter prints the whole program; the lab adds one mode that turns core dumps off.
 const maperrLine='    if (!std::strcmp(mode, "maperr"))\n';
 const serverSource=named(core,'server.cpp');assert.ok(serverSource.includes(maperrLine),'server.cpp maperr branch');
@@ -83,16 +71,21 @@ function run(args,matches=[],extraEnv={}) {
  const output=(r.stdout??'')+(r.stderr??'');records.push({command:args,status:r.status,output});write('host-commands.json',JSON.stringify(records,null,2));
  assert.equal(r.status,0,output);for(const m of matches)assert.ok(output.includes(m),m+'\n'+output);return output;
 }
-run(['node','rsp-check.mjs'],['ASCII RSP framing checks passed']);
 if(host) {
  run(['clang','--version']);run(['lldb','--version']);
- run(['clang','-g','-O0','hello.c','-o','hello']);run(['clang','-g','-O0','py.c','-o','py']);
+ run(['clang','-g','-O0','hello.c','-o','hello']);for(const n of ['orders','orders_ok'])run(['clang','-g','-O0',n+'.c','-o',n]);
  const lldb=(file,cmds,matches)=>run(['lldb','--no-lldbinit','--batch',file,...cmds.flatMap(c=>['-o',c])],matches);
  lldb('hello',['b factorial','run','frame variable n','process save-core --style stack hello.core'],['n = 5']);
  run(['file','hello.core'],['Mach-O']);
  run(['lldb','--no-lldbinit','--batch','--core','hello.core','hello','-o','bt','-o','frame variable n'],['factorial','n = 5']);
- lldb('py',['b checkpoint','run','up','command script import '+join(lab,'my_cmds.py'),'hello LLDB','frame variable p list','script v=lldb.frame.FindVariable("list"); assert v.GetNumChildren()==3; assert [v.GetChildAtIndex(i).GetValueAsSigned() for i in range(3)]==[10,20,30]; print("LLDB_PROVIDER_PASS")','script import my_cmds; provider=my_cmds.MyListProvider(v.GetNonSyntheticValue(),{}); assert provider.get_child_at_index(-1) is None and provider.get_child_at_index(3) is None; print("LLDB_PROVIDER_BOUNDS_PASS")'],['hello, LLDB','Point(3, 4)','LLDB_PROVIDER_PASS','LLDB_PROVIDER_BOUNDS_PASS']);
- const path=run(['lldb','-P']).trim();run(['xcrun','python3','drive_lldb.py'],['True 1'],{PYTHONPATH:path});
+ lldb('orders',['command script import ./orders_lldb.py','b total','run','target variable pending'],['queue of 4 [BROKEN: count is 3, but 4 linked]','id = 1']);
+ lldb('orders',['command script import ./orders_lldb.py','breakpoint set -n handle -n total','breakpoint command add -F orders_lldb.check 1','run'],['count is 2, but 3 linked after handle(-7)','handle(request=5)']);
+ const path=run(['lldb','-P']).trim();
+ run(['xcrun','python3','check_orders_lldb.py','./orders_ok'],['10 calls checked'],{PYTHONPATH:path});
+ for(const [file,program,message,dir='.'] of [['check_orders_lldb.py','./orders','after handle(-7)'],['check_typo_lldb.py','./orders_ok','never reached handel'],['check_orders_lldb.py','../orders','stopped before the program ended','typo']]){
+  const bad=spawnSync('xcrun',['python3',file,program],{cwd:join(lab,dir),env:{...process.env,PYTHONPATH:path},encoding:'utf8',timeout:120000});
+  assert.equal(bad.status,1,bad.stdout+bad.stderr);assert.ok((bad.stdout+bad.stderr).includes(message),bad.stdout+bad.stderr);
+ }
  console.log('PASS native LLDB Mach-O core and Python. Evidence: '+lab);process.exit(0);
 }
 run(['arm-none-eabi-gcc','--version']);
@@ -101,47 +94,6 @@ const packages=resolve(process.env.GDB_REMOTE_PACKAGES??'/private/tmp/gdb-lldb-c
 const metadata=JSON.parse(readFileSync(join(packages,'packages.json'),'utf8'));
 for(const p of metadata) {const file=join(packages,basename(p.Filename));assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),p.SHA256);copyFileSync(file,join(lab,basename(file)));}
 write('packages.json',JSON.stringify(metadata,null,2));
-write('printer-check.py',String.raw`import gdb,pathlib,struct
-gdb.execute('source printers.py')
-gdb.execute('source commands.py')
-HelloCmd()
-gdb.execute('b checkpoint');gdb.execute('run');gdb.execute('up')
-assert int(gdb.parse_and_eval('list')['data'][2])==30
-assert bytes(gdb.selected_inferior().read_memory(gdb.parse_and_eval('list')['data'],12))==struct.pack('<iii',10,20,30)
-for command,expected in [('p p','Point(3, 4)'),('p list','10, 20, 30'),('p m','foo'),('hello GDB','hello, GDB'),('my list','listing...')]:
-    out=gdb.execute(command,to_string=True);assert expected in out,(command,out);print(out)
-StrLen()
-assert int(gdb.parse_and_eval('$strlen2(msg)'))==12
-gdb.execute('set target-charset UTF-8')
-assert int(gdb.parse_and_eval('$strlen2(utf8)'))==2
-VizTree();gdb.execute('viz_tree root')
-dot=pathlib.Path('tree.dot').read_text();assert dot.count('[label=')==3 and dot.count(' -> ')==2,dot
-print('GDB_PRINTERS_COMMANDS_DOT_PASS')
-`);
-write('filter-check.py',String.raw`import gdb
-gdb.execute('source commands.py');gdb.execute('b helper');gdb.execute('run')
-raw=gdb.execute('bt',to_string=True);assert 'helper (' in raw,raw
-HideHelper();filtered=gdb.execute('bt',to_string=True)
-assert 'helper (' not in filtered and 'PROCESS (' in filtered,filtered
-assert 'helper (' in gdb.execute('bt -no-filters',to_string=True)
-print('GDB_FRAME_FILTER_PASS')
-`);
-write('alloc-check.py',String.raw`import gdb
-gdb.execute('b checkpoint');gdb.execute('run');gdb.execute('source alloc-return.py');gdb.execute('delete breakpoints')
-TraceMalloc('malloc',internal=True)
-for _ in range(12):
-    if not gdb.selected_inferior().pid:break
-    gdb.execute('continue')
-assert not gdb.selected_inferior().pid
-print('GDB_MALLOC_RETURN_PASS')
-`);
-write('alloc-size-check.py',String.raw`import gdb
-gdb.execute('b checkpoint');gdb.execute('run');gdb.execute('source alloc-size.py');gdb.execute('delete breakpoints')
-bp=LogAllocs();gdb.execute('continue')
-assert int(gdb.parse_and_eval('$x0'))==2097152
-print('GDB_MALLOC_SIZE_PASS')
-bp.delete();gdb.execute('continue')
-`);
 write('config-check.py',String.raw`import gdb
 frame=gdb.newest_frame()
 while frame and 'load_config' not in (frame.name() or ''):frame=frame.older()
@@ -194,8 +146,8 @@ pipe_limit=pathlib.Path('/proc/sys/kernel/core_pipe_limit');original_pipe_limit=
 try:
  run(['dpkg','-i',*sorted(str(p)for p in root.glob('*.deb')if not p.name.startswith('liblldb-19-dev_'))])
  for args in [['uname','-a'],['gdb','--version'],['lldb-19','--version'],['qemu-arm','--version'],['gdb-multiarch','--version']]:run(args)
- for name in ['hello','py']:run(['gcc','-g','-O0',name+'.c','-o',name])
- run(['./py'],['result=24'])
+ for name in ['hello','orders','orders_ok']:run(['gcc','-g','-O0',name+'.c','-o',name])
+ run(['./orders'],expected=1);run(['./orders_ok'])
  # CORE: all policy changes below affect only this disposable guest.
  run(['g++','-g','-O0','server.cpp','-o','server'])
  boot_id=pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip().replace('-','')
@@ -297,28 +249,36 @@ try:
    out=run(['gdb-multiarch','-q','-nx','-batch',name]+[a for c in commands for a in ['-ex',c]],['$1 = 5','Z0,'])
    assert re.search(r'Z0,[0-9a-f]+,'+str(kind),out),out[-2000:]
  run(['openocd','-f','interface/stlink.cfg','-f','target/stm32f4x.cfg'],['Open On-Chip Debugger','open failed'],expected=1)
- # PYTHON: execute article snippets in dependency order, including registration.
- path=run(['lldb-19','-P']).strip()
- result=subprocess.run(['python3','drive_lldb.py'],cwd=root,env={**os.environ,'PYTHONPATH':path,'LLDB_DEBUGSERVER_PATH':shutil.which('lldb-server-19')},text=True,capture_output=True,timeout=120)
- observation={'pythonPath':path,'status':result.returncode,'output':result.stdout+result.stderr}
- (root/'external-lldb-observation.json').write_text(json.dumps(observation,indent=2))
- print('EXTERNAL_LLDB_OBSERVATION',result.returncode,flush=True)
+ # PYTHON: chapter 9 files, each against the buggy and the corrected program.
+ check=['gdb','-q','-nx','-batch','-iex','set debuginfod enabled off','-ex','set confirm off','-x','orders.py']
+ gdb('orders',['break total','run','print pending','source orders_naive.py','print pending','source orders.py','print pending'],['queue of 3 = ','queue of 4 [BROKEN: count is 3, but 4 linked]'])
+ run(check+['-x','check_orders.py','orders'],['CHECK FAILED: count is 2, but 3 linked after handle(-7)'],expected=1)
+ run(check+['-x','check_orders.py','orders_ok'],['CHECK PASSED: 10 calls'])
+ (root/'tree.c').write_text('''struct tree { int value; struct tree *left, *right; };
+static struct tree n1={1,0,0}, n3={3,0,0}, n2={2,&n1,&n3};
+struct tree *root=&n2;
+int main(void){ return root->value-2; }
+''')
+ run(['gcc','-g','-O0','tree.c','-o','tree'])
+ gdb('tree',['source tree_dot.py','break main','run','tree-dot root tree.dot','tree-dot root->left->left empty.dot','set var root->right->left = root','set var root->left->right = 0xdead0000','tree-dot root broken.dot'],['wrote tree.dot: 3 nodes','wrote empty.dot: 0 nodes','wrote broken.dot: 4 nodes'])
+ # A check that never ran, or that broke, must fail as well.
+ text=(root/'check_orders.py').read_text()
+ (root/'check_typo_name.py').write_text(text.replace('QueueCheck("handle")','QueueCheck("handel")'))
+ (root/'check_typo_variable.py').write_text(text.replace('"pending"','"pendng"'))
+ run(check+['-x','check_typo_name.py','orders_ok'],['never reached handel'],expected=1)
+ run(check+['-x','check_typo_variable.py','orders_ok'],['stopped before the program ended'],expected=1)
+ path=run(['lldb-19','-P']).strip();external={'PYTHONPATH':path,'LLDB_DEBUGSERVER_PATH':shutil.which('lldb-server-19')}
+ result=subprocess.run(['python3','check_orders_lldb.py','./orders_ok'],cwd=root,env={**os.environ,**external},text=True,capture_output=True,timeout=120)
+ (root/'external-lldb-observation.json').write_text(json.dumps({'pythonPath':path,'status':result.returncode,'output':result.stdout+result.stderr},indent=2))
  if result.returncode!=0:
-  assert 'ImportError' in observation['output'] and '_lldb' in observation['output'],observation
+  assert '_lldb' in result.stderr or 'lldb' in result.stderr,result.stderr
   run(['dpkg','-i',str(next(root.glob('liblldb-19-dev_*.deb')))])
- run(['python3','drive_lldb.py'],['True 1','n = 5'],extraenv={'PYTHONPATH':path,'LLDB_DEBUGSERVER_PATH':shutil.which('lldb-server-19')})
- run(['gdb','-q','-nx','-batch','-iex','set debuginfod enabled off','-ex','set confirm off','-x','printer-check.py','py'],['GDB_PRINTERS_COMMANDS_DOT_PASS'])
- run(['gdb','-q','-nx','-batch','-iex','set debuginfod enabled off','-ex','set confirm off','-x','filter-check.py','py'],['GDB_FRAME_FILTER_PASS'])
- write_path=root/'negative-check.py';write_path.write_text('import gdb\nraise gdb.GdbError("EXPECTED_REGRESSION_FAILURE")\n')
- run(['gdb','-q','-nx','-batch','-x','negative-check.py'],['EXPECTED_REGRESSION_FAILURE'],expected=1)
- run(['gdb','-q','-nx','-batch','-iex','set debuginfod enabled off','-ex','set confirm off','-x','alloc-check.py','py'],['malloc(64) -> 0x','malloc(2097152) -> 0x','GDB_MALLOC_RETURN_PASS'])
- run(['gdb','-q','-nx','-batch','-iex','set debuginfod enabled off','-ex','set confirm off','-x','alloc-size-check.py','py'],['big malloc: 2097152','GDB_MALLOC_SIZE_PASS'])
- gdb('py',['source events.py','b helper','run','disable breakpoints','continue'],['loaded ','stopped at helper','exit code 0'])
- mi=run(['gdb','-q','-nx','--interpreter=mi3','-iex','set debuginfod enabled off','-ex','set confirm off','py','-ex','b checkpoint','-ex','run','-ex','up','-ex','source printers.py'],['displayhint="array"','value="10"'],input='1-enable-pretty-printing\n2-var-create point * p\n3-var-create values * list\n4-var-list-children --all-values values\n5-gdb-exit\n')
+ run(['python3','check_orders_lldb.py','./orders_ok'],['10 calls checked'],extraenv=external)
+ run(['python3','check_orders_lldb.py','./orders'],['after handle(-7)'],expected=1,extraenv=external)
  run(['gcc','-g','-shared','-fPIC','auto.c','-o','libfixture.so']);run(['gcc','-g','use-auto.c','-ldl','-o','use-auto'])
  gdb('use-auto',['run'],['auto-loading has been declined'])
  run(['gdb','-q','-nx','-batch','-iex','add-auto-load-safe-path '+str(root),'use-auto','-ex','run','-ex','info auto-load python-scripts'],['OWN_LIBRARY_AUTOLOAD_PASS'])
- lldb('py',['b checkpoint','run','up','command script import '+str(root/'my_cmds.py'),'hello LLDB','frame variable p list','script v=lldb.frame.FindVariable("list"); assert v.GetNumChildren()==3; assert [v.GetChildAtIndex(i).GetValueAsSigned() for i in range(3)]==[10,20,30]; print("LLDB_PROVIDER_PASS")'],['hello, LLDB','Point(3, 4)','LLDB_PROVIDER_PASS'])
+ lldb('orders',['command script import ./orders_lldb.py','b total','run','target variable pending'],['queue of 4 [BROKEN: count is 3, but 4 linked]'])
 
 finally:
  core_pattern.write_text(original_pattern);pipe_limit.write_text(original_pipe_limit)

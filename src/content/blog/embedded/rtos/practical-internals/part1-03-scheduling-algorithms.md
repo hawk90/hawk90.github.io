@@ -265,7 +265,7 @@ time slicing을 켜면 A와 B가 tick마다 번갈아 돕니다. 끄면 A가 C�
 
 ### 선점을 끄면 가장 긴 구간만큼 늦어집니다
 
-`configUSE_PREEMPTION`을 0으로 두면 task가 스스로 양보하거나 잠들 때만 다른 task로 넘어갑니다. 이 방식을 협력형(cooperative)이라고 합니다. 높은 task의 응답 시간에는 *낮은 task가 양보 없이 도는 가장 긴 구간*이 더해집니다. 위의 예에서 log가 3 ms를 한 번에 쓰면 motor는 그만큼 기다렸다가 1 ms를 돌아 마감 4 ms를 꽉 채웁니다. sensor는 log가 막 시작한 직후에 깨어나면 log 3 ms와 motor 1 ms를 기다리고 2 ms를 돌아 6 ms 가까이 걸리므로 마감 5 ms를 놓칩니다. 전환이 실제로 일어나는 지점은 [1-04](/blog/embedded/rtos/practical-internals/part1-04-preemption)에서 봅니다.
+`configUSE_PREEMPTION`을 0으로 두면, 인터럽트가 `portYIELD_FROM_ISR()`로 전환을 요청하지 않는 한 task가 스스로 양보하거나 잠들 때만 다른 task로 넘어갑니다. 이 방식을 협력형(cooperative)이라고 합니다. 높은 task의 응답 시간에는 *낮은 task가 양보 없이 도는 가장 긴 구간*이 더해집니다. 위의 예에서 log가 3 ms를 한 번에 쓰면 motor는 그만큼 기다렸다가 1 ms를 돌아 마감 4 ms를 꽉 채웁니다. sensor는 log가 막 시작한 직후에 깨어나면 log 3 ms와 motor 1 ms를 기다리고 2 ms를 돌아 6 ms 가까이 걸리므로 마감 5 ms를 놓칩니다. 전환이 실제로 일어나는 지점은 [1-04](/blog/embedded/rtos/practical-internals/part1-04-preemption)에서 봅니다.
 
 ### EDF가 필요하면
 

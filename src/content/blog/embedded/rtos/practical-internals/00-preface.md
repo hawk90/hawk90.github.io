@@ -38,7 +38,7 @@ C의 포인터·구조체·함수 포인터를 읽을 수 있으면 됩니다. R
 | free heap이 충분한데 할당이 실패합니다 | [메모리 요구사항](/blog/embedded/rtos/practical-internals/part4-01-realtime-memory) → [heap_1~5](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap) → [메모리 풀](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | 남은 용량이 아니라 가장 큰 빈 block을 봅니다 |
 | 스택 검사를 켰는데 못 잡고 HardFault가 납니다 | [스택 오버플로](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) | 검사가 도는 시점과, 검사마다 놓치는 넘침이 다릅니다 |
 | 타이머 콜백이 몰려서 실행됩니다 | [Software Timer](/blog/embedded/rtos/practical-internals/part4-09-software-timer) | 콜백은 데몬 태스크 하나가 차례로 부릅니다 |
-| 저전력에서 tick이 필요 이상으로 깨웁니다 | [Tickless](/blog/embedded/rtos/practical-internals/part2-09-tickless) | 한 번에 건너뛸 수 있는 tick 수의 상한을 계산합니다 |
+| 저전력에서 tick이 필요 이상으로 깨웁니다 | [Tickless](/blog/embedded/rtos/practical-internals/part2-09-tickless) | 한 번에 건너뛸 수 있는 tick 수를 계산하고, 깊은 잠에서 SysTick이 멈추는지 봅니다 |
 | 코어를 둘로 늘리자 멀쩡하던 코드가 깨집니다 | [SMP 설계](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos) → [Spinlock](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | 인터럽트를 막아도 다른 코어는 막지 못합니다 |
 | 어느 RTOS를 쓸지 정해야 합니다 | [선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide) | 점수를 매기기 전에 못 쓰는 후보부터 뺍니다 |
 

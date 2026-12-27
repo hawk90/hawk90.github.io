@@ -238,14 +238,14 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
 
 ## 다음 장 예고
 
-다음 편은 **Ch 15: post-build·post-image 심화**. 산출물을 *우리 양산 라인의 모양*으로 다듬는 hook 두 종을 다룹니다.
+다음 편은 **Ch 15: post-build·post-image 심화**. post-build, fakeroot, post-image 스크립트가 각각 어느 사본을 고치는지 나누고, 완성된 이미지를 빌드 끝에서 검사합니다.
 
 
 ## 관련 항목
 
 - [Ch 4: 첫 빌드 — QEMU에서 동작하는 시스템](/blog/embedded/buildroot/chapter04-first-build) — 첫 빌드가 왜 30분인지의 출발점
 - [Ch 11: Toolchain 선택 — internal vs external](/blog/embedded/buildroot/chapter11-toolchain) — toolchain 결정이 ccache hit rate에 미치는 영향
-- [Ch 15: post-build·post-image 심화](/blog/embedded/buildroot/chapter15-post-build-deep) — 캐싱 다음 단계의 산출물 후처리
+- [Ch 15: post-build·post-image 심화](/blog/embedded/buildroot/chapter15-post-build-deep) — 다시 빌드할 때만 나타나는 파일을 찾고 이미지를 검사하기
 - [Ch 19: CI/CD 구축 — Container Build와 Cache 공유](/blog/embedded/buildroot/chapter19-cicd) — 캐시를 설정했는데도 이어지지 않을 때 확인하는 순서
 - [Ch 20: Yocto로의 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — sstate와의 비교
 - [원문 — Buildroot Manual: Using ccache in Buildroot](https://buildroot.org/downloads/manual/manual.html#ccache)

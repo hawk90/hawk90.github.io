@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% Order of questions for a PCIe device that does not work (Ch 16).
+\begin{tikzpicture}[blog,
+  ask/.style={cls, draw=absbord, fill=absfill, minimum width=30mm, minimum height=14mm},
+  fix/.style={cls, draw=clibord, fill=clifill, minimum width=30mm, minimum height=16mm},
+  go/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=0.7pt},
+  lab/.style={text=inkc, font=\sffamily\small, align=center}
+]
+\foreach \i/\q/\f in {0/{1. 응답하는가}/{link와 전원\\[2pt]Ch 9, Ch 14},
+  1/{2. 드라이버가\\[2pt]붙었는가}/{\texttt{dmesg}의 probe\\[2pt]Ch 10},
+  2/{3. 주소가 열려\\[2pt]있는가}/{Command와 BAR\\[2pt]Ch 4},
+  3/{4. link가\\[2pt]기대만큼인가}/{양쪽의 한계 비교\\[2pt]Ch 9},
+  4/{5. 오류가\\[2pt]남았는가}/{종류를 읽음\\[2pt]Ch 7}} {
+  \node[ask] (q\i) at (4*\i, 0) {\q};
+  \node[fix] (f\i) at (4*\i, -3) {\f};
+}
+\foreach \i/\j in {0/1,1/2,2/3,3/4} { \draw[go] (q\i) -- node[lab, above] {예} (q\j); }
+\foreach \i in {0,1,2,3} { \draw[go] (q\i) -- node[lab, right] {아니오} (f\i); }
+\draw[go] (q4) -- node[lab, right] {예} (f4);
+\node[fix, draw=neutbord, fill=neutfill] (ok) at (20.6, 0) {인터럽트, IOMMU,\\[2pt]드라이버의 요청};
+\draw[go] (q4) -- node[lab, above] {아니오} (ok);
+\end{tikzpicture}
+\end{document}

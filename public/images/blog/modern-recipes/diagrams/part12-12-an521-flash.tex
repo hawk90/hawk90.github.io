@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+% two images, signed separately (MCUBOOT_IMAGE_NUMBER = 2); every area is 512 KB, 2.3 cm
+\begin{tikzpicture}[blog,
+  s/.style={draw=absbord, fill=absfill, line width=0.6pt},
+  n/.style={draw=nodebord, fill=neutfill, line width=0.6pt},
+  b/.style={draw=hibord, fill=hifill, line width=0.6pt},
+  ad/.style={anchor=north, text=mutec, font=\ttfamily\scriptsize},
+  go/.style={->, draw=inkc, line width=0.8pt}
+]
+\draw[b] (0,0) rectangle (2.3,1.1);     \node[align=center] at (1.15,0.55) {BL2};
+\draw[s] (2.3,0) rectangle (4.6,1.1);   \node[align=center] at (3.45,0.55) {SPE};
+\draw[n] (4.6,0) rectangle (6.9,1.1);   \node[align=center] at (5.75,0.55) {NSPE};
+\draw[s] (6.9,0) rectangle (9.2,1.1);   \node[align=center] at (8.05,0.55) {새 SPE};
+\draw[n] (9.2,0) rectangle (11.5,1.1);  \node[align=center] at (10.35,0.55) {새 NSPE};
+\draw[n] (11.5,0) rectangle (13.8,1.1); \node[align=center] at (12.65,0.55) {scratch};
+\foreach \x/\a in {0/0x10000000, 2.3/0x10080000, 4.6/0x10100000, 6.9/0x10180000, 9.2/0x10200000, 11.5/0x10280000}
+  \node[ad] at (\x+0.05,-0.1) {\a};
+\draw[draw=mutec] (2.35,-0.65) -- (2.35,-0.8) -- (6.85,-0.8) -- (6.85,-0.65);
+\node[anchor=north, text=mutec] at (4.6,-0.85) {primary slot 둘};
+\draw[draw=mutec] (6.95,-0.65) -- (6.95,-0.8) -- (11.45,-0.8) -- (11.45,-0.65);
+\node[anchor=north, text=mutec] at (9.2,-0.85) {secondary slot 둘};
+\draw[go] (1.15,1.1) to[out=60,in=120] node[midway, above] {서명 확인} (3.1,1.1);
+\draw[go] (3.8,1.1) to[out=60,in=120] (5.75,1.1);
+\end{tikzpicture}
+\end{document}

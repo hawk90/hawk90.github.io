@@ -12,7 +12,7 @@ topics: ["tools", "tools/emulation"]
 
 **Verilator**는 SystemVerilog/Verilog를 *cycle-accurate C++ 클래스*로 변환하는 open-source compiler입니다. 결과물이 C++이라는 점이 결정적입니다. driver C 코드와 *같은 binary*에 link해서 RTL 모델을 host의 native 코드로 실행할 수 있고, GitHub Actions 같은 CI에 그대로 태울 수 있습니다.
 
-이 장은 Verilator의 모델·빌드 흐름·DPI 사용·한계를 다룹니다. 예제는 모두 macOS 27.2.1(Apple M2 Pro)에서 Homebrew Verilator 5.054로 빌드·실행했고, 출력은 그 실행에서 그대로 옮겼습니다. 다음 장(CocoTB)까지 따라가려면 이 장의 빌드 파이프라인이 머릿속에 있어야 합니다.
+이 장은 Verilator의 모델·빌드 흐름·DPI 사용·한계를 다룹니다. 예제는 모두 macOS 27.2.1(Apple M2 Pro)에서 Homebrew Verilator 5.054로 빌드·실행했고, 출력은 그 실행에서 그대로 옮겼습니다. 다음 장(cocotb)까지 따라가려면 이 장의 빌드 파이프라인이 머릿속에 있어야 합니다.
 
 ## 어떤 문제를 푸는가
 
@@ -330,7 +330,7 @@ jobs:
 
 ## 다음 장 예고
 
-다음 장에서는 Verilator 위에 *생산성*을 한 층 더 얹는 **CocoTB**를 다룹니다. C++ main.cpp 대신 Python coroutine으로 testbench를 짜고, pytest와 결합해 시나리오를 라이브러리화하는 흐름입니다.
+다음 장에서는 C++ `main.cpp` 대신 Python으로 테스트를 쓰는 **cocotb**를 다룹니다. C 드라이버를 cocotb에 붙여 돌리고, 테스트가 통과해도 버그가 남을 수 있는 경우를 찾습니다.
 
 ## 1차 자료와 실행 한계
 
@@ -345,5 +345,5 @@ jobs:
 ## 관련 항목
 
 - [Ch 2: SystemVerilog DPI-C 기초](/blog/tools/emulation/driver-cosim/chapter02-dpi-c-basics)
-- [Ch 4: CocoTB — Python Testbench](/blog/tools/emulation/driver-cosim/chapter04-cocotb)
+- [Ch 4: cocotb — Python Testbench](/blog/tools/emulation/driver-cosim/chapter04-cocotb)
 - [Ch 8: 통합 검증](/blog/tools/emulation/driver-cosim/chapter08-end-to-end) — host 실행과 RTL 검증 경계를 분리

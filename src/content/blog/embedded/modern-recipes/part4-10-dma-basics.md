@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 어떤 상황에서 쓰나
 
-[4-07](/blog/embedded/modern-recipes/part4-07-uart-driver)에서는 UART를 폴링과 인터럽트로 받았습니다. DMA로 받는 설정도 있었지만 실행해 보지는 못했습니다. 인터럽트 방식은 바이트마다 CPU를 부릅니다. 115200 baud에서 1 KB를 받으면 88.9 ms 동안 1,024번입니다. DMA(Direct Memory Access)는 이 복사를 대신하는 회로입니다. CPU는 "저기서 여기로 몇 개"라고 적어 주고 다른 일을 합니다.
+[4-07](/blog/embedded/modern-recipes/part4-07-uart-driver)에서는 UART를 폴링, 인터럽트, DMA로 받았습니다. 다만 그 DMA 수신 코드는 버퍼가 한 바퀴 덮여도 알아차리지 못합니다. 인터럽트 방식은 바이트마다 CPU를 부릅니다. 115200 baud에서 1 KB를 받으면 88.9 ms 동안 1,024번입니다. DMA(Direct Memory Access)는 이 복사를 대신하는 회로입니다. CPU는 "저기서 여기로 몇 개"라고 적어 주고 다른 일을 합니다.
 
 그래서 수신을 DMA로 바꿨습니다. 긴 메시지는 잘 옵니다. 그런데 `hello`처럼 짧은 명령에는 답이 없고, 바쁠 때는 메시지 중간이 다른 내용과 섞입니다. 오류 플래그는 하나도 서지 않습니다. 인터럽트로 받을 때는 없던 일입니다.
 
@@ -1450,7 +1450,7 @@ rm rxring.ok
 
 ## 관련 항목
 
-- [4-07: UART 드라이버](/blog/embedded/modern-recipes/part4-07-uart-driver) — 같은 USART1을 폴링과 인터럽트로 다루는 코드와 baud rate 계산
+- [4-07: UART 드라이버](/blog/embedded/modern-recipes/part4-07-uart-driver) — 같은 USART1을 폴링·인터럽트·DMA로 다루는 코드와 방식을 고르는 계산
 - [2-06: ARM 캐시](/blog/embedded/modern-recipes/part2-06-arm-cache) — 캐시가 있는 코어에서 주인을 바꿀 때의 순서와 이유
 - [8-04: DMA-Friendly Allocator](/blog/embedded/modern-recipes/part8-04-dma-allocator) — 버퍼가 여러 개일 때 주인을 상태로 기록하는 pool
 - [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) — 완료를 인터럽트로 받을지 폴링으로 볼지, 고리 모양 큐로 받을지

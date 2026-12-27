@@ -1,0 +1,26 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  lbl/.style={font=\sffamily\footnotesize, text=inkc},
+  job/.style={draw=hibord, fill=hifill, line width=0.6pt}
+]
+\draw[arr] (-0.4,0) -- (13.2,0) node[lbl, right] {시간};
+\foreach \x/\v in {0/0, 4/42, 8/83, 12/125} {
+  \draw[draw=nodebord, dashed] (\x,0) -- (\x,3.4);
+  \draw[draw=inkc, line width=0.8pt] (\x,-0.12) -- (\x,0.12);
+  \node[lbl, below] at (\x,-0.2) {\v\ ns};
+}
+\draw[job] (1.1,0.7) rectangle (2.83,1.4);
+\node[lbl] at (1.97,2.3) {18 ns짜리 일};
+\node[lbl] at (1.97,1.8) {눈금을 안 넘음: 0 ns};
+\draw[job] (7.1,0.7) rectangle (8.83,1.4);
+\node[lbl, fill=white] at (7.97,2.3) {똑같은 18 ns짜리 일};
+\node[lbl, fill=white] at (7.97,1.8) {눈금을 하나 넘음: 42 ns};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  side/.style={rounded corners=2pt, line width=0.6pt},
+  bx/.style={draw=nodebord, fill=white, line width=0.5pt, minimum width=3.6cm, minimum height=0.9cm, align=center},
+  ar/.style={->, draw=absbord, line width=0.8pt},
+  lbl/.style={text=inkc, align=center}
+]
+\draw[side, draw=nodebord, fill=neutfill] (0,0) rectangle (4.6,4.4);
+\node[anchor=north, text=inkc, font=\sffamily\small\bfseries] at (2.3,4.25) {NSPE (Non-secure)};
+\draw[side, draw=absbord, fill=absfill] (8.8,0) rectangle (13.6,4.4);
+\node[anchor=north, text=inkc, font=\sffamily\small\bfseries] at (11.2,4.25) {SPE (Secure, TF-M)};
+\node[bx] (app) at (2.3,2.9) {애플리케이션\\\texttt{device\_sign()}};
+\node[bx] (id) at (2.3,0.9) {아는 것: \texttt{0x1001}};
+\node[bx] (cr) at (11.2,2.9) {Crypto\\정책 확인, 서명 계산};
+\node[bx, draw=hibord, fill=hifill] (its) at (11.2,0.9) {저장소(ITS)\\개인키 32바이트};
+\draw[ar] ([yshift=4pt]app.east) -- ([yshift=4pt]cr.west) node[midway, above, lbl] {키 번호, 메시지};
+\draw[ar] ([yshift=-4pt]cr.west) -- ([yshift=-4pt]app.east) node[midway, below, lbl] {서명 64바이트};
+\draw[ar] (its) -- (cr);
+\draw[->, draw=focusc, line width=0.8pt, dashed] (id.east) -- (8.7,0.9);
+\node[text=focusc, anchor=south] at (6.7,0.95) {직접 읽으면 SecureFault};
+\end{tikzpicture}
+\end{document}

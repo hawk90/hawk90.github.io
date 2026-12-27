@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const root = process.cwd();
 const chapter01 = readFileSync(resolve(root, 'src/content/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install.md'), 'utf8');
@@ -30,26 +30,19 @@ const report = {
   limitations: [
     'GDB is not installed in this environment; no GDB session was run.',
     'No remote gdbserver, OpenOCD, J-Link probe, or target board was contacted.',
-    'The RSP example checks ASCII framing only; it is not a complete RSP implementation.'
+    'The chapter 8 case runs debugserver and LLDB on this Mac only; the GDB warnings come from the GDB 16.3 source.'
   ]
 };
 const logPath = resolve(root, 'reports/adsense-audit/fixes/gdb-lldb-2026-10-22.log');
 
 function recordReport() {
   const body = JSON.stringify(report, null, 2) + '\n';
+  mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(logPath, body);
   process.stdout.write(body);
 }
 
 try {
-  const rsp = extractFence(chapter08, 'js', 'rsp-check.mjs');
-  const rspPath = join(temp, 'rsp-check.mjs');
-  writeFileSync(rspPath, rsp);
-  const rspResult = run(process.execPath, [rspPath]);
-  assert.equal(rspResult.status, 0, rspResult.stderr || rspResult.stdout);
-  assert.match(rspResult.stdout, /ASCII RSP framing checks passed/);
-  report.checks.push({ name: 'chapter08 named RSP code fence', status: 'PASS', command: `node ${rspPath}`, output: rspResult.stdout.trim() });
-
   const hello = extractFence(chapter01, 'c', 'hello.c');
   const sourcePath = join(temp, 'hello.c');
   const binaryPath = join(temp, 'hello');
@@ -75,10 +68,27 @@ try {
   assert.match(live.stdout, /n\s*=\s*5/);
   assert.match(live.stdout, /5! = 120/);
   report.checks.push({ name: 'chapter01 LLDB launch/breakpoint/inspection/normal exit', status: 'PASS', command: `${lldb} ${args.join(' ')}`, evidence: 'Stopped with n=5 in factorial, printed thread backtrace, then reached 5! = 120.' });
+
+  // Chapter 8: a stripped "board" binary served by debugserver, first with the wrong host build.
+  if (process.platform === 'darwin') {
+    const shell = [...chapter08.matchAll(/^\x60\x60\x60bash\n([\s\S]*?)^\x60\x60\x60/gm)].map(m => m[1])
+      .filter(body => body.includes('mkdir -p board') || body.includes('$stub 127.0.0.1'));
+    assert.equal(shell.length, 3, 'chapter 8 needs the build, wrong-file and right-file blocks');
+    const remote = run('zsh', ['-c', shell.join('\n')], { cwd: temp, timeout: 120_000 });
+    assert.equal(remote.status, 0, remote.stderr || remote.stdout);
+    const [wrong, right] = remote.stdout.split('target create "./hello"');
+    assert.match(wrong, /board\/hello/);
+    assert.match(wrong, /no locations \(pending\)/);
+    assert.match(wrong, /exited with status = 0/);
+    assert.match(right, /factorial\(n=5\)/);
+    assert.match(right, /\(int\) n = 5/);
+    report.checks.push({ name: 'chapter08 debugserver with wrong and right host file', status: 'PASS', evidence: 'Wrong build: breakpoint pending, program exits. Matching build: stops with n=5.' });
+  }
   recordReport();
 } catch (error) {
   report.checks.push({ name: 'verification', status: 'FAIL', error: String(error) });
   const body = JSON.stringify(report, null, 2) + '\n';
+  mkdirSync(dirname(logPath), { recursive: true });
   writeFileSync(logPath, body);
   process.stderr.write(body);
   process.exitCode = 1;

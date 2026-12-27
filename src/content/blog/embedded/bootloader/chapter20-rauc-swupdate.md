@@ -281,7 +281,7 @@ U-Boot는 Linux 쪽이 다시 계산한 CRC를 정상으로 받아들였고, 17�
 
 ## 관련 항목
 
-- [Ch 17: A/B 업데이트와 boot 이중화](/blog/embedded/bootloader/chapter17-ab-update) — U-Boot bootcount와 product bootchooser 경계
+- [Ch 17: A/B 업데이트와 boot 이중화](/blog/embedded/bootloader/chapter17-ab-update) — 슬롯마다 남은 횟수를 세는 U-Boot 스크립트와, 옛 버전으로 돌아온 보드의 원인 찾기
 - [Ch 21: 새 보드 U-Boot 포팅](/blog/embedded/bootloader/chapter21-board-porting)
 - [RAUC v1.13 reference — bundle formats](https://github.com/rauc/rauc/blob/v1.13/docs/reference.rst)
 - [RAUC integration — U-Boot](https://github.com/rauc/rauc/blob/master/docs/integration.rst)

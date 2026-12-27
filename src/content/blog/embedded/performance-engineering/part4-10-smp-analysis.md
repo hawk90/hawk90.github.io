@@ -118,7 +118,7 @@ if (mbind(buf, size, MPOL_PREFERRED, &node_mask,
 
 `mbind()`가 성공해도 자리가 모자라면 다른 node에 놓일 수 있습니다. 놓인 자리를 세는 방법은 [8-06](/blog/embedded/modern-recipes/part8-06-numa)에 있습니다.
 
-v6.12 [`numa_memory_policy.rst`](https://docs.kernel.org/admin-guide/mm/numa_memory_policy.html)에 따르면 부팅 후 기본 정책은 "local allocation"이고, page를 할당하는 CPU의 node에서 시작합니다. 그래서 초기화 thread 하나가 큰 버퍼를 먼저 건드리면 전부 그 node에 놓입니다. Node 사이 지연·대역폭 차이는 이 글에서 재지 않았습니다. 이 guest의 `numactl --hardware`는 `available: 1 nodes (0)`였습니다. Node 간 비용은 [4-09](/blog/embedded/performance-engineering/part4-09-cache-coherency#numa--multi-socket-coherency)와 [3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)에서 다룹니다.
+v6.12 [`numa_memory_policy.rst`](https://docs.kernel.org/admin-guide/mm/numa_memory_policy.html)에 따르면 부팅 후 기본 정책은 "local allocation"이고, page를 할당하는 CPU의 node에서 시작합니다. 그래서 초기화 thread 하나가 큰 버퍼를 먼저 건드리면 전부 그 node에 놓입니다. Node 사이 지연·대역폭 차이는 이 글에서 재지 않았습니다. 이 guest의 `numactl --hardware`는 `available: 1 nodes (0)`였습니다. 비용이 갈리는 이유와 배치 원칙은 [4-09](/blog/embedded/performance-engineering/part4-09-cache-coherency#numa--multi-socket-coherency)에, 멀리 있는 메모리의 지연은 [3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)에 있습니다.
 
 ## Embedded RTOS — FreeRTOS 11 SMP
 

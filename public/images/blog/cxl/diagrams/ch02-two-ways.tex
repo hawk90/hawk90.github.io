@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Three servers on one memory device: MLD behind a switch, or a multi-headed device (Ch 2).
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc},
+  sv/.style={box, draw=absbord, fill=absfill, minimum width=2cm, minimum height=0.9cm},
+  sw/.style={box, draw=neutbord, fill=neutfill, minimum width=7cm, minimum height=0.9cm},
+  ld/.style={box, draw=impbord, fill=impfill, minimum width=2cm, minimum height=0.9cm},
+  hd/.style={box, draw=edgec, fill=white, minimum width=1.6cm, minimum height=0.6cm},
+  ln/.style={draw=edgec, line width=1pt},
+  one/.style={draw=hibord, line width=2.4pt},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc}
+]
+\foreach \k/\o/\t in {L/0/{MLD: 스위치를 거쳐 링크 하나}, R/9/{MH-SLD: 서버마다 head 하나}} {
+  \node[ttl] at (\o+3, 7.4) {\t};
+  \foreach \i/\s in {0/A, 1/B, 2/C} { \node[sv] (s\k\i) at (\o+0.5+2.5*\i, 6.4) {서버 \s}; }
+  \draw[draw=impbord, fill=nodefill, rounded corners=3pt] (\o-0.9, 0.3) rectangle (\o+6.9, 3.1);
+  \node[font=\sffamily\footnotesize, text=inkc] at (\o+3, 0.65) {메모리 장치 하나};
+  \foreach \i in {0,1,2} { \node[ld] (d\k\i) at (\o+0.5+2.5*\i, 1.6) {LD\i}; }
+}
+\node[sw] (sw) at (3, 4.7) {CXL 스위치};
+\foreach \i in {0,1,2} { \draw[ln] (sL\i.south) -- (sL\i.south |- sw.north); }
+\node[hd, minimum width=2.4cm] (p) at (3, 2.8) {포트};
+\draw[one] (sw.south) -- node[right=2pt, font=\sffamily\footnotesize, text=inkc] {셋이 함께 쓰는 링크} (p.north);
+\foreach \i in {0,1,2} {
+  \node[hd] (h\i) at (9.5+2.5*\i, 2.8) {head \i};
+  \draw[ln] (sR\i.south) -- (h\i.north);
+}
+\end{tikzpicture}
+\end{document}

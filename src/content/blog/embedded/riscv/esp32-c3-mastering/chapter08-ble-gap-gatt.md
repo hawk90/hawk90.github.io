@@ -223,9 +223,9 @@ v5.4.2의 `CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU` 기본값은 256이고, `ble_att_
 
 ## 관련 항목
 
-- [Ch 7: WiFi 4 스택 — Station·SoftAP·Mesh](/blog/embedded/riscv/esp32-c3-mastering/chapter07-wifi-stack) — 라디오 공유 상대
+- [Ch 7: WiFi 4 스택 — Station·SoftAP·Mesh 구성](/blog/embedded/riscv/esp32-c3-mastering/chapter07-wifi-stack) — 라디오 공유 상대
 - [Ch 9: ESP-IDF — 빌드 시스템과 컴포넌트 구조](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build)
-- [Ch 12: 전력 관리 — Modem/Light/Deep Sleep](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management) — sleep mode와 측정 조건
+- [Ch 12: 전력 관리 — Modem·Light·Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management) — sleep mode와 측정 조건
 - [원문 — Apache NimBLE Tutorials](https://mynewt.apache.org/latest/tutorials/ble/ble.html)
 - [원문 — ESP-IDF NimBLE Examples](https://github.com/espressif/esp-idf/tree/v5.4.2/examples/bluetooth/nimble)
 - [원문 — Bluetooth Core 5.0 Specification](https://www.bluetooth.com/specifications/specs/core-specification-5-0/)

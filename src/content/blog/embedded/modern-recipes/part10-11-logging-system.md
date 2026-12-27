@@ -73,7 +73,7 @@ static inline void log_push_bytes(const void *p, size_t n) {
 }
 ```
 
-가득 차면 가장 오래된 바이트를 버리므로, 마지막 기록은 남습니다. 이 함수는 ISR과 main이 동시에 부르면 `g_head`를 읽고-쓰는 사이에 끼어들 수 있으므로([10-09](/blog/embedded/modern-recipes/part10-09-timing-race-diag)의 QEMU 실험), 양쪽에서 부를 때는 [10-09](/blog/embedded/modern-recipes/part10-09-timing-race-diag)의 trace 버퍼처럼 칸을 차지하는 부분만 IRQ를 막습니다.
+가득 차면 가장 오래된 바이트를 버리므로, 마지막 기록은 남습니다. 이 함수는 ISR과 main이 동시에 부르면 `g_head`를 읽고-쓰는 사이에 끼어들 수 있으므로([10-09](/blog/embedded/modern-recipes/part10-09-timing-race-diag)에서 이런 틈을 찾는 법을 봅니다), 양쪽에서 부를 때는 [10-09](/blog/embedded/modern-recipes/part10-09-timing-race-diag)의 trace 버퍼처럼 칸을 차지하는 부분만 IRQ를 막습니다.
 
 ## Layer 3 — Binary record
 

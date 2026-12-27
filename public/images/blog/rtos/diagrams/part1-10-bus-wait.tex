@@ -1,0 +1,46 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=19mm, y=9mm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  lab/.style={txt, text=mutec, anchor=east},
+  row/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west}
+]
+\newcommand{\job}[6]{% x0 x1 y fill bord text
+  \draw[draw=#5, fill=#4, line width=0.5pt] (#1,#3-0.3) rectangle (#2,#3+0.3);
+  \node[txt] at ({(#1+#2)/2},#3) {#6};}
+\newcommand{\axes}[0]{%
+  \node[lab] at (-0.1,0) {motor}; \node[lab] at (-0.1,-1) {sensor}; \node[lab] at (-0.1,-2) {log};
+  \draw[draw=conbord, line width=0.9pt] (5,0.55) -- (5,-2.5);
+  \node[txt, text=conbord, anchor=south] at (5,0.55) {sensor 마감};
+  \draw[-{Stealth[length=2mm]}, draw=edgesc, line width=0.6pt] (0,-2.75) -- (6.5,-2.75);
+  \foreach \t in {0,...,6} {\draw[draw=edgesc] (\t,-2.68) -- (\t,-2.82); \node[txt, text=mutec, anchor=north] at (\t,-2.85) {\t};}
+  \node[txt, text=mutec, anchor=west] at (6.55,-2.75) {ms};}
+% panel 1
+\node[row] at (-0.9,1.35) {log가 bus를 2 ms 쥠};
+\axes
+\job{0}{1}{0}{absfill}{absbord}{1 ms}
+\job{4}{5}{0}{absfill}{absbord}{1 ms}
+\draw[draw=conbord, dashed, line width=0.6pt] (0,-1.3) rectangle (3,-0.7);
+\node[txt, text=conbord] at (2,-1) {bus를 기다림};
+\job{3}{4}{-1}{impfill}{impbord}{앞 1 ms}
+\job{5}{6}{-1}{confill}{conbord}{뒤 1 ms}
+\job{1}{3}{-2}{clifill}{clibord}{bus를 쥐고 2 ms}
+% panel 2
+\begin{scope}[yshift=-47mm]
+\node[row] at (-0.9,1.35) {log가 bus를 1 ms 쥠};
+\axes
+\job{0}{1}{0}{absfill}{absbord}{1 ms}
+\job{4}{5}{0}{absfill}{absbord}{1 ms}
+\draw[draw=conbord, dashed, line width=0.6pt] (0,-1.3) rectangle (2,-0.7);
+\node[txt, text=conbord] at (1.35,-1) {bus를 기다림};
+\job{2}{4}{-1}{impfill}{impbord}{2 ms}
+\job{1}{2}{-2}{clifill}{clibord}{1 ms}
+\end{scope}
+\end{tikzpicture}
+\end{document}

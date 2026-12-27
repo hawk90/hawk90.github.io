@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,decorations.pathreplacing}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  cell/.style={draw=nodebord, line width=0.4pt},
+  ptr/.style={-{Stealth[length=2.2mm]}, line width=0.9pt}
+]
+\foreach \i in {0,...,15} {
+  \ifnum\i<3 \fill[hifill] (\i*0.8,0) rectangle (\i*0.8+0.8,0.8);\fi
+  \ifnum\i>10 \fill[hifill] (\i*0.8,0) rectangle (\i*0.8+0.8,0.8);\fi
+  \draw[cell] (\i*0.8,0) rectangle (\i*0.8+0.8,0.8);
+  \node[text=mutec] at (\i*0.8+0.4,0.4) {\i};
+}
+\draw[ptr, draw=conbord] (9.2,1.9) -- (9.2,0.9);
+\node[anchor=south, text=conbord] at (9.2,1.9) {\texttt{tx\_tail} = 11, ISR만 씀};
+\draw[ptr, draw=absbord] (2.8,1.9) -- (2.8,0.9);
+\node[anchor=south, text=absbord] at (2.8,1.9) {\texttt{tx\_head} = 19 (19 \% 16 = 3), \texttt{main()}만 씀};
+\draw[decorate, decoration={brace, mirror, amplitude=5pt}, draw=inkc] (8.8,-0.15) -- (12.8,-0.15);
+\node[anchor=north] at (10.8,-0.4) {먼저 보낼 조각: 5바이트};
+\draw[decorate, decoration={brace, mirror, amplitude=5pt}, draw=inkc] (0,-0.15) -- (2.4,-0.15);
+\node[anchor=north] at (1.2,-0.4) {다음 조각: 3바이트};
+\node[anchor=north, text=mutec] at (5.9,-0.4) {빈 칸 8개};
+\end{tikzpicture}
+\end{document}

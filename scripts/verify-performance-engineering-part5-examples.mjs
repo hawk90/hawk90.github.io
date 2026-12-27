@@ -41,11 +41,19 @@ assert.match(p02, /PMU counter 수는 CPU에 따라 다릅니다/);
 console.log('PASS 5-02 unsupported fixed counter/rate/overhead guidance removed; runtime PMU checks remain unrun');
 
 const p03 = docs.get(names[2]);
-assert.match(p03, /CONFIG_DYNAMIC_FTRACE/);
 assert.match(p03, /available_filter_functions/);
-assert.match(p03, /정확한 비용은 빌드·CPU에 따라 다릅니다/);
-assert.doesNotMatch(p03, /모든 함수 진입과 이탈|비활성 \(nop\):\s+~1-2%/);
-console.log('PASS 5-03 ftrace scope is config/function availability dependent; no fixed cost table');
+assert.match(p03, /CONFIG_IRQSOFF_TRACER/);
+// The cost table: ratio and added time must follow from the measured medians.
+const costs = [...p03.matchAll(/^\| .+? \| (\d\.\d{4}) \| (\d+\.\d)× \| (—|[\d.]+) \|$/gm)].map((m) => m.slice(1));
+assert.equal(costs.length, 6);
+const off = Number(costs[0][0]);
+for (const [median, ratio, added] of costs) {
+  assert.equal((Number(median) / off).toFixed(1), ratio);
+  if (added !== '—') assert.ok(Math.abs(Math.max(0, Number(median) - off) - Number(added)) <= 0.0051, `${median}: +${added}`);
+}
+const ftcost = fences(p03).find(({ info }) => info.includes('title="ftcost.sh"'));
+execFileSync('bash', ['-n'], { input: ftcost.body });
+console.log('PASS 5-03 cost table arithmetic and ftcost.sh syntax; ftrace itself was not run');
 
 const p04 = docs.get(names[3]);
 assert.match(p04, /profile-bpfcc -F 99 -f 30/);

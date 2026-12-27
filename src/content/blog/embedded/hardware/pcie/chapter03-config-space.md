@@ -296,7 +296,7 @@ prefetchable window의 `[32-bit]` 표시처럼, `lspci -vv`는 커널이 sysfs�
 
 ## 다음 편
 
-[Ch 4: BAR & MMIO — 자원의 호스트 주소 공간 매핑](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 위 덤프의 BAR0~BAR5를 크기 측정·prefetchable·ReBAR·SR-IOV VF BAR로 풀어 봅니다.
+[Ch 4: BAR & MMIO — Device 자원의 호스트 주소 매핑](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서는 BAR 레지스터의 값과 `lspci`의 주소가 왜 다르게 보이는지, 어떤 차이가 정상인지 가립니다.
 
 ## 관련 항목
 

@@ -293,6 +293,6 @@ bool c3_pulse_duty(uint32_t pulse_us, uint32_t period_us,
 
 - [Ch 3: 메모리 맵·플래시·SPIFFS/LittleFS](/blog/embedded/riscv/esp32-c3-mastering/chapter03-memory-flash)
 - [Ch 5: 시리얼 통신 4종 — UART·SPI·I2C·I2S](/blog/embedded/riscv/esp32-c3-mastering/chapter05-uart-spi-i2c-i2s)
-- [Ch 6: ADC·터치 센서](/blog/embedded/riscv/esp32-c3-mastering/chapter06-adc-touch)
+- [Ch 6: ADC — 캘리브레이션·샘플링과 터치 부재](/blog/embedded/riscv/esp32-c3-mastering/chapter06-adc-touch)
 - [원문 — ESP-IDF GPIO API](https://docs.espressif.com/projects/esp-idf/en/latest/esp32c3/api-reference/peripherals/gpio.html)
 - [원문 — ESP-IDF LEDC API](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/api-reference/peripherals/ledc.html)

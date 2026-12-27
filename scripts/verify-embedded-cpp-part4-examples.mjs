@@ -29,7 +29,25 @@ function etl() {
   const include = resolve(process.env.ETL_INCLUDE); assert.ok(existsSync(join(include, 'etl/fsm.h'))); return ['-I', include];
 }
 console.log(`Article: ${path}\nWorkspace: ${work}`); run(cxx, ['--version']);
-if (chapter === '01') { assert.match(build('intrusive-check.cpp', 'intrusive-check'), /membership checks passed/); fail('intrusive-check.cpp', 'BAD_COPY', /deleted constructor/); }
+if (chapter === '01') {
+  assert.match(build('main.cpp', 'main'), /order: 1 2 3  timers: 2 1 3\nadd again: 0\norder: 2 3  timers: 2 3\ntimeout 2\norder: 3  timers: 3/);
+  assert.match(build('traps.cpp', 'twice', ['-DTWICE']), /second push: 0\nlist: 1 2 3/);
+  assert.match(build('traps.cpp', 'lost', ['-DTWICE', '-DNO_CHECK']), /second push: 1\nlist: 1\n/);
+  assert.match(build('traps.cpp', 'scope', ['-DSCOPE']), /after: 1\n/);
+  run(cxx, [...flags, '-DSCOPE', '-DFORGET', 'traps.cpp', '-o', 'forget']); run(join(work, 'forget'), [], { fail: /stack-use-after-scope/ });
+  assert.match(build('traps.cpp', 'loop', ['-DLOOP']), /left: 1\n/); assert.match(build('traps.cpp', 'late', ['-DLOOP', '-DLATE']), /left: 1 3 4\n/);
+  assert.match(build('race.cpp', 'race'), /^request 1 timed out\nrequest 1 reply too late, dropped\nrequest 2 answered\n$/);
+  if (process.env.BOOST_INCLUDE) {
+    writeFileSync(join(work, 'boost-check.cpp'), '#include "boost-request.h"\n#include <cassert>\nint main() { Request a, b; OrderList o; TimerList t; o.push_back(a); o.push_back(b); t.push_back(b); t.push_back(a); assert(finish(o, t, a)); assert(!finish(o, t, a)); assert(&o.front() == &b && &t.front() == &b); assert(finish(o, t, b)); assert(o.empty() && t.empty()); }\n');
+    build('boost-check.cpp', 'boost-check', ['-isystem', process.env.BOOST_INCLUDE]);
+  }
+  else console.log('NOT RUN: boost-request.h (set BOOST_INCLUDE to Boost 1.87.0)');
+  fail('traps.cpp', 'COPY', /deleted/);
+  // Arm GNU 14.2: put the toolchain's bin directory first in PATH.
+  writeFileSync(join(work, 'arm.cpp'), '#include "request.h"\n#include <list>\nstatic_assert(sizeof(Link<ByOrder>) == 8 && sizeof(Request) == 24);\nstatic_assert(2 * sizeof(std::_List_node<Request*>) == 24);\nRequest r{1};\nPending pending;\nbool add() { return pending.add(r, 5); }\nvoid finish() { pending.finish(r); }\n');
+  run('arm-none-eabi-g++', ['-std=c++17', '-Os', '-mcpu=cortex-m4', '-mthumb', '-fno-exceptions', '-fno-rtti', '-c', 'arm.cpp', '-o', 'arm.o']);
+  const undefinedSymbols = run('arm-none-eabi-nm', ['-u', 'arm.o']); assert.match(undefinedSymbols, /__aeabi_atexit/); assert.doesNotMatch(undefinedSymbols, /malloc|_Zn/);
+}
 if (chapter === '02') {
   assert.match(build('etl-capacity-check.cpp', 'etl-capacity-check', [...etl(), '-DETL_THROW_EXCEPTIONS', '-DETL_CHECK_PUSH_POP']), /etl=20\.49\.0 full=detected string=truncated delegate=42/);
   assert.match(build('etl-fsm-check.cpp', 'etl-fsm-check', etl()), /etl fsm start\/unknown\/stop passed/);

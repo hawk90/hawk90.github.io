@@ -1,0 +1,24 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  lbl/.style={font=\sffamily\footnotesize, text=inkc},
+  sig/.style={draw=absbord, line width=1pt},
+  sigb/.style={draw=hibord, line width=1pt}
+]
+\node[lbl, left] at (-0.2,2.8) {센서 신호};
+\node[lbl, left] at (-0.2,1.5) {IRQ\_PIN};
+\node[lbl, left] at (-0.2,0.2) {TASK\_PIN};
+\draw[draw=nodebord, line width=1pt] (0,2.5) -- (2,2.5) -- (2,3.1) -- (12,3.1);
+\draw[sig] (0,1.2) -- (4,1.2) -- (4,1.8) -- (12,1.8);
+\draw[sigb] (0,-0.1) -- (9,-0.1) -- (9,0.5) -- (12,0.5);
+\foreach \x/\b in {2/2.5,4/1.2,9/-0.1} \draw[draw=nodebord, dashed] (\x,\b) -- (\x,-1.2);
+\draw[arr, <->] (2,-0.9) -- node[lbl, below=2pt] {ISR 시작까지} (4,-0.9);
+\draw[arr, <->] (4,-0.9) -- node[lbl, below=2pt] {ISR에서 태스크까지} (9,-0.9);
+\end{tikzpicture}
+\end{document}

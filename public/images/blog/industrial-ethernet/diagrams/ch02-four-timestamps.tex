@@ -1,0 +1,28 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Which clock stamps each of the four PTP times (industrial Ethernet Ch 2).
+\begin{tikzpicture}[blog,
+  ax/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=0.8pt},
+  msg/.style={-{Stealth[length=2.6mm]}, line width=1.2pt},
+  dot/.style={circle, fill=inkc, inner sep=1.6pt},
+  lab/.style={font=\sffamily\small, text=inkc, align=center},
+  who/.style={font=\sffamily\small, text=inkc, anchor=east, align=right}
+]
+\draw[ax] (0, 3) -- (13, 3);
+\draw[ax] (0, 0) -- (13, 0);
+\node[who] at (-0.2, 3) {마스터의 시계};
+\node[who] at (-0.2, 0) {드라이브의 시계};
+\draw[msg, draw=absbord] (1.2, 3) -- node[lab, right=4pt, pos=0.45] {Sync\\가는 시간} (3.6, 0);
+\draw[msg, draw=hibord] (7.6, 0) -- node[lab, right=6pt, pos=0.45] {Delay\_Req\\오는 시간} (10, 3);
+\foreach \x/\y/\p/\t in {1.2/3/above/{$t_1$ 보냄}, 3.6/0/below/{$t_2$ 받음}, 7.6/0/below/{$t_3$ 보냄}, 10/3/above/{$t_4$ 받음}} {
+  \node[dot] at (\x, \y) {};
+  \node[lab, \p=4pt] at (\x, \y) {\t};
+}
+\end{tikzpicture}
+\end{document}

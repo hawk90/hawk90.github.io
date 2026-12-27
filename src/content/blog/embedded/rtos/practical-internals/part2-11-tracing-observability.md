@@ -165,7 +165,7 @@ void trace_save(const char *path)   /* semihosting: QEMU writes the host file */
 `traceTASK_SWITCHED_IN()`은 스케줄러가 시작할 때 한 번을 빼면 태스크를 바꾸는 PendSV 예외([2-05](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context)) 안에서, `traceQUEUE_SEND_FROM_ISR()`은 인터럽트 핸들러 안에서 불립니다. 그래서 `trace_put()`은 두 가지를 지킵니다.
 
 - **커널 API를 부르지 않습니다.** 전환 매크로에 `taskENTER_CRITICAL()`과 `taskEXIT_CRITICAL()`만 넣어 봤더니 첫 전환에서 `ASSERT …/ARM_CM3/port.c:438`로 멈췄습니다. 인터럽트용이 아닌 함수를 예외 안에서 불렀다는 검사입니다. 큐, semaphore, `printf`도 넣지 않습니다.
-- **기다리지 않고, 적는 동안만 인터럽트를 모두 막습니다.** `taskENTER_CRITICAL()`이 쓰는 BASEPRI는 `configMAX_SYSCALL_INTERRUPT_PRIORITY`보다 급한 인터럽트를 막지 못합니다([3-01](/blog/embedded/rtos/practical-internals/part3-01-critical-section)). 그런 핸들러도 기록하려면 PRIMASK를 씁니다. 원래 값을 저장했다가 되돌리므로 이미 막힌 구간에서 불러도 안전합니다. [타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag)의 기록기는 칸을 잡는 한 줄만 막아 더 짧게 끝나지만, 그 사이에 끼어든 인터럽트가 뒤 칸에 더 이른 시각을 적을 수 있습니다. 여기서는 이웃한 이벤트의 시각 차이를 더하므로, 다 적을 때까지 막아 순서를 지킵니다. PRIMASK도 NMI와 HardFault는 막지 못하므로 NMI 핸들러에서는 `trace_put()`을 부르지 않습니다.
+- **기다리지 않고, 적는 동안만 인터럽트를 모두 막습니다.** `taskENTER_CRITICAL()`이 쓰는 BASEPRI는 `configMAX_SYSCALL_INTERRUPT_PRIORITY`보다 급한 인터럽트를 막지 못합니다([3-01](/blog/embedded/rtos/practical-internals/part3-01-critical-section)). 그런 핸들러도 기록하려면 PRIMASK를 씁니다. 원래 값을 저장했다가 되돌리므로 이미 막힌 구간에서 불러도 안전합니다. [타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag)의 기록기는 칸을 잡고 시각을 읽는 동안만 막아 더 짧게 끝납니다. 칸의 순서는 맞지만, 나머지를 적기 전에 끼어든 인터럽트가 버퍼를 읽거나 기록을 멈추면 덜 채운 칸이 남을 수 있습니다. 여기서는 이웃한 이벤트의 시각 차이를 더하므로, 다 적을 때까지 막아 그런 칸이 없게 합니다. PRIMASK도 NMI와 HardFault는 막지 못하므로 NMI 핸들러에서는 `trace_put()`을 부르지 않습니다.
 
 급한 인터럽트가 `trace_put()`을 부를 수 있다고 해서 커널 API까지 부를 수 있게 되는 것은 아닙니다. 그 규칙은 그대로입니다.
 

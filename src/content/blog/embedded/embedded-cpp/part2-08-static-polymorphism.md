@@ -2,7 +2,7 @@
 title: "CRTP 패턴 분석 — vtable 없는 정적 다형성"
 slug: "embedded/embedded-cpp/part2-08-static-polymorphism"
 date: 2026-04-29T09:16:00
-description: "Curiously Recurring Template Pattern — virtual 함수 없이 컴파일 타임 다형성. vtable 0, 간접 호출 0."
+description: "UART와 SPI가 함께 쓰는 프레임 송신 코드를 CRTP로 만들어 가상 함수와 크기를 비교합니다. 포트가 하나면 작아지고 둘부터 커지는 이유, 기반 클래스 이름을 잘못 적었을 때의 메모리 손상을 막는 법을 봅니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 16
 tags: [cpp, embedded, crtp, polymorphism, virtual, zero-cost]
@@ -12,552 +12,505 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"CRTP는 template을 통한 다형성."** — virtual 함수 없이 컴파일 타임에 dispatch를 결정합니다.
+> **CRTP는 공통 코드를 타입마다 한 벌씩 만들어 가상 함수 호출을 없앱니다.** 쓰는 타입이 하나면 코드가 작아지고, 여럿이면 복사본 때문에 커질 수 있습니다.
 
 ## 어떤 문제를 푸는가
 
-런타임 다형성(virtual)에는 다음과 같은 비용이 따릅니다.
+보드가 측정값을 프레임으로 묶어 UART로 보냅니다. 시작 표시를 보내고, 순번과 데이터를 보내고, 검사합을 붙이고, 끝 표시를 보냅니다. 이 순서는 어느 통신 포트를 쓰든 같고, 다른 것은 **바이트 하나를 내보내는 방법**뿐입니다.
 
-- 객체마다 vptr이 들어갑니다. 아래 `Circle`(int 멤버 하나)은 arm-none-eabi-g++ 16.2.0에서 virtual 버전이 8바이트, CRTP 버전이 4바이트였습니다(`static_assert`로 확인).
-- 동적 타입을 모르면 간접 호출이 필요합니다. 컴파일러가 타입을 알면 devirtualization으로 직접 호출·인라인됩니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#4-가상-함수)).
-- 가상 함수 코드와 vtable이 코드 크기에 더해집니다. 쓰지 않는 가상 함수도 vtable이 참조하므로 남습니다([Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost#4-컴파일러가-dead-code를-제거하지-못함)).
+그래서 공통 순서를 기반 클래스에 두고 `put()`만 가상 함수로 만들었습니다. 잘 동작합니다. 그런데 이 보드에는 UART 하나밖에 없습니다. 컴파일할 때 이미 정해진 `put()`을 실행 중에 표에서 찾아 부르고, 객체마다 표의 주소를 들고 있습니다. 이 비용을 없앨 수 있을까요? 그리고 나중에 SPI가 추가되어도 여전히 이득일까요?
 
-이 비용을 피하려 할 때의 대안이 **CRTP**(Curiously Recurring Template Pattern)입니다.
-
-```cpp
-// 전통 — virtual
-class Shape {
-public:
-    virtual ~Shape() = default;
-    virtual int area() const = 0;
-};
-
-class Circle : public Shape {
-    int r = 1;
-public:
-    int area() const override { return 3 * r * r; }
-};
-
-// CRTP — virtual 없이
-template<typename Derived>
-class Shape {
-public:
-    int area() const {
-        return static_cast<const Derived*>(this)->area_impl();
-    }
-};
-
-class Circle : public Shape<Circle> {
-    int r = 1;
-public:
-    int area_impl() const { return 3 * r * r; }
-};
-```
-
-CRTP의 핵심은 `Shape<Circle>::area()`가 `static_cast<Circle*>`로 컴파일 타임에 dispatch된다는 점입니다. virtual table 없이 다형성을 얻습니다.
+CRTP(Curiously Recurring Template Pattern)는 기반 클래스가 자기를 상속할 클래스의 이름을 템플릿 인자로 받는 방법입니다. 기반 클래스가 상대를 미리 알고 있으니 가상 함수 없이 직접 부릅니다.
 
 ## CRTP의 구조
 
-핵심 idiom은 다음과 같습니다.
+프레임을 보내는 기반 클래스입니다. `Port` 자리에 실제 포트 클래스가 들어옵니다.
 
-```cpp
-template<typename Derived>
-class Base {
-public:
-    void interface_method() {
-        // Derived의 method 호출
-        static_cast<Derived*>(this)->impl_method();
-    }
-};
+```cpp title="frame.h"
+#pragma once
+#include <cstdint>
 
-class Concrete : public Base<Concrete> {   // 자신을 template 매개변수로
+template <typename Port>
+class FrameSender {
 public:
-    void impl_method() {
-        // 실제 구현
+    void send_frame(const std::uint8_t* data, std::uint8_t len) {
+        std::uint8_t sum = seq_;
+        self().put(0x7E);                         // start mark
+        escaped(seq_++);
+        for (std::uint8_t i = 0; i < len; ++i) { escaped(data[i]); sum += data[i]; }
+        escaped(static_cast<std::uint8_t>(~sum));
+        self().put(0x7E);                         // end mark
     }
+private:
+#ifndef OPEN
+    friend Port;                                  // only Port can create this base
+    FrameSender() = default;
+    ~FrameSender() = default;
+#endif
+    Port& self() { return static_cast<Port&>(*this); }
+    void escaped(std::uint8_t b) {                // the marks must not appear inside a frame
+        if (b == 0x7E || b == 0x7D) { self().put(0x7D); b ^= 0x20; }
+        self().put(b);
+    }
+    std::uint8_t seq_ = 0;
 };
 ```
 
-- `Base<Derived>`가 interface를 정의합니다.
-- `Derived`는 자신을 template 인자로 넘기며 `Base<Derived>`를 상속합니다.
-- Base가 `static_cast`로 Derived의 method를 호출합니다.
+쓰는 쪽은 자기 이름을 넘기며 상속하고 `put()`만 만듭니다. PC에서 확인하려고 화면에 찍는 포트와 개수만 세는 포트를 만들었습니다. 두 `#ifdef` 부분은 뒤에서 일부러 틀려 볼 때 씁니다.
 
-각 Concrete 인스턴스는 `Base<Concrete>`를 별도로 인스턴스화하며, dispatch가 컴파일 타임에 결정됩니다.
+```cpp title="main.cpp"
+#include <cstdio>
+#include "frame.h"
 
-## 임베디드 — Logger CRTP
+struct ConsolePort : FrameSender<ConsolePort> {
+    void put(std::uint8_t b) { std::printf(" %02x", b); }
+};
+struct CountPort : FrameSender<CountPort> {
+    void put(std::uint8_t) { ++count; }
+    int count = 0;
+};
+#ifdef WRONG_BASE                                 // copied from CountPort, one name left behind
+struct DebugPort : FrameSender<CountPort> {
+    void put(std::uint8_t b) { std::printf("<%02x>", b); }
+};
+DebugPort debug;
+#endif
 
-```cpp
-template<typename Derived>
-class LoggerBase {
+int main() {
+    const std::uint8_t data[] = {0x10, 0x7E, 0x20};
+    ConsolePort console;
+    CountPort counter;
+    console.send_frame(data, 3);
+    std::printf("\n");
+    counter.send_frame(data, 3);
+    std::printf("%d bytes, sizeof %zu\n", counter.count, sizeof(ConsolePort));
+#ifdef WRONG_BASE
+    debug.send_frame(data, 3);
+    std::printf("debug done\n");
+#endif
+#ifdef BY_BASE
+    FrameSender<ConsolePort>* p = new ConsolePort;
+    delete p;
+#endif
+}
+```
+
+```text
+$ g++-16 -std=c++17 -Wall -Wextra main.cpp -o main && ./main
+ 7e 00 10 7d 5e 20 51 7e
+8 bytes, sizeof 1
+```
+
+데이터 가운데의 `7E`는 끝 표시와 헷갈리지 않게 `7D 5E` 두 바이트로 바뀌었습니다. `sizeof`가 1인 것은 순번 `seq_` 하나만 들어 있기 때문입니다. 가상 함수 표(vtable)를 가리키는 포인터(vptr)가 없습니다. 멤버가 없는 기반 클래스라면 대개 크기를 늘리지 않습니다.
+
+`self()`가 핵심입니다. `static_cast<Port&>(*this)`는 "나는 사실 `Port`의 일부다"라고 컴파일러에게 말합니다. 실행 중에 확인하지 않으므로, 이 말이 거짓이면 무슨 일이 생기는지는 뒤에서 봅니다.
+
+## 무엇이 줄고 무엇이 늘어나나
+
+이제 도입부의 질문에 답합니다. 같은 프레임 코드를 가상 함수로도 만들고, 포트를 하나씩 늘리며 Cortex-M4용 크기를 쟀습니다. 도구는 Arm GNU Toolchain 14.2.Rel1이고 옵션은 `-fno-exceptions -fno-rtti`입니다. 가상 함수 쪽은 `send_frame()`의 본문을 헤더에 둔 것과 `.cpp`에 둔 것을 따로 쟀습니다. 표의 값은 플래시에 들어가는 `text`(코드와 가상 함수 표)이고 단위는 바이트입니다.
+
+`-Os`로 빌드한 결과입니다.
+
+| 포트 수 | 가상 함수(헤더) | 가상 함수(`.cpp`) | CRTP |
+| ---: | ---: | ---: | ---: |
+| 1 | 148 | 164 | **124** |
+| 2 | 216 | **208** | 248 |
+| 3 | 272 | **260** | 396 |
+| 4 | 320 | **304** | 536 |
+
+`-O2`로 빌드한 결과입니다.
+
+| 포트 수 | 가상 함수(헤더) | 가상 함수(`.cpp`) | CRTP |
+| ---: | ---: | ---: | ---: |
+| 1 | 208 | 216 | **180** |
+| 2 | 416 | **260** | 360 |
+| 3 | 636 | **312** | 544 |
+| 4 | 864 | **360** | 740 |
+
+전역 포트 객체가 쓰는 RAM은 `-Os`에서 포트 1개부터 4개까지 가상 함수가 8, 16, 24, 32바이트, CRTP가 1, 2, 3, 5바이트입니다.
+
+포트가 하나면 CRTP가 작습니다. 가상 함수 표도, 표를 찾는 명령도 없기 때문입니다. **두 번째 포트부터는 본문을 `.cpp`에 둔 가상 함수가 가장 작습니다.** 그림이 이유를 보여 줍니다.
+
+![왼쪽 가상 함수는 send_frame 하나가 UartPort와 SpiPort의 가상 함수 표를 거쳐 각자의 put을 부른다. 오른쪽 CRTP는 UartPort용 send_frame과 SpiPort용 send_frame이 따로 있고 각자의 put을 직접 부른다](/images/blog/embedded-cpp/diagrams/part2-08-crtp-vs-virtual.svg)
+
+가상 함수에서는 `send_frame()`이 한 벌이고 포트마다 짧은 `put()`과 표만 늘어납니다. CRTP에서는 `FrameSender<UartPort>`와 `FrameSender<SpiPort>`가 서로 다른 타입이라 `send_frame()`까지 통째로 복사됩니다. 그래서 공통 코드가 길수록, 포트가 많을수록 CRTP가 불리합니다.
+
+예외는 `-O2`의 헤더 쪽입니다. 가상 함수인데도 CRTP보다 큽니다. 본문이 헤더에 있으면 컴파일러가 `send_frame()`을 **부르는 자리마다 펼쳐 넣을 수 있고**, 그러면 가상 함수도 한 벌이 아니게 됩니다. 본문을 `.cpp`로 옮기면 부르는 쪽에서 본문이 보이지 않아 다시 한 벌이 됩니다. 플래시를 아끼려고 가상 함수를 고른다면 공통 함수의 본문은 `.cpp`에 둡니다.
+
+뒤집히는 자리는 코드와 옵션에 따라 움직입니다.
+
+- **공통 코드가 짧을 때:** `send_frame()`을 `put()`만 되풀이하는 한 줄로 줄였더니 `-Os`에서 포트 넷까지 CRTP가 작았습니다. 복사할 것이 거의 없기 때문입니다.
+- **RTTI를 켰을 때:** `-fno-rtti`를 빼면 가상 함수 쪽에 타입 정보가 붙습니다. `-Os`에서 포트가 둘일 때도 CRTP가 248바이트로 작고(가상 함수는 헤더 281, `.cpp` 273), 셋부터 뒤집힙니다.
+
+표의 숫자를 옮겨 쓰지 말고 자기 코드로 같은 비교를 합니다.
+
+<details>
+<summary>측정에 쓴 파일과 스크립트</summary>
+
+```cpp title="frame_virtual.h"
+#pragma once
+#include <cstdint>
+
+class FrameSender {
 public:
-    void log(const char* msg) {
-        derived()->log_impl(msg);
+#if defined(SPLIT)
+    void send_frame(const std::uint8_t* data, std::uint8_t len);   // the body is in frame.cpp
+#else
+    void send_frame(const std::uint8_t* data, std::uint8_t len) {
+        std::uint8_t sum = seq_;
+        put(0x7E);
+        escaped(seq_++);
+        for (std::uint8_t i = 0; i < len; ++i) { escaped(data[i]); sum += data[i]; }
+        escaped(static_cast<std::uint8_t>(~sum));
+        put(0x7E);
     }
-
-    void log_error(const char* msg) {
-        derived()->log_impl("[ERROR] ");
-        derived()->log_impl(msg);
-    }
-
+#endif
 protected:
-    Derived* derived() {
-        return static_cast<Derived*>(this);
-    }
-};
-
-class UartLogger : public LoggerBase<UartLogger> {
-public:
-    void log_impl(const char* msg) {
-        while (*msg) {
-            USART2->DR = *msg++;
-            while (!(USART2->SR & USART_SR_TC));
-        }
-    }
-};
-
-class FileLogger : public LoggerBase<FileLogger> {
-public:
-    explicit FileLogger(FILE* file) : file_(file) {}
-    void log_impl(const char* msg) {
-        fwrite(msg, 1, strlen(msg), file_);
-    }
+    ~FrameSender() = default;
 private:
-    FILE* file_;
+    virtual void put(std::uint8_t b) = 0;
+    void escaped(std::uint8_t b) {
+        if (b == 0x7E || b == 0x7D) { put(0x7D); b ^= 0x20; }
+        put(b);
+    }
+    std::uint8_t seq_ = 0;
 };
-
-UartLogger uart;
-uart.log("hello");      // 컴파일 타임에 UartLogger::log_impl 호출
 ```
 
-`FileLogger`는 열린 유효한 `FILE*`를 빌려 쓰며 소유하거나 닫지 않습니다. 호출자는 핸들 수명과 `fwrite` 오류·부분 쓰기 처리를 별도로 책임집니다. UART/SPI 스케치는 클록·핀·주변장치 초기화가 끝난 상태를 전제로 하며 대기에 timeout은 없습니다.
+```cpp title="frame.cpp"
+#include "frame_virtual.h"                         // built with -DSPLIT only
 
-위 `Shape` 두 버전에서 `area()`를 부르는 함수를 arm-none-eabi-g++ 16.2.0 `-mcpu=cortex-m4 -mthumb -Os`로 컴파일한 결과입니다. virtual 쪽은 기반 참조(`const VShape&`)로, CRTP 쪽은 `const Circle&`를 받는 함수 템플릿으로 불렀습니다.
-
-```text
-00000000 <v_area(VShape const&)>:
-   0:	ldr	r3, [r0, #0]       ; vptr 로드
-   2:	ldr	r3, [r3, #0]       ; vtable에서 area 주소 (첫 슬롯)
-   4:	bx	r3                 ; 간접 tail call
-
-00000000 <int c_area<Circle>(Circle const&)>:
-   0:	ldr	r0, [r0, #0]       ; r
-   2:	muls	r0, r0             ; r * r
-   4:	add.w	r0, r0, r0, lsl #1 ; * 3
-   8:	bx	lr
-```
-
-측정에 쓴 `VShape`는 가상 소멸자 없이 `area()`만 가진 interface라 `area`가 vtable 첫 슬롯(offset 0)이었습니다. 위 글의 `Shape`처럼 `virtual ~Shape()`를 먼저 선언하면 소멸자 두 진입점이 앞 슬롯을 차지해 두 번째 load가 `ldr r3, [r3, #8]`이 됩니다. 어느 쪽이든 virtual 쪽은 메모리 load 두 번과 간접 분기로 `area`를 찾아가고, 본문은 다른 함수에 있습니다. CRTP 쪽은 `area_impl`이 인라인되어 `3 * r * r` 계산이 호출자 안에 들어왔습니다.
-
-## CRTP vs virtual — 비교
-
-호출 흐름의 차이부터 보면 다음과 같습니다. virtual은 vptr → vtable → 함수까지 두 단계의 메모리 indirection을 거치지만, CRTP는 컴파일 타임에 derived 구현을 선택하며 인라인 여부는 최적화에 달립니다. 그림은 전형적인 간접 호출 경로를 보여 주며 devirtualization은 생략했습니다.
-
-![CRTP vs virtual dispatch — indirection 단계 비교](/images/blog/embedded-cpp/diagrams/part2-08-crtp-vs-virtual.svg)
-
-| | virtual | CRTP |
-| --- | --- | --- |
-| Dispatch | 런타임 | 컴파일 타임 |
-| vptr | 흔한 구현에서 존재, ABI별 크기 | 이 예제는 가상 함수 없음 |
-| vtable | ABI·상속 구조별 | 이 예제는 가상 함수 없음 |
-| 간접 호출 | 있음 | 없음 |
-| Inline 가능 | devirtualization 시 가능 | 직접 호출이므로 기회 제공 |
-| Container 동질성 | OK (Shape*) | 제한 |
-| 런타임 type 결정 | OK | 컴파일 타임만 |
-
-CRTP에는 제약이 있습니다. 런타임에 type을 결정할 수 없고, 컴파일 타임에 type이 알려져 있어야 합니다.
-
-```cpp
-// virtual — runtime polymorphism
-std::vector<Shape*> shapes;   // 다른 Shape 타입 섞임 OK
-shapes.push_back(new Circle);
-shapes.push_back(new Square);
-for (auto* s : shapes) {
-    s->area();   // 각자의 area 호출
-}
-
-// CRTP — compile-time
-Circle c;
-Square s;
-c.area();   // OK
-s.area();   // OK
-// 한 컨테이너에 섞기 어려움 (다른 base type)
-```
-
-CRTP는 호출 지점에서 구체 타입을 알 수 있을 때 유리합니다. 새 타입을 소스에 추가할 수 있으므로 variant처럼 대안 목록이 반드시 닫혀 있어야 하는 것은 아닙니다.
-
-## 임베디드 — Peripheral CRTP
-
-```cpp
-template<typename Derived>
-class PeripheralBase {
-public:
-    void init() {
-        derived()->init_impl();
-    }
-
-    void send(uint8_t b) {
-        derived()->send_impl(b);
-    }
-
-    void send_buffer(const uint8_t* data, size_t len) {
-        for (size_t i = 0; i < len; ++i) {
-            derived()->send_impl(data[i]);
-        }
-    }
-
-private:
-    Derived* derived() {
-        return static_cast<Derived*>(this);
-    }
-};
-
-class Uart2 : public PeripheralBase<Uart2> {
-public:
-    void init_impl() { /* */ }
-    void send_impl(uint8_t b) {
-        while (!(USART2->SR & USART_SR_TXE));
-        USART2->DR = b;
-    }
-};
-
-class Spi1 : public PeripheralBase<Spi1> {
-public:
-    void init_impl() { /* */ }
-    void send_impl(uint8_t b) {
-        while (!(SPI1->SR & SPI_SR_TXE));
-        SPI1->DR = b;
-    }
-};
-
-Uart2 uart;
-uart.send_buffer(data, 100);   // 인라인 가능
-```
-
-위 SPI 예제는 송신 경로만 보여 줍니다. Full-duplex 수신 데이터·OVR 처리, 프레임 폭과 DR 접근 폭, 마지막 프레임의 BSY 해제·CS 제어는 해당 장치 매뉴얼에 맞춰 추가해야 합니다.
-
-`USART2`를 `SR`·`DR` 두 레지스터만 가진 구조체 포인터(`0x40004400`)로 두고 `uart.send_buffer(data, n)`을 부르는 함수를 같은 옵션으로 컴파일하면, `send_impl`이 루프 안에 인라인되어 함수 전체가 30바이트였습니다.
-
-```text
-  12:	ldrb.w	r2, [r0], #1      ; data[i] 읽고 포인터 증가
-  16:	ldr	r4, [r3, #0]          ; USART2->SR
-  18:	lsls	r4, r4, #24          ; TXE(bit 7)를 부호 비트로
-  1a:	bpl.n	16                   ; TXE가 0이면 대기
-  1c:	str	r2, [r3, #4]          ; USART2->DR = b
-  1e:	b.n	c                    ; 다음 바이트
-```
-
-바이트마다 함수 호출 없이 레지스터 polling과 store만 남았습니다.
-
-위 두 측정(`v_area`·`c_area`와 `send`)에 쓴 파일(`dispatch.cpp`)과 명령입니다.
-
-```cpp
-#include <stdint.h>
-#include <stddef.h>
-struct USART_TypeDef { volatile uint32_t SR, DR; };
-#define USART2 ((USART_TypeDef*)0x40004400u)
-constexpr uint32_t USART_SR_TXE = 1u << 7;
-// virtual (측정용: 가상 소멸자 없음)
-struct VShape { virtual int area() const = 0; };
-struct VCircle : VShape { int r; int area() const override { return 3 * r * r; } };
-int v_area(const VShape& s) { return s.area(); }
-// CRTP
-template<typename Derived> struct Shape { int area() const { return static_cast<const Derived*>(this)->area_impl(); } };
-struct Circle : Shape<Circle> { int r; int area_impl() const { return 3 * r * r; } };
-template <class S> int c_area(const S& s) { return s.area(); }
-template int c_area<Circle>(const Circle&);
-static_assert(sizeof(VCircle) == 8 && sizeof(Circle) == 4);
-template<typename Derived>
-class PeripheralBase {
-public:
-    void send_buffer(const uint8_t* data, size_t len) { for (size_t i = 0; i < len; ++i) derived()->send_impl(data[i]); }
-private:
-    Derived* derived() { return static_cast<Derived*>(this); }
-};
-class Uart2 : public PeripheralBase<Uart2> {
-public:
-    void send_impl(uint8_t b) { while (!(USART2->SR & USART_SR_TXE)); USART2->DR = b; }
-};
-Uart2 uart;
-void send(const uint8_t* data, size_t n) { uart.send_buffer(data, n); }
-```
-
-```bash
-arm-none-eabi-g++ -std=c++20 -mcpu=cortex-m4 -mthumb -Os -ffreestanding -fno-exceptions -fno-rtti -c dispatch.cpp -o d.o
-arm-none-eabi-objdump -d -C --no-show-raw-insn d.o
-arm-none-eabi-nm -S -C d.o
-```
-
-arm-none-eabi-g++ 16.2.0에서 `send`는 30바이트(0x1e), `v_area` 6바이트, `c_area<Circle>` 10바이트였습니다.
-
-## CRTP로 mixin 패턴
-
-여러 독립 기능을 조합할 때 virtual base class 대신 각 mixin을 CRTP로 구현합니다.
-
-```cpp
-template<typename Derived>
-struct Comparable {
-    bool operator!=(const Derived& other) const {
-        return !(static_cast<const Derived*>(this)->operator==(other));
-    }
-    bool operator>(const Derived& other) const {
-        return other < *static_cast<const Derived*>(this);
-    }
-    bool operator<=(const Derived& other) const {
-        return !(*static_cast<const Derived*>(this) > other);
-    }
-    bool operator>=(const Derived& other) const {
-        return !(*static_cast<const Derived*>(this) < other);
-    }
-};
-
-class Version : public Comparable<Version> {
-public:
-    int major, minor, patch;
-    Version(int a, int b, int c) : major(a), minor(b), patch(c) {}
-
-    bool operator==(const Version& o) const {
-        return major == o.major && minor == o.minor && patch == o.patch;
-    }
-    bool operator<(const Version& o) const {
-        if (major != o.major) return major < o.major;
-        if (minor != o.minor) return minor < o.minor;
-        return patch < o.patch;
-    }
-};
-
-Version v1{1, 0, 0}, v2{1, 2, 0};
-bool b = v1 < v2;    // operator< — 직접 구현
-bool c = v1 >= v2;   // Comparable이 자동 제공 → v1 < v2 → not
-```
-
-`Version`은 `operator==`와 `operator<`만 구현하며, 나머지 비교 연산자는 `Comparable`이 자동으로 제공합니다.
-
-C++20의 `<=>`(spaceship operator)가 같은 효과를 내지만, CRTP는 C++11부터 가능합니다.
-
-## CRTP의 단점
-
-### 1. 같은 base의 다른 instantiation은 별개 type
-
-```cpp
-template<typename D> struct Base {};
-class A : Base<A> {};
-class B : Base<B> {};
-
-// Base<A>와 Base<B>는 다른 타입
-// "Base를 받는 함수"가 자연스럽지 않음
-```
-
-해결책은 C++20의 concept이나 type erasure입니다.
-
-```cpp
-// C++20 concept
-template<typename T>
-concept LoggerLike = requires(T t, const char* msg) {
-    t.log(msg);
-};
-
-void log_all(LoggerLike auto& logger, ...) {
-    // 어떤 Logger든 받음
+void FrameSender::send_frame(const std::uint8_t* data, std::uint8_t len) {
+    std::uint8_t sum = seq_;
+    put(0x7E);
+    escaped(seq_++);
+    for (std::uint8_t i = 0; i < len; ++i) { escaped(data[i]); sum += data[i]; }
+    escaped(static_cast<std::uint8_t>(~sum));
+    put(0x7E);
 }
 ```
 
-### 2. 컴파일 에러 메시지가 복잡함
+```cpp title="ports.cpp"
+#include <cstdint>
+#if defined(VIRTUAL)
+#include "frame_virtual.h"
+#define SENDER(Port) FrameSender
+#elif defined(THIS)
+#include "frame_this.h"
+#define SENDER(Port) FrameSender
+#else
+#include "frame.h"
+#define SENDER(Port) FrameSender<Port>
+#endif
+struct Regs { volatile std::uint32_t SR, DR; };
+extern Regs uart, spi;
+extern volatile std::uint32_t usb_space, usb_fifo;
+extern std::uint8_t log_bytes[256];
 
-구현이 빠지면 오류가 Base 템플릿 안에서 납니다. 아래 `Driver` 예에서 `init_impl()`이 없는 `Missing`의 `init()`을 부르면 g++-16은 `static_assert` 메시지 다음에 `error: 'struct Missing' has no member named 'init_impl'`을 Base의 `static_cast` 줄에서 냅니다. `static_assert`나 concept을 Base에 두면 메시지가 사용자가 정한 문장으로 시작합니다.
-
-### 3. 런타임 type 결정이 불가능
-
-plug-in 시스템이나 동적 객체 생성에는 virtual이 필요합니다. CRTP의 각 호출은 컴파일 시점의 구체 타입으로 인스턴스화됩니다.
-
-## CRTP가 잘 맞는 3가지 패턴
-
-### 1. Static interface enforcement
-
-```cpp
-template<typename Derived>
-class Driver {
-public:
-    void init() {
-        static_assert(requires(Derived d) { d.init_impl(); },
-                      "Derived must implement init_impl");
-        static_cast<Derived*>(this)->init_impl();
-    }
+struct UartPort : SENDER(UartPort) {
+    void put(std::uint8_t b) { while (!(uart.SR & (1u << 7))) {} uart.DR = b; }
 };
-```
-
-자식이 반드시 구현해야 하는 메서드를 컴파일 타임에 강제합니다. C++20의 requires-expression을 쓰므로 `-std=c++20`이 필요합니다. `Driver<Missing>::init()`을 부르면 Clang 23.1.5는 `error: static assertion failed due to requirement 'requires (Missing d) { <<error-expression>>; }': Derived must implement init_impl`을 냈습니다. `init()`을 부르지 않으면 멤버 함수가 인스턴스화되지 않으므로 검사도 돌지 않습니다.
-
-### 2. Code sharing without runtime cost
-
-여러 device driver가 같은 utility를 공유하면서도 각자의 init/send/recv를 가질 때, CRTP가 공통 부분은 한 곳에, 특수 부분은 자식에 둡니다.
-
-### 3. Operator generation
-
-비교 연산자나 arithmetic 연산자 등을 자동 생성해 boilerplate를 줄여 줍니다.
-
-## CRTP 함정
-
-### 1. Base에서 Derived의 private member 접근
-```cpp
-template<typename D>
-class Base {
-public:
-    void foo() {
-        static_cast<D*>(this)->private_method();   // ERROR
-    }
+struct SpiPort : SENDER(SpiPort) {
+    void put(std::uint8_t b) { while (!(spi.SR & (1u << 1))) {} spi.DR = b; }
 };
-```
-`friend class Base<Derived>;`를 추가하거나 public method로 노출해 해결합니다.
-
-### 2. Derived의 destructor가 호출되지 않음
-```cpp
-Base<Derived>* ptr = new Derived;
-delete ptr;   // 비virtual base를 통한 다른 동적 타입 삭제: undefined behavior
-```
-CRTP base는 derived 타입으로 직접 씁니다. base pointer로 소유하는 패턴은 피합니다. 보호된 base 소멸자로 base를 통한 삭제와 slicing을 차단하는 방법도 있습니다. 실제 downcast는 객체가 Derived의 base subobject인 경우에만 유효합니다.
-
-### 3. 복사 동작이 의도와 어긋남
-```cpp
-template<typename D>
-class Base {
-public:
-    void copy_from(const Base& other) {
-        *static_cast<D*>(this) = *static_cast<const D*>(&other);
-    }
+struct UsbPort : SENDER(UsbPort) {
+    void put(std::uint8_t b) { while (usb_space == 0) {} usb_fifo = b; }
 };
-```
-`operator=`가 잘 정의된 D에서만 안전합니다.
+struct LogPort : SENDER(LogPort) {
+    void put(std::uint8_t b) { log_bytes[next_++] = b; }
+    std::uint8_t next_ = 0;
+};
 
-### 4. 과도한 CRTP layer
-```cpp
-class Concrete : public BaseA<Concrete>, public BaseB<Concrete>, public BaseC<Concrete> {};
+UartPort uart_port;
+void to_uart(const std::uint8_t* d, std::uint8_t n) { uart_port.send_frame(d, n); }
+#if PORTS > 1
+SpiPort spi_port;
+void to_spi(const std::uint8_t* d, std::uint8_t n) { spi_port.send_frame(d, n); }
+#endif
+#if PORTS > 2
+UsbPort usb_port;
+void to_usb(const std::uint8_t* d, std::uint8_t n) { usb_port.send_frame(d, n); }
+#endif
+#if PORTS > 3
+LogPort log_port;
+void to_log(const std::uint8_t* d, std::uint8_t n) { log_port.send_frame(d, n); }
+#endif
 ```
-여기서는 각 CRTP base가 공통 조상을 갖지 않아 diamond가 생기지 않습니다. CRTP 자체가 공통 조상 중복을 방지하는 것은 아니며, 두 base가 같은 이름의 멤버를 가지면 아래 [함정 3](#3-multiple-crtp-base-충돌)의 모호성 오류가 납니다. base마다 이름 공간이 겹치지 않게 설계합니다.
+
+```bash title="sizes.sh"
+#!/bin/bash
+# usage: ./sizes.sh -Os        text/RAM of each design with one to four ports
+CXX="arm-none-eabi-g++ -std=c++23 -mcpu=cortex-m4 -mthumb -fno-exceptions -fno-rtti $1"
+for design in VIRTUAL SPLIT CRTP THIS; do          # SPLIT: virtual, send_frame() in frame.cpp
+    printf '%-8s' $design
+    for ports in 1 2 3 4; do
+        flags="-D$design -DPORTS=$ports"; files=ports.o
+        [ $design = SPLIT ] && flags="$flags -DVIRTUAL" && files="ports.o frame.o"
+        for file in $files; do $CXX $flags -c ${file%.o}.cpp -o $file || exit 1; done
+        printf ' %s' "$(arm-none-eabi-size $files | awk 'NR > 1 { t += $1; r += $2 + $3 } END { print t "/" r }')"
+    done
+    echo
+done
+```
+
+```text
+$ chmod +x sizes.sh && ./sizes.sh -Os && ./sizes.sh -O2
+VIRTUAL  148/8 216/16 272/24 320/32
+SPLIT    164/8 208/16 260/24 304/32
+CRTP     124/1 248/2 396/3 536/5
+THIS     124/1 248/2 396/3 536/5
+VIRTUAL  208/8 416/16 636/24 864/32
+SPLIT    216/8 260/16 312/24 360/32
+CRTP     180/1 360/5 544/9 740/14
+THIS     180/1 360/5 544/9 740/14
+```
+
+`uart`, `spi` 같은 레지스터는 선언만 있어 링크되지 않습니다. 오브젝트 파일의 크기만 비교합니다. `SPLIT`은 본문을 `.cpp`에 둔 가상 함수이고 두 오브젝트를 더한 값입니다. `THIS`는 뒤에서 볼 C++23 방식입니다. `-O2`에서 RAM이 5, 9로 커지는 것은 1바이트 객체 사이에 들어간 정렬용 빈칸까지 센 값입니다.
+
+</details>
+
+### 빨라지는가
+
+`-Os`의 가상 함수(헤더) 쪽에서 바이트 하나를 보내는 끝부분에서 호출과 관계있는 세 줄만 옮겼습니다. 객체에서 표의 주소를, 표에서 `put()`의 주소를 읽은 다음 그 주소로 갑니다.
+
+```text
+  1a:	ldr	r3, [r5, #0]       # the vptr
+  20:	ldr	r3, [r3, #0]       # the address of put()
+  26:	bx	r3
+```
+
+CRTP에서는 이 세 줄이 없어지고 그 자리에 상태 레지스터를 기다리는 `put()`의 본문이 들어왔습니다. 명령 몇 개의 차이입니다. 115,200 bps UART에서 한 바이트(10비트)를 보내는 데 약 86.8 µs가 걸리니(계산값), 168 MHz CPU라면 그동안 14,000 사이클 넘게 기다립니다. **느린 선로를 폴링하는 코드라면 간접 호출을 없애도 전송이 빨라지지 않습니다.** 차이가 의미를 갖는 곳은 기다림 없이 메모리나 FIFO에 쓰는 짧은 함수를 아주 자주 부를 때입니다. 이때도 [디스어셈블](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#핀을-켜는-명령이-달라질까)로 호출이 정말 사라졌는지 확인합니다.
+
+## 컴파일러가 알려 주지 않는 실수
+
+### 기반 클래스의 이름을 잘못 적기
+
+`CountPort`를 복사해 `DebugPort`를 만들면서 상속 줄의 이름을 고치지 않았습니다. `struct DebugPort : FrameSender<CountPort>`입니다. `-DOPEN`은 `frame.h`의 `private` 생성자와 `friend`를 빼는 옵션입니다.
+
+```text
+$ g++-16 -std=c++17 -Wall -Wextra -DWRONG_BASE -DOPEN main.cpp -o wrong && ./wrong
+ 7e 00 10 7d 5e 20 51 7e
+8 bytes, sizeof 1
+debug done
+```
+
+경고도 없이 끝났는데, `debug`가 찍어야 할 `<7e>`가 하나도 없습니다. `FrameSender<CountPort>`는 자기가 `CountPort`의 일부라고 믿고 `CountPort::put()`을 불렀습니다. `DebugPort`에는 `count`가 없으니, **이 함수는 객체 바로 뒤에 있는 남의 메모리를 8번 고쳤습니다.** 주소 검사기(AddressSanitizer)를 켜면 드러납니다. 출력에서 앞의 세 줄만 줄여 옮겼습니다.
+
+```text
+$ g++-16 -std=c++17 -g -fsanitize=address -DWRONG_BASE -DOPEN main.cpp -o wrong && ./wrong
+==20635==ERROR: AddressSanitizer: global-buffer-overflow on address 0x00010217c164
+READ of size 4 at 0x00010217c164 thread T0
+    #0 0x00010217489c in CountPort::put(unsigned char) main.cpp:8
+```
+
+`-DOPEN`을 빼면 이 실수는 빌드에서 멈춥니다. 생성자가 `private`이고 `friend Port`만 부를 수 있어서, `DebugPort`는 `FrameSender<CountPort>`를 만들 자격이 없습니다.
+
+```text
+main.cpp:15:11: error: use of deleted function 'DebugPort::DebugPort()'
+main.cpp:12:8: error: 'constexpr FrameSender<Port>::FrameSender() [with Port = CountPort]' is private within this context
+```
+
+CRTP 기반 클래스를 만들 때는 이 세 줄을 늘 함께 적습니다. 소멸자도 `private`이므로 `FrameSender<ConsolePort>*`로 `delete`하는 코드(`-DBY_BASE`)도 막힙니다. 가상 소멸자가 없는 기반 클래스의 포인터로 파생 객체를 지우는 것은 [미정의 동작](https://eel.is/c++draft/expr.delete)입니다.
+
+### 기반 클래스의 생성자에서 파생 클래스를 부르기
+
+초기화를 자동으로 해 주려고 기반 클래스의 생성자에서 `init()`을 불렀습니다.
+
+```cpp title="early.cpp"
+#include <cstdio>
+template <typename Port> struct Driver {
+#ifdef EARLY
+    Driver() { static_cast<Port&>(*this).init(); }          // Bad: Port's members do not exist yet
+#endif
+    void start() { static_cast<Port&>(*this).init(); }      // Good: called on a finished object
+};
+struct Uart : Driver<Uart> {
+    int baud = 115200;
+    void init() { std::printf("init at %d baud\n", baud); }
+};
+Uart uart;
+int main() { uart.start(); }
+```
+
+```text
+$ g++-16 -std=c++17 -Wall -Wextra -DEARLY early.cpp -o early && ./early
+init at 0 baud
+init at 115200 baud
+```
+
+기반 클래스가 먼저 만들어지므로 그 시점에는 `baud = 115200`이 아직 실행되지 않았습니다. 여기서는 전역 객체라 0이 보였지만 정해진 값이 아니고, 미정의 동작입니다. 이 경우에도 경고는 없습니다. 객체를 다 만든 뒤 `start()`를 부릅니다. 소멸자도 순서만 반대일 뿐 같습니다. 기반 클래스의 소멸자가 돌 때 파생 클래스의 멤버는 이미 없습니다.
 
 ## C++20 concepts + CRTP
 
-`class Good : LoggerBase<Good>`의 base를 지정할 때 Good은 아직 불완전합니다. 따라서 base 템플릿 자체에 Good의 멤버를 검사하는 concept을 걸면 올바른 구현도 거부될 수 있습니다. 제약 확인은 Derived의 정의가 완료된 뒤 호출되는 멤버로 미룹니다.
+`put()`을 빠뜨리면 어떻게 될까요? 템플릿의 멤버 함수는 부를 때 만들어지므로, 클래스를 정의하고 객체를 만드는 것까지는 오류가 없습니다. `send_frame()`을 처음 부른 곳에서야 `'struct EmptyPort' has no member named 'put'`이 `frame.h` 안을 가리키며 나옵니다.
 
-```cpp
-template<typename T>
-concept Logger = requires(T t, const char* msg) {
-    { t.log_impl(msg) } -> std::same_as<void>;
-};
-template<typename Derived>
-class LoggerBase {
-public:
-    void log(const char* msg) requires Logger<Derived> {
-        static_cast<Derived*>(this)->log_impl(msg);
-    }
-protected:
-    ~LoggerBase() = default;
-};
-```
+더 일찍 확인하려고 기반 클래스의 템플릿 인자에 concept을 걸고 싶어집니다. 그런데 그러면 **올바른 포트도 거부됩니다.** `struct UartPort : FrameSender<UartPort>`에서 콜론 뒤를 읽는 순간 `UartPort`는 이름만 있고 내용이 없습니다. `put()`이 있느냐고 물으면 답은 늘 "없다"입니다. 검사는 클래스 정의가 끝난 다음 줄에 둡니다.
 
-`<concepts>`가 필요합니다. 잘못된 Derived를 정의하는 것만으로는 오류가 나지 않고, 이 제약 멤버를 호출할 때 거부됩니다. 정의가 완료된 지점의 `static_assert(Logger<Good>)`로 별도 검증할 수도 있습니다.
-
-반대로 제약을 base 템플릿 자체(`template<Logger Derived> class LoggerBase`)에 걸면, `log_impl`을 올바르게 구현한 `class Good : public LoggerBase<Good>`도 거부됩니다. base를 지정하는 시점에 `Good`이 아직 불완전하기 때문입니다. g++-16은 `error: template constraint failure for 'template<class Derived> requires Logger<Derived> class LoggerBase'`, Clang 23.1.5는 `error: constraints not satisfied for class template 'LoggerBase' [with Derived = Good]`였습니다.
-
-## 자주 보는 함정과 안티패턴
-
-### 1. 공허한 CRTP
-```cpp
-template<typename D>
-class Base {};   // 비어 있음
-
-class Concrete : public Base<Concrete> {};
-```
-기능이 없습니다. CRTP는 의도된 utility를 제공해야 의미가 있습니다.
-
-### 2. CRTP base에서 virtual 사용
-```cpp
-template<typename D>
-class Base {
-public:
-    virtual void method() { /* */ }   // 런타임 다형성과 정적 구현 공유를 함께 쓰는 설계
-};
-```
-CRTP와 virtual을 함께 사용할 수는 있습니다. 그 경우 런타임 다형성 비용도 남으므로 각 계층의 목적을 구분합니다.
-
-### 3. Multiple CRTP base 충돌
-```cpp
-template<typename D> struct A { void foo(); };
-template<typename D> struct B { void foo(); };
-class C : public A<C>, public B<C> {};
-C c;
-c.foo();   // ERROR — A::foo와 B::foo 충돌
-```
-g++-16은 `error: request for member 'foo' is ambiguous`, Clang 23.1.5는 `error: member 'foo' found in multiple base classes of different types`를 냅니다. `c.A<C>::foo()`처럼 명시적으로 호출합니다.
-
-### 4. CRTP 외부 인터페이스 불일치
-서로 다른 CRTP 인스턴스를 같은 함수에서 받기가 어렵습니다. concept이나 type erasure를 사용합니다.
-
-### 5. Sizeof 증가
-CRTP base가 멤버를 가지면 Concrete가 그만큼 커집니다. 멤버가 없는 base는 Empty Base Optimization으로 0바이트를 차지합니다. 위 CRTP `Circle`(빈 `Shape<Circle>` + `int`)이 4바이트였던 것이 그 결과입니다. 데이터 멤버가 없는 standard-layout 클래스의 base subobject는 크기가 0이라고 표준이 정합니다([intro.object]/8).
-
-## 작은 예제 — 올바른 downcast와 base 소유 차단
-
-base를 독립 객체로 만들거나 삭제하는 경로를 막고, 완성된 구현을 정상 호출합니다.
-
-```cpp title="crtp-check.cpp"
-#include <cassert>
+```cpp title="concept.cpp"
 #include <concepts>
-template<class T> concept Logger = requires(T& t) {
-    { t.log_impl() } -> std::same_as<void>;
-};
-template<class D> class LoggerBase {
-    friend D;
-    LoggerBase() = default;
-    ~LoggerBase() = default;
-public:
-    void log() requires Logger<D> { static_cast<D*>(this)->log_impl(); }
-};
-struct Counter : LoggerBase<Counter> {
-    int n=0;
-    void log_impl() { ++n; }
-};
-static_assert(Logger<Counter>);
-int main() {
-    Counter c; c.log(); assert(c.n==1);
-#ifdef BAD_BASE
-    LoggerBase<Counter> bare;
+#include <cstdint>
+template <typename P>
+concept BytePort = requires(P& port, std::uint8_t b) { { port.put(b) } -> std::same_as<void>; };
+
+#ifdef ON_BASE
+template <BytePort Port> class FrameSender {};    // Bad: rejects every port
+#else
+template <typename Port> class FrameSender {};
 #endif
-#ifdef BAD_DELETE
-    LoggerBase<Counter>* p = &c; delete p;
+struct UartPort : FrameSender<UartPort> { void put(std::uint8_t) {} };
+static_assert(BytePort<UartPort>);                // Good: UartPort is complete here
+#ifdef MISSING
+struct EmptyPort : FrameSender<EmptyPort> {};
+static_assert(BytePort<EmptyPort>);
+#endif
+```
+
+`clang++ -std=c++20 -fsyntax-only concept.cpp`(Clang 23.1.8)에 매크로를 하나씩 준 결과입니다. 각각 첫 오류와 이유만 옮겼습니다.
+
+```text
+-DON_BASE
+concept.cpp:11:19: error: constraints not satisfied for class template 'FrameSender' [with Port = UartPort]
+-DMISSING
+concept.cpp:15:15: error: static assertion failed
+concept.cpp:4:63: note: because 'port.put(b)' would be invalid: no member named 'put' in 'EmptyPort'
+```
+
+기반 클래스 안의 멤버 함수에 `requires`를 거는 방법도 있습니다. 조건은 그 함수를 부를 때 검사하고, 그때는 포트 클래스가 완성되어 있습니다.
+
+```cpp title="member.cpp"
+#include <concepts>
+#include <cstdint>
+template <typename P>
+concept BytePort = requires(P& port, std::uint8_t b) { { port.put(b) } -> std::same_as<void>; };
+
+template <typename Port> class FrameSender {
+public:
+    void send_byte(std::uint8_t b) requires BytePort<Port> { static_cast<Port&>(*this).put(b); }
+};
+struct UartPort : FrameSender<UartPort> { void put(std::uint8_t) {} };
+struct EmptyPort : FrameSender<EmptyPort> {};
+
+int main() {
+    UartPort uart;
+    uart.send_byte(1);
+#ifdef MISSING
+    EmptyPort empty;
+    empty.send_byte(1);                           // error: constraints not satisfied
 #endif
 }
 ```
 
-Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++20 -Wall -Wextra -pedantic-errors crtp-check.cpp -o crtp-check && ./crtp-check`가 exit 0이었습니다. `-DBAD_BASE`는 `error: calling a private constructor of class 'LoggerBase<Counter>'`, `-DBAD_DELETE`는 `error: calling a private destructor of class 'LoggerBase<Counter>'`로 거부됩니다.
+오류가 `frame.h` 안이 아니라 **부른 줄**을 가리키고 `put`이 없다는 이유도 함께 나옵니다. 다만 부르는 코드가 없으면 검사도 하지 않습니다. 클래스를 만든 자리에서 바로 알고 싶다면 `static_assert`를 씁니다. 조건을 적는 자리와 엄격함은 [Part 2-10](/blog/embedded/embedded-cpp/part2-10-concepts#조건을-적는-자리)에서 다룹니다.
 
-[표준의 삭제 규칙](https://eel.is/c++draft/expr.delete)과 [제약 만족도 규칙](https://eel.is/c++draft/temp.constr.atomic)을 참고합니다.
+## C++23에서는 템플릿 인자가 필요 없습니다
 
-## CRTP의 실용과 과용
+C++23에서는 멤버 함수의 첫 인자로 자기 객체를 명시할 수 있습니다. `this auto& self`라고 적으면 `self`는 함수를 부른 **실제 타입**이 됩니다. 기반 클래스는 템플릿이 아니어도 됩니다.
 
-다음과 같은 경우에 권장합니다.
-- 공통 utility에 다양한 구현이 붙는 경우(driver, logger).
-- 비교나 산술 같은 operator generation.
-- 독립 기능을 조합하는 mixin.
+```cpp title="frame_this.h"
+#pragma once
+#include <cstdint>
 
-다음과 같은 경우에는 피합니다.
-- 간단한 함수 한두 개라면 그냥 함수로 둡니다.
-- plug-in 시스템처럼 런타임 확장이 필요하면 virtual을 씁니다.
-- 외부 라이브러리 인터페이스는 사용자 친화적이지 않으므로 피합니다.
+class FrameSender {
+public:
+    void send_frame(this auto& self, const std::uint8_t* data, std::uint8_t len) {
+        std::uint8_t sum = self.seq_;
+        self.put(0x7E);
+        self.escaped(self.seq_++);
+        for (std::uint8_t i = 0; i < len; ++i) { self.escaped(data[i]); sum += data[i]; }
+        self.escaped(static_cast<std::uint8_t>(~sum));
+        self.put(0x7E);
+    }
+protected:
+    ~FrameSender() = default;
+    void escaped(this auto& self, std::uint8_t b) {
+        if (b == 0x7E || b == 0x7D) { self.put(0x7D); b ^= 0x20; }
+        self.put(b);
+    }
+    std::uint8_t seq_ = 0;
+};
+```
+
+포트는 `struct UartPort : FrameSender`로 상속합니다. 넘길 이름이 없으니 잘못 적을 수도 없고 `static_cast`도 사라집니다. 앞의 크기 비교에서는 CRTP와 바이트 수가 모두 같았습니다. 타입마다 복사본이 생기는 것도 같습니다. 이 기능은 [GCC 14](https://gcc.gnu.org/projects/cxx-status.html)와 [Clang 18](https://clang.llvm.org/cxx_status.html)부터 있습니다. 프로젝트가 C++23을 켤 수 있다면([Part 1-08](/blog/embedded/embedded-cpp/part1-08-cpp-standard-choice)) 새 코드는 이쪽이 쓰기 쉽습니다.
+
+## 실행 중에 포트를 골라야 한다면
+
+"CRTP로는 실행 중에 고를 수 없다"는 말은 반만 맞습니다. 후보가 두셋이고 고르는 자리가 한 곳이면 `if`로 충분합니다.
+
+```cpp
+void send_log(const std::uint8_t* data, std::uint8_t len) {
+    if (usb_connected()) usb_port.send_frame(data, len);
+    else                 uart_port.send_frame(data, len);
+}
+```
+
+어려워지는 것은 **고른 결과를 저장해 두고 여러 곳에서 써야 할 때**입니다. `FrameSender<UartPort>`와 `FrameSender<UsbPort>`는 관계없는 두 타입이라 한 포인터로 가리킬 수 없고, 한 배열에 담을 수도 없습니다.
+
+타입이 컴파일할 때 정해지는 자리라면 받는 함수도 템플릿으로 만듭니다. 그러면 CRTP로 만든 어느 포트든 넘길 수 있습니다.
+
+```cpp title="report.h"
+#include "frame.h"
+
+template <typename Port>
+void report(FrameSender<Port>& out, std::uint8_t temperature) {
+    const std::uint8_t data[] = {0x01, temperature};
+    out.send_frame(data, 2);
+}
+```
+
+`report(uart_port, 25)`처럼 부르면 `Port`는 컴파일러가 알아냅니다. 이 함수도 타입마다 복사됩니다. 실행 중에 고른 포트를 받는 함수마다 `if`를 되풀이하게 되면 가상 함수로 돌아갑니다. 종류를 모두 적을 수 있고 값으로 다루고 싶다면 `std::variant`도 후보입니다([Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost#패턴-2--닫힌-타입-집합의-stdvariant)).
+
+## 무엇을 고를까
+
+| 상황 | 고를 것 |
+| --- | --- |
+| 제품마다 포트가 하나로 정해짐 | CRTP. C++23이면 `this auto&` |
+| 포트 여러 개가 함께 들어가고 플래시가 빠듯함 | 가상 함수. 공통 함수의 본문은 `.cpp`에 두고, 두 방식을 재 보고 결정 |
+| 포트를 실행 중에 골라 저장하거나 넘김 | 가상 함수 |
+| 공통 코드가 함수 하나이고 간직할 값이 없음 | 상속 없는 함수 템플릿 `send_frame(port, …)` |
+| 하드웨어를 갈아 끼우기만 하고 물려줄 공통 코드가 없음 | 템플릿 인자나 concept([Part 5-04](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns)) |
+| 프레임을 버퍼에 만들어 DMA로 보냄 | 버퍼를 채우는 보통 함수. 포트를 부르지 않으니 다형성이 필요 없음 |
+
+CRTP가 맞는 자리는 **공통 코드가 파생 클래스를 불러야 하고, 그 타입이 컴파일할 때 정해질 때**입니다. 둘 중 하나가 아니면 더 단순한 방법이 있습니다.
+
+비교 연산자처럼 정해진 함수 묶음을 만들어 주는 데도 CRTP를 많이 썼습니다. `==`와 `<`만 정의하면 나머지를 기반 클래스가 채우는 식입니다. C++20부터는 멤버를 순서대로 비교하는 클래스라면 `auto operator<=>(const Version&) const = default;` 한 줄이면 됩니다. C++17 이하에서만 CRTP를 고려합니다.
+
+## 자주 보는 함정
+
+### 1. 같은 종류의 포트를 타입으로 나누기
+
+UART가 세 개라고 `Uart<1>`, `Uart<2>`, `Uart<3>`으로 만들면 공통 코드가 세 벌 생깁니다. 레지스터 주소를 멤버로 들고 있는 `Uart` 클래스 하나로 객체 세 개를 만들면 한 벌입니다. 복사본의 수는 객체가 아니라 **타입의 수**를 따릅니다. 대신 주소를 객체에 담으므로 객체가 그만큼 커집니다.
+
+### 2. 두 기반 클래스에 같은 이름의 함수
+
+`struct Port : Stats<Port>, Retry<Port>`에서 둘 다 `reset()`을 가지면 `port.reset()`은 `error: request for member 'reset' is ambiguous`로 멈춥니다. `port.Stats<Port>::reset()`처럼 어느 쪽인지 적거나 이름을 다르게 짓습니다.
+
+### 3. `put()`을 `private`으로 두기
+
+기반 클래스가 부를 수 없어 `is private within this context`가 납니다. 밖에서 직접 부르지 못하게 하고 싶다면 `put()`을 `private`으로 두고 포트 클래스에 `friend FrameSender<UartPort>;`를 더합니다.
+
+### 4. 공통 코드 안의 긴 계산까지 복사하기
+
+`send_frame()` 안에서 CRC를 구하는 긴 반복문은 `Port`와 상관이 없습니다. 템플릿 밖의 보통 함수로 빼면 한 벌만 남습니다. 자세한 방법은 [Part 2-07의 패턴 1](/blog/embedded/embedded-cpp/part2-07-templates-cost#패턴-1--비-템플릿-helper로-공통-부분-분리)에 있습니다.
 
 ## 정리
 
-- CRTP는 template 기반 다형성으로, virtual 없이 컴파일 타임에 dispatch합니다.
-- 이 글의 예에서 vptr(객체 8 → 4바이트), vtable, 간접 호출이 사라지고 구현이 호출자에 인라인됐습니다.
-- 임베디드에서는 peripheral driver, logger, mixin 패턴에 적합합니다.
-- 이 CRTP 인터페이스는 호출 지점의 구체 타입을 사용하며, 동적 타입 선택에는 별도의 런타임 다형성 장치가 필요합니다.
-- C++20 concepts와 함께 쓰면 interface가 명확해집니다.
+- CRTP는 vptr과 간접 호출을 없애고 공통 코드를 타입 수만큼 복사합니다. 이 글의 예에서는 포트가 하나면 CRTP가, 둘부터는 본문을 `.cpp`에 둔 가상 함수가 가장 작았습니다.
+- 기반 클래스에는 `friend Port`와 `private` 생성자·소멸자를 넣습니다. 이름을 잘못 적은 상속이 메모리 손상 대신 빌드 오류가 됩니다.
+- 기반 클래스의 생성자와 소멸자에서는 파생 클래스를 부르지 않습니다.
+- `put()`이 있는지는 클래스 정의 바로 뒤의 `static_assert`로 확인합니다.
+- 출력이 비거나 이웃 변수가 바뀌면 상속 줄의 이름부터 보고, PC 빌드를 `-fsanitize=address`로 돌립니다.
+
+## 참고 자료
+
+- C++ 초안: [expr.static.cast](https://eel.is/c++draft/expr.static.cast) — 기반 클래스를 파생 클래스로 바꿀 때의 조건, [class.cdtor](https://eel.is/c++draft/class.cdtor) — 생성 중인 객체에서 할 수 있는 일
+- [P0847R7, Deducing this](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p0847r7.html) — `this auto& self` 제안서. CRTP를 바꾸는 예가 들어 있습니다
 
 ## 관련 항목
 
-- [Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics)
-- [Part 2-09: Type Traits](/blog/embedded/embedded-cpp/part2-09-type-traits) — SFINAE 결합
-- [Part 2-10: Concepts (C++20)](/blog/embedded/embedded-cpp/part2-10-concepts) — CRTP 명확화
-- [Part 5-03: Peripheral 추상화](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) — concept 기반 peripheral 인터페이스
+- [Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) — 템플릿 인자가 다르면 다른 타입이 되는 이유
+- [Part 2-07: Templates 비용 분석](/blog/embedded/embedded-cpp/part2-07-templates-cost) — 이전 글. 복사본을 줄이는 방법
+- [Part 1-04: 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis#워크플로-4--vtable-크기-추적) — 가상 함수 표의 크기를 세는 방법
+- [C++ in RTOS](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) — 태스크를 품은 클래스의 소멸자가 만드는 문제
 
 ## 다음 글
 

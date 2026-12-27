@@ -1,0 +1,34 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  file/.style={cls, align=center, font=\small, minimum width=26mm, minimum height=13mm, draw=neutbord, fill=neutfill},
+  stg/.style={cls, align=center, font=\small, minimum width=31mm, minimum height=13mm, draw=absbord, fill=absfill},
+  final/.style={cls, align=center, font=\small, minimum width=26mm, minimum height=13mm, draw=okbord, fill=okfill},
+  lost/.style={cls, align=center, font=\footnotesize, text width=31mm, minimum height=15mm, draw=conbord, fill=confill},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.6pt}
+]
+\node[file] (base) at (0, 0) {base 설정\\[2pt]\footnotesize linux.config};
+\node[file] (frag) at (4.1, 2.3) {fragment\\[2pt]\footnotesize linux-gw.config};
+\node[stg] (merge) at (4.1, 0) {1. 합치기\\[2pt]\footnotesize merge\_config.sh -m};
+\node[stg] (old) at (8.3, 0) {2. 의존 관계 정리\\[2pt]\footnotesize olddefconfig};
+\node[stg] (fix) at (12.5, 0) {3. Buildroot 보정\\[2pt]\footnotesize kconfig fixups};
+\node[final] (dot) at (16.6, 0) {최종 .config\\[2pt]\footnotesize 빌드에 쓰임};
+\draw[arr] (base.east) -- (merge.west);
+\draw[arr] (frag.south) -- (merge.north);
+\draw[arr] (merge.east) -- (old.west);
+\draw[arr] (old.east) -- (fix.west);
+\draw[arr] (fix.east) -- (dot.west);
+\node[lost] (l1) at (4.1, -2.4) {목록만 바꾸면\\[2pt]다시 돌지 않는다};
+\node[lost] (l2) at (8.3, -2.4) {없는 이름,\\[2pt]꺼진 의존성은\\[2pt]말없이 빠진다};
+\node[lost] (l3) at (12.5, -2.4) {BR2\_ 옵션의 값으로\\[2pt]덮어쓴다};
+\draw[arr, draw=conbord, dashed] (merge.south) -- (l1.north);
+\draw[arr, draw=conbord, dashed] (old.south) -- (l2.north);
+\draw[arr, draw=conbord, dashed] (fix.south) -- (l3.north);
+\end{tikzpicture}
+\end{document}

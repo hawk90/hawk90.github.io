@@ -2,7 +2,7 @@
 title: "Preemption과 Cooperation — 강제 전환 vs 자발 양보"
 slug: "embedded/rtos/practical-internals/part1-04-preemption"
 date: 2026-05-04T09:04:00
-description: "선점형과 협력형의 전환 지점, tick·IRQ·blocking API, interrupt mask와 응답시간 분석의 차이를 다룹니다."
+description: "제어 task가 반쯤 바뀐 게인을 읽습니다. configUSE_PREEMPTION을 0으로 두면 사라지지만 응답이 늦어지고, 인터럽트가 전환을 요청하면 다시 나타납니다. 여섯 구성을 돌려 전환이 어디서 일어나는지 확인하고, 선점을 꺼도 되는 조건을 정합니다."
 series: "Practical RTOS Internals"
 seriesOrder: 4
 tags: [rtos, preemption, cooperative, yield, tick]
@@ -12,31 +12,59 @@ topics: ["embedded", "embedded/rtos"]
 
 ## 한 줄 요약
 
-> **선점 여부만으로 실시간성은 보장되지 않습니다.** 두 방식의 최대 비선점 구간·우선순위·blocking·ISR 간섭을 비교합니다.
+> **선점을 끄는 것은 데이터를 보호하는 방법이 아닙니다.** 커널이 스스로 끼워 넣던 전환만 없앱니다. 양보하는 줄과 전환을 요청하는 인터럽트는 그대로 남고, 급한 task는 다른 task가 비켜 줄 때까지 늦어집니다.
 
-## Preemption — 강제 전환
+## 어떤 문제를 푸는가
 
-높은 priority task가 ready 되면 *현재 running task를 강제로 중단*시킵니다. 수업 중에 교장 선생님이 들어오면 선생님이 말을 멈추는 것과 같습니다. tick·ISR 이후 전환뿐 아니라 task 문맥의 API가 고우선 task를 깨우는 경우도 있습니다. Cortex-M 포트에서 전환은 언제나 PendSV 예외 안에서 일어나고, 포트는 PendSV와 SysTick의 우선순위를 가장 낮은 255로 설정합니다([`ARM_CM3/port.c` L55-L57, L390-L391](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L55-L57)). 그래서 다른 ISR이 도는 동안이나 BASEPRI로 마스킹된 critical section 안에서는 전환이 미뤄집니다.
+모터를 돌리는 task가 둘 있습니다. 우선순위 1인 `tuner`는 5 tick 동안 계산해 새 게인 `kp`와 `kd`를 만듭니다. 오차에 얼마나 세게 반응할지 정하는 두 계수이고, 함께 계산한 짝으로 써야 합니다. 우선순위 3인 `control`은 2 tick마다 깨어나 두 값을 읽습니다. 그런데 모터가 가끔 튑니다. 기록을 보니 `control`이 **새 `kp`와 옛 `kd`를 함께** 쓰고 있었습니다.
 
-### Tick Preemption
-
-SysTick 인터럽트가 `xTaskIncrementTick()`을 부르고, 이 함수가 `pdTRUE`를 돌려주면 PendSV를 pend합니다. `pdTRUE`가 되는 경우는 세 가지입니다. (1) delay가 끝나 깨어난 task의 우선순위가 현재 task보다 높을 때([`tasks.c` L4826-L4840](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L4826-L4840)), (2) time slicing이 켜져 있고 같은 우선순위 ready task가 둘 이상일 때(L4861), (3) ISR이 `xHigherPriorityTaskWoken`을 버렸더라도 `xTaskRemoveFromEventList()`가 세워 둔 `xYieldPendings[0]`이 남아 있을 때(L5458, L4908-L4919)입니다. 세 경로 모두 `configUSE_PREEMPTION == 1`일 때만 컴파일됩니다.
-
-### IRQ Preemption
-
-Cortex-M 포트의 `portYIELD_FROM_ISR(x)`는 `portEND_SWITCHING_ISR(x)`이고, x가 `pdFALSE`가 아니면 ICSR(0xE000ED04)에 PENDSVSET bit를 씁니다([`ARM_CM3/portmacro.h` L98-L111](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h#L98-L111)). 호출 지점에서 곧바로 task를 실행하는 함수가 아닙니다. 현재 ISR과 그보다 우선순위가 높은 예외가 모두 끝난 뒤, 가장 낮은 우선순위인 PendSV가 tail-chain으로 들어와 context를 바꿉니다(DDI 0403E.e B1.5.12).
-
-ISR이 *higher-priority task를 깨우면* (`xSemaphoreGiveFromISR` 등) 두 번째 인자 `xHigherPriorityTaskWoken`이 `pdTRUE`가 됩니다. 이 값을 `portYIELD_FROM_ISR`에 넘기느냐에 따라 결과가 다릅니다. 아래는 우선순위 1의 `lo`가 TIMER0 IRQ를 pending시키고, ISR이 우선순위 3의 `hi`가 기다리는 세마포어를 주는 실험입니다. `lo`는 IRQ 직후 `hi`가 이미 돌았는지 확인합니다.
-
-```c title="isryield.c (발췌)"
-void TIMER0_IRQHandler(void){ BaseType_t w=pdFALSE; xSemaphoreGiveFromISR(sem,&w); woken_seen=w; portYIELD_FROM_ISR(USE_YIELD ? w : pdFALSE); }
-static void hi(void*a){ (void)a; for(;;){ xSemaphoreTake(sem,portMAX_DELAY); hi_ran=1; } }
-/* lo: pend TIMER0 IRQ, then */
-  int seen_right_after=hi_ran;
-  while(!hi_ran){}
+```c
+gain.kp = kp;          /* early in the calculation */
+/* ... four more ticks of work ... */
+gain.kd = kd;
 ```
 
-FreeRTOS V11.2.0 `ARM_CM3`, arm-none-eabi-gcc 16.2.0 `-O2`, QEMU 11.1.3 `mps2-an385 -icount shift=5`에서 `configUSE_PREEMPTION`과 `USE_YIELD`를 바꿔 네 번 빌드했습니다.
+`tuner`가 두 줄 사이에 있을 때 `control`이 끼어든 것입니다. `FreeRTOSConfig.h`에서 `configUSE_PREEMPTION`을 0으로 바꾸자 증상이 사라졌습니다. **이걸로 끝내도 될까요?**
+
+답하려면 task가 언제 바뀌는지 알아야 합니다. 이 글은 FreeRTOS V11.2.0의 단일 코어를 기준으로, 선점을 켰을 때와 껐을 때 전환이 일어나는 자리를 견줍니다.
+
+## task가 바뀌는 자리
+
+더 급한 task가 실행할 수 있게 되었을 때 커널이 바로 바꿔 주면 **선점형**(preemptive), 돌던 task가 스스로 내줄 때까지 기다리면 **협력형**(cooperative)입니다. 어느 쪽이든 커널은 누군가 전환을 요청했을 때만 다음 task를 고릅니다. `configUSE_PREEMPTION`은 그 요청 가운데 일부를 넣고 뺍니다.
+
+| 일어난 일 | 1 (선점형) | 0 (협력형) |
+|---|---|---|
+| tick 인터럽트가 더 높은 task를 깨움 | 그 tick에 전환 | 깨우기만 함 |
+| tick이 왔고 같은 우선순위 task가 기다림 | 교대 (`configUSE_TIME_SLICING`이 1일 때) | 교대 없음 |
+| task가 더 높은 task를 실행할 수 있게 함. 큐나 semaphore로 깨움, 새로 만듦, `vTaskResume()`, 우선순위 변경 | 그 함수 안에서 전환 | 전환 없음 |
+| 멈춰 둔 스케줄러를 `xTaskResumeAll()`로 다시 켬 | 미뤄 둔 전환을 그 함수 안에서 함 | 전환 없음 |
+| 인터럽트가 더 높은 task를 깨우고 **전환을 요청함** | 인터럽트가 끝나면 전환 | **똑같이 전환** |
+| 인터럽트가 깨우기만 하고 요청을 빠뜨림 | 다음 tick에 전환 | 깨우기만 함 |
+| idle task가 한 바퀴 돎 | 우선순위 0인 다른 task가 있으면 양보 (`configIDLE_SHOULD_YIELD`가 1일 때) | 매번 양보 |
+| task가 `taskYIELD()`를 부름 | 우선순위가 같거나 높은 task로 | 똑같음 |
+| task가 `vTaskDelay()`나 빈 큐에서 잠들거나, 자신을 멈추거나 지움 | 다음 task로 | 똑같음 |
+
+0일 때 사라지는 것은 첫 네 줄과 여섯째 줄입니다. "깨우기만 함"은 실행할 수 있는 목록에 올려 둘 뿐이라는 뜻이고, 그 task는 돌던 task가 양보하거나 잠들 때까지 기다립니다. 돌던 것이 idle task라면 [한 바퀴마다 양보하므로](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L5827-L5861) 오래 기다리지 않습니다. 소스에서는 [`tasks.c` L67-L72](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L67-L72)와 [`queue.c` L85-L89](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/queue.c#L85-L89)가 0일 때 양보 매크로를 비웁니다. tick이 전환을 요청하는 [세 곳](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L4826-L4919)도 1일 때만 컴파일됩니다.
+
+다섯째 줄은 다릅니다. `portYIELD_FROM_ISR()`은 이 설정을 보지 않습니다.
+
+### 요청과 전환은 따로 일어납니다
+
+Cortex-M에서 요청은 PendSV라는 예외를 대기 상태로 표시하는 일입니다. `portYIELD_FROM_ISR(pdTRUE)`는 ICSR(Interrupt Control and State Register) 레지스터의 [bit 28에 1을 쓰고](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h#L88-L111) 돌아옵니다. PendSV는 [우선순위가 가장 낮으므로](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L388-L391) 다른 인터럽트가 모두 끝난 뒤에야 실행되고, 그때 레지스터를 바꿉니다. 바꾸는 과정은 [2-05](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context)에 있습니다. `taskENTER_CRITICAL()`로 막은 구간에서도 PendSV가 막히므로, 그 안에서 한 요청은 구간을 나온 뒤에 이루어집니다.
+
+인터럽트의 요청이 협력형에서도 통하는지 QEMU에서 확인했습니다. 우선순위 1인 `lo`가 타이머 인터럽트를 일으키면 인터럽트가 semaphore를 주어 우선순위 3인 `hi`를 깨웁니다. `lo`는 바로 다음 줄에서 `hi`가 이미 돌았는지 봅니다.
+
+인터럽트 함수만 옮긴 발췌입니다.
+
+```c title="isryield.c (발췌)"
+void TIMER0_IRQHandler(void)
+{
+    BaseType_t w = pdFALSE;
+    xSemaphoreGiveFromISR(sem, &w);
+    woken_seen = w;
+    portYIELD_FROM_ISR(USE_YIELD ? w : pdFALSE);
+}
+```
 
 ```text
 USE_YIELD=1 PREEMPTION=1 woken=1 hi_ran right after IRQ=1, hi ran at tick +0
@@ -44,134 +72,74 @@ USE_YIELD=0 PREEMPTION=1 woken=1 hi_ran right after IRQ=0, hi ran at tick +1
 USE_YIELD=1 PREEMPTION=0 woken=1 hi_ran right after IRQ=1, hi ran at tick +0
 ```
 
-yield 요청을 넘기면 ISR이 끝나자마자 `hi`가 돌았습니다. 넘기지 않으면 `hi`는 ready가 되었을 뿐 다음 tick 인터럽트에서야 돌았습니다. 이 다음 tick의 전환이 위 (3)번 경로입니다. `tasks.c` L5456-L5458의 주석은 이를 "in case the user is not using the xHigherPriorityTaskWoken parameter"라고 설명합니다. 네 번째 조합(`USE_YIELD=0`, `PREEMPTION=0`)은 5초 timeout으로 끝났습니다. 아래 cooperative 절에서 이유를 봅니다.
+`woken`은 커널이 "더 높은 task를 깨웠으니 전환이 필요하다"고 알려 준 값입니다. 셋째 줄에서 선점을 껐는데도 `hi`는 인터럽트 직후에 돌았습니다. 둘째 줄처럼 요청을 빠뜨리면 선점형에서는 다음 tick이 메워 줍니다. 협력형에서 요청까지 빠뜨린 넷째 조합은 5초 뒤 강제로 끝낼 때까지 아무것도 출력하지 않았습니다. `lo`가 `while (!hi_ran) {}`에서 비켜 주지 않기 때문입니다. 요청을 빠뜨려 늦는 증상을 재고 찾는 방법은 [Recipe 6-03](/blog/embedded/modern-recipes/part6-03-scheduler-internals)에 있습니다.
 
-## Cooperation — 자발 양보
+## 여섯 구성으로 돌려 봅니다
 
-task는 명시적 yield 또는 실제 blocking·suspend·delete 등으로 실행권을 넘길 수 있습니다.
-
-```c
-void taskA(void *arg) {
-    while (1) {
-        do_work();
-        taskYIELD();    // scheduler 재선택; 호출 task가 계속 선택될 수 있음
-    }
-}
-```
-
-단일 코어의 `taskYIELD()`는 현재 task를 Ready에서 제거하지 않습니다. 자신보다 낮은 priority task만 남아 있으면 자신이 다시 선택됩니다. `configUSE_TIME_SLICING=0`도 tick에 의한 같은 priority 회전을 끄는 설정이지, 명시적 yield나 blocking으로 인한 전환까지 금지하는 설정은 아닙니다.
-
-또는 *blocking API*가 implicit yield 역할을 합니다. 대기 시간이 양수인 delay나 실제 대기 조건이 성립한 queue receive 등이 전환을 유발합니다. 데이터가 이미 있거나 timeout0이면 receive가 즉시 반환할 수 있습니다.
-
-### Cooperative만 사용 시
-
-```c
-#define configUSE_PREEMPTION 0   // FreeRTOSConfig.h
-```
-
-Tick 인터럽트는 tick 수를 세고 delay가 끝난 task를 ready로 옮기지만, 앞의 `xTaskIncrementTick()` 두 경로가 컴파일되지 않으므로 전환을 요청하지 않습니다. 그렇다고 ISR에서 전환이 불가능한 것은 아닙니다. 위 실험의 세 번째 줄처럼 `portYIELD_FROM_ISR(pdTRUE)`는 cooperative 구성에서도 PendSV를 pend하고, ISR이 끝나자마자 `hi`로 전환됐습니다. `portEND_SWITCHING_ISR`에는 `configUSE_PREEMPTION` 조건이 없기 때문입니다.
-
-네 번째 조합이 멈춘 이유도 같은 구조에 있습니다. ISR이 yield를 요청하지 않았고 tick도 전환을 요청하지 않으므로, `while(!hi_ran){}`에서 도는 `lo`가 CPU를 영원히 놓지 않습니다. `hi`는 ready 상태로 계속 기다립니다.
-
-## 비교 — Preemptive vs Cooperative 타임라인
-
-아래 그림은 전환 순서를 설명하는 개념 모델입니다. 같은 구조를 QEMU에서 실제로 돌린 결과는 그림 아래에 있습니다.
-
-![Preemption vs Cooperation — 1ms PID + 5ms Log](/images/blog/practical-internals/diagrams/part1-04-preemption-vs-cooperation.svg)
-
-QEMU에서는 PID task(우선순위 3)를 2 tick 주기로 `xTaskDelayUntil()`에 걸고, logger(우선순위 1)는 5 tick 동안 CPU를 쓴 뒤 `taskYIELD()`를 부르게 했습니다. PID는 깨어날 예정 tick과 실제로 돈 tick의 차이(release latency)를 출력합니다. 형식은 `예정 tick:지연 tick`입니다.
-
-```c title="pidlog.c (발췌)"
-static void pid(void*a){ (void)a; TickType_t last=xTaskGetTickCount(), worst=0;
-  for(int i=0;i<10;i++){ xTaskDelayUntil(&last,2); TickType_t lat=xTaskGetTickCount()-last; if(lat>worst) worst=lat;
-    pr("%u:%u ",(unsigned)last,(unsigned)lat); }
-  /* ... */ }
-static void logger(void*a){ (void)a; for(;;){ burn(5); taskYIELD(); } }
-```
+처음의 문제를 PC에서 도는 POSIX 포트로 옮겼습니다. `tuner`는 5 tick 계산하는 동안 첫 tick 끝에 `kp`를, 마지막 tick 끝에 `kd`를 씁니다. `control`은 1,000번 깨어나면서 결과를 셉니다. `late`는 예정한 tick을 넘겨 시작한 횟수, `worst`는 가장 늦은 시작, `mixed`는 두 게인이 서로 다른 계산에서 나온 횟수입니다.
 
 ```text
-2:0 4:0 6:0 8:0 10:0 12:0 14:0 16:0 18:0 20:0 
-configUSE_PREEMPTION=1 worst PID release latency = 0 ticks
-2:3 4:1 6:4 8:2 10:0 12:3 14:1 16:4 18:2 20:0 
-configUSE_PREEMPTION=0 worst PID release latency = 4 ticks
+A preemptive                        late   42  worst 1 ticks  mixed 793
+B cooperative                       late  818  worst 8 ticks  mixed   0
+C cooperative, yields               late   54  worst 2 ticks  mixed 797
+D cooperative, yields, store once   late   67  worst 3 ticks  mixed   0
+E cooperative, ISR wakes control    late   35  worst 1 ticks  mixed 798
+F preemptive, store in critical     late   28  worst 1 ticks  mixed   0
 ```
 
-선점형에서는 PID가 매번 예정 tick에 돌았습니다. 협력형에서는 logger가 5 tick 덩어리를 끝내고 yield할 때까지 기다려 최대 4 tick 늦었습니다. 지연 상한이 logger의 가장 긴 비양보 구간(5 tick)에서 나온다는 점이 협력형 분석의 핵심입니다.
+`late`와 `worst`에는 PC가 다른 일로 바빠서 생긴 지연도 들어 있습니다. 그래서 몇십 번 수준의 차이는 읽지 않고, B만 수백 번이라는 것과 `mixed`가 0인지를 봅니다.
 
-## 비교 표
+![세 구성의 시간 순서. 선점형은 tuner가 kp를 쓴 뒤 kd를 쓰기 전에 control이 2, 4 tick에 끼어들어 섞인 게인을 읽는다. 협력형은 섞이지 않지만 3 tick 늦는다. 협력형이라도 인터럽트가 전환을 요청하면 선점형과 같다](/images/blog/rtos/diagrams/part1-04-where-it-switches.svg)
 
-| 항목 | Preemptive | Cooperative |
-| --- | --- | --- |
-| **전환 트리거** | tick·IRQ·API wake·yield·blocking 등 | yield·blocking·suspend 등, 포트별 명시적 전환 |
-| **고우선 task 지연 상한** | 상위 우선순위 간섭 + critical section·ISR | 낮은 task의 가장 긴 비양보 구간 (위 실험: 4 tick) |
-| **task 간 race** | 어느 명령 사이에서든 전환 가능 → 공유 데이터마다 보호 | yield·block 지점 사이에서는 task 간 전환 없음 |
-| **ISR과의 race** | 있음 | 있음 (ISR은 그대로 실행) |
-| **전환 지점** | 소스만 보고 알 수 없음 | 소스에 드러남 |
+- **A (선점형)**: 처음의 증상입니다. `control`은 제때 돌지만 열 번에 여덟 번꼴로 섞인 게인을 읽습니다. 틈을 4 tick으로 크게 벌려 둔 프로그램이라 이렇게 잦습니다. 두 줄이 붙어 있는 실제 코드라면 며칠에 한 번일 수 있습니다.
+- **B (협력형)**: 섞이지 않는 대신 `control`이 늦습니다. `tuner`가 막 시작한 직후에 깨어나면 5 tick 가까이 기다립니다. 주기가 2 tick이니 두 번을 놓치는 시간입니다. `worst`의 8에는 PC가 바빠서 생긴 지연이 더해져 있습니다.
+- **C (협력형, tick마다 양보)**: 늦지 않게 하려고 계산 사이에 `taskYIELD()`를 넣었습니다. 늦는 문제는 풀렸지만 섞인 게인이 돌아왔습니다. `kp`와 `kd` 사이에도 양보하는 줄이 생겼기 때문입니다.
+- **D (협력형, 모아서 씀)**: 계산은 지역 변수에서 하고 끝에 두 값을 이어서 씁니다. 두 줄 사이에 양보가 없으므로 섞이지 않습니다.
+- **E (협력형, 인터럽트가 깨움)**: B와 `tuner` 코드가 같습니다. `control`을 `xTaskDelayUntil()` 대신 인터럽트가 semaphore로 깨우고 전환을 요청하게만 바꿨습니다. 결과는 A와 같습니다. **협력형인데도 아무 줄 사이에서나 끼어듭니다.**
+- **F (선점형, 모아서 critical section 안에서 씀)**: 제때 돌고 섞이지도 않습니다.
 
-## Trade-off — 예시
+E가 처음 질문의 답입니다. 지금은 0으로 바꿔 증상이 사라졌더라도, 나중에 누군가 센서를 인터럽트로 바꾸면 `tuner`를 건드리지 않았는데 버그가 돌아옵니다. [FreeRTOS 책의 4.12.5](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch04.md#4125-cooperative-scheduling)도 협력형의 전환 지점을 설명하면서 인터럽트가 전환을 직접 요청하지 않는다는 가정을 앞에 둡니다.
 
-### 시나리오: 5 tick 작업 logger + 2 tick 주기 PID
+### 고친 코드
 
-위 `pidlog.c` 결과를 그대로 읽으면 선택 기준이 나옵니다.
-
-- 선점형에서는 PID 지연이 0이었습니다. 대신 logger가 다루는 데이터를 PID도 건드린다면, 그 데이터는 logger의 어느 명령 사이에서든 PID에게 끼어들릴 수 있으므로 보호해야 합니다.
-- 협력형에서 PID 지연은 logger의 덩어리 크기에 묶였습니다. PID의 주기가 2 tick이므로 4 tick 지연은 이미 주기 두 번을 놓친 셈입니다. logger를 1 tick 이하 덩어리로 쪼개면 지연 상한도 그만큼 줄어듭니다.
-
-두 경우 모두 지연 상한은 모델로 계산할 수 있습니다. [1-03의 RTA 예제](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms)에 비선점 구간을 blocking 항으로 더하는 방법은 1-10에서 다룹니다.
-
-## Preemption Disable (Critical Section)
-
-Preemptive RTOS에서도 *짧은 구간은 preemption disable*이 필요합니다.
+A를 F로 바꾸는 데는 설정이 필요 없습니다. 계산을 밖으로 빼고, 두 값을 쓰는 순간만 막습니다.
 
 ```c
+unsigned kp = compute_kp();      /* preemption is harmless here */
+unsigned kd = compute_kd();
+
 taskENTER_CRITICAL();
-shared_counter++;
-shared_buffer[idx++] = value;
+gain.kp = kp;
+gain.kd = kd;
 taskEXIT_CRITICAL();
 ```
 
-FreeRTOS V11.2.0 Cortex-M3/M4F 포트의 `taskENTER_CRITICAL()`은 `vPortEnterCritical()`이고, `portDISABLE_INTERRUPTS()` = `vPortRaiseBASEPRI()`로 BASEPRI를 `configMAX_SYSCALL_INTERRUPT_PRIORITY`에 맞춘 뒤 nesting 카운터를 올립니다([`ARM_CM3/portmacro.h` L119, L212](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h#L212), [`port.c` L426-L440](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L426-L440)). BASEPRI는 그 값 이상(숫자가 같거나 큰)의 우선순위만 막으므로, 숫자가 더 작은 IRQ와 NMI·HardFault는 critical section 안에서도 들어옵니다. 회의실 문에 "중요 손님만 입장"이라고 써 붙이는 것과 비슷합니다. 아래 "재현" 절의 디스어셈블에서 이 값이 실제로 BASEPRI에 들어가는 것을 봅니다.
+`control`이 읽는 쪽은 그대로 두었습니다. 우선순위가 더 높고 두 값을 읽는 사이에 잠들지 않아서, 읽는 도중에 `tuner`가 끼어들지 못하기 때문입니다. 둘 가운데 하나라도 아니라면 읽을 때도 같은 구간으로 감싸 복사합니다. 어디까지를 한 덩어리로 묶을지는 [1-06](/blog/embedded/rtos/practical-internals/part1-06-sync-basics), 상대에 따라 무엇으로 막을지는 [3-01](/blog/embedded/rtos/practical-internals/part3-01-critical-section)에서 정합니다.
 
-## ISR과 Preemption
+## 선점을 꺼도 되는가
 
-ISR은 *task가 아닙니다*. 단순히 *현재 task를 잠시 빼앗는* 코드입니다. ISR 도중에는 다음 규칙이 적용됩니다.
+기본은 1로 두고 공유하는 데이터를 보호하는 쪽을 권합니다. 0이 유리한 때는 task가 몇 개뿐이고 모두 짧게 일하고 스스로 잠드는 펌웨어입니다. 전환될 수 있는 줄이 코드에 보이므로 따져 볼 곳이 적습니다. 그 이득을 얻으려면 다음 네 가지가 모두 참이어야 합니다.
 
-- task 전환을 하지 않습니다. PendSV가 가장 낮은 우선순위라 모든 ISR이 끝나야 들어옵니다.
-- 다른 ISR이 *더 높은 priority*면 nested IRQ가 가능합니다(DDI 0403E.e B1.5.4).
-- ISR이 task를 깨우고 `portYIELD_FROM_ISR(pdTRUE)`를 부르면, ISR이 끝난 직후 PendSV가 tail-chain으로 실행되어 전환합니다.
+| 조건 | 확인하는 방법 | 어긋나면 |
+|---|---|---|
+| 다른 task가 양보 없이 도는 **가장 긴** 구간이 급한 task의 여유보다 짧음 | 구간마다 앞뒤에서 시각을 읽어 최댓값을 남김. 라이브러리 호출도 포함 | B처럼 늦음 |
+| 쓰는 쪽도 읽는 쪽도 **첫 접근부터 마지막 접근까지** 양보하거나 잠드는 함수가 없음 | 그 사이에서 부르는 함수를 끝까지 따라가 봄 | C처럼 섞임 |
+| 인터럽트가 `portYIELD_FROM_ISR()`로 전환을 요청하지 않음 | 이름으로 검색. `portEND_SWITCHING_ISR()`도 찾음 | E처럼 섞임 |
+| 코어가 하나임 | `configNUMBER_OF_CORES` | 다른 코어의 task가 동시에 읽고 씀 |
 
-```c
-void TIM1_IRQHandler(void) {
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+첫 줄의 여유는 마감까지의 시간에서 자기 실행 시간과 더 높은 task가 쓰는 시간을 뺀 값입니다. B의 `control`은 마감이 2 tick이므로, `tuner`의 구간이 5 tick이면 다른 것을 볼 필요도 없이 안 됩니다. 정확한 계산은 [1-10](/blog/embedded/rtos/practical-internals/part1-10-realtime-analysis)에서 합니다.
 
-    xSemaphoreGiveFromISR(semHandle, &xHigherPriorityTaskWoken);
-    /* 위 호출이 higher-priority task를 ready로 만들면
-       xHigherPriorityTaskWoken = pdTRUE 설정됨 */
+둘째 줄은 읽는 쪽에서 빠뜨리기 쉽습니다. D에서 `control`이 `kp`를 읽고 `vTaskDelay(1)`로 쉰 뒤 `kd`를 읽게 바꾸자, 쓰는 쪽은 그대로인데 1,000번 가운데 200번쯤 섞였습니다.
 
-    portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-    /* 필요한 전환 요청; 실제 PendSV 실행 시점은 예외·mask 상태에 따름 */
-}
-```
+**가끔만 잠드는 함수**도 조심합니다. `xQueueSend()`는 빈자리가 있으면 협력형에서 전환하지 않지만, 큐가 가득 차고 대기 시간을 주었다면 잠듭니다. 평소에는 멀쩡하다가 큐가 밀린 날에만 섞입니다.
+
+셋째 줄을 지키면 대신 인터럽트가 깨운 task도 다음 양보까지 기다립니다. 인터럽트에 빨리 답해야 하는 task가 있다면 이 조건은 맞추기 어렵습니다. 하나라도 어긋나면 1로 두고 보호합니다. 어긋난 채 0으로 두면 늦어지는 손해만 남습니다.
+
+인터럽트와 task가 함께 고치는 데이터에는 이 표가 소용없습니다. 인터럽트 자체는 두 방식 모두에서 언제든 끼어듭니다.
 
 ## Tick Rate 선택
 
-| Tick Rate | Period | 초당 tick 인터럽트 | `pdMS_TO_TICKS(1)` |
-| --- | --- | --- | --- |
-| 100 Hz | 10 ms | 100 | 0 (절삭) |
-| 1 kHz | 1 ms | 1,000 | 1 |
-| 10 kHz | 0.1 ms | 10,000 | 10 |
-
-`pdMS_TO_TICKS(ms)`는 `ms * configTICK_RATE_HZ / 1000`을 정수로 계산하므로 100 Hz에서 1 ms는 0 tick입니다(1-02의 `REQUIRE_ONE_MS` 검사). tick 인터럽트 하나의 비용은 보드에서 재야 하는 값이고, 초당 횟수는 rate에 비례합니다.
-
-`vTaskDelay(1)`은 "다음 tick 경계까지"를 뜻합니다. 그래서 tick 안의 어느 시점에 부르느냐에 따라 실제로 쉬는 시간이 달라집니다. QEMU에서 SysTick의 현재 값 레지스터(SYST_CVR, 0xE000E018)를 읽어 tick 경계 직후와 tick의 90%가 지난 시점에서 각각 `vTaskDelay(1)`을 불러 봤습니다.
-
-```c title="delayphase.c (발췌)"
-static uint32_t now(void){ uint32_t t1,c; do{ t1=xTaskGetTickCount(); c=CVR; }while(t1!=xTaskGetTickCount()); return t1*(RVR+1)+(RVR-c); }
-/* ... */
-    TickType_t s=xTaskGetTickCount(); while(xTaskGetTickCount()==s){}   /* align to tick edge */
-    if(k==1){ while(CVR > per/10){} }                       /* wait until ~90% of the tick has elapsed */
-    uint32_t a0=now(); vTaskDelay(1); uint32_t a1=now();
-```
+tick은 선점형에서 전환을 요청하는 때이면서, 두 방식 모두에서 `vTaskDelay()`의 눈금입니다. 주기를 정하는 기준은 [2-08](/blog/embedded/rtos/practical-internals/part2-08-tick-timer)에 있습니다. 여기서는 대기 시간을 읽는 법만 봅니다. `vTaskDelay(1)`은 "1 tick 동안"이 아니라 **"다음 tick이 올 때까지"** 입니다. QEMU에서 tick 직후와 tick이 90% 지난 때에 각각 불렀습니다.
 
 ```text
 SysTick reload+1 = 25000 cycles per tick
@@ -179,110 +147,165 @@ right after tick: vTaskDelay(1) blocked for 25088 cycles (1.00 ticks)
 late in tick : vTaskDelay(1) blocked for 2624 cycles (0.10 ticks)
 ```
 
-같은 `vTaskDelay(1)`이 한 번은 1 tick, 한 번은 0.1 tick 동안 쉬었습니다. 여기서 cycle은 QEMU icount 가상 시간으로 센 SysTick 계수이며 실제 보드의 시간은 아닙니다. 하지만 "1 tick 지연은 0에서 1 tick 사이"라는 구조는 커널 코드에서 나오므로 보드에서도 같습니다.
+같은 호출이 1 tick도 되고 0.1 tick도 됩니다. 첫 tick은 이미 일부가 지났기 때문입니다. 깨어난 뒤 실제로 도는 시각은 앞의 표를 따릅니다. 협력형이라면 여기에 다른 task의 가장 긴 구간이 더해집니다.
 
-## Tickless Mode
+할 일이 없을 때 tick을 멈춰 전력을 아끼는 tickless는 [2-09](/blog/embedded/rtos/practical-internals/part2-09-tickless)에서 다룹니다.
 
-Idle 시 *tick interrupt를 멈추면* CPU sleep을 더 길게 할 수 있습니다. 조건이 맞으면 저전력 대기시간을 늘릴 수 있습니다.
+## 자주 하는 실수
 
-```c
-#define configUSE_TICKLESS_IDLE 1
-#define configEXPECTED_IDLE_TIME_BEFORE_SLEEP 2  // 2 tick 이상 idle 시 sleep (기본값도 2)
-```
+> ⚠️ 양보하면 낮은 task도 돈다고 생각함
 
-다음 task의 wake 시간을 알아내 *그 시점까지 timer를 다시 설정*합니다. Cortex-M3 포트의 기본 구현(weak `vPortSuppressTicksAndSleep()`, [`port.c` L520](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L520))은 별도 timer 없이 SysTick 자체의 reload 값을 잠들 tick 수만큼 늘려 쓰고(L585) `wfi`로 잠듭니다(L605). 한 번에 잠들 수 있는 tick 수는 24비트 SysTick이 셀 수 있는 범위(`xMaximumPossibleSuppressedTicks`)로 잘립니다. 자세한 보정은 [2-09](/blog/embedded/rtos/practical-internals/part2-09-tickless)에서 봅니다.
+`taskYIELD()`를 부른 task는 여전히 실행할 수 있는 상태입니다. 같거나 높은 우선순위에 기다리는 task가 없으면 자기가 다시 뽑힙니다. 낮은 task에 CPU를 주려면 `vTaskDelay()`처럼 실제로 잠들어야 합니다.
 
-## SMP에서 Preemption
+> ⚠️ 협력형에서 상태를 확인하며 돎
 
-다중 코어에서는 한 코어의 ISR이 깨운 task를 다른 코어가 실행해야 할 수 있습니다. FreeRTOS V11.2.0 SMP에서는 `prvYieldForTask()`가 깨어난 task보다 낮은 우선순위를 돌리는 코어를 찾아 `prvYieldCore()`를 부르고, 그 코어가 자기 자신이 아니면 포트가 정의하는 `portYIELD_CORE( xCoreID )`로 그 코어에 전환을 요청합니다([`tasks.c` L361](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L361)). 무엇으로 요청할지는 포트가 정합니다. 예를 들어 RP2040 포트의 `vYieldCore()`는 코어 간 SIO FIFO에 0을 써서(`sio_hw->fifo_wr = 0`) 상대 코어에 인터럽트를 일으킵니다([`portable/ThirdParty/GCC/RP2040/port.c` L510-L524](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/ThirdParty/GCC/RP2040/port.c#L510-L524)). 예 — `Core 0: ISR → portYIELD_CORE(1) → Core 1에서 전환`.
+`while (!done) {}`은 `done`을 바꿔 줄 task에게 차례를 주지 않습니다. 선점형에서도 그 task의 우선순위가 더 낮으면 같은 일이 생깁니다. semaphore나 [task notification](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos#isr과-task-통신-메커니즘-비교)을 기다리며 잠듭니다.
 
-## 흔한 함정
+> ⚠️ critical section 안에서 출력함
 
-> ⚠️ ISR에서 long work
-
-Preemptive RTOS에서도 같은 코어에서는 ISR 실행 중 task 명령을 실행하지 않습니다. SMP의 다른 코어까지 모두 멈춘다는 뜻은 아닙니다. ISR은 *짧게* 유지하고 긴 작업은 *deferred task*로 넘깁니다(1-05).
-
-> ⚠️ Critical Section 너무 김
-
-`taskENTER_CRITICAL()` 안에 printf 같은 긴 작업을 넣으면 그 시간만큼 `configMAX_SYSCALL_INTERRUPT_PRIORITY` 이하의 IRQ와 tick, task 전환이 모두 늦어집니다. 그 경계보다 숫자가 작은 IRQ는 계속 들어옵니다.
-
-> ⚠️ Cooperative에서 무한 루프
-
-Yield 없는 무한 루프는 시스템을 멈춥니다. 위 `isryield.c`의 네 번째 조합이 정확히 이 경우로, 5초 timeout까지 아무 출력이 없었습니다. *while(1)에 항상 wait API*나 yield를 넣습니다.
-
-> ⚠️ Tick rate 너무 높음
-
-10 kHz tick은 100 µs마다, 초당 10,000번 ISR을 일으킵니다. 1 kHz의 10배입니다. tick ISR 한 번의 비용을 보드에서 재고 rate를 곱하면 tick이 쓰는 CPU 비율이 나옵니다.
+막은 동안에는 tick도, 전환도, 커널을 쓰는 인터럽트도 기다립니다. 값만 복사하고 나와서 출력합니다. 인터럽트 함수가 길어도 결과는 같으므로, 긴 일은 [task로 넘깁니다](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos).
 
 ## 정리
 
-- **Preemptive**는 tick과 IRQ에서 전환합니다. QEMU 실험에서 PID 지연은 0 tick이었습니다.
-- **Cooperative**에서 고우선 task 지연은 낮은 task의 가장 긴 비양보 구간에 묶입니다(실험: 5 tick 덩어리 → 최대 4 tick).
-- FreeRTOS cooperative에서도 `portYIELD_FROM_ISR(pdTRUE)`는 전환합니다. tick만 전환을 요청하지 않습니다.
-- `vTaskDelay(1)`은 0~1 tick 사이를 쉽니다.
-- Critical section은 BASEPRI로 `configMAX_SYSCALL_INTERRUPT_PRIORITY` 이하 IRQ만 막습니다.
-- Tickless는 idle 구간 동안 tick 인터럽트를 멈추고 SysTick reload를 늘립니다.
+- `configUSE_PREEMPTION`이 0이면 tick과 커널 함수가 넣던 전환이 사라집니다. 양보, 잠들기, 인터럽트의 전환 요청은 남습니다.
+- 섞인 값이 사라졌다면 보호된 것이 아니라 전환 자리가 옮겨 간 것입니다. 양보하는 줄이나 인터럽트를 하나 더하면 돌아올 수 있습니다.
+- 협력형에서 급한 task가 늦는 시간은 다른 task의 가장 긴 구간이 정합니다.
+- 여러 값을 짝지어 넘길 때는 계산을 끝낸 뒤 모아서 쓰고, 선점형이면 그 순간을 막습니다.
 
-다음 편에서는 **인터럽트와 RTOS**를 다룹니다. ISR context, deferred processing, FromISR API를 살펴봅니다.
+코어가 둘 이상이면 커널은 깨어난 task보다 낮은 우선순위를 돌리는 코어를 찾아 [그 코어에 전환을 요청합니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L890). 이 경우는 [4-07](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)에서 봅니다.
 
-## 재현 — 포트의 mask와 yield 코드 생성
+다음 편에서는 전환을 요청하는 쪽인 **인터럽트**를 다룹니다. 인터럽트 안에서 무엇을 부를 수 있고, 긴 일을 어떻게 task로 넘기는지 봅니다.
 
-다음 소스를 V11.2.0 ARM_CM4F 공식 헤더로 교차 컴파일하면 ISR critical section의 BASEPRI 저장·복원과 PendSV 요청을 볼 수 있습니다. 이 장의 config는 `configMAX_SYSCALL_INTERRUPT_PRIORITY`가 `(5<<5)` = 160입니다.
+## 직접 돌려 보기
 
-```c title="critical-port.c"
+[1-06의 `build.sh`](/blog/embedded/rtos/practical-internals/part1-06-sync-basics#직접-돌려-보기)와 커널 소스를 같은 폴더에 둡니다. `FreeRTOSConfig.h`는 [3-07](/blog/embedded/rtos/practical-internals/part3-07-queue-impl#직접-돌려-보기)의 것에서 두 줄의 값을 바꾸고 한 줄을 더합니다.
+
+```c
+#define configUSE_PREEMPTION              PREEMPT
+#define configUSE_TICK_HOOK               1
+#define INCLUDE_xTaskDelayUntil           1
+```
+
+여섯 구성을 차례로 빌드해 실행합니다. `run.sh`로 저장하고 `sh run.sh`로 부릅니다. 1분쯤 걸립니다.
+
+```bash title="run.sh"
+run() {
+  printf '%-36s' "$1"; shift
+  sh build.sh "$@" gains.c -o gains && ./gains
+}
+run "A preemptive"                     -DPREEMPT=1
+run "B cooperative"                    -DPREEMPT=0
+run "C cooperative, yields"            -DPREEMPT=0 '-DSTEP()=taskYIELD()'
+run "D cooperative, yields, store once" -DPREEMPT=0 '-DSTEP()=taskYIELD()' -DPUBLISH_ONCE=1
+run "E cooperative, ISR wakes control" -DPREEMPT=0 -DWAKE_FROM_ISR=1
+run "F preemptive, store in critical"  -DPREEMPT=1 -DPUBLISH_ONCE=1 -DPROTECT=1
+```
+
+<details>
+<summary>gains.c 전체</summary>
+
+```c title="gains.c"
+#include <stdio.h>
+#include <stdlib.h>
 #include "FreeRTOS.h"
 #include "task.h"
-void inspect_isr_mask(void) {
-    UBaseType_t old = taskENTER_CRITICAL_FROM_ISR();
-    __asm volatile ("" ::: "memory");
-    taskEXIT_CRITICAL_FROM_ISR(old);
+#include "semphr.h"
+
+#ifndef STEP
+#define STEP()                            /* runs after each tick of work */
+#endif
+#ifndef PUBLISH_ONCE
+#define PUBLISH_ONCE 0                    /* 1: compute first, then store both */
+#endif
+#ifndef PROTECT
+#define PROTECT 0                         /* 1: store both in a critical section */
+#endif
+#ifndef WAKE_FROM_ISR
+#define WAKE_FROM_ISR 0                   /* 1: an interrupt wakes control */
+#endif
+
+static volatile struct { unsigned kp, kd; } gain;     /* always from one set */
+static SemaphoreHandle_t sample;
+static volatile TickType_t isr_at;        /* when the interrupt gave it */
+
+void vApplicationTickHook(void)           /* runs inside the tick interrupt */
+{
+    BaseType_t woken = pdFALSE;
+    if (WAKE_FROM_ISR && xTaskGetTickCountFromISR() % 2 == 0) {
+        isr_at = xTaskGetTickCountFromISR();
+        xSemaphoreGiveFromISR(sample, &woken);
+    }
+    portYIELD_FROM_ISR(woken);
 }
-void request_switch(void) { portYIELD_FROM_ISR(pdTRUE); }
+static void work_1_tick(void)             /* busy until the tick count moves */
+{
+    TickType_t t = xTaskGetTickCount();
+    while (xTaskGetTickCount() == t) {}
+}
+static void tuner(void *arg)              /* priority 1: a new set takes 5 ticks */
+{
+    (void)arg;
+    for (unsigned set = 1;; set++) {
+        unsigned kp = 0, kd = 0;
+        for (int part = 0; part < 5; part++) {
+            work_1_tick();
+            if (part == 0) { kp = set; if (!PUBLISH_ONCE) gain.kp = kp; }
+            if (part == 4) { kd = set; if (!PUBLISH_ONCE) gain.kd = kd; }
+            STEP();
+        }
+        if (PUBLISH_ONCE) {
+            if (PROTECT) taskENTER_CRITICAL();
+            gain.kp = kp;
+            gain.kd = kd;
+            if (PROTECT) taskEXIT_CRITICAL();
+        }
+        taskYIELD();
+    }
+}
+static void control(void *arg)            /* priority 3: every 2 ticks */
+{
+    (void)arg;
+    TickType_t planned = xTaskGetTickCount(), worst = 0;
+    unsigned late = 0, mixed = 0;
+    for (int i = 0; i < 1000; i++) {
+        if (WAKE_FROM_ISR) {
+            xSemaphoreTake(sample, portMAX_DELAY);
+            planned = isr_at;
+        } else {
+            xTaskDelayUntil(&planned, 2);
+        }
+        TickType_t delay = xTaskGetTickCount() - planned;
+        if (delay > 0) late++;
+        if (delay > worst) worst = delay;
+        if (gain.kp != gain.kd) mixed++;
+    }
+    printf("late %4u  worst %lu ticks  mixed %3u\n", late, (unsigned long)worst, mixed);
+    exit(0);
+}
+int main(void)
+{
+    sample = xSemaphoreCreateBinary();
+    xTaskCreate(control, "control", configMINIMAL_STACK_SIZE, NULL, 3, NULL);
+    xTaskCreate(tuner,   "tuner",   configMINIMAL_STACK_SIZE, NULL, 1, NULL);
+    vTaskStartScheduler();
+    return 0;
+}
 ```
 
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2 -ffreestanding \
-  -I. -IFreeRTOS-Kernel/include -IFreeRTOS-Kernel/portable/GCC/ARM_CM4F -c critical-port.c
-arm-none-eabi-objdump -d --no-show-raw-insn critical-port.o
-```
+</details>
 
-arm-none-eabi-gcc 16.2.0의 출력입니다.
+macOS 27.2.1, Apple clang 21.0.0에서 다른 작업이 함께 도는 상태로 얻었습니다. `mixed`가 0인 구성과 아닌 구성은 되풀이해도 같았고, `late`의 작은 수는 실행할 때마다 달랐습니다. `isryield.c`와 `vTaskDelay(1)`의 결과는 FreeRTOS V11.2.0 `ARM_CM3`, arm-none-eabi-gcc 16.2.0 `-O2`, QEMU 11.1.3 `mps2-an385 -icount shift=5`에서 얻었고 전체 소스는 싣지 않았습니다. 협력형에서도 인터럽트의 요청이 통하는 것은 위의 E로 확인할 수 있습니다. cycle은 명령 수에 비례하는 가상 시간이라 보드의 시간이 아닙니다.
 
-```text
-00000000 <inspect_isr_mask>:
-   0:	mrs	r3, BASEPRI
-   4:	mov.w	r2, #160	@ 0xa0
-   8:	msr	BASEPRI, r2
-   c:	isb	sy
-  10:	dsb	sy
-  14:	msr	BASEPRI, r3
-  18:	bx	lr
-  1a:	nop
+## 근거 자료
 
-0000001c <request_switch>:
-  1c:	mov.w	r3, #3758153728	@ 0xe000e000
-  20:	mov.w	r2, #268435456	@ 0x10000000
-  24:	str.w	r2, [r3, #3332]	@ 0xd04
-  28:	dsb	sy
-  2c:	isb	sy
-  30:	bx	lr
-  32:	nop
-```
-
-`inspect_isr_mask`는 이전 BASEPRI를 r3에 저장하고 160(0xa0)을 쓴 뒤 다시 되돌립니다. 0이 아닌 BASEPRI는 우선순위 값이 그 이상인 예외만 막으므로, 0x00~0x9F 우선순위 IRQ는 이 구간에도 들어옵니다. `request_switch`는 0xE000ED04(ICSR)에 0x10000000, 즉 bit 28 PENDSVSET을 씁니다. 함수 안에서 전환이 일어나지 않고 PendSV를 pend만 한다는 뜻입니다.
-
-## 1차 자료와 확인 범위
-
-- [FreeRTOS V11.2.0 ARM_CM3 port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c): PendSV·SysTick 우선순위(L55-L57), `vPortEnterCritical`(L426), `vPortSuppressTicksAndSleep`(L520)
-- [ARM_CM3 portmacro.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h): `portEND_SWITCHING_ISR`(L98), `vPortRaiseBASEPRI`(L212)
-- [ARM_CM4F port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c), [portmacro.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/portmacro.h): 같은 BASEPRI·PendSV 규약
-- [tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c): `xTaskIncrementTick`의 전환 조건(L4826, L4861)
-- ARM DDI 0403E.e B1.5.4(우선순위와 선점), B1.5.12(tail-chaining)
-
-QEMU 실행 결과는 icount 가상 시간 기준입니다. 순서와 tick 단위 결과는 커널 코드에서 나오지만, cycle 수와 latency의 절댓값은 실제 보드에서 다시 재야 합니다.
+- FreeRTOS V11.2.0 [`tasks.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c): 양보 매크로(L67-L109), `xTaskResumeAll()`의 전환(L4136), idle task의 양보(L5827-L5861), tick이 전환을 요청하는 조건(L4826, L4861, L4909), 빠뜨린 요청의 기록(L5456-L5458)
+- 같은 버전 [`ARM_CM3/portmacro.h`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h), [`ARM_CM3/port.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c): 전환 요청과 PendSV의 우선순위
+- [Mastering the FreeRTOS Real Time Kernel, 4.12.5](https://github.com/FreeRTOS/FreeRTOS-Kernel-Book/blob/main/ch04.md#4125-cooperative-scheduling): 협력형에서 전환이 일어나는 때와 그 가정
+- Arm DDI 0403E.e(Armv7-M Architecture Reference Manual) B1.5.4: 예외의 우선순위와 선점
 
 ## 관련 항목
 
-- [1-03: 스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms)
-- [1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos)
-- [2-08: Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer)
+- [1-03: 스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) — 우선순위를 어떤 순서로 줄지
+- [1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — 다음 편. 전환을 요청하는 인터럽트의 규칙
+- [1-06: 동기화 기초](/blog/embedded/rtos/practical-internals/part1-06-sync-basics) — 드물게 섞이는 값을 일부러 드러내는 시험
+- [Recipe 6-03: RTOS Scheduler 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) — 깨어난 task가 늦을 때 지연을 재서 원인 고르기

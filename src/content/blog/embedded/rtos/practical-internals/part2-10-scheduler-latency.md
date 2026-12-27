@@ -69,7 +69,7 @@ ISR pin의 하강 edge에서 task pin 상승 edge까지를 측정하면 t4–t7�
 
 ### QEMU에서 t7−t4 재기
 
-QEMU에는 GPIO 로직 분석기도 DWT CYCCNT도 없으므로(1-10), marker 함수 대신 SysTick 현재값으로 시각을 찍어 같은 구간을 쟀습니다. ISR이 semaphore를 give한 직후(t4)와, 깨어난 task가 `xSemaphoreTake()`에서 돌아온 직후(t7)입니다. 우선순위 2의 trigger task가 매번 다른 위상에서 TIMER0 IRQ를 pending시키고, 한 번에 한 sample만 outstanding으로 둡니다.
+QEMU에는 GPIO 로직 분석기도 DWT CYCCNT도 없으므로, marker 함수 대신 SysTick 현재값으로 시각을 찍어 같은 구간을 쟀습니다. ISR이 semaphore를 give한 직후(t4)와, 깨어난 task가 `xSemaphoreTake()`에서 돌아온 직후(t7)입니다. 우선순위 2의 trigger task가 매번 다른 위상에서 TIMER0 IRQ를 pending시키고, 한 번에 한 sample만 outstanding으로 둡니다.
 
 ```c title="markers.c (발췌)"
 void TIMER0_IRQHandler(void){ BaseType_t woken=pdFALSE; xSemaphoreGiveFromISR(sample_sem,&woken); t4=now(); portYIELD_FROM_ISR(USE_YIELD ? woken : pdFALSE); }
@@ -91,7 +91,7 @@ yield를 넘기면 t7−t4가 125 count로 거의 일정했습니다. ISR 꼬리
 
 ## DWT Cycle Counter — Cortex-M
 
-CYCCNT가 없는 구현도 있으며, 이때 DWT_CTRL.NOCYCCNT가 1입니다(DDI 0403E.b C1.8 DWT). QEMU `mps2-an385`에서는 켜도 0으로만 읽혔습니다(1-10). 있는 코어에서는 DEMCR.TRCENA(bit 24)와 DWT_CTRL.CYCCNTENA(bit 0)를 켭니다. CMSIS로 쓰면 다음과 같습니다.
+CYCCNT가 없는 구현도 있으며, 이때 DWT_CTRL.NOCYCCNT가 1입니다(DDI 0403E.b C1.8 DWT). QEMU `mps2-an385`에서는 켜도 0으로만 읽혔습니다. 있는 코어에서는 DEMCR.TRCENA(bit 24)와 DWT_CTRL.CYCCNTENA(bit 0)를 켭니다. CMSIS로 쓰면 다음과 같습니다.
 
 ```c
 CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;

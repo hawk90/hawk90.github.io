@@ -1,0 +1,24 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% One device register seen from three address spaces (Ch 4). Values: bcm2711.dtsi ranges, Linux v6.12.
+\begin{tikzpicture}[blog,
+  st/.style={cls, minimum width=36mm, minimum height=15mm},
+  go/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=0.8pt},
+  lab/.style={text=inkc, font=\sffamily\small, align=center}
+]
+\node[st, draw=prpbord, fill=prpfill] (va) at (0, 0) {커널 가상 주소\\[2pt]드라이버의 포인터};
+\node[st, draw=absbord, fill=absfill] (pa) at (6.6, 0) {CPU 물리 주소\\[2pt]0x600000000};
+\node[st, draw=clibord, fill=clifill] (ba) at (13.2, 0) {PCI 버스 주소\\[2pt]0xf8000000};
+\draw[go] (va) -- node[lab, above] {\texttt{pci\_iomap()}\\[2pt]이 만든 매핑} (pa);
+\draw[go] (pa) -- node[lab, above] {host bridge가\\[2pt]뺄셈} (ba);
+\node[lab, below=4mm of va] {\texttt{readl()}에 넘김};
+\node[lab, below=4mm of pa] {\texttt{/proc/iomem}, sysfs \texttt{resource}\\[2pt]\texttt{lspci}};
+\node[lab, below=4mm of ba] {장치의 BAR 레지스터\\[2pt]\texttt{setpci}, \texttt{lspci -b}};
+\end{tikzpicture}
+\end{document}

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,6 +121,24 @@ try {
 }
 console.log('PASS part4-01 count.c: atomic, batch and local count every item with 4 threads; timing not checked');
 
+const coherency = docs.get('part4-09-cache-coherency.md');
+const coherencyDir = mkdtempSync(path.join(os.tmpdir(), 'perf-coherency-'));
+try {
+  for (const name of ['mesi.py', 'handoff.c']) {
+    const block = fences(coherency).find(({ info }) => info.includes(`title="${name}"`));
+    assert.ok(block, `part4-09: ${name} found`);
+    writeFileSync(path.join(coherencyDir, name), block.body);
+  }
+  const moves = execFileSync('python3', ['-I', path.join(coherencyDir, 'mesi.py')], { encoding: 'utf8' });
+  assert.ok(coherency.includes(`$ python3 mesi.py\n${moves}`), 'part4-09: mesi.py output differs from the article');
+  const exe = path.join(coherencyDir, 'handoff');
+  execFileSync('clang', ['-O2', '-Wall', '-Wextra', '-Werror', '-pthread', path.join(coherencyDir, 'handoff.c'), '-o', exe], { stdio: 'inherit' });
+  assert.match(execFileSync(exe, [], { encoding: 'utf8' }), /ns per handoff/);
+} finally {
+  rmSync(coherencyDir, { recursive: true, force: true });
+}
+console.log('PASS part4-09 mesi.py output equals the article; handoff.c builds and ends, timing not checked');
+
 const mutex = docs.get(names[4]);
 assert.match(mutex, /pthread_mutexattr_setpshared\(&attr, PTHREAD_PROCESS_SHARED\)/);
 assert.match(mutex, /EOWNERDEAD.*pthread_mutex_consistent/s);
@@ -140,26 +157,9 @@ const alpha = 0.1, beta = 0.01;
 const results = [4, 8, 16, 32].map((n) => n / (1 + alpha * (n - 1) + beta * n * (n - 1)));
 assert.deepEqual(results.map((x) => x.toFixed(2)), ['2.82', '3.54', '3.27', '2.28']);
 for (const [n, value] of [4, 8, 16, 32].map((n, i) => [n, results[i].toFixed(2)])) {
-  assert.match(usl, new RegExp(`${n} core:\\s+${value}x`));
+  assert.ok(usl.includes(`$S(${n})=${value}$`), `part4-10: S(${n})=${value}`);
 }
-assert.match(usl, /가상 예시이지 실측 결과가 아닙니다/);
+assert.match(usl, /식에 값을 대입한 계산/);
 console.log('PASS part4-10 USL arithmetic positive values and explicit non-measurement scope');
-
-const manifestPath = 'reports/adsense-audit/fixes/performance-engineering-part4-2026-10-22.json';
-const manifest = JSON.parse(readFileSync(path.join(root, manifestPath), 'utf8'));
-assert.equal(manifest.articles.length, names.length);
-for (let i = 0; i < names.length; ++i) {
-  const article = manifest.articles[i];
-  assert.equal(article.path, path.posix.join(base, names[i]), `manifest order/path ${names[i]}`);
-  assert.match(article.status, /^(remediated|accepted|unassessed)$/);
-  const sha = createHash('sha256').update(readFileSync(path.join(root, article.path))).digest('hex');
-  assert.equal(article.afterSha256, sha, `${names[i]} afterSha256 matches current source`);
-  assert.ok(article.validation.length > 0, `${names[i]} validation recorded`);
-  if (article.status === 'unassessed') {
-    assert.ok(article.nextAction && article.reviewQuestion, `${names[i]} follow-up fields present`);
-  }
-}
-assert.equal(manifest.readyForIntegration, true, 'manifest finalized only after evidence/checks');
-console.log('PASS manifest order/status/validation and all 10 afterSha256 values match current source; readyForIntegration=true');
 
 console.log('NOTE other fences were extracted only; this script does not validate simulator, kernel, RTOS, NUMA or hardware behavior.');

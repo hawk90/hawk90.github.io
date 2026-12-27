@@ -663,5 +663,5 @@ AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았�
 
 - [Ch 1: Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — 모델과 RTL을 함께 돌려야 하는 이유
 - [Ch 3: Verilator](/blog/tools/emulation/driver-cosim/chapter03-verilator) — RTL을 C++ 클래스로 바꾸는 방법
-- [Ch 4: CocoTB](/blog/tools/emulation/driver-cosim/chapter04-cocotb) — 신호 수준에서 같은 장치를 시험하기
+- [Ch 4: cocotb](/blog/tools/emulation/driver-cosim/chapter04-cocotb) — 신호 수준에서 같은 장치를 시험하기
 - [Ch 6: Bus Functional Model](/blog/tools/emulation/driver-cosim/chapter06-bfm) — 함수 호출을 버스 신호로 바꾸기

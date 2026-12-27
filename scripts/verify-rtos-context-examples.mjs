@@ -16,6 +16,7 @@ console.log('Workspace: '+work);const cc=join(llvm,'clang');run(cc,['--version']
 const arm=['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-mfpu=fpv4-sp-d16','-mfloat-abi=softfp'];
 run(cc,[...arm,'-std=c11','-ffreestanding','-Werror','-c','priority-encoding.c','-o','priority.o']);
 run(cc,['--target=riscv32-unknown-elf','-march=rv32i_zicsr','-mabi=ilp32','-c','rv32-trap.S','-o','rv32.o']);
+run(cc,['--target=riscv32-unknown-elf','-march=rv32i_zicsr','-mabi=ilp32','-c','trap-body.S','-o','trap-body.o']);
 const rv=readFileSync(join(work,'rv32-trap.S'),'utf8');
 function modelRv(source){
  for(let sample=0;sample<64;sample++){
@@ -35,10 +36,38 @@ function modelRv(source){
 }
 modelRv(rv);assert.throws(()=>modelRv(rv.replace('addi sp, sp, -144','addi sp, sp, -128').replace('addi x5, sp, 144','addi x5, sp, 128')),/frame bounds/);
 console.log('PASS RV32 source-fence model: 64 distinct register/CSR samples, call clobber, SP restored last; old 128-byte allocation is rejected. Model only: no real trap/mret execution.');
+// 2-07: which causes may move the saved mepc.
+function modelBody(source,mcause){
+ const lines=source.split('\n').map(l=>l.replace(/#.*/,'').trim()).filter(Boolean),regs={a0:0,t0:0};let slot=0x1000,ended;
+ const local=t=>{const i=lines.findIndex((l,n)=>n>pc&&l.startsWith(t[0]+':'));assert.ok(i>=0,'label '+t);return i-1;};
+ let pc=lines.indexOf('trap_body:')+1;assert.ok(pc>0);
+ for(;!ended;pc++){assert.ok(pc<lines.length,'fell off trap_body');const line=lines[pc].replace(/^\d:\s*/,'').replace(/\s+/g,' ');let m;
+  if(line==='csrr a0, mcause')regs.a0=mcause|0;
+  else if((m=/^bltz (a0|t0), (\df)$/.exec(line))){if(regs[m[1]]<0)pc=local(m[2]);}
+  else if((m=/^bne (a0|t0), (a0|t0), (\df)$/.exec(line))){if(regs[m[1]]!==regs[m[2]])pc=local(m[3]);}
+  else if((m=/^li (a0|t0), (\d+)$/.exec(line)))regs[m[1]]=+m[2];
+  else if((m=/^addi (a0|t0), (a0|t0), (\d+)$/.exec(line)))regs[m[1]]=regs[m[2]]+ +m[3];
+  else if((m=/^lw (a0|t0), 124\(sp\)$/.exec(line)))regs[m[1]]=slot;
+  else if((m=/^sw (a0|t0), 124\(sp\)$/.exec(line)))slot=regs[m[1]];
+  else if((m=/^tail (\w+)$/.exec(line)))ended=m[1];
+  else if(line==='ret')ended='ret';
+  else throw Error('Unmodeled trap_body: '+line);
+ }
+ return {ended,moved:slot-0x1000};
+}
+function checkBody(source){
+ assert.deepEqual(modelBody(source,0x80000007),{ended:'handle_interrupt',moved:0},'interrupt keeps mepc');
+ assert.deepEqual(modelBody(source,11),{ended:'ret',moved:4},'ecall adds 4');
+ assert.deepEqual(modelBody(source,2),{ended:'trap_fatal',moved:0},'illegal instruction is fatal');
+}
+const body=readFileSync(join(work,'trap-body.S'),'utf8');checkBody(body);
+const noBranch=body.replace(/^.*bltz a0, 2f.*\n/m,'');assert.notEqual(noBranch,body);assert.throws(()=>checkBody(noBranch),/interrupt keeps mepc/);
+console.log('PASS trap_body model: machine timer interrupt keeps mepc, M-mode ecall adds 4, illegal instruction goes to trap_fatal; removing bltz is rejected.');
 run(cc,['--target=arm-none-eabi','-mcpu=cortex-a9','-mfpu=neon','-mfloat-abi=softfp','-marm','-c',join(kernel,'portable/GCC/ARM_CA9/portASM.S'),'-o','ca9.o']);
 const ca9=run(join(llvm,'llvm-objdump'),['-d','ca9.o']);assert.match(ca9,/srsdb/);assert.match(ca9,/rfeia/);assert.match(ca9,/FreeRTOS_SWI_Handler/);
-run(cc,['--target=aarch64-none-elf','-c','aarch64-tlbi.S','-o','tlbi.o']);
-const bad=run(cc,['--target=arm-none-eabi','-mcpu=cortex-a9','-marm','-c','aarch64-tlbi.S','-o','bad.o'],1);assert.match(bad,/invalid instruction|instruction requires|unrecognized instruction/i);
+// 2-06: integer-only mix.c uses NEON registers at -O2 but not at -O1.
+const mix=(name,flags)=>{run(cc,['--target=arm-none-eabi','-mcpu=cortex-a9','-mfpu=neon','-mfloat-abi=softfp','-marm','-ffreestanding',...flags,'-c','mix.c','-o',name]);return run(join(llvm,'llvm-objdump'),['-d',name]);};
+assert.match(mix('mix-neon.o',['-O2']),/vadd\.i32/);assert.doesNotMatch(mix('mix-int.o',['-O1']),/\tv(ld1|add|st1)/);
 writeFileSync(join(work,'FreeRTOSConfig.h'),`#define configUSE_PREEMPTION 1
 #define configUSE_IDLE_HOOK 0
 #define configUSE_TICK_HOOK 0
@@ -67,4 +96,4 @@ const cm0Order=[/subs\s+r0, #0x24/,/mov\s+r3, lr/,/stm\s+r0!, \{r3, r4, r5, r6, 
 let cm0Rest=cm0.split('<PendSV_Handler>:')[1];assert.ok(cm0Rest);
 for(const step of cm0Order){const hit=step.exec(cm0Rest);assert.ok(hit,'CM0 PendSV order: '+step);cm0Rest=cm0Rest.slice(hit.index+hit[0].length);}
 assert.equal((8+9)*4,68);assert.equal((18+16)*4,136);assert.equal((8+9+18+16)*4,204);
-console.log('PASS actual V11.2.0 port objects: CM4F saves r4-r11 with EXC_RETURN, and s16-s31; CM3 built hard-float for Cortex-M4 saves r4-r11 only and keeps EXC_RETURN on MSP; CM0 PendSV saves and restores EXC_RETURN, r4-r7 and r8-r11 in the order printed in 2-05; CA9 assembles; AArch64 TLBI accepted and AArch32 rejected. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, page-table maintenance, board latency and WCET NOT RUN.');
+console.log('PASS actual V11.2.0 port objects: CM4F saves r4-r11 with EXC_RETURN, and s16-s31; CM3 built hard-float for Cortex-M4 saves r4-r11 only and keeps EXC_RETURN on MSP; CM0 PendSV saves and restores EXC_RETURN, r4-r7 and r8-r11 in the order printed in 2-05; CA9 assembles; mix.c uses NEON at -O2 and not at -O1. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, board latency and WCET NOT RUN.');

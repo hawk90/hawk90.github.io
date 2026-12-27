@@ -71,7 +71,7 @@ pyocd pack install stm32f407vg
 pyocd gdbserver --target stm32f407vg
 ```
 
-Python에서 프로브를 직접 다루려면 [pyOCD의 API 예제](https://github.com/pyocd/pyOCD/blob/v0.36.0/docs/api_examples.md)를 봅니다. J-Link GDB Server로 붙는 방법과 RSP 패킷은 [GDB 원격 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging)에 있습니다.
+Python에서 프로브를 직접 다루려면 [pyOCD의 API 예제](https://github.com/pyocd/pyOCD/blob/v0.36.0/docs/api_examples.md)를 봅니다. J-Link GDB Server로 붙는 방법은 [Embedded Debugging Ch 4](/blog/tools/debugging/embedded/chapter04-jlink)에, RSP 패킷은 [Ch 1](/blog/tools/debugging/embedded/chapter01-rsp-protocol)에 있습니다.
 
 ## 범인을 찾습니다
 

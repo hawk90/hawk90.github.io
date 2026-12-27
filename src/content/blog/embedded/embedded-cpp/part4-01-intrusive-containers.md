@@ -2,7 +2,7 @@
 title: "Intrusive Containers 분석 — 동적 할당 없는 컨테이너 설계"
 slug: "embedded/embedded-cpp/part4-01-intrusive-containers"
 date: 2026-05-01T09:29:00
-description: "객체가 자기 next pointer 보유 — 동적 할당 없는 linked list와 tree."
+description: "응답을 기다리는 요청을 보낸 순서와 마감 순서, 두 목록에 함께 넣습니다. 연결 정보를 객체 안에 두어 할당과 검색 없이 빼는 법, 같은 객체를 두 번 넣거나 먼저 없앴을 때 목록이 망가지는 모습을 봅니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 29
 tags: [cpp, embedded, intrusive, linked-list, container, no-alloc]
@@ -12,305 +12,408 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Intrusive = 객체 안에 list pointer를 박는 방식입니다."** `std::list`처럼 wrapper node를 두지 않으므로 추가 할당이 0입니다.
+> **Intrusive container는 "다음은 누구"라는 정보를 객체 안에 둡니다.** 목록에 넣을 때 할당이 없고, 객체만 알면 찾지 않고 뺄 수 있습니다. 대신 객체가 목록보다 먼저 사라지지 않게 하는 일은 내 몫입니다.
 
 ## 어떤 문제를 푸는가
 
-`std::list<T>`의 내부 구조는 다음과 같습니다.
+보드가 다른 칩에 요청을 보내고 응답을 기다립니다. 여러 요청이 동시에 떠 있을 수 있습니다. 두 가지가 필요합니다.
 
-```text
-[head] → [Node{prev, next, T data}] → [Node{...}] → ...
-```
+- 연결이 다시 붙으면 **보낸 순서대로** 다시 보냅니다.
+- 응답이 없으면 **마감이 가까운 것부터** 시간 초과로 처리합니다.
 
-기본 allocator를 쓰면 각 Node의 저장 공간을 동적으로 확보하고, T 외에 두 pointer만큼 메모리가 더 필요합니다. 할당 크기를 기록하는 allocator로 재 보면, 16바이트 `Task`(int와 함수 포인터) 하나를 `push_back`할 때 libstdc++(g++-16)와 libc++(Clang 23.1.5) 모두 32바이트 노드를 요청했습니다(64비트 호스트). 원소마다 heap 할당 한 번과 16바이트가 붙습니다.
+순서가 두 가지이니 목록도 둘입니다. 그리고 응답이 오면 그 요청을 두 목록에서 모두 빼야 합니다.
 
-**Intrusive container**는 구조가 반대입니다.
+`std::list<Request*>` 두 개로 만들면 요청 하나를 넣을 때마다 노드를 두 번 할당합니다. 노드는 앞뒤 노드의 주소와 `Request*`를 담으므로 32비트 Arm에서 12바이트씩, 요청마다 24바이트입니다. 넣다가 메모리가 모자라면 한 목록에만 들어간 요청이 생깁니다. 뺄 때는 처음부터 찾거나, 넣을 때 받은 반복자를 요청마다 따로 간직해야 합니다.
 
-```text
-[head] → [T{prev, next, other fields}] → [T{...}] → ...
-```
+그런데 요청 객체는 이미 있습니다. 앞뒤 주소를 노드가 아니라 **요청 객체 안에** 두면 노드가 필요 없습니다. 이런 목록을 intrusive list라고 합니다. 객체의 정의 안으로 목록이 들어온다(intrude)는 뜻입니다.
 
-T 자체에 prev/next pointer가 들어 있어 list node를 별도로 할당하지 않습니다.
+## 요청 하나가 두 목록에 들어갑니다
 
-```cpp
-struct Task {
-    Task* next;             // intrusive link
-    int priority;
-    void (*work)(void);
-};
+![요청 세 개에 보낸 순서 링크와 마감 순서 링크가 하나씩 있다. 보낸 순서 목록은 요청 1, 2, 3을 잇고, 마감 순서 목록은 마감 틱이 20인 요청 2, 50인 요청 1, 500인 요청 3을 잇는다](/images/blog/embedded-cpp/diagrams/part4-01-intrusive-vs-stdlist.svg)
 
-// List는 head pointer만
-Task* g_pending_head = nullptr;
+그림은 앞으로 가는 연결만 그렸습니다. 실제 링크는 앞 객체의 주소도 가지고 있어 가운데에서도 바로 빠집니다.
 
-void add_task(Task* t) {
-    t->next = g_pending_head;
-    g_pending_head = t;
-}
-```
-
-추가 할당이 0입니다. Linux의 `list_head`와 FreeRTOS의 `ListItem_t`가 이 방식입니다. FreeRTOS-Kernel(main)의 `struct xLIST_ITEM`은 `xItemValue`, `pxNext`, `pxPrevious`, `pvOwner`(이 item을 담은 객체, 보통 TCB), `pxContainer`(들어 있는 list)를 갖고, `tasks.c`의 TCB는 `xStateListItem`과 `xEventListItem` 두 개를 멤버로 둡니다. 한 task가 ready/blocked list와 event list에 동시에 걸리는 구조입니다.
-
-## Linux 커널 스타일 — `list_head`
-
-Linux 커널의 `list.h`가 표준 idiom입니다.
-
-```cpp
-struct list_head {
-    list_head* prev;
-    list_head* next;
-};
-
-// 사용 — task에 list_head 임베드
-struct Task {
-    list_head link;     // 임베드
-    int priority;
-    char name[16];
-};
-
-list_head g_pending_list{&g_pending_list, &g_pending_list};   // 빈 원형 sentinel
-
-void add_task(Task* t) {
-    t->link.next = g_pending_list.next;
-    t->link.prev = &g_pending_list;
-    g_pending_list.next->prev = &t->link;
-    g_pending_list.next = &t->link;
-}
-
-// list_head에서 Task로 변환
-#define container_of(ptr, type, member) \
-    (type*)((char*)(ptr) - offsetof(type, member))
-
-void iterate() {
-    for (list_head* p = g_pending_list.next;
-         p != &g_pending_list;
-         p = p->next) {
-        Task* t = container_of(p, Task, link);
-        // t 사용
-    }
-}
-```
-
-`container_of` 매크로가 핵심 트릭으로, `list_head*`에서 enclosing struct의 pointer를 계산합니다.
-
-이 container_of는 Linux의 C 구현 관용구를 설명합니다. 임의의 C++ 객체에 대한 이식 가능한 복원 규칙으로 쓰지 않습니다. 아래는 enclosing pointer 계산을 피하고 member pointer와 T* link를 쓰는 대안입니다.
-
-## C++ Template intrusive list
+목록과 링크의 코드입니다. `Tag`는 링크가 여러 개일 때 서로 구분하는 이름입니다. `FORGET`과 `NO_CHECK`는 뒤에서 일부러 망가뜨릴 때만 씁니다.
 
 ```cpp title="intrusive-list.h"
 #pragma once
-template<typename T, typename T::ListLink T::*LinkMember>
-class IntrusiveList {
-    T* head_ = nullptr;
-    T* tail_ = nullptr;
+
+template <typename T, typename Tag> class List;
+
+template <typename Tag>
+class Link {
 public:
-    IntrusiveList() = default;
-    IntrusiveList(const IntrusiveList&) = delete;
-    IntrusiveList& operator=(const IntrusiveList&) = delete;
-    ~IntrusiveList() { clear(); }
-    bool push_front(T* node) {
-        if (!node || (node->*LinkMember).owner) return false;
-        auto& link = node->*LinkMember;
-        link = {nullptr, head_, this};
-        if (head_) (head_->*LinkMember).prev = node;
-        else tail_ = node;
-        head_ = node;
+    Link() = default;
+    Link(const Link&) = delete;                    // a copied link would point into the list
+    Link& operator=(const Link&) = delete;
+#ifndef FORGET
+    ~Link() { unlink(); }                          // a dying object leaves its list
+#endif
+private:
+    template <typename, typename> friend class List;
+    void unlink() {
+        if (!next_) return;
+        prev_->next_ = next_;
+        next_->prev_ = prev_;
+        prev_ = next_ = nullptr;
+    }
+    Link* prev_ = nullptr;                         // null: not in a list
+    Link* next_ = nullptr;
+};
+
+template <typename T, typename Tag>
+class List {
+public:
+    List() { head_.prev_ = head_.next_ = &head_; } // empty: the head points to itself
+    ~List() { while (T* item = front()) remove(*item); }
+
+    T* front() { return next_of(head_); }
+    T* next(T& item) { return next_of(item); }
+    bool push_back(T& item) { return insert(head_, item); }
+    bool insert_before(T& pos, T& item) { return insert(pos, item); }
+    static bool remove(T& item) {                  // false: it was not in a list
+        Link<Tag>& link = item;
+        if (!link.next_) return false;
+        link.unlink();
         return true;
     }
-    bool erase(T* node) {
-        if (!node || (node->*LinkMember).owner != this) return false;
-        auto& link = node->*LinkMember;
-        if (link.prev) (link.prev->*LinkMember).next = link.next;
-        else head_ = link.next;
-        if (link.next) (link.next->*LinkMember).prev = link.prev;
-        else tail_ = link.prev;
-        link = {};
+private:
+    T* next_of(Link<Tag>& link) {
+        return link.next_ == &head_ ? nullptr : static_cast<T*>(link.next_);
+    }
+    static bool insert(Link<Tag>& pos, Link<Tag>& link) {
+#ifndef NO_CHECK
+        if (link.next_) return false;              // already in a list with this tag
+#endif
+        link.prev_ = pos.prev_;
+        link.next_ = &pos;
+        pos.prev_->next_ = &link;
+        pos.prev_ = &link;
         return true;
     }
-    void clear() { while (head_) erase(head_); }
-    T* front() const { return head_; }
-    struct Iterator {
-        T* p;
-        T& operator*() const { return *p; }
-        Iterator& operator++() { p = (p->*LinkMember).next; return *this; }
-        bool operator!=(const Iterator& o) const { return p != o.p; }
-    };
-    Iterator begin() { return {head_}; }
-    Iterator end() { return {nullptr}; }
+    Link<Tag> head_;
 };
 ```
 
-이 교육용 구현은 owner 포인터 한 개를 link에 추가해 이중 삽입·다른 list에서 erase를 거부합니다. 복사하면 head/owner 관계가 깨지므로 복사를 금지합니다. 노드는 clear 또는 container 소멸까지 살아 있어야 하며, 아직 연결된 노드를 이동·복사해 주소를 바꾸지 않습니다.
+목록의 머리 `head_`도 링크이고, 빈 목록에서는 자기 자신을 가리킵니다. 처음과 끝이 모두 머리에 이어진 원 모양이라, 맨 앞이나 맨 뒤를 뺄 때도 특별한 처리가 필요 없습니다.
 
+요청은 링크를 두 개 상속합니다.
 
-사용:
+```cpp title="request.h"
+#pragma once
+#include <cstdint>
+#include "intrusive-list.h"
 
-```cpp
-struct Task {
-    struct ListLink { Task *prev = nullptr, *next = nullptr; const void* owner = nullptr; };
-    ListLink pending_link{};
-    ListLink ready_link{};
-    int priority;
+struct ByOrder;                                    // tags: only the names are used
+struct ByDeadline;
+
+struct Request : Link<ByOrder>, Link<ByDeadline> {
+    explicit Request(int number) : id(number) {}
+    int id;
+    std::uint32_t deadline = 0;                    // tick count
 };
 
-Task t1, t2;  // container보다 먼저 생성하고 더 오래 유지
-IntrusiveList<Task, &Task::pending_link> pending;
-IntrusiveList<Task, &Task::ready_link> ready;
-pending.push_front(&t1);
-pending.push_front(&t2);
+class Pending {
+public:
+    bool add(Request& r, std::uint32_t deadline) {
+        if (!order_.push_back(r)) return false;    // still waiting for an earlier reply
+        r.deadline = deadline;
+        Request* pos = timers_.front();
+        while (pos && static_cast<std::int32_t>(pos->deadline - deadline) <= 0) pos = timers_.next(*pos);
+        return pos ? timers_.insert_before(*pos, r) : timers_.push_back(r);
+    }
+    bool finish(Request& r) {                      // false: somebody else finished it
+        if (!order_.remove(r)) return false;
+        timers_.remove(r);
+        return true;
+    }
+    Request* oldest() { return order_.front(); }
+    Request* expired(std::uint32_t now) {
+        Request* r = timers_.front();
+        return r && static_cast<std::int32_t>(now - r->deadline) >= 0 ? r : nullptr;
+    }
+    List<Request, ByOrder> order_;                 // public here so that main.cpp can print them
+    List<Request, ByDeadline> timers_;
+};
+```
 
-for (auto& t : pending) {
-    process(t);
+마감을 비교할 때 두 시각을 빼서 부호를 보는 이유는 틱 카운터가 한 바퀴 돌아 0으로 돌아가도 순서가 맞아야 하기 때문입니다. 비교하는 두 시각이 2<sup>31</sup> 틱보다 가까울 때만 맞습니다. `id`로 요청을 찾는 표는 생략했습니다. 응답에 적힌 번호로 `Request` 배열의 칸을 바로 고르면 됩니다.
+
+```cpp title="main.cpp"
+#include <cstdio>
+#include "request.h"
+
+void show(Pending& p) {
+    std::printf("order:");
+    for (Request* r = p.order_.front(); r; r = p.order_.next(*r)) std::printf(" %d", r->id);
+    std::printf("  timers:");
+    for (Request* r = p.timers_.front(); r; r = p.timers_.next(*r)) std::printf(" %d", r->id);
+    std::printf("\n");
+}
+
+Request read_temp{1}, set_fan{2}, read_log{3};
+Pending pending;
+
+int main() {
+    pending.add(read_temp, 50);
+    pending.add(set_fan, 20);
+    pending.add(read_log, 500);
+    show(pending);
+    std::printf("add again: %d\n", pending.add(set_fan, 90));
+    pending.finish(read_temp);                     // the reply for request 1 came
+    show(pending);
+    while (Request* r = pending.expired(30)) {     // tick 30
+        std::printf("timeout %d\n", r->id);
+        pending.finish(*r);
+    }
+    show(pending);
 }
 ```
 
-같은 Task가 서로 다른 link를 두면 두 list에 동시에 들어갈 수 있습니다. 위 FreeRTOS TCB의 두 list item이 같은 구조입니다.
+```text
+$ g++-16 -std=c++17 -Wall -Wextra main.cpp -o main && ./main
+order: 1 2 3  timers: 2 1 3
+add again: 0
+order: 2 3  timers: 2 3
+timeout 2
+order: 3  timers: 3
+```
 
-link 하나짜리 `Task`를 arm-none-eabi-g++ 16.2.0 `-Os`로 컴파일하면 `sizeof(Task)`는 16바이트(link 12 + int 4)였고, `push_front`·`erase`를 부르는 오브젝트의 미정의 심볼에 할당 함수가 없었습니다. 남은 미정의 심볼은 `__aeabi_atexit`·`__dso_handle` 둘이었는데, 전역 `IntrusiveList`의 소멸자(`clear()` 호출)를 등록하는 코드입니다([Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#-fno-use-cxa-atexit--등록-방식-변경)). 종료하지 않는 firmware에서 이 등록이 필요 없다면 전역 list 타입의 소멸자를 trivial하게 두는 선택지도 있습니다.
+요청 1의 응답이 왔을 때 `finish()`는 아무것도 찾지 않았습니다. 앞 객체와 뒤 객체를 서로 이어 주고 자기 링크를 비웠을 뿐입니다. 가운데 줄의 `add again: 0`은 아직 기다리는 요청을 다시 넣으려다 거절된 결과입니다.
 
-## Boost.Intrusive
+찾지 않아도 되는 것은 **뺄 때**입니다. 마감 순서로 넣을 때는 자리를 찾아 앞에서부터 훑으므로, 기다리는 요청이 많을수록 `add()`가 오래 걸립니다.
 
-Boost가 제공하는 intrusive container 라이브러리입니다. 컨테이너가 노드를 할당하지 않으므로 heap 없이 쓸 수 있습니다. 재검토에서는 공식 Boost 1.87.0으로 list hook·다중 tag·ordered set과 pool event queue를 빌드·실행했습니다.
+### 얼마나 드는가
 
-```cpp
+위 코드를 Cortex-M4용으로 빌드해 크기를 봤습니다. 도구는 Arm GNU Toolchain 14.2.Rel1, 옵션은 `-Os -std=c++17 -fno-exceptions -fno-rtti`입니다.
+
+| 요청 하나에 드는 RAM | 바이트 |
+| --- | ---: |
+| 링크 하나(앞, 뒤 주소) | 8 |
+| `Request` 전체(링크 둘 + `id` + `deadline`) | 24 |
+| `std::list<Request*>` 노드 두 개(비교용, 할당기의 관리 정보 제외) | 24 |
+
+링크가 16바이트이니 노드 방식보다 8바이트 적습니다. 더 큰 차이는 **넣기가 메모리 부족으로 실패하지 않는다**는 것입니다. 링크의 자리는 요청 객체를 만들 때 이미 잡혔습니다. 대신 목록에 들어가지 않은 요청도 링크만큼의 RAM을 늘 씁니다.
+
+오브젝트 파일에 할당 함수는 없었지만 `__aeabi_atexit`이 남았습니다. 소멸자가 있는 전역 객체를 프로그램이 끝날 때 정리하려고 등록하는 함수입니다. 끝나지 않는 펌웨어에서 이 등록을 다루는 방법은 [Part 1-02](/blog/embedded/embedded-cpp/part1-02-compiler-flags#-fno-use-cxa-atexit--등록-방식-변경)에 있습니다.
+
+## 링크에서 객체로 돌아가기
+
+목록이 아는 것은 `Link<ByDeadline>*`뿐인데 필요한 것은 `Request*`입니다. C++ 상속을 쓰면 `static_cast<Request*>(link)`가 이 일을 합니다. 두 번째 링크는 객체 시작에서 8바이트 뒤에 있으니 컴파일러가 8을 뺍니다. 목록에 `Request`의 링크만 들어온다는 약속은 `List<Request, ByDeadline>`의 `push_back(Request&)`가 지킵니다.
+
+C에는 상속이 없어 Linux 커널은 `list_head`를 멤버로 두고 매크로로 뺍니다.
+
+```c
+/* Linux v6.12, include/linux/container_of.h (type check left out) */
+#define container_of(ptr, type, member) ({                              \
+        void *__mptr = (void *)(ptr);                                   \
+        ((type *)(__mptr - offsetof(type, member))); })
+```
+
+`offsetof`는 구조체 시작에서 멤버까지의 거리입니다. 같은 뺄셈이지만 C++에서는 표준 배치가 아닌 클래스에 `offsetof`를 쓰는 것이 [구현에 따라 지원 여부가 달라지므로](https://eel.is/c++draft/support.types.layout), 위의 상속 방식이 안전합니다.
+
+FreeRTOS도 같은 구조입니다. 태스크를 나타내는 TCB(Task Control Block) 안에 `xStateListItem`과 `xEventListItem`이 [나란히 있습니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L386-L387). 큐를 기다리는 태스크는 시간 초과를 위한 목록과 그 큐의 대기 목록에 함께 들어갑니다. 이 글의 요청과 같은 상황입니다. FreeRTOS는 뺄셈 대신 항목마다 주인의 주소 `pvOwner`와 들어 있는 목록의 주소 `pxContainer`를 [저장합니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/list.h#L144-L153). RAM을 더 쓰는 대신 어느 목록에 있는지도 알 수 있습니다.
+
+## 목록이 망가지는 세 가지 길
+
+할당을 없앤 대가는 규칙입니다. 규칙을 어기면 어떻게 보이는지 직접 만들어 봅니다.
+
+```cpp title="traps.cpp"
+#include <cstdio>
+#include <cstdlib>
+#include "intrusive-list.h"
+
+struct Tag;
+struct Item : Link<Tag> { explicit Item(int n) : id(n) {} int id; };
+using Items = List<Item, Tag>;
+
+void show(const char* name, Items& list) {
+    std::printf("%s:", name);
+    int steps = 0;
+    for (Item* i = list.front(); i && steps < 6; i = list.next(*i), ++steps) std::printf(" %d", i->id);
+    std::printf(steps == 6 ? " ... never ends\n" : "\n");
+}
+
+int main() {
+#if defined(TWICE)
+    Item a{1}, b{2}, c{3};
+    Items list;
+    list.push_back(a); list.push_back(b); list.push_back(c);
+    bool again = list.push_back(a);                // a is already at the front
+    std::printf("second push: %d\n", again);
+    show("list", list);
+    std::fflush(stdout);
+    std::_Exit(0);                                 // without the check even ~List() never ends
+#elif defined(SCOPE)
+    Items list;
+    Item a{1};
+    list.push_back(a);
+    { Item b{2}; list.push_back(b); show("inside", list); }
+    show("after", list);
+#elif defined(LOOP)
+    Item a{1}, b{2}, c{3}, d{4};
+    Items list;
+    list.push_back(a); list.push_back(b); list.push_back(c); list.push_back(d);
+    for (Item* i = list.front(); i;) {             // remove everything from 2 up
+        Item* next = list.next(*i);                // Good: read before remove() clears the link
+        if (i->id >= 2) list.remove(*i);
+#ifdef LATE
+        next = list.next(*i);                      // Bad: the link is already empty
+#endif
+        i = next;
+    }
+    show("left", list);
+#endif
+#ifdef COPY
+    Item x{1}; Item y = x;
+#endif
+}
+```
+
+### 1. 이미 들어 있는 객체를 또 넣기
+
+`NO_CHECK`로 검사를 빼고 1, 2, 3이 든 목록에 1을 다시 넣었습니다.
+
+```text
+$ g++-16 -std=c++17 -DTWICE -DNO_CHECK traps.cpp -o twice && ./twice
+second push: 1
+list: 1
+```
+
+2와 3이 사라졌습니다. 1의 "다음"이 목록의 끝으로 바뀌어서, 앞에서 따라가면 1 다음이 바로 끝입니다. 링크는 하나인데 자리를 두 곳 가지려 했기 때문입니다. **넣은 객체가 목록에서 저절로 없어지면 두 번 넣기를 먼저 의심합니다.** 검사를 켜면 `second push: 0`과 `list: 1 2 3`이 나옵니다. 같은 태그를 쓰는 다른 목록에 넣을 때도 똑같이 거절됩니다. 정말 두 목록에 있어야 한다면 태그를 하나 더 만듭니다.
+
+### 2. 목록보다 먼저 사라지는 객체
+
+안쪽 블록의 지역 변수 `b`를 목록에 넣고 블록을 나왔습니다. `FORGET`은 링크의 소멸자를 뺀 것입니다.
+
+```text
+$ g++-16 -std=c++17 -g -fsanitize=address -DSCOPE -DFORGET traps.cpp -o scope && ./scope
+==774==ERROR: AddressSanitizer: stack-use-after-scope on address 0x00016d3ae040
+READ of size 4 at 0x00016d3ae040 thread T0
+    #0 0x000102a50a0c in show(char const*, List<Item, Tag>&) traps.cpp:12
+```
+
+목록은 이미 없는 `b`를 읽었습니다. 보드에는 이런 검사기가 없으니 그 자리에 다른 변수가 들어올 때까지 멀쩡해 보이다가 엉뚱한 주소를 따라갑니다. 소멸자를 되살리면 `after: 1`이 나옵니다. `b`가 사라지면서 스스로 빠졌습니다.
+
+이 소멸자가 모든 경우를 막지는 못합니다. 풀에 메모리만 돌려주고 소멸자를 부르지 않으면 링크가 그대로 남습니다. 다른 태스크가 목록을 훑는 중에 객체가 사라지는 것도 막지 못합니다. 그래서 요청처럼 오래 쓰는 객체는 전역이나 풀에 두고, `finish()`를 부른 뒤에만 다시 쓰는 것이 기본입니다.
+
+### 3. 빼면서 다음으로 넘어가기
+
+2 이상을 모두 빼는 반복문입니다. `LATE`는 뺀 **다음에** 다음 객체를 묻습니다.
+
+```text
+$ g++-16 -std=c++17 -DLOOP -DLATE traps.cpp -o loop && ./loop
+left: 1 3 4
+$ g++-16 -std=c++17 -DLOOP traps.cpp -o loop && ./loop
+left: 1
+```
+
+2를 빼면서 링크를 비웠으니 "다음"을 물어도 답이 없고, 반복문은 오류 없이 끝납니다. 빼기 전에 다음 객체를 적어 둡니다. Linux의 `list_for_each_entry_safe`가 이 순서를 대신해 주는 매크로입니다. 이름의 `safe`는 **지금 보는 객체를 빼도 된다**는 뜻일 뿐, 적어 둔 다음 객체까지 다른 코드가 빼거나 인터럽트가 끼어드는 것은 막지 못합니다.
+
+## 인터럽트와 함께 쓸 때
+
+객체 하나를 넣으려면 주소 네 개를 고칩니다. 두 개를 고쳤을 때 인터럽트가 들어와 같은 목록에서 무언가를 빼면 앞쪽 연결과 뒤쪽 연결이 서로 달라집니다. 이 글의 `Pending`은 목록 두 개를 함께 고치므로 `add()`와 `finish()`, `expired()`부터 `finish()`까지를 각각 **한 번에** 보호해야 합니다.
+
+- 태스크끼리만 쓰면 mutex로 감쌉니다.
+- ISR도 쓰면 그동안 해당 인터럽트를 막습니다. `add()`가 목록을 훑는 만큼 인터럽트가 늦어지니, ISR은 요청 번호만 큐에 넣고 목록은 태스크 하나가 고치는 편이 낫습니다([Part 4-04](/blog/embedded/embedded-cpp/part4-04-lock-free-container#임베디드--isr과-태스크-잇기)).
+
+시간 초과를 보는 태스크와 응답을 받는 태스크가 다르면 한 요청을 둘이 처리할 수도 있습니다. 그래서 **목록에서 뺀 쪽만 처리합니다.** 찾기와 빼기는 한 번 잠근 안에서 하고, 오래 걸리는 처리는 잠금을 푼 뒤에 합니다.
+
+```cpp title="race.cpp"
+#include <cstdio>
+#include <mutex>
+#include "request.h"
+
+Pending pending;
+std::mutex lock;
+
+void on_timer(std::uint32_t now) {                 // timer task
+    Request* late;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        late = pending.expired(now);
+        if (late) pending.finish(*late);           // found and removed under one lock
+    }
+    if (late) std::printf("request %d timed out\n", late->id);
+}
+
+void on_reply(Request& r) {                        // receive task
+    bool mine;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        mine = pending.finish(r);
+    }
+    std::printf("request %d %s\n", r.id, mine ? "answered" : "reply too late, dropped");
+}
+
+int main() {
+    Request a{1}, b{2};
+    pending.add(a, 20);
+    pending.add(b, 20);
+    on_timer(20);                                  // request 1: the timer comes first
+    on_reply(a);
+    on_reply(b);                                   // request 2: the reply comes first
+    on_timer(20);
+}
+```
+
+```text
+$ g++-16 -std=c++17 -Wall -Wextra race.cpp -o race && ./race
+request 1 timed out
+request 1 reply too late, dropped
+request 2 answered
+```
+
+두 순서 모두 요청마다 한 번만 처리됩니다. RTOS에서는 `std::mutex` 자리에 그 RTOS의 mutex를 씁니다. 처리가 끝나기 전에 같은 `Request` 객체로 새 요청을 보내지 않습니다. 늦게 온 응답이 새 요청의 응답으로 보일 수 있기 때문입니다. 객체를 곧바로 다시 써야 한다면 보낼 때마다 바뀌는 번호를 요청과 응답에 넣어 비교합니다.
+
+## 라이브러리를 쓴다면
+
+직접 만든 목록은 원리를 보는 데 좋지만, 제품에는 시험된 라이브러리가 낫습니다. 같은 실수를 두 라이브러리에 넣어 봤습니다.
+
+| 실수 | Boost.Intrusive 1.87.0 | ETL 20.49.0 |
+| --- | --- | --- |
+| 같은 객체를 두 번 넣음 | `assert`로 멈춤 | 오류 설정이 없으면 조용히 무시. `DEBUG` 빌드에서는 `assert`로 멈춤 |
+| 들어 있는 객체가 먼저 사라짐 | `assert`로 멈춤. `auto_unlink` 링크와 `constant_time_size<false>` 목록으로 바꾸면 스스로 빠짐 | 검사 없음. 주소 검사기(`-fsanitize=address`)로 빌드하면 `stack-use-after-scope` 보고 |
+| 들어 있는 객체를 복사 | 새 객체는 목록에 없음 | 링크 주소까지 복사되어 `is_linked()`가 참 |
+
+Boost의 검사는 `BOOST_ASSERT`라서 `NDEBUG`로 빌드하면 사라집니다. 그 상태로 1, 2, 3이 든 목록에 같은 객체를 다시 넣어 봤습니다. 처음이나 가운데 객체를 넣으면 앞의 함정 1처럼 그 뒤가 사라졌고, **마지막 객체를 넣으면 목록을 훑는 반복문이 끝나지 않았습니다.** 마지막 객체의 "다음"이 자기 자신이 되기 때문입니다. ETL도 `ETL_NO_CHECKS`를 켜면 마찬가지였습니다. 설정마다 무엇이 달라지는지는 [Part 4-02](/blog/embedded/embedded-cpp/part4-02-etl-library)에서 다룹니다. ETL의 링크를 쓰는 클래스는 복사를 직접 막습니다.
+
+### 두 목록을 Boost로 옮기기
+
+앞의 `Request`를 Boost의 링크(hook)로 바꾼 모습입니다. `bi`는 `boost::intrusive`의 줄임 이름입니다. 태그로 링크를 나누는 방법은 같고, 목록의 타입에 어느 링크를 쓸지 적습니다.
+
+```cpp title="boost-request.h"
+#pragma once
 #include <boost/intrusive/list.hpp>
-
+#include <cstdint>
 namespace bi = boost::intrusive;
 
-struct Task : public bi::list_base_hook<> {
-    int priority;
+struct ByOrder;
+struct ByDeadline;
+using OrderHook = bi::list_base_hook<bi::tag<ByOrder>>;
+using TimerHook = bi::list_base_hook<bi::tag<ByDeadline>>;
+
+struct Request : OrderHook, TimerHook {
+    int id = 0;
+    std::uint32_t deadline = 0;
 };
 
-using TaskList = bi::list<Task>;
+using OrderList = bi::list<Request, bi::base_hook<OrderHook>>;
+using TimerList = bi::list<Request, bi::base_hook<TimerHook>>;
 
-Task t1, t2;
-TaskList g_pending;  // node보다 먼저 소멸해 unlink
-g_pending.push_back(t1);
-g_pending.push_back(t2);
-
-for (auto& t : g_pending) {
-    process(t);
+inline bool finish(OrderList& order, TimerList& timers, Request& r) {
+    if (!r.OrderHook::is_linked()) return false;
+    order.erase(order.iterator_to(r));             // no search
+    timers.erase(timers.iterator_to(r));
+    return true;
 }
 ```
 
-`bi::list_base_hook`이 prev/next를 포함하고, 상속만 하면 intrusive가 됩니다.
+`iterator_to()`는 객체에서 반복자를 바로 만듭니다. 목록에 들어 있는 객체에만 쓸 수 있어 `is_linked()`를 먼저 봅니다. 이 함수도 앞의 잠금 안에서 부릅니다.
 
-여러 list에 동시에 가입할 수도 있습니다.
+### 풀에서 꺼낸 이벤트를 Boost 목록에 넣기
 
-```cpp
-struct PendingTag;
-struct ReadyTag;
-
-struct Task : public bi::list_base_hook<bi::tag<PendingTag>>,
-              public bi::list_base_hook<bi::tag<ReadyTag>> {
-    int priority;
-};
-
-using PendingList = bi::list<Task, bi::base_hook<bi::list_base_hook<bi::tag<PendingTag>>>>;
-using ReadyList = bi::list<Task, bi::base_hook<bi::list_base_hook<bi::tag<ReadyTag>>>>;
-```
-
-장점은 다음과 같습니다.
-
-- Heap 사용이 0입니다.
-- 선택한 hook mode에 따른 link와 검증 상태가 추가됩니다.
-- node 자체를 알고 있으면 erase가 O(1)입니다.
-
-## Intrusive vs std::list 비교
-
-구조의 차이를 한눈에 보면 다음과 같습니다.
-
-![std::list와 intrusive list 구조 비교](/images/blog/embedded-cpp/diagrams/part4-01-intrusive-vs-stdlist.svg)
-
-| | `std::list<T>` | Intrusive |
-| --- | --- | --- |
-| 메모리 | T와 별도 node 저장 공간 | T 안의 link 저장 공간 |
-| 할당 | allocator로 node 확보 | container 자체는 node를 할당하지 않음 |
-| Erase | 단일 iterator erase O(1), 검색은 별도 | 연결 node를 아는 경우 O(1) |
-| 다중 list 가입 | 어려움 (T를 복사) | 자연스러움 |
-| Type safety | 강함 | C의 `container_of`는 매크로 캐스트, 위 template 구현은 member pointer로 타입 고정 |
-| 표준 | C++98부터 | 비표준 구현/라이브러리 |
-
-고정 주소의 객체를 여러 queue에 동시에 넣어야 하면 intrusive가 맞습니다. 위 FreeRTOS TCB처럼 객체 하나가 list item 두 개를 갖고 ready list와 event list에 함께 걸립니다. 반대로 list가 원소를 소유하고 값으로 복사·이동해야 하면, 원소마다 link를 두는 대신 노드를 컨테이너가 관리하는 `std::list`(+ pool allocator)나 고정 용량 컨테이너가 수명 규칙이 더 짧습니다.
-
-## ETL의 intrusive_list
-
-```cpp
-#include <etl/intrusive_list.h>
-
-class Task : public etl::bidirectional_link<0> {
-public:
-    int priority;
-};
-
-using TaskList = etl::intrusive_list<Task, etl::bidirectional_link<0>>;
-
-Task t1, t2;
-TaskList tasks;
-tasks.push_back(t1);
-tasks.push_back(t2);
-```
-
-재검토에서는 공식 ETL 20.49.0으로 위 intrusive_list를 빌드·실행했습니다. ETL은 header-only이고 Boost 의존성이 없습니다.
-
-## 다른 intrusive 자료구조
-
-### Intrusive ordered set (RB-tree)
-
-```cpp
-// Boost.Intrusive
-#include <boost/intrusive/set.hpp>
-
-struct OrderedTask : public bi::set_base_hook<> {
-    int priority;
-    bool operator<(const OrderedTask& o) const { return priority < o.priority; }
-};
-
-using TaskSet = bi::set<OrderedTask>;
-TaskSet sorted_tasks;
-```
-
-RB-tree로 priority가 자동 정렬되고 heap도 쓰지 않습니다.
-
-### Intrusive hash map
-
-```cpp
-struct Item : public bi::unordered_set_base_hook<> {
-    int key;
-    // ...
-};
-
-using ItemMap = bi::unordered_set<Item>;
-```
-
-bucket array는 stack이나 static으로 별도 할당합니다.
-
-## 임베디드 — RTOS Task Queue
-
-전형적인 사용처는 RTOS scheduler의 task queue입니다.
-
-```cpp
-struct TaskTcb {
-    TaskTcb* ready_next;     // intrusive ready queue
-    TaskTcb* delayed_next;   // intrusive delayed queue
-    uint32_t stack_ptr;
-    uint32_t state;
-    uint32_t priority;
-    uint32_t wakeup_time;
-    void (*entry)(void*);
-};
-
-static TaskTcb* g_ready_head[MAX_PRIORITY];   // priority별 queue
-static TaskTcb* g_delayed_head;
-
-void task_make_ready(TaskTcb* t) {
-    t->ready_next = g_ready_head[t->priority];
-    g_ready_head[t->priority] = t;
-}
-```
-
-위 ready queue 앞 삽입은 O(1)입니다. 우선순위 탐색·시간순 delayed 삽입·삭제 등 scheduler의 모든 연산이 O(1)이라는 뜻은 아닙니다. 실제 RTOS 구현은 해당 버전의 list와 scheduler를 확인합니다.
-
-## 임베디드 — Event Pool
+요청 수가 실행 중에 바뀐다면 객체는 풀에서 꺼내고 순서는 목록이 맡습니다. `ObjectPool`은 [Part 3-03](/blog/embedded/embedded-cpp/part3-03-pool-allocator)의 풀입니다.
 
 ```cpp
 struct Event : public bi::list_base_hook<> {
@@ -332,116 +435,51 @@ void post_event(int type, uint32_t data) {
 void process_events() {
     while (!event_queue.empty()) {
         auto& e = event_queue.front();
-        event_queue.pop_front();
-        handle_event(e);
-        event_pool.destroy(&e);
+        event_queue.pop_front();               // leave the list first
+        handle_event(e);                       // must not throw
+        event_pool.destroy(&e);                // then give the slot back
     }
 }
 ```
 
-종료·queue 취소 경로도 node를 unlink한 뒤 destroy해야 합니다. 단순히 list를 clear하는 것은 객체 소멸이나 pool 슬롯 반환이 아닙니다. 또한 `handle_event`가 예외를 던지거나 중간 종료하면 현재 코드에는 반환 누락이 생기므로 nothrow 처리나 RAII 반환 정책이 필요합니다.
+순서가 중요합니다. 목록에서 빼고, 쓰고, 풀에 돌려줍니다. `event_queue.clear()`만 부르면 목록은 비지만 이벤트는 풀로 돌아가지 않습니다. 목록은 객체를 소유하지 않기 때문입니다. 이 예에서는 풀이 가득 차면 이벤트를 조용히 버리니, 실제 코드에서는 버린 수를 세어 둡니다.
 
-Pool에서 객체를 할당하고 intrusive list로 enqueue하면 queue 연산에 할당이 없습니다. 할당은 pool의 O(1) free list([Part 3-03](/blog/embedded/embedded-cpp/part3-03-pool-allocator))뿐입니다.
+Boost에는 정렬된 트리(`bi::set`)와 해시(`bi::unordered_set`)도 있습니다. 기다리는 요청이 많아 마감 순서로 넣는 시간이 문제라면 트리가 후보입니다. 비교에 쓰는 값은 들어 있는 동안 바꾸지 않습니다. 해시는 버킷 배열을 직접 마련해 넘겨야 합니다.
 
-## 자주 보는 함정과 안티패턴
+## 무엇을 고를까
 
-### 1. Container의 소유권 모호
-intrusive list는 node를 소유하지 않으므로 lifetime은 외부에서 관리해야 합니다. list가 소멸해도 node는 해제되지 않습니다.
+| 상황 | 고를 것 |
+| --- | --- |
+| 많아야 열 개 남짓이고 자주 훑지 않음 | 배열과 사용 중 표시. 링크도 규칙도 필요 없음 |
+| 값을 넣고 순서대로 꺼내기만 함 | 고정 크기 큐나 링 버퍼 |
+| 이미 있는 객체를 가운데에서 자주 뺌 | intrusive list |
+| 객체 하나가 여러 목록에 함께 들어감 | 태그를 나눈 intrusive list |
+| 객체의 정의를 고칠 수 없음 | 포인터를 담는 고정 용량 컨테이너(`etl::list<Request*, N>` 등) |
+| 목록이 원소를 소유하고 복사해야 함 | [ETL](/blog/embedded/embedded-cpp/part4-02-etl-library)의 고정 용량 컨테이너 |
 
-```cpp
-{
-    Task t;
-    list.push_back(t);
-}   // t 소멸 — list에는 dangling pointer
-```
-
-scope를 일치시키거나 명시적으로 erase합니다.
-
-### 2. Erase 이전 사용
-```cpp
-auto* t = list.front();
-list.pop_front();
-t->priority;   // OK (node는 살아 있음, list만 없앰)
-```
-
-intrusive 컨테이너는 list와 node가 분리되어 있으므로 위 코드는 안전합니다. 다만 node를 free한 후 사용하면 UB입니다.
-
-### 3. Double linking
-```cpp
-list1.push_back(t);
-list2.push_back(t);   // 같은 link 사용 — 양쪽 깨짐
-```
-
-서로 다른 link 멤버를 씁니다.
-
-### 4. 알맞은 link tag 없음
-다중 list에 가입할 때는 각자 다른 tag가 필요합니다.
-
-### 5. Const correctness
-const container iteration의 반환 타입은 API 계약에 따릅니다. Boost.Intrusive의 const_iterator는 const reference를 제공하며 intrusive라는 이유만으로 const가 무시되지는 않습니다. 위 교육용 구현은 const begin/end를 제공하지 않습니다.
-
-### 6. Concurrent 수정
-intrusive list의 push/pop은 atomic하지 않습니다. multi-task 환경에서는 mutex나 lock-free intrusive list가 필요합니다.
-
-## 재현 — 수명과 이중 삽입 계약
-
-```cpp title="intrusive-check.cpp"
-#include "intrusive-list.h"
-#include <cassert>
-#include <iostream>
-struct Task {
-    struct ListLink { Task *prev = nullptr, *next = nullptr; const void* owner = nullptr; };
-    ListLink pending{}, ready{};
-    int priority = 0;
-};
-int main() {
-    Task a{}, b{};
-    IntrusiveList<Task, &Task::pending> pending, other;
-    IntrusiveList<Task, &Task::ready> ready;
-    assert(pending.push_front(&a));
-    assert(!pending.push_front(&a) && !other.push_front(&a));
-    assert(!other.erase(&a));
-    assert(ready.push_front(&a));
-    assert(pending.push_front(&b));
-    int count = 0; for (auto& t : pending) { (void)t; ++count; }
-    assert(count == 2 && pending.front() == &b);
-    assert(pending.erase(&b) && pending.front() == &a);
-    assert(!pending.erase(&b));
-    pending.clear(); ready.clear();
-    assert(pending.front() == nullptr && a.pending.owner == nullptr);
-#ifdef BAD_COPY
-    auto copy = pending;
-#endif
-    std::cout << "intrusive membership checks passed\n";
-}
-```
-
-Homebrew Clang 23.1.5와 g++-16에서 C++17·AddressSanitizer·UBSan으로 실행했고 둘 다 `intrusive membership checks passed`를 출력했습니다. `-DBAD_COPY`는 Clang에서 `error: call to deleted constructor of 'IntrusiveList<Task, &Task::pending>'`로 거부됩니다. 보드 cycle 수나 heap 포함 전체 workload의 성능 비교는 측정하지 않았습니다. 객체 저장 공간과 owner/link 메모리도 전체 RAM 예산에 포함합니다.
-
-2026-11-19 추가 검사에서는 Boost 1.87.0의 실제 list hook과 Part 3-03의 pool을 함께 빌드했습니다. Event 64개 생성·고갈·unlink 후 소멸·슬롯 재사용을 ASan/UBSan으로 확인했습니다. 원시 저장소에 hook 생성 없이 enqueue하는 방식은 사용하지 않습니다.
-
-## 1차 자료
-
-- [Boost.Intrusive](https://www.boost.org/doc/libs/latest/doc/html/intrusive.html) — hook, object lifetime와 const iterator 계약
-- [C++ draft: list modifiers](https://eel.is/c++draft/list.modifiers) — 단일 iterator erase 복잡도
-- [Linux list.h](https://github.com/torvalds/linux/blob/master/include/linux/list.h) — 원형 sentinel 초기화와 C 구현 범위
+첫 줄을 먼저 확인합니다. 요청이 여덟 개라면 배열을 처음부터 끝까지 봐도 여덟 번입니다. 목록 두 개를 맞춰 두는 코드보다 틀릴 곳이 적습니다.
 
 ## 정리
 
-- Intrusive 컨테이너는 객체 안에 list link를 포함하므로 node 별도 할당이 0입니다.
-- Linux 커널의 `list_head`와 `container_of`가 전통적인 패턴입니다.
-- C++ 라이브러리로는 Boost.Intrusive와 ETL의 intrusive_list가 있습니다.
-- 서로 다른 link를 두면 다중 list 가입이 자연스럽게 가능합니다.
-- FreeRTOS의 TCB list item처럼 RTOS scheduler와 event queue에서 쓰입니다.
-- 컨테이너는 객체를 소유하지 않으므로 lifetime은 외부에서 관리해야 합니다.
+- 연결 정보를 객체 안에 두면 넣을 때 할당이 없고, 객체만 알면 찾지 않고 뺍니다.
+- 링크 하나는 목록 하나에만 들어갑니다. 두 목록에 넣으려면 링크도 둘입니다.
+- 객체가 목록에서 저절로 사라지면 두 번 넣기를, 반복이 일찍 끝나면 뺀 뒤에 다음을 묻는 코드를, 엉뚱한 값이 나오면 먼저 사라진 객체를 의심합니다.
+- 넣을 때의 검사는 두 번 넣기를, 링크의 소멸자는 먼저 사라지는 객체를 막습니다. 여러 곳에서 동시에 고치는 것은 막지 못하므로 mutex나 인터럽트 차단이 따로 필요합니다.
+- 라이브러리의 검사는 빌드 설정에 따라 사라집니다. 제품 설정에서 같은 객체를 두 번 넣어 보고 결과를 확인합니다.
+
+## 참고 자료
+
+- Linux v6.12: [`list.h`](https://github.com/torvalds/linux/blob/v6.12/include/linux/list.h), [`container_of.h`](https://github.com/torvalds/linux/blob/v6.12/include/linux/container_of.h)
+- FreeRTOS V11.2.0: [`list.c`의 `uxListRemove()`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/list.c#L217-L221) — 항목이 들어 있는 목록을 스스로 아는 구조
+- Boost.Intrusive 1.87.0: [safe hook](https://www.boost.org/doc/libs/1_87_0/doc/html/intrusive/safe_hook.html) — 넣을 때와 사라질 때의 검사, [auto-unlink hook](https://www.boost.org/doc/libs/1_87_0/doc/html/intrusive/auto_unlink_hooks.html) — 스스로 빠지는 링크와 여러 스레드에서의 한계
+- ETL 20.49.0: [`intrusive_links.h`](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/intrusive_links.h), [`intrusive_list.h`](https://github.com/ETLCPP/etl/blob/20.49.0/include/etl/intrusive_list.h)
 
 ## 관련 항목
 
-- [Part 3-01: 동적 할당 없이](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc)
-- [Part 3-03: Pool Allocator](/blog/embedded/embedded-cpp/part3-03-pool-allocator) — pool + intrusive
-- [Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library)
-- [Practical RTOS Internals](/blog/embedded/rtos/practical-internals/00-preface) — RTOS 시리즈의 학습 구성
+- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — 기반 클래스에서 `static_cast`로 실제 객체를 찾는 같은 방법
+- [Part 3-01: 동적 할당 없이](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — 펌웨어에서 누가 할당하는지 찾기
+- [Part 3-10: Ownership 모델](/blog/embedded/embedded-cpp/part3-10-ownership-model) — 목록이 빌린 객체를 누가 돌려주는지 정하기
 
 ## 다음 글
 
-[Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library)는 원소를 객체 안에 직접 담는 고정 용량 컨테이너를 다룹니다. 용량을 넘는 `push_back`이 ETL 설정마다 어떻게 되는지 실행해 봅니다.
+[Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library) — 원소를 객체 안에 직접 담는 고정 용량 컨테이너를 봅니다. 용량을 넘는 `push_back`이 설정마다 어떻게 되는지 실행해 봅니다.

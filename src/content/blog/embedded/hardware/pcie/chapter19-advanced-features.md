@@ -637,14 +637,14 @@ AtomicOp는 길에 있는 포트 하나만 지원하지 않아도 실패하고, 
 - AtomicOp는 장치 드라이버가 켜며 switch와 root port가 모두 지원해야 합니다.
 - LTR은 펌웨어가, TPH는 커널 버전이 막을 수 있습니다. 10-bit Tag는 PCI 코어가 켜지 않고, Lane Margining은 켜는 것이 아니라 재는 것입니다.
 
-이 장으로 PCIe Deep Dive 시리즈를 마칩니다. 막히는 증상이 있으면 [Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting)의 시나리오에서 출발하면 필요한 장으로 이어집니다.
+이 장으로 PCIe Deep Dive 시리즈를 마칩니다. 막히는 증상이 있으면 [Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting)의 다섯 질문에서 출발하면 필요한 장으로 이어집니다.
 
 ## 관련 항목
 
 - [Ch 6: Power Management](/blog/embedded/hardware/pcie/chapter06-power-management) — LTR이 쓰이는 L1 PM Substates, L0p와 비교할 L0s·L1
 - [Ch 11: DMA·IOMMU](/blog/embedded/hardware/pcie/chapter11-linux-dma) — ATS·PRI·PASID의 역할과 IOMMU group
 - [Ch 12: Virtualization I](/blog/embedded/hardware/pcie/chapter12-virtualization-1) — group 단위로 장치를 VFIO에 넘기는 방법과 거절되는 조건
-- [Ch 16: Troubleshooting](/blog/embedded/hardware/pcie/chapter16-troubleshooting) — 커널은 켰다는데 레지스터가 그대로인 다른 사례
+- [Ch 16: Troubleshooting](/blog/embedded/hardware/pcie/chapter16-troubleshooting) — 장치가 동작하지 않을 때 묻는 순서
 - [CXL Internals Ch 7: CXL.cache](/blog/embedded/hardware/cxl/chapter07-cxl-cache) — AtomicOps로 충분한 경우와 그렇지 않은 경우
 - [Ch 18: Register Maps](/blog/embedded/hardware/pcie/chapter18-register-maps) — ACS와 LTR의 비트 위치
 

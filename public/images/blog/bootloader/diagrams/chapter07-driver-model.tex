@@ -6,56 +6,35 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
+% Sources: U-Boot v2024.04
+%   drivers/core/root.c dm_scan_fdt_node(), drivers/core/lists.c lists_bind_fdt()
+%   drivers/core/device.c device_probe(), drivers/core/dump.c show_devices()
 \begin{tikzpicture}[blog,
-  box/.style={cls, minimum width=66mm, text width=62mm, minimum height=15mm, align=center, font=\sffamily\footnotesize, inner sep=4pt},
-  uclassB/.style={box, fill=absfill, draw=absbord},
-  driverB/.style={box, fill=impfill, draw=impbord},
-  devB/.style={box, fill=hifill, draw=hibord, minimum width=50mm, text width=46mm},
-  stg/.style={cls, minimum width=46mm, text width=42mm, minimum height=14mm, align=center, font=\sffamily\footnotesize, inner sep=4pt},
-  rel/.style={font=\sffamily\scriptsize, text=mutec, fill=white, inner sep=1.5pt},
-  hdr/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+  stg/.style={cls, minimum width=46mm, text width=42mm, minimum height=17mm, inner sep=4pt},
+  res/.style={cls, minimum width=46mm, text width=42mm, minimum height=17mm, inner sep=4pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center}
 ]
+\node[stg, draw=absbord, fill=absfill] (dt) at (0,0)
+  {\textbf{DT 노드}\\[2pt]\texttt{compatible}, \texttt{reg}};
+\node[stg, draw=clibord, fill=clifill] (bind) at (7.4,0)
+  {\textbf{bind}\\[2pt]드라이버와 짝을 지어\\[2pt]\texttt{udevice}를 만듦};
+\node[stg, draw=impbord, fill=impfill] (probe) at (14.8,0)
+  {\textbf{probe}\\[2pt]부모부터 켜고\\[2pt]하드웨어를 초기화};
 
-% ── Part 1: three elements ──
-\node[hdr] at (-3.0, 9.4) {세 요소의 관계 (같은 MMC driver를 쓰는 controller 두 개)};
+\draw[flow] (dt) -- node[lab, above]{부팅할 때} (bind);
+\draw[flow] (bind) -- node[lab, above]{처음\\[2pt]쓸 때} (probe);
 
-\node[uclassB] (uc) at (4.5, 7.6) {%
-  \textbf{uclass} — 같은 종류 device의 공통 interface\\[2pt]
-  \scriptsize 예: \texttt{UCLASS\_MMC}, \texttt{UCLASS\_GPIO}};
+\node[res, draw=warnbord, fill=warnfill] (o1) at (0,-4.2)
+  {\textbf{줄이 없음}\\[2pt]비활성 노드, 드라이버 없음,\\[2pt]부모가 bind되지 않음};
+\node[res, draw=neutbord, fill=neutfill] (o2) at (7.4,-4.2)
+  {\textbf{\texttt{[\ \ \ ]}}\\[2pt]아직 쓰지 않았거나\\[2pt]probe에 실패함};
+\node[res, draw=okbord, fill=okfill] (o3) at (14.8,-4.2)
+  {\textbf{\texttt{[ + ]}}\\[2pt]probe 성공. 칩의 응답은\\[2pt]드라이버마다 다름};
 
-\node[devB] (d0) at (0.5, 4.6) {%
-  \textbf{device} (\texttt{udevice})\\[2pt]
-  MMC controller 0의 instance};
-\node[devB] (d1) at (8.5, 4.6) {%
-  \textbf{device} (\texttt{udevice})\\[2pt]
-  MMC controller 1의 instance};
-
-\node[driverB] (drv) at (4.5, 1.6) {%
-  \textbf{driver} — hardware-specific 동작 구현\\[2pt]
-  \scriptsize 하나의 구현을 여러 instance가 사용};
-
-\draw[uses] (d0) -- node[rel] {소속} (uc);
-\draw[uses] (d1) -- node[rel] {소속} (uc);
-\draw[uses] (d0) -- node[rel] {사용} (drv);
-\draw[uses] (d1) -- node[rel] {사용} (drv);
-
-% ── Part 2: bind and probe ──
-\node[hdr] at (-3.0, -0.6) {DT 구성에서 device가 쓸 수 있게 되기까지};
-
-\node[stg, draw=prpbord, fill=prpfill] (dt) at (-0.5, -2.4) {%
-  \textbf{DT node}\\[2pt]
-  \texttt{compatible} $\leftrightarrow$\\[2pt] driver의 matching data};
-\node[stg, draw=clibord, fill=clifill] (bind) at (4.5, -2.4) {%
-  \textbf{bind}\\[2pt]
-  instance와 부모-자식 관계를\\[2pt] driver model에 등록};
-\node[stg, draw=impbord, fill=impfill] (probe) at (9.5, -2.4) {%
-  \textbf{probe}\\[2pt]
-  driver와 관련 자원을 초기화해\\[2pt] 사용 가능 상태로};
-
-\draw[flow] (dt) -- (bind);
-\draw[flow] (bind) -- (probe);
-
-\node[caption, text width=150mm] at (4.5, -4.0) {probe 시점은 uclass lookup, \texttt{DM\_FLAG\_PROBE\_AFTER\_BIND}, 단계별 초기화 정책에 따라 달라집니다.\\[2pt] bind가 됐다고 해서 clock·reset·pinctrl·parent bus까지 정상이라는 뜻은 아닙니다.};
-
+\draw[alt] (dt) -- node[lab, right=1mm]{짝을 못 찾음} (o1);
+\draw[flow] (bind) -- node[lab, left=1mm]{성공} (o2);
+\draw[flow] (probe) -- node[lab, right=1mm]{성공} (o3);
+\draw[alt] (probe.south west) -- node[lab, above left=0mm and -1mm]{실패} (o2.north east);
+\node[lab, anchor=east] at (-2.8,-4.2) {\textbf{\texttt{dm tree}}\\[2pt]에 보이는 것};
 \end{tikzpicture}
 \end{document}

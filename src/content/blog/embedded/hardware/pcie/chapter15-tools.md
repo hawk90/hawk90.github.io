@@ -154,7 +154,7 @@ software 주입은 링크 reset 같은 실제 동작까지 일으키지만, 장�
 
 ## 다음 편
 
-[Ch 16: Troubleshooting — 시나리오북](/blog/embedded/hardware/pcie/chapter16-troubleshooting)에서 이 시리즈에서 실제로 만난 증상들을 진단 순서로 묶습니다.
+[Ch 16: Troubleshooting — 시나리오북](/blog/embedded/hardware/pcie/chapter16-troubleshooting)에서는 장치가 동작하지 않을 때 무엇부터 물을지 순서를 정하고, 그 순서대로 묻는 스크립트를 만듭니다.
 
 ## 관련 항목
 

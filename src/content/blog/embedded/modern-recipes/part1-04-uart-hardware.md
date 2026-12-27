@@ -2,7 +2,7 @@
 title: "UART 하드웨어 동작 분석 — Baud Rate·Framing·FIFO"
 slug: "embedded/modern-recipes/part1-04-uart-hardware"
 date: 2026-04-10T09:04:00
-description: "STM32H7 USART를 기준으로 프레임 형식별 수신 허용 오차, 16x oversampling 샘플 위치, BRR 반올림 오차, 내부 RC 클럭으로 통신할 수 있는지, 16단 FIFO 임계값과 receiver timeout을 계산합니다."
+description: "크리스털 없는 STM32H743 보드로 UART 통신을 해도 되는지 계산으로 답합니다. 수신기가 비트를 읽는 자리에서 오차 한도가 나오는 이유, 연달아 보낼 때만 깨지는 이유, FE와 ORE로 원인을 가르는 법, 16칸 FIFO의 임계값을 정하는 법을 다룹니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 4
 tags: [recipes, uart, hw-basics]
@@ -12,147 +12,318 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"UART 수신기는 start bit의 falling edge를 기준으로 비트 가운데를 샘플링하므로, 양쪽 클럭 오차와 baud 양자화 오차의 합이 수신기 허용 오차보다 작아야 합니다."**
+> **"UART 수신기는 start 비트에서 한 번 시계를 맞추고 stop 비트까지 자기 클록만 믿고 읽습니다. 그래서 두 보드의 속도 차이가 한 글자 안에서 비트 반 개보다 적게 쌓여야 합니다."**
 
-계산은 모두 STM32H743 USART 하나를 기준으로 합니다. C로 레지스터 비트를 읽고 쓸 줄 알고, 주변장치가 버스 클럭과 따로 커널 클럭을 받는다는 것을 아는 독자를 가정합니다.
+## 어떤 상황에서 쓰나
 
-## 이 글의 기준
+STM32H743 보드에서 부품값을 아끼려고 크리스털을 뺐습니다. 클록은 칩 안의 RC 발진기인 HSI로 만듭니다. 책상 위에서 PC와 115200 baud로 잘 통신했습니다. 그런데 같은 보드 두 장을 서로 연결해 뜨거운 기계 옆에 두었더니, 1초에 한 글자씩 보내는 생존 신호는 늘 맞는데 이어서 쏟아내는 로그에서는 글자가 깨집니다.
 
-- 수신기 동작·허용 오차·레지스터: [RM0433 Rev 9](https://www.st.com/resource/en/reference_manual/rm0433-stm32h742-stm32h743753-and-stm32h750-value-line-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) 48장 USART
-- HSI 정확도: [DS12110 Rev 11](https://www.st.com/resource/en/datasheet/stm32h743vi.pdf) (STM32H742xI/G·STM32H743xI/G 데이터시트) Table 37, p.128
-- 레지스터 비트 이름: [cmsis-device-h7 v1.9.0 `stm32h743xx.h`](https://github.com/STMicroelectronics/cmsis-device-h7/blob/v1.9.0/Include/stm32h743xx.h)
-- 커널 클럭: HSI 64 MHz를 USART1 커널 클럭으로 고르고(RCC `USART16SEL` = 011 `hsi_ker_ck`, RM0433 p.417) USART 프리스케일러는 분주하지 않는다고 둡니다. 아래 계산의 `usart_ker_ck_pres`는 모두 64 MHz입니다.
-- 쪽수·표 번호는 2026-10-11에 위 판과 대조했습니다.
+이 글은 이 보드를 끝까지 따라가며 세 가지에 답합니다.
 
-## 프레임 형식과 허용 오차 표의 행
+- 내부 RC로 통신해도 되는가? 어떤 조건까지 되는가?
+- 왜 한 글자씩 보내면 되고 이어서 보내면 깨지는가?
+- 속도를 올리면 FIFO(받은 글자를 모아 두는 하드웨어 버퍼)를 어떻게 설정해야 글자를 놓치지 않는가?
 
-![UART 8N1 frame — start + 8 data + stop](/images/blog/modern-recipes/diagrams/part1-04-uart-frame-8n1.svg)
+[1-02](/blog/embedded/modern-recipes/part1-02-clock-timing)는 STM32F407로 오차가 어디서 생기는지 봤습니다. 이번에는 HSI의 온도 범위가 통신이 될 만큼 좁고 FIFO도 있는 STM32H743을 씁니다. 레지스터를 읽고 쓸 줄 알면 충분합니다.
 
-STM32 USART는 `CR1`의 M 비트와 `PCE`로 프레임 형식을 정합니다(Table 408, p.2042). parity 비트는 데이터 비트 자리 하나를 차지하므로, 8비트 데이터에 parity를 붙이면 M을 01로 올려야 합니다.
+## 한 글자의 모양
 
-| 형식 | M[1:0] | `PCE` | 문자 길이 (start·stop 1비트 포함) |
-| --- | :---: | :---: | ---: |
-| 8N1 | 00 | 0 | 10비트 |
-| 8E1·8O1 | 01 | 1 | 11비트 |
+![8N1 프레임. 쉬는 선은 1이고, start 비트 0 다음에 데이터 8비트가 LSB부터 나오고 stop 비트 1로 끝난다](/images/blog/modern-recipes/diagrams/part1-04-uart-frame-8n1.svg)
 
-M = 01에 `PCE` = 0이면 9비트 데이터, M = 10이면 7비트 데이터입니다. stop bit 수는 `CR2`의 `STOP`으로 고릅니다(10 = 2 stop bit, p.2076). 2 stop bit에서도 수신기는 첫 stop bit만 8·9·10번째 샘플로 검사하고, 두 번째 stop bit에는 framing 검사를 하지 않습니다(p.2034). 허용 오차 표를 고르는 조건에도 stop bit 수는 들어 있지 않습니다(p.2036).
+8N1은 데이터 8비트, 패리티 없음, stop 1비트입니다. start 비트까지 더하면 한 글자가 10비트입니다. 데이터는 가장 낮은 비트(LSB)부터 나갑니다. 패리티를 붙인 8E1과 8O1은 11비트입니다.
 
-수신기가 예상한 시점에 stop bit를 인식하지 못하면 framing error(`FE`)를 세웁니다. RM0433은 원인으로 동기 이탈과 과도한 노이즈를 듭니다(48.5.6, p.2033).
+STM32에서는 패리티가 데이터 자리 하나를 차지합니다. 그래서 8E1을 쓰려면 `CR1`의 `PCE`를 켜면서 `M`도 01(9비트)로 올립니다. `M`을 그대로 두면 데이터가 7비트로 줄어 상대와 맞지 않습니다.
 
-## 수신기는 어디서 샘플링하나
+클록 선은 없습니다. 수신기가 시간을 맞출 기회는 start 비트가 1에서 0으로 떨어지는 순간뿐입니다.
 
-![UART 16x oversampling — start bit 확인, 3·5·7번째와 8·9·10번째 샘플 묶음](/images/blog/modern-recipes/diagrams/part1-04-uart-oversampling.svg)
+## 수신기는 어디를 읽나
 
-oversampling 16(`OVER8` = 0)이면 비트 하나를 16개 샘플로 나눕니다. falling edge 뒤 수신기는 3·5·7번째와 8·9·10번째 샘플을 묶음별로 확인하고, 두 묶음 모두 셋 중 둘 이상이 0이어야 start bit로 받아들입니다. 어느 묶음이든 셋 중 둘만 0이었으면 받아들이되 noise 플래그(`NE`)를 세우고, 조건을 못 채우면 플래그 없이 idle로 돌아갑니다(48.5.6, p.2027~2028).
+수신기는 비트 하나를 16조각으로 나눠 셉니다(`OVER8` = 0). 떨어지는 순간을 본 뒤 먼저 그것이 진짜 start 비트인지 확인합니다.
 
-데이터 비트는 `CR3`의 `ONEBIT`로 방법을 고릅니다(p.2032). `ONEBIT` = 0이면 비트 가운데 세 샘플의 다수결이고, 세 값이 일치하지 않으면 `NE`를 세웁니다. `ONEBIT` = 1이면 가운데 샘플 하나만 봅니다. 수신기는 송신 측 클럭을 받지 않으므로, 이 샘플 시점이 송신 측 비트 가운데에서 얼마나 벗어나도 되는지가 다음 절의 허용 오차입니다.
+![비트 하나를 16개로 나눈 start 비트. 3, 5, 7번째 표본과 8, 9, 10번째 표본의 두 묶음에서 각각 둘 이상이 0이어야 start 비트로 받는다](/images/blog/modern-recipes/diagrams/part1-04-uart-oversampling.svg)
 
-## 허용 오차: 3.33% 안에 무엇이 들어가나
+데이터 비트와 stop 비트는 가운데의 8, 9, 10번째 표본을 읽어 많은 쪽을 값으로 씁니다. 세 값이 갈리면 `NE`(noise) 플래그가 섭니다. stop 비트 자리가 1이 아니면 `FE`(framing error)가 섭니다.
 
-RM0433 48.5.8(p.2035~2036)은 송신기 오차 DTRA(송신 측 발진기 포함), 수신기 baud 양자화 오차 DQUANT, 수신 측 발진기 편차 DREC, 전송선 오차 DTCL(트랜시버의 상승·하강 지연 비대칭 등)의 합이 허용 오차보다 작아야 한다고 정합니다. 저전력 모드에서 깨어나며 받을 때는 DWU가 더해집니다.
+여기서 오차의 한도가 나옵니다. 두 보드의 속도가 다르면 읽는 자리가 비트마다 조금씩 밀리고, 가장 많이 밀리는 곳은 마지막인 stop 비트입니다.
 
-허용 오차는 문자 길이(M), `OVER8`, BRR 하위 4비트, `ONEBIT`로 정해집니다. `OVER8` = 0일 때 값은 다음과 같습니다(Table 406 p.2036, Table 407 p.2037).
+![속도가 같으면 표본 셋이 모든 비트의 가운데에 있다. 보내는 쪽이 5% 빠르면 비트마다 어긋남이 쌓여 stop 비트에서는 마지막 두 표본이 다음 글자로 넘어간다](/images/blog/modern-recipes/diagrams/part1-04-sample-drift.svg)
 
-| 형식 (M) | BRR[3:0] | `ONEBIT` = 0 | `ONEBIT` = 1 |
-| --- | --- | ---: | ---: |
-| 8N1 (00) | = 0000 (Table 406) | 3.75% | 4.375% |
-| 8N1 (00) | ≠ 0000 (Table 407) | 3.33% | 3.88% |
-| 8E1·8O1 (01) | = 0000 (Table 406) | 3.41% | 3.97% |
-| 8E1·8O1 (01) | ≠ 0000 (Table 407) | 3.03% | 3.53% |
+stop 비트의 가운데는 시작에서 9.5비트 떨어져 있습니다. 여기서 반 비트를 벗어나면 이웃 비트를 읽으므로 한도는 어림잡아 0.5 ÷ 9.5 = 5.3%입니다. 실제로는 표본이 셋이고 시작을 알아차리는 데도 최대 1/16비트가 늦으므로 더 작습니다. ST가 보장하는 값은 다음과 같습니다(RM0433 48.5.8절, `OVER8` = 0).
 
-같은 조건에서 11비트 문자(M = 01)의 허용 오차가 10비트 문자(M = 00)보다 작습니다. `OVER8` = 1(8x oversampling)이면 값이 더 줄어 8N1, `ONEBIT` = 0에서 2.50%(BRR[3:0] = 0000)와 2%(≠ 0000)입니다. 아래 예는 모두 `ONEBIT` = 0이고 BRR 하위 4비트가 0이 아니므로 기준은 8N1 3.33%, 8E1 3.03%입니다.
+| 형식 | `BRR`의 아래 4비트 | `ONEBIT` = 0 | `ONEBIT` = 1 |
+|---|---|---:|---:|
+| 8N1 (10비트) | 0이 아님 | **3.33%** | 3.88% |
+| 8N1 (10비트) | 0 | 3.75% | 4.375% |
+| 8E1, 8O1 (11비트) | 0이 아님 | **3.03%** | 3.53% |
+| 8E1, 8O1 (11비트) | 0 | 3.41% | 3.97% |
 
-## BRR: 버림이 아니라 반올림
+글자가 길수록 더 많이 쌓이므로 한도가 작습니다. `ONEBIT`를 1로 두면 가운데 표본 하나만 봐서 한도가 늘지만, 잡음을 다수결로 거르지 못합니다. 8조각으로 나누는 `OVER8` = 1은 8N1에서 2%까지 줄어듭니다.
 
-`OVER8` = 0이면 baud = `usart_ker_ck_pres` / USARTDIV이고(48.5.7, p.2034) BRR에는 USARTDIV를 그대로 씁니다. USARTDIV는 16 이상이어야 합니다(p.2035). 정수 나눗셈은 나머지를 버리므로 BRR이 작아지고, 실제 baud는 나누어떨어지지 않는 한 목표보다 높은 쪽으로 어긋납니다.
+## 연달아 보낼 때만 깨지는 이유
 
-```c
-/* usart_ker_ck_pres = 64 MHz, OVER8 = 0, target 115200 baud */
-USART1->BRR = 64000000U / 115200U;                  /* 555 = 0x22B -> 115315 baud, +0.10% */
-USART1->BRR = (64000000U + 115200U / 2) / 115200U;  /* 556 = 0x22C -> 115108 baud, -0.08% */
+그림의 아래쪽을 다시 봅니다. 읽는 자리가 stop 비트를 지나쳤을 때 거기에 무엇이 있을까요? 바로 다음 글자가 이어지면 그 글자의 start 비트인 0이 있습니다. 다음 글자가 없으면 쉬는 선의 1이 있으므로 아무 일도 없습니다.
+
+위의 읽는 규칙을 그대로 옮긴 모델로 확인합니다. `T=25.0` 줄을 80글자만큼 보내되, 한 번은 빈틈없이, 한 번은 글자마다 1비트를 쉬며 보냅니다.
+
+```python title="uart_rx.py"
+MSG = b"T=25.0\r\n"
+
+def level(t, gap, count):
+    """RX level at time t, counted in transmitter bits from the first start bit."""
+    if t < 0 or t >= count * (10 + gap):
+        return 1                        # idle line
+    n, bit = divmod(t, 10 + gap)
+    if bit < 1:
+        return 0                        # start bit
+    if bit < 9:
+        return MSG[int(n) % len(MSG)] >> int(bit - 1) & 1   # D0 first
+    return 1                            # stop bit, then the pause
+
+def receive(error, gap, count, phase):
+    """error = how much faster the transmitter is than the receiver (0.03 = 3%)."""
+    step = (1 + error) / 16             # one receiver sample, in transmitter bits
+    at = lambda i: level((i + phase) * step - 1, gap, count)
+    k, out, framing = 0, [], 0
+    while k * step - 1 < count * (10 + gap):
+        if not (at(k) == 1 and at(k + 1) == 0):
+            k += 1                      # wait for a falling edge
+            continue
+        k += 1                          # sample 1 of the start bit
+        bits = [sum(at(k + 16 * b + s) for s in (7, 8, 9)) >= 2 for b in range(10)]
+        out.append(sum(bits[1 + i] << i for i in range(8)))
+        framing += not bits[9]          # the stop bit was read as 0
+        k += 16 * 9 + 9                 # sample 10 of the stop bit
+    return bytes(out), framing
+
+def verdict(error, gap, count=80, phases=16):
+    want = (MSG * count)[:count]
+    runs = [receive(error, gap, count, p / phases) for p in range(phases)]
+    return ("ok " if all(got == want for got, _ in runs) else "BAD",
+            sum(f for _, f in runs))
+
+if __name__ == "__main__":
+    print(" error   back to back   1 bit pause     (BAD: a wrong byte, FE: framing errors)")
+    for percent in (-6, -5, -4, -3.33, 0, 3.33, 4, 5, 6):
+        a, b = verdict(percent / 100, 0), verdict(percent / 100, 1)
+        print(f"{percent:+5.2f}%   {a[0]} FE {a[1]:4}    {b[0]} FE {b[1]:4}")
+    print(receive(0.045, 0, 16, 0.3)[0])
+    print(receive(0.045, 1, 16, 0.3)[0])
 ```
 
-ST HAL도 [`UART_DIV_SAMPLING16`](https://github.com/STMicroelectronics/stm32h7xx-hal-driver/blob/v1.9.0/Inc/stm32h7xx_hal_uart.h#L1198)에서 `baud / 2`를 더해 반올림합니다(stm32h7xx-hal-driver v1.9.0). 64 MHz에서 자주 쓰는 baud를 반올림한 BRR과 그 DQUANT, 그리고 8N1로 쉬지 않고 보낼 때의 전송 시간은 다음과 같습니다.
+`python3 uart_rx.py`의 출력입니다. `FE`는 시작 시점을 16가지로 바꿔 보낸 1,280글자 가운데 `FE`가 선 개수입니다.
 
-| Baud | 비트 시간 | 1 KiB 전송 | BRR | DQUANT |
-| --- | ---: | ---: | ---: | ---: |
-| 9600 | 104.2 µs | 1.07 s | 6667 (0x1A0B) | −0.005% |
-| 115200 | 8.68 µs | 88.9 ms | 556 (0x22C) | −0.08% |
-| 921600 | 1.085 µs | 11.1 ms | 69 (0x45) | +0.64% |
-| 3000000 | 0.333 µs | 3.41 ms | 21 (0x15) | +1.59% |
-
-1 KiB 전송 시간은 1024바이트 × 10비트 / baud입니다. 3 Mbaud에서는 BRR이 21로 작아져 DQUANT가 +1.59%입니다. 상대편이 정확히 3 Mbaud로 보낸다면 클럭 오차가 없어도 8N1 허용 오차 3.33% 중 1.59%를 양자화가 먼저 쓰고, 남는 여유는 1.74%p입니다. 양쪽이 같은 주파수의 클럭과 같은 BRR을 쓰면 양자화 오차는 양쪽이 같아 상쇄됩니다. `OVER8` = 0에서 64 MHz로 낼 수 있는 최대 baud는 64 MHz / 16 = 4 Mbaud입니다.
-
-## 내부 RC(HSI)로 통신해도 되나
-
-DS12110 Rev 11 Table 37(p.128)의 HSI 특성입니다.
-
-| 항목 | 조건 | Min | Max |
-| --- | --- | ---: | ---: |
-| f_HSI | V_DD = 3.3 V, T_J = 30 °C (생산 시험) | 63.7 MHz | 64.3 MHz |
-| 온도 드리프트 (기준 64 MHz) | T_J = −20 ~ 105 °C (특성 평가) | −1% | +1% |
-| 온도 드리프트 (기준 64 MHz) | T_J = −40 °C ~ T_J max (특성 평가) | −2% | +1% |
-| 전압 드리프트 (기준 3.3 V) | V_DD = 1.62 ~ 3.6 V | −0.12% | +0.03% |
-
-30 °C 편차는 ±0.3 MHz / 64 MHz = ±0.47%입니다. 표는 온도 드리프트의 기준을 64 MHz라고만 적고, 그 값에 30 °C 편차가 이미 들어 있는지는 적지 않습니다. 그래서 세 항목을 같은 방향으로 더한 보수적인 합을 기준으로 씁니다. T_J = −40 °C ~ T_J max에서 HSI 편차는 −2.59% ~ +1.50%, T_J = −20 ~ 105 °C에서는 −1.59% ~ +1.50%입니다.
-
-115200 baud(BRR 556, DQUANT −0.08%), `ONEBIT` = 0, DTCL 제외로 판정하면 다음과 같습니다. 한쪽만 HSI인 경우는 상대편 클럭 오차를 0으로 둡니다. 양쪽 모두 HSI이고 같은 BRR을 쓰면 양자화 오차가 상쇄되므로, 합은 한쪽 +최대 편차와 다른 쪽 −최대 편차의 차이입니다. 아래 표는 RM0433의 오차 항목을 더하는 예산 계산이며 정확한 baud 비 자체는 아닙니다. 주어진 HSI 항목을 독립적으로 합한다는 가정과 DTCL=0 조건이 있으므로 보드 통신 보장으로 해석하지 않습니다.
-
-| 구성 | T_J | 최악 편차 | 8N1 (3.33%) | 8E1·8O1 (3.03%) |
-| --- | --- | ---: | --- | --- |
-| 한쪽만 HSI | −40 °C ~ T_J max | 2.67% | 통과, 여유 0.66%p | 통과, 여유 0.36%p |
-| 양쪽 HSI | −40 °C ~ T_J max | 4.09% | 실패 | 실패 |
-| 양쪽 HSI | −20 ~ 105 °C | 3.09% | 통과, 여유 0.24%p | 실패 |
-
-30 °C 편차가 온도 드리프트에 이미 들어 있다고 보면 전 온도 범위 양쪽 HSI의 차이는 3.15%가 되어, 8N1에서 여유 0.18%p로 통과하고 8E1·8O1에서는 여전히 실패합니다. 트랜시버나 긴 배선이 끼면 DTCL이 위 여유에서 더 빠집니다. 정확한 상대 baud 비는 `(1 + e_tx) / (1 + e_rx)`입니다. 같은 가정의 전 온도·좁은 온도 양쪽 HSI 최대 비 차이는 각각 약 4.20%·3.14%이고, 초기 편차를 제외한 경우도 약 3.22%이므로 표의 단순 차이를 그대로 정확한 여유로 쓰지 않습니다.
-
-## FIFO: 16단, 임계값, receiver timeout
-
-STM32H7 USART의 TX·RX FIFO는 각각 16단입니다(RM0433 48.4 Table 402, p.2018, HAL의 [`RX_FIFO_DEPTH 16U`](https://github.com/STMicroelectronics/stm32h7xx-hal-driver/blob/v1.9.0/Src/stm32h7xx_hal_uart_ex.c#L63)). `CR3`의 `RXFTCFG`로 RXFIFO가 깊이의 1/8·1/4·1/2·3/4·7/8에 이르거나 가득 찰 때 `RXFT` 인터럽트를 낼 수 있습니다(p.2078). `FIFOEN`은 `UE` = 0일 때만 쓸 수 있습니다(p.2071).
-
-아래 코드는 클럭·GPIO AF·PRESC·OVER8·문자 형식과 RE 설정을 이미 마친 USART의 FIFO 설정 발췌입니다. 실행 중 수신을 멈춘 상태에서 적용하고 NVIC/ISR·DMA 구성은 별도로 준비합니다. OVRDIS=1이면 FIFO를 우회하므로 FIFO 수신에는 이를 꺼 둡니다.
-
-임계값에 못 미치는 버스트 꼬리는 `RXFT`를 세우지 못하고 FIFO에 남습니다. 이 꼬리는 receiver timeout으로 읽습니다. `CR2`의 `RTOEN`을 켜면 마지막 문자 뒤 RX 선이 `RTOR`에 적은 비트 수만큼 조용할 때 `RTOF`가 서고, `CR1`의 `RTOIE`가 켜져 있으면 인터럽트가 납니다(48.5.16 p.2049, `RTOR` p.2084). RM0433의 Modbus 예는 이 시간을 2문자로 잡습니다(p.2041). 8N1이면 20비트입니다.
-
-```c
-USART1->CR1 &= ~USART_CR1_UE;          /* FIFOEN is writable only while UE = 0 */
-USART1->CR1 |= USART_CR1_FIFOEN;
-USART1->CR3 &= ~USART_CR3_OVRDIS;       /* OVRDIS bypasses RXFIFO */
-USART1->CR3 = (USART1->CR3 & ~USART_CR3_RXFTCFG)
-            | (0x2U << USART_CR3_RXFTCFG_Pos);   /* 010: 1/2 of depth = 8 entries */
-USART1->CR3 |= USART_CR3_RXFTIE;
-USART1->RTOR = 20U;                     /* 2 characters of 8N1 = 20 bit times */
-USART1->CR2 |= USART_CR2_RTOEN;
-USART1->CR1 |= USART_CR1_RTOIE;
-USART1->CR1 |= USART_CR1_UE;
+```text
+ error   back to back   1 bit pause     (BAD: a wrong byte, FE: framing errors)
+-6.00%   BAD FE 1280    BAD FE 1280
+-5.00%   ok  FE    0    ok  FE    0
+-4.00%   ok  FE    0    ok  FE    0
+-3.33%   ok  FE    0    ok  FE    0
++0.00%   ok  FE    0    ok  FE    0
++3.33%   ok  FE    0    ok  FE    0
++4.00%   BAD FE  378    ok  FE    0
++5.00%   BAD FE  511    ok  FE    0
++6.00%   BAD FE  608    BAD FE    0
+b'TO\xa6\x93\tj\nU\x925\tj\n'
+b'T=25.0\r\nT=25.0\r\n'
 ```
 
-이 절의 BRR 두 줄과 위 FIFO 설정은 한 함수로 묶어 `cmsis-device-h7` v1.9.0 헤더로 경고 없이 빌드했습니다(`arm-none-eabi-gcc` 16.2.0). 비트 이름이 모두 이 헤더에 있다는 확인이고, 보드에서 실행하지는 않았습니다.
+보내는 쪽이 4% 빠르면 빈틈없이 보낼 때만 깨집니다. 마지막 두 줄은 4.5%에서 받은 내용입니다. 첫 글자 `T`는 맞았는데 뒤가 무너졌습니다. stop 비트 자리에서 이미 다음 start 비트에 들어가 버려, 그 글자의 중간에서 떨어지는 곳을 시작으로 잘못 잡기 때문입니다. **한 글자씩 보내면 멀쩡하고 로그를 쏟으면 깨지는** 증상이 이것입니다.
+
+가르는 것은 메시지의 길이가 아니라 **글자 사이의 틈**입니다. 같은 모델로 짧은 메시지를 보내며 시작 시점을 64가지로 바꿔 봤습니다. 온전히 받은 횟수입니다.
+
+| 메시지 | 4% 빠름, 빈틈없이 | 4.5% 빠름, 빈틈없이 | 둘 다, 1비트씩 쉬며 |
+|---:|---:|---:|---:|
+| 1글자 | 64 | 64 | 64 |
+| 2글자 | 54 | 7 | 64 |
+| 4글자 | 35 | 0 | 64 |
+| 8글자 | 0 | 0 | 64 |
+
+네 글자짜리 명령도 이어서 보내면 깨집니다. 짧은 명령 몇 번이 통과했다고 안심할 수 없습니다. 한도인 3.33%에서는 여덟 글자를 빈틈없이 보내도 64번 모두 온전했습니다.
+
+보내는 쪽이 느릴 때는 다릅니다. −6%에서는 쉬어도 모든 글자에 `FE`가 섭니다. stop 비트 자리에서 아직 마지막 데이터 비트를 읽는데, ASCII 글자는 그 비트가 늘 0입니다.
+
+이 모델은 읽는 규칙만 옮긴 것입니다. 깨지기 시작하는 값은 표의 3.33%보다 조금 크게 나오며, 잡음과 신호의 기울기가 들어가지 않습니다. 설계에는 표의 값을 씁니다.
+
+## 내부 RC로 통신해도 되나
+
+표의 한도 안에 다음이 모두 들어가야 합니다. 보내는 쪽 클록의 오차, 받는 쪽 클록의 오차, `BRR`을 정수로 만들며 생긴 오차, 선로와 트랜시버가 신호의 폭을 바꾸는 오차입니다.
+
+### 발진기의 오차
+
+HSI의 데이터시트 값입니다(DS12110 Rev 11 Table 37).
+
+| 항목 | 조건 | 최소 | 최대 |
+|---|---|---:|---:|
+| 주파수 | 3.3 V, 30 °C | 63.7 MHz (−0.47%) | 64.3 MHz (+0.47%) |
+| 온도에 따른 변화 | −20~105 °C | −1% | +1% |
+| 온도에 따른 변화 | −40 °C~최고 온도 | −2% | +1% |
+| 전압에 따른 변화 | 1.62~3.6 V | −0.12% | +0.03% |
+
+온도는 공기가 아니라 칩 내부의 온도(T_J)입니다. 가장 나쁜 경우를 보려고 셋을 같은 방향으로 더합니다. −20~105 °C에서는 −1.59~+1.50%, 전체 온도에서는 −2.59~+1.50%입니다. 데이터시트는 온도에 따른 변화에 30 °C에서의 편차 ±0.47%가 이미 들어 있는지 밝히지 않습니다. 여기서는 들어 있지 않다고 보고 큰 쪽으로 계산합니다.
+
+### BRR의 오차
+
+`BRR`은 커널 클록을 baud로 나눈 값입니다. 커널 클록은 USART가 비트의 길이를 재는 클록으로, STM32H7에서는 레지스터를 읽고 쓰는 버스 클록과 따로 고릅니다. 이 글에서는 HSI를 넣습니다. 버리지 말고 반올림합니다. 64 MHz에서는 이렇게 됩니다.
+
+| baud | `BRR` | 실제 속도의 오차 |
+|---:|---:|---:|
+| 9600 | 6667 | −0.005% |
+| 115200 | 556 | −0.08% |
+| 921600 | 69 | +0.64% |
+| 3000000 | 21 | +1.59% |
+
+빠를수록 `BRR`이 작아져 오차가 커집니다. 3 Mbaud에서는 클록이 정확해도 한도의 절반 가까이를 여기서 씁니다. 반대로 두 보드가 같은 클록과 같은 `BRR`을 쓰면 둘이 같은 만큼 틀리므로 이 오차는 서로 지워집니다.
+
+### 판정
+
+115200 baud, `ONEBIT` = 0입니다. 선로의 오차는 0, PC 쪽 변환기는 정확하다고 놓고 더했습니다.
+
+| 연결 | 칩 온도 | 속도 차이의 합 | 8N1 (3.33%) | 8E1 (3.03%) |
+|---|---|---:|---|---|
+| HSI 보드 ↔ PC | 전체 | 2.67% | 됨, 0.66%p 남음 | 됨, 0.36%p 남음 |
+| HSI 보드 ↔ HSI 보드 | −20~105 °C | 3.09% | 됨, 0.24%p 남음 | **안 됨** |
+| HSI 보드 ↔ HSI 보드 | 전체 | 4.09% | **안 됨** | **안 됨** |
+
+단순히 더하지 않고 두 속도의 비를 정확히 구하면 2.74%, 3.14%, 4.20%가 되지만 판정은 모두 같습니다.
+
+처음의 보드가 어느 줄인지는 칩 온도가 정합니다. 105 °C를 넘었다면 마지막 줄이라 8N1도 보장되지 않습니다. PC와는 되고 두 장끼리는 안 되는 까닭이 여기 있습니다. 105 °C를 넘지 않았다면 둘째 줄이라 8N1은 되어야 하므로, 다른 원인이 있는지 [비트 폭부터](#글자가-깨질-때-fe와-ore로-가르기) 잽니다.
+
+30 °C의 편차가 온도 변화에 이미 들어 있다면 판정이 바뀝니다. 두 HSI 보드의 차이는 −20~105 °C에서 2.15%, 전체 온도에서 3.15%입니다. 그러면 8N1은 전체 온도에서도 0.18%p를 남기고 되고, 8E1은 −20~105 °C에서만 됩니다. 어느 쪽인지 데이터시트로는 알 수 없으므로 설계에는 표의 큰 값을 씁니다.
+
+표에서 '안 됨'은 **보장할 수 없다**는 뜻입니다. 두 칩의 오차가 우연히 같은 쪽이면 잘 통신합니다. 그래서 책상 위의 두 장이 된다고 해서 양산품이 되는 것은 아닙니다. '됨'도 남은 여유 안에 선로의 오차와 상대편의 오차가 들어갈 때만 맞습니다. 0.24%p는 긴 선이나 절연 소자를 하나 넣으면 사라질 수 있습니다.
+
+### 안 될 때 무엇을 바꾸나
+
+| 방법 | 효과 | 치르는 값 |
+|---|---|---|
+| 한쪽에 크리스털을 단다 | 4.09% → 2.67% | 부품과 면적 |
+| 패리티를 빼고 CRC로 검사한다 | 한도 3.03% → 3.33% | 프로토콜 변경 |
+| `ONEBIT` = 1 | 한도 3.33% → 3.88% | 잡음에 약해짐. 4.09%는 여전히 안 됨 |
+| 자동 baud 감지(`ABREN`) | 상대의 속도에 맞춰 `BRR`을 정함 | 정해진 첫 글자가 필요. 그 뒤 온도가 변하면 다시 맞춰야 함 |
+| 보내는 쪽을 stop 2비트로 | 모델의 '1비트 쉬기'와 같음 | 10% 느려짐. ST의 한도 표는 그대로이므로 응급 처치로만 |
+
+**baud를 낮추는 것은 HSI의 오차에 도움이 되지 않습니다.** 오차가 비율이라 9600 baud에서도 4.09%는 4.09%입니다. 낮춰서 줄어드는 것은 `BRR`의 오차와 선로의 오차입니다. 속도를 낮췄더니 나아졌다면 원인은 발진기가 아니라 그쪽입니다.
+
+## FIFO로 놓치지 않기
+
+오차를 해결한 뒤 921600 baud로 올렸다고 합시다. 한 글자가 10.85 µs마다 들어옵니다. FIFO가 없으면 그 안에 매번 읽어야 합니다. STM32H7의 USART에는 받는 쪽과 보내는 쪽에 각각 16칸짜리 FIFO가 있어서, 몇 칸이 찼을 때 인터럽트를 낼지 고를 수 있습니다.
+
+임계값은 양쪽을 함께 봅니다. 높이면 인터럽트가 줄지만, 인터럽트가 난 뒤 넘치기까지의 여유도 줄어듭니다. 921600 baud, 8N1로 계산한 값입니다.
+
+| `RXFTCFG` | 임계값 | 인터럽트 간격 | 16글자가 찰 때까지 |
+|---|---:|---:|---:|
+| 001 | 4칸 | 43.4 µs | 130.2 µs |
+| 010 | 8칸 | 86.8 µs | 86.8 µs |
+| 100 | 14칸 | 151.9 µs | 21.7 µs |
+
+실제로 넘치는 것은 그보다 두 글자, 21.7 µs 뒤입니다. 17번째 글자까지는 들어갈 자리가 있고 18번째를 받은 뒤에 `ORE`가 섭니다(RM0433의 `RXFT` 설명). 이 두 글자는 여유로 남겨 둡니다. 오른쪽 칸이 USART 인터럽트가 가장 오래 막히는 시간보다 커야 합니다. 다른 ISR이 50 µs를 쓸 수 있다면 14칸은 고를 수 없습니다. 모르겠으면 가운데인 8칸에서 시작합니다.
+
+### 남은 꼬리
+
+13글자가 오면 8글자에서 인터럽트가 나고 5글자는 FIFO에 남습니다. 임계값에 못 미치므로 다음 글자가 올 때까지 아무도 깨워 주지 않습니다. receiver timeout이 이 꼬리를 처리합니다. 선이 `RTOR`에 적은 비트 수보다 오래 조용하면 `RTOF`가 서고 인터럽트가 납니다.
+
+```c title="usart1_fifo.c"
+#include "stm32h7xx.h"
+
+void rx_push(uint8_t byte);             /* your ring buffer */
+void rx_message_end(void);
+
+volatile uint32_t rx_framing, rx_overrun;
+
+/* Before the call: HSI is on, and the pins are in their USART1 alternate function. */
+void usart1_init(uint32_t baud)
+{
+    const uint32_t ker_ck = 64000000U;                      /* HSI, not divided */
+
+    RCC->D2CCIP2R = (RCC->D2CCIP2R & ~RCC_D2CCIP2R_USART16SEL)
+                  | (3U << RCC_D2CCIP2R_USART16SEL_Pos);    /* 011: hsi_ker_ck */
+    RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
+    (void)RCC->APB2ENR;
+
+    USART1->CR1 = 0;                                        /* UE = 0, 8N1, OVER8 = 0 */
+    USART1->PRESC = 0;
+    USART1->BRR = (ker_ck + baud / 2U) / baud;              /* rounded */
+    USART1->RTOR = 20U;                                     /* 2 characters of 8N1 */
+    USART1->CR2 = USART_CR2_RTOEN;                          /* 1 stop bit */
+    USART1->CR3 = (2U << USART_CR3_RXFTCFG_Pos)             /* 010: 8 of 16 */
+                | USART_CR3_RXFTIE;                         /* OVRDIS stays 0 */
+    USART1->CR1 = USART_CR1_FIFOEN | USART_CR1_RTOIE | USART_CR1_TE | USART_CR1_RE;
+    USART1->CR1 |= USART_CR1_UE;
+    NVIC_EnableIRQ(USART1_IRQn);
+}
+
+void USART1_IRQHandler(void)
+{
+    uint32_t isr = USART1->ISR;
+    uint32_t message_end = isr & USART_ISR_RTOF;
+
+    while (isr & USART_ISR_RXNE_RXFNE) {
+        if (isr & USART_ISR_FE) {                           /* belongs to this byte */
+            USART1->ICR = USART_ICR_FECF;
+            rx_framing++;
+        }
+        rx_push((uint8_t)USART1->RDR);
+        isr = USART1->ISR;
+    }
+    if (isr & USART_ISR_ORE) {
+        USART1->ICR = USART_ICR_ORECF;
+        rx_overrun++;
+    }
+    if (message_end) {
+        USART1->ICR = USART_ICR_RTOCF;
+        rx_message_end();
+    }
+}
+```
+
+- `FE`는 FIFO의 글자마다 따라다닙니다. 그래서 `RDR`을 읽기 전에 `ISR`을 봅니다.
+- `OVRDIS`를 1로 두면 `ORE`가 서지 않을 뿐 아니라 FIFO도 쓰이지 않습니다. `ORE` 인터럽트를 없애려고 켜면 안 되는 비트입니다.
+- `RTOR` = 20은 두 글자 시간으로, 921600 baud에서 21.7 µs입니다. 보내는 쪽이 글자 사이에서 이보다 오래 쉬면 메시지 하나가 둘로 나뉩니다. PC의 USB 변환기처럼 중간에 쉴 수 있는 상대라면 늘립니다. 메시지 경계를 이 시간만으로 정하지 말고 길이나 줄바꿈도 확인합니다.
+
+이 파일은 cmsis-device-h7 v1.10.8 헤더와 `arm-none-eabi-gcc` 16.2.0으로 경고 없이 빌드했습니다. 보드에서는 실행하지 않았습니다.
 
 ```bash
-arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -O2 -ffreestanding -DSTM32H743xx \
-  -I cmsis-device-h7/Include -I CMSIS_5/CMSIS/Core/Include -Wall -Wextra -c fifo.c
+arm-none-eabi-gcc -mcpu=cortex-m7 -mthumb -O2 -ffreestanding -Wall -Wextra -DSTM32H743xx \
+  -I cmsis-device-h7/Include -I CMSIS_6/CMSIS/Core/Include -c usart1_fifo.c
 ```
 
-921600 baud에서 문자 하나는 10.85 µs마다 들어옵니다. FIFO 없이 문자마다 인터럽트를 받으면 그 간격이 10.85 µs이고, 임계값을 1/2(8개)로 두면 빈 FIFO가 연속 수신으로 8개에 도달하는 공칭 시간은 86.8 µs입니다. IRQ 지연·읽는 시점에 따라 한 ISR에서 처리하는 수는 달라지므로 고정 인터럽트 간격 보장은 아닙니다. 버스트가 끝나면 마지막 stop bit 뒤 20비트 시간, 즉 공칭 21.7 µs가 timeout 설정값입니다. RM0433의 RTOF 주석은 정확히 설정 시간만큼이면 flag가 서지 않고 2 sample time을 더 넘긴 경우를 명시하므로, 이를 정확한 IRQ 도착 시각으로 쓰지 않습니다. ISR에서는 남은 FIFO를 읽고 ICR의 RTOCF로 flag를 지웁니다. FIFO 모드에서도 RXFIFO가 가득 찬 상태로 시프트 레지스터의 다음 문자가 옮겨 갈 차례가 되면 overrun(`ORE`)이 납니다(p.2030). 인터럽트·DMA 수신 드라이버 구조는 [4-07: UART 드라이버 구현](/blog/embedded/modern-recipes/part4-07-uart-driver)에서 다룹니다(STM32F4 USART 기준).
+## 글자가 깨질 때: FE와 ORE로 가르기
+
+늦게 읽어 잃는 것과 속도가 어긋난 것은 증상이 비슷합니다. 둘 다 연달아 보낼 때만 나타납니다. 앞의 코드가 세는 두 값으로 가릅니다.
+
+| 증상 | `rx_framing` | `rx_overrun` | 먼저 볼 곳 |
+|---|---|---|---|
+| 연달아 보낼 때만 깨짐 | 늘어남 | 그대로 | 보내는 쪽이 빠름. 비트 폭을 잼 |
+| 연달아 보낼 때만 글자가 빠짐 | 그대로 | 늘어남 | 읽는 쪽이 늦음. FIFO 임계값과 막는 ISR |
+| 한 글자씩 보내도 깨짐 | 늘어남 | 그대로 | baud 설정이나 클록 값이 크게 틀림 |
+| 한 글자씩 보내도 특정 글자만 이상함 | 그 글자에서만 늘거나 그대로 | 그대로 | 데이터 길이나 패리티가 다름 |
+| 온도나 속도와 상관없이 가끔 | 가끔 | 그대로 | 잡음, 접지, 선로 |
+
+`FE`가 0이라고 속도가 맞는 것은 아닙니다. 모델의 +6%에서는 1비트씩 쉬며 보내면 글자가 틀려도 `FE`가 한 번도 서지 않습니다. 마지막 데이터 비트까지 밀렸는데 stop 자리에는 쉬는 선의 1이 있기 때문입니다. 플래그는 어디부터 볼지를 정하고, 확정은 비트 폭으로 합니다.
+
+보내는 쪽이 `U`(0x55)를 계속 보내면 0과 1이 번갈아 나옵니다. 로직 애널라이저로 10비트의 길이를 재서 10으로 나눕니다. 115200 baud라면 10비트가 86.8 µs, 한 비트가 8.68 µs입니다. 10비트가 84.3 µs라면 3% 빠른 것입니다. 받는 쪽 보드도 `U`를 보내게 해서 같은 방법으로 재고, 두 값의 비를 표의 한도와 비교합니다. 한 글자도 안 나온다면 [10-05](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 순서가 먼저입니다.
 
 ## 정리
 
-- 허용 오차는 프레임 형식으로 행을 고릅니다. parity를 붙인 8E1·8O1은 M = 01이라 8N1보다 작습니다.
-- BRR은 반올림해서 구합니다. 그래도 상대편이 정확한 baud로 보내면 양자화 오차가 남고, baud가 높을수록 커집니다(3 Mbaud에서 +1.59%).
-- HSI를 쓸지는 「내부 RC(HSI)로 통신해도 되나」 절의 판정 표에서 온도 범위와 프레임 형식으로 고릅니다.
-- FIFO 임계값으로 인터럽트를 줄이면, 임계값에 못 미치는 버스트 꼬리는 receiver timeout으로 읽습니다.
+- 수신기는 글자마다 한 번만 시간을 맞춥니다. 8N1의 한도는 3.33%, 패리티를 붙이면 3.03%입니다.
+- STM32H743의 HSI는 정확한 상대와는 전체 온도에서 됩니다. HSI끼리는 데이터시트를 나쁜 쪽으로 읽으면 −20~105 °C의 8N1까지만 되고 여유가 0.24%p뿐입니다.
+- 보내는 쪽이 조금 빠르면 연달아 보낼 때만 깨집니다. 한 글자씩 쳐 보는 시험으로는 찾지 못합니다.
+- baud를 낮춰도 발진기의 오차는 줄지 않습니다.
+- FIFO 임계값은 16글자가 찰 때까지 남은 시간이 가장 긴 인터럽트 지연보다 크게 잡고, 꼬리는 receiver timeout으로 꺼냅니다.
 
-## 수정 이력
+다음 편 [SPI 하드웨어 분석](/blog/embedded/modern-recipes/part1-05-spi-hardware)에서는 클록 선을 함께 보내 이 오차 문제가 없는 대신 다른 조건이 생기는 버스를 봅니다.
 
-- 2026-10-11: STM32H743 USART 기준으로 다시 썼습니다. 이전 판의 "±2.5%는 경험적 기준"을 RM0433 Table 406·407의 형식별 허용 오차로, STM32F4 84 MHz BRR 예(729/730)를 64 MHz HSI 반올림 예로 바꿨습니다. 내부 RC를 "±1~2%로 위험"이라고만 했던 것을 DS12110 Table 37로 셈한 판정으로 바꿨고, 출처가 없던 배선 길이별 권장 baud 표를 지웠습니다.
+## 참고 자료
 
-다음 편은 **[SPI 하드웨어 분석 — Clock Mode·MOSI/MISO·Chip Select](/blog/embedded/modern-recipes/part1-05-spi-hardware)입니다**.
+ST의 링크는 늘 최신 판을 엽니다. 표와 절의 번호는 적힌 판을 기준으로 합니다.
+
+- [RM0433](https://www.st.com/resource/en/reference_manual/rm0433-stm32h742-stm32h743753-and-stm32h750-value-line-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) Rev 9 — 48.5.4절 FIFO, 48.5.6절 표본과 `FE`, 48.5.7절 `BRR`, 48.5.8절과 Table 406·407 허용 오차, 48.5.9절 자동 baud 감지, 48.5.16절 receiver timeout
+- [DS12110](https://www.st.com/resource/en/datasheet/stm32h743vi.pdf) Rev 11 — Table 37 HSI
+- [cmsis-device-h7](https://github.com/STMicroelectronics/cmsis-device-h7) — 레지스터와 비트의 이름
 
 ## 관련 항목
 
-- [1-03: GPIO 내부 구조 분해](/blog/embedded/modern-recipes/part1-03-gpio-internals)
-- [1-05: SPI 하드웨어 분석](/blog/embedded/modern-recipes/part1-05-spi-hardware)
-- [1-11: RS-485·RS-422 차동 신호 분석](/blog/embedded/modern-recipes/part1-11-rs485-rs422)
-- [4-07: UART 드라이버 구현](/blog/embedded/modern-recipes/part4-07-uart-driver) — polling·인터럽트·DMA 세 방식 비교(STM32F4 USART 기준)
-- [10-05: UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) — 변환기, 레지스터, 핀, `printf` 순서로 글자가 어디까지 갔는지 찾기
+- [1-02: 클록과 타이밍](/blog/embedded/modern-recipes/part1-02-clock-timing) — STM32F407의 발진기와 `BRR` 오차
+- [1-11: RS-485·RS-422](/blog/embedded/modern-recipes/part1-11-rs485-rs422) — UART 신호를 긴 선으로 보낼 때
+- [4-07: UART 드라이버](/blog/embedded/modern-recipes/part4-07-uart-driver) — FIFO가 없는 STM32F4에서 폴링, 인터럽트, DMA 고르기
+- [10-05: UART가 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) — 글자가 어디까지 갔는지 순서대로 찾기

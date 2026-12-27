@@ -7,47 +7,25 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  hdr/.style={font=\sffamily\bfseries\small, text=inkc},
-  nodeB/.style={rectangle, draw=nodebord, line width=0.45pt, minimum width=44mm, minimum height=14mm, inner sep=3pt, align=center, font=\sffamily\footnotesize, fill=white},
-  dataB/.style={rectangle, draw=impbord, line width=0.45pt, minimum width=26mm, minimum height=10mm, inner sep=2pt, fill=impfill, font=\sffamily\footnotesize, align=center},
-  wrapB/.style={rectangle, draw=conbord, line width=0.45pt, minimum width=44mm, minimum height=18mm, inner sep=3pt, fill=confill, align=center, font=\sffamily\footnotesize},
-  intruB/.style={rectangle, draw=impbord, line width=0.45pt, minimum width=44mm, minimum height=18mm, inner sep=3pt, fill=impfill, align=center, font=\sffamily\footnotesize}
+  cell/.style={cls, minimum width=34mm, minimum height=10mm, text width=32mm, font=\sffamily\footnotesize},
+  ord/.style={cell, draw=absbord, fill=absfill},
+  tim/.style={cell, draw=hibord, fill=hifill},
+  dat/.style={cell, draw=nodebord, fill=nodefill},
+  ttl/.style={font=\sffamily\bfseries\small, text=inkc}
 ]
-
-% std::list (Heap)
-\node[hdr] at (-5, 6) {std::list<Task> — 기본 allocator};
-\node[wrapB] (n1) at (-5, 4.5) {Node \\[4pt] \texttt{prev, next, Task}};
-\node[wrapB, below=8mm of n1] (n2) {Node \\[4pt] \texttt{prev, next, Task}};
-\node[wrapB, below=8mm of n2] (n3) {Node \\[4pt] \texttt{prev, next, Task}};
-
-\draw[uses, dashed, draw=conbord] (n1.south) -- (n2.north) node[midway, right, font=\sffamily\footnotesize] {node alloc};
-\draw[uses, dashed, draw=conbord] (n2.south) -- (n3.north) node[midway, right, font=\sffamily\footnotesize] {node alloc};
-
-% Intrusive (Static)
-\node[hdr] at (5, 6) {Intrusive — node 별도 할당 없음};
-\node[intruB] (i1) at (5, 4.5) {Task \\[4pt] \texttt{prev, next, fields...}};
-\node[intruB, below=8mm of i1] (i2) {Task \\[4pt] \texttt{prev, next, fields...}};
-\node[intruB, below=8mm of i2] (i3) {Task \\[4pt] \texttt{prev, next, fields...}};
-
-\draw[arr, draw=impbord, line width=0.5pt] (i1.south) -- (i2.north);
-\draw[arr, draw=impbord, line width=0.5pt] (i2.south) -- (i3.north);
-
-% Bottom summary (anchor north 으로 위쪽이 박스 아래 일정 거리에 위치)
-\node[font=\sffamily\bfseries\footnotesize, text=conbord, align=left, text width=42mm, anchor=north]
-  at ($(n3.south)+(0,-12mm)$) {
-  \textbf{비용}: \\[6pt]
-  $\bullet$ Task를 포함한 node \\[6pt]
-  $\bullet$ allocator로 node 확보 \\[6pt]
-  $\bullet$ iterator erase O(1)
-};
-
-\node[font=\sffamily\bfseries\footnotesize, text=impbord, align=left, text width=42mm, anchor=north]
-  at ($(i3.south)+(0,-12mm)$) {
-  \textbf{장점}: \\[6pt]
-  $\bullet$ node 별도 할당 0 \\[6pt]
-  $\bullet$ Push/Pop O(1) \\[6pt]
-  $\bullet$ Erase O(1) (node 직접)
-};
-
+\foreach \x/\n/\what/\due in {5.5/1/온도 읽기/50, 11/2/팬 설정/20, 16.5/3/로그 읽기/500} {
+  \node[ttl] at (\x, 3.4) {요청 \n: \what};
+  \node[ord] (o\n) at (\x, 2.5) {보낸 순서 링크};
+  \node[dat] (d\n) at (\x, 1.5) {id \n, 마감 틱 \due};
+  \node[tim] (t\n) at (\x, 0.5) {마감 순서 링크};
+}
+\node[ord] (oh) at (0, 2.5) {보낸 순서 목록};
+\node[tim] (th) at (0, 0.5) {마감 순서 목록};
+\draw[arr, draw=absbord] (oh) -- (o1);
+\draw[arr, draw=absbord] (o1) -- (o2);
+\draw[arr, draw=absbord] (o2) -- (o3);
+\draw[arr, draw=hibord] (th.south) -- (0,-1.6) -- (11.8,-1.6) -- ([xshift=8mm]t2.south);
+\draw[arr, draw=hibord] (t2.west) -- (t1.east);
+\draw[arr, draw=hibord] (t1.south) -- (5.5,-0.8) -- (16.5,-0.8) -- (t3.south);
 \end{tikzpicture}
 \end{document}
