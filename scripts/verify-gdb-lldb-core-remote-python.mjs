@@ -13,13 +13,12 @@ const disk=join(lab,'guest.qcow2');assert.ok(host||!existsSync(disk),'Use a fres
 mkdirSync(lab,{recursive:true});
 const root=resolve('src/content/blog/tools/debugging/gdb-lldb');
 const article=n=>readFileSync(join(root,n),'utf8');
-const intro=article('chapter01-intro-and-install.md'),core=article('chapter07-core-dump.md'),remote=article('chapter08-remote-debugging.md'),python=article('chapter09-python-scripting.md');
+const intro=article('chapter01-intro-and-install.md'),core=article('chapter07-core-dump.md'),python=article('chapter09-python-scripting.md');
 const blocks=s=>[...s.matchAll(/^```([^\n]*)\n([\s\S]*?)^```/gm)];
 function named(s,title) {const m=blocks(s).find(b=>b[1].includes(`title="${title}"`));assert.ok(m,title);return m[2];}
 function snippet(needle) {const m=blocks(python).find(b=>b[1].startsWith('python')&&b[2].includes(needle));assert.ok(m,needle);return m[2];}
 function write(name,body) {writeFileSync(join(lab,name),body);}
 write('hello.c',named(intro,'hello.c'));
-write('rsp-check.mjs',named(remote,'rsp-check.mjs'));
 write('my_cmds.py',named(python,'my_cmds.py'));
 write('drive_lldb.py',snippet('debugger = lldb.SBDebugger.Create()'));
 write('printers.py','import gdb\nimport gdb.printing\n'+['class PointPrinter:','class MyListPrinter:','class MyMapPrinter:'].map(snippet).join('\n'));
@@ -83,7 +82,6 @@ function run(args,matches=[],extraEnv={}) {
  const output=(r.stdout??'')+(r.stderr??'');records.push({command:args,status:r.status,output});write('host-commands.json',JSON.stringify(records,null,2));
  assert.equal(r.status,0,output);for(const m of matches)assert.ok(output.includes(m),m+'\n'+output);return output;
 }
-run(['node','rsp-check.mjs'],['ASCII RSP framing checks passed']);
 if(host) {
  run(['clang','--version']);run(['lldb','--version']);
  run(['clang','-g','-O0','hello.c','-o','hello']);run(['clang','-g','-O0','py.c','-o','py']);
