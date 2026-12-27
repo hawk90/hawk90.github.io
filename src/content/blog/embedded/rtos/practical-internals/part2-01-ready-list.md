@@ -15,7 +15,7 @@ topics: ["embedded", "embedded/rtos"]
 
 ## 어떤 문제를 푸는가
 
-STM32 프로젝트에 CMSIS-RTOS2 API를 켰더니 `FreeRTOSConfig.h`에 이런 두 줄이 있습니다.
+CMSIS-RTOS2는 여러 RTOS를 같은 함수로 부르도록 Arm이 정한 API입니다. STM32 프로젝트에 이 API를 켰더니 `FreeRTOSConfig.h`에 이런 두 줄이 있습니다.
 
 ```c
 #define configMAX_PRIORITIES                     56
@@ -66,6 +66,8 @@ listGET_OWNER_OF_NEXT_ENTRY( pxCurrentTCB, &pxReadyTasksLists[ top ] );
 uxTopReadyPriority = top;               /* start here next time */
 ```
 
+`listGET_OWNER_OF_NEXT_ENTRY()`는 그 list에서 지난번에 고른 task의 다음 task를 `pxCurrentTCB`에 넣습니다. 그래서 우선순위가 같은 task끼리는 고를 때마다 차례가 넘어갑니다([2-03](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm)).
+
 마지막 줄이 중요합니다. 내려간 자리를 기억하므로 다음 전환은 거기서 시작합니다. 더 높은 task가 깨어나면 `prvAddTaskToReadyList()`가 값을 다시 올립니다. 그러니 매번 56칸을 훑는 것이 아닙니다. **가장 높은 list가 방금 비었을 때만, 그다음 task까지의 간격만큼** 내려갑니다.
 
 ### 커널을 PC에서 돌려 세어 봅니다
@@ -92,7 +94,7 @@ log sleeps 10          run IDLE     top  0  ready  0: IDLE
 `run`이 고른 task, `top`이 `uxTopReadyPriority`, `ready` 뒤가 각 list의 내용입니다. 세 가지를 볼 수 있습니다.
 
 - **돌고 있는 task도 ready list에 있습니다.** 첫 줄에서 `control`은 돌고 있으면서 48번 list에도 있습니다. 잠들어야 빠집니다.
-- **내려가는 것은 list가 비었을 때뿐입니다.** `control`이 잠들 때 48에서 24로 24칸을 지났습니다. tick마다 `sensor`와 `log`가 번갈아 돌 때는 0칸입니다.
+- **내려가는 것은 list가 비었을 때뿐입니다.** `control`이 잠들 때 48에서 24로 24칸을 지났습니다. tick마다 `sensor`와 `log`가 번갈아 돌 때는 0칸입니다. 같은 24번 list에서 다음 task를 집기만 하기 때문입니다.
 - **깨어날 때는 훑지 않습니다.** tick 2에서 `control`이 깨어나자 `top`이 바로 48이 됐습니다.
 
 ### 그래서 얼마나 느린가
@@ -112,7 +114,7 @@ log sleeps 10          run IDLE     top  0  ready  0: IDLE
 
 ### 번호를 붙이면 줄어듭니다
 
-CMSIS-RTOS2를 쓰면 56과 0은 바꿀 수 없습니다. 바꿀 수 있는 것은 task의 번호입니다. `control`을 `osPriorityRealtime`(48) 대신 `osPriorityNormal2`(26)로 옮겨도 `sensor`와 `log`보다 높은 것은 같습니다. 같은 프로그램에 26을 넣어 돌리면 앞의 두 줄이 이렇게 바뀝니다.
+CMSIS-RTOS2를 쓰면 56과 0은 바꿀 수 없습니다. 바꿀 수 있는 것은 task의 번호입니다. `control`을 `osPriorityRealtime`(48) 대신 `osPriorityNormal2`(26)로 옮겨도 `sensor`와 `log`보다 높은 것은 같습니다. 같은 프로그램에 26을 넣어 돌리면 처음 세 줄이 이렇게 바뀝니다.
 
 ```text
 $ ./ready-probe 26
@@ -129,7 +131,7 @@ RAM도 조금 듭니다. 32비트 Cortex-M에서 `List_t`는 20바이트이므�
 
 CMSIS-RTOS2를 쓰지 않고 FreeRTOS API를 직접 부른다면 1로 둘 수 있습니다. Cortex-M3·M4 포트는 정의하지 않았을 때의 기본값도 1입니다([`ARM_CM4F/portmacro.h` L144-L172](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/portmacro.h#L144-L172)).
 
-이때 `uxTopReadyPriority`의 뜻이 바뀝니다. 숫자 하나가 아니라 32비트 bitmap이고, bit 24가 1이면 우선순위 24에 ready task가 있습니다. 넣을 때 bit를 켜고, 빼서 list가 비면 끕니다.
+이때 `uxTopReadyPriority`의 뜻이 바뀝니다. 숫자 하나가 아니라 32비트 bitmap이고, bit 24가 1이면 우선순위 24에 ready task가 있습니다. 넣을 때 bit를 켜고, 빼서 list가 비면 끕니다. 아래의 `|=`와 `&=`는 값을 읽어 고친 뒤 다시 쓰는 동작이라 중간에 끊기면 bit를 잃을 수 있습니다. 그래서 커널은 critical section 안이나 스케줄러를 멈춘 동안에만 ready bitmap을 바꿉니다.
 
 ```c
 #define portRECORD_READY_PRIORITY( uxPriority, uxReadyPriorities )  ( uxReadyPriorities ) |= ( 1UL << ( uxPriority ) )
@@ -146,7 +148,7 @@ CMSIS-RTOS2를 쓰지 않고 FreeRTOS API를 직접 부른다면 1로 둘 수 �
      8ce:	rsb	r3, r3, #31
 ```
 
-찾는 일은 `clz`와 `rsb`가 하고, `uxtb`는 결과를 8비트 변수에 담느라 붙은 명령입니다. 31에서 0으로 내려가든 5에서 4로 내려가든 세 명령이면 됩니다. bitmap이 0이면 CLZ가 32를 돌려 엉뚱한 번호가 나오지만, IDLE이 늘 bit 0을 켜 두므로 그런 일은 없습니다.
+찾는 일은 `clz`와 `rsb`가 하고, `uxtb`는 결과를 8비트 변수에 담느라 붙은 명령입니다. 31에서 0으로 내려가든 5에서 4로 내려가든 세 명령이면 됩니다. 우선순위와 task가 몇 개든 고르는 시간이 같아서 이런 방식을 O(1) scheduler라고 부릅니다. bitmap이 0이면 CLZ가 32를 돌려 엉뚱한 번호가 나오지만, IDLE이 늘 bit 0을 켜 두므로 그런 일은 없습니다.
 
 대신 조건이 둘 있습니다.
 
@@ -191,7 +193,7 @@ FreeRTOS의 task에는 list에 거는 고리가 두 개 있습니다. `xStateLis
 (gdb) print pxCurrentTCB->pcTaskName
 ```
 
-이 세 명령은 V11.2.0 소스의 필드 이름으로 적은 것이고, 보드나 QEMU에 GDB를 붙여 실행해 보지는 않았습니다.
+이 세 명령은 V11.2.0 소스의 필드 이름으로 적은 것이고, 보드나 QEMU에 GDB를 붙여 실행해 보지는 않았습니다. `pxReadyTasksLists`는 배열이라 `info symbol`이 이름 뒤에 `+ 480`처럼 바이트 거리를 붙일 것입니다. 이 출력 모양도 확인하지 못했습니다. 거리를 `List_t`의 크기 20으로 나누면 우선순위이므로, 480이면 24번 list입니다.
 
 | `info symbol`이 가리키는 곳 | 뜻 | 다음에 볼 것 |
 |---|---|---|
@@ -199,7 +201,9 @@ FreeRTOS의 task에는 list에 거는 고리가 두 개 있습니다. `xStateLis
 | `xDelayedTaskList1` 또는 `2` | 시간을 정하고 기다리는 중 | delay 값, timeout |
 | `xSuspendedTaskList` | 중지됐거나 `portMAX_DELAY`로 기다리는 중 | `xEventListItem.pxContainer`가 0이 아니면 그 queue나 semaphore에 누가 주는지. 0이면 `vTaskSuspend()`를 불렀거나 task notification을 기다리는지 |
 
-기다리던 일이 생기거나 시간이 다 되면 커널이 두 고리를 모두 떼고 ready list에 넣습니다. queue나 semaphore에서 여러 task가 기다리면 우선순위가 높은 task부터, 같으면 먼저 온 순서로 깨어납니다. `vTaskPlaceOnEventList()`가 우선순위 순으로 정렬해 넣기 때문입니다([`tasks.c` L5317](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L5317)). 시간을 기다리는 list와 tick마다 그것을 확인하는 `xTaskIncrementTick()`의 반복문은 [2-02](/blog/embedded/rtos/practical-internals/part2-02-blocked-list)에서 봅니다.
+기다리던 일이 생기거나 시간이 다 되면 커널이 두 고리를 모두 떼고 ready list에 넣습니다. queue나 semaphore에서 여러 task가 기다리면 우선순위가 높은 task부터, 같으면 먼저 온 순서로 깨어납니다. `vTaskPlaceOnEventList()`가 우선순위 순으로 정렬해 넣기 때문입니다([`tasks.c` L5317](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L5317)). 다른 RTOS로 옮길 때는 이 순서를 다시 확인합니다. 먼저 온 순서로만 깨우는 커널이라면 가장 급한 task가 맨 뒤에 설 수 있습니다.
+
+시간을 기다리는 list와 tick마다 그것을 확인하는 `xTaskIncrementTick()`의 반복문은 [2-02](/blog/embedded/rtos/practical-internals/part2-02-blocked-list)에서 봅니다.
 
 ## 정리
 
