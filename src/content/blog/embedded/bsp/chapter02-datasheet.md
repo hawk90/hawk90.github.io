@@ -287,5 +287,4 @@ RM은 칩이 설계대로 동작한다고 보고 쓴 문서입니다. 실제 칩
 - [Ch 1: BSP의 본질 분해](/blog/embedded/bsp/chapter01-what-is-bsp) — 회로도와 매뉴얼 말고도 시작 전에 받아 둘 자료
 - [Ch 4: Pin Mux와 Clock](/blog/embedded/bsp/chapter04-pinmux-clock) — 이 장에서 찾은 핀과 클록을 U-Boot와 커널이 설정하는 과정
 - [Ch 7: TF-A·TrustZone 통합](/blog/embedded/bsp/chapter07-tfa-trustzone) — 같은 UART3을 BL31의 콘솔로 바꾸는 방법
-- [Embedded Debugging Ch 20: Errata·Workaround·ECO](/blog/tools/debugging/embedded/chapter20-errata-workaround-eco) — 결함을 확정하고 대책을 설계하는 과정
 - [PCIe Ch 6: Power Management](/blog/embedded/hardware/pcie/chapter06-power-management) — ERR051586에 나온 L1이 어떤 상태인지

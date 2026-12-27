@@ -419,7 +419,7 @@ static int demo_poll_once(struct demo *d) {
 | CPU 하나가 100%, `perf annotate`에서 레지스터를 읽는 명령 부근에 시간이 몰림 | 레지스터 읽기. `readl()`은 드라이버 함수 안에 인라인되므로 `perf` 목록에 이름이 없음 | 완료 링으로 옮김 |
 | `/proc/interrupts`가 레코드 수만큼 늘어남 | 하나씩 처리함 | 링이 빌 때까지 처리하고, 그래도 많으면 개수와 시간으로 묶음 |
 | 인터럽트가 한 CPU에만 몰림 | vector가 하나이거나 MSI | MSI-X로 큐를 나눔 |
-| CPU는 노는데 처리량이 낮음 | CPU가 원인이 아님 | 카드의 DMA 엔진, `MaxPayload`, 동시에 낸 요청 수([PCIe Ch 17](/blog/embedded/hardware/pcie/chapter17-performance#outstanding-요청과-bandwidth-delay-product)) |
+| CPU는 노는데 처리량이 낮음 | CPU가 원인이 아님 | 카드의 DMA 엔진, `MaxPayload`, 동시에 낸 요청 수([PCIe Ch 17](/blog/embedded/hardware/pcie/chapter17-performance#몇-개를-보내야-링크가-찰까)) |
 | 가끔 내용이 빈 레코드 | 순서 | doorbell과 완료 확인의 순서 |
 
 고친 뒤에는 같은 조건에서 다시 잽니다.

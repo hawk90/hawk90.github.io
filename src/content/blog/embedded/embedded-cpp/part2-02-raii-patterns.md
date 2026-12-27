@@ -347,7 +347,7 @@ exit=0
 
 `"memory"`는 컴파일러에게 이 명령을 넘어 메모리 접근을 옮기지 말라고 알립니다. 이것을 빼고 `volatile`이 아닌 전역 변수 둘을 읽는 함수를 `-O2`로 컴파일하니, 읽는 명령이 인터럽트를 다시 켠 **뒤로** 나갔습니다. 위 CMSIS 함수 가운데 `__disable_irq()`와 `__set_PRIMASK()`에도 같은 표시가 있습니다.
 
-`PRIMASK`는 이 코어에서 우선순위를 바꿀 수 있는 예외만 막습니다. NMI와 HardFault, 다른 코어, **DMA는 막지 못합니다.** FreeRTOS 태스크에서는 이 클래스 대신 `taskENTER_CRITICAL()`을 씁니다. Cortex-M4 포트에서 그 함수는 `PRIMASK`가 아니라 `BASEPRI`를 쓰고 중첩 횟수도 따로 세므로, 한 구역 안에서 둘을 섞지 않습니다([임계 구역 구현 비교](/blog/embedded/rtos/practical-internals/part3-01-critical-section#basepri--우선순위-범위-확인)).
+`PRIMASK`는 이 코어에서 우선순위를 바꿀 수 있는 예외만 막습니다. NMI와 HardFault, 다른 코어, **DMA는 막지 못합니다.** FreeRTOS 태스크에서는 이 클래스 대신 `taskENTER_CRITICAL()`을 씁니다. Cortex-M4 포트에서 그 함수는 `PRIMASK`가 아니라 `BASEPRI`를 쓰고 중첩 횟수도 따로 세므로, 한 구역 안에서 둘을 섞지 않습니다([임계 구역 구현 비교](/blog/embedded/rtos/practical-internals/part3-01-critical-section#직접-바꾼-basepri는-잃어버립니다)).
 
 ### `std::mutex`가 없는 툴체인에서 RTOS 잠금 쓰기
 
