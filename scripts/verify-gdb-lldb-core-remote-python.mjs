@@ -19,7 +19,17 @@ function named(s,title) {const m=blocks(s).find(b=>b[1].includes(`title="${title
 function write(name,body) {writeFileSync(join(lab,name),body);}
 write('hello.c',named(intro,'hello.c'));
 // Chapter 9: every named file, plus the corrected program.
-for(const f of ['orders.c','orders_naive.py','orders.py','check_orders.py','orders_lldb.py','check_orders_lldb.py'])write(f,named(python,f));
+for(const f of ['orders.c','orders_naive.py','orders.py','tree_dot.py','orders_lldb.py','check_orders_lldb.py'])write(f,named(python,f));
+// check_orders.py is printed in two parts: the class, then the run and the verdict.
+const checkParts=blocks(python).filter(b=>b[1].includes('title="check_orders.py"'));assert.equal(checkParts.length,2);
+write('check_orders.py',checkParts.map(b=>b[2]).join('\n'));
+const typo=f=>named(python,f).replace('"handle", "total"','"handel", "total"');assert.notEqual(typo('check_orders_lldb.py'),named(python,'check_orders_lldb.py'));
+write('check_typo_lldb.py',typo('check_orders_lldb.py'));
+// A mistyped variable: LLDB returns an error value instead of raising.
+mkdirSync(join(lab,'typo'),{recursive:true});
+const badName=named(python,'orders_lldb.py').replace('EvaluateExpression("pending")','EvaluateExpression("pendng")');
+assert.notEqual(badName,named(python,'orders_lldb.py'));
+write('typo/orders_lldb.py',badName);write('typo/check_orders_lldb.py',named(python,'check_orders_lldb.py'));
 const buggyCancel=/    if \(\*link != NULL\)\n        (\*link = \(\*link\)->next;)\n    q->count--;[^\n]*\n/;
 assert.match(named(python,'orders.c'),buggyCancel);
 write('orders_ok.c',named(python,'orders.c').replace(buggyCancel,'    if (*link != NULL) {\n        $1\n        q->count--;\n    }\n'));
@@ -72,8 +82,10 @@ if(host) {
  lldb('orders',['command script import ./orders_lldb.py','breakpoint set -n handle -n total','breakpoint command add -F orders_lldb.check 1','run'],['count is 2, but 3 linked after handle(-7)','handle(request=5)']);
  const path=run(['lldb','-P']).trim();
  run(['xcrun','python3','check_orders_lldb.py','./orders_ok'],['10 calls checked'],{PYTHONPATH:path});
- const bad=spawnSync('xcrun',['python3','check_orders_lldb.py','./orders'],{cwd:lab,env:{...process.env,PYTHONPATH:path},encoding:'utf8',timeout:120000});
- assert.equal(bad.status,1,bad.stdout+bad.stderr);assert.ok(bad.stdout.includes('after handle(-7)'),bad.stdout);
+ for(const [file,program,message,dir='.'] of [['check_orders_lldb.py','./orders','after handle(-7)'],['check_typo_lldb.py','./orders_ok','never reached handel'],['check_orders_lldb.py','../orders','stopped before the program ended','typo']]){
+  const bad=spawnSync('xcrun',['python3',file,program],{cwd:join(lab,dir),env:{...process.env,PYTHONPATH:path},encoding:'utf8',timeout:120000});
+  assert.equal(bad.status,1,bad.stdout+bad.stderr);assert.ok((bad.stdout+bad.stderr).includes(message),bad.stdout+bad.stderr);
+ }
  console.log('PASS native LLDB Mach-O core and Python. Evidence: '+lab);process.exit(0);
 }
 run(['arm-none-eabi-gcc','--version']);
@@ -242,11 +254,18 @@ try:
  gdb('orders',['break total','run','print pending','source orders_naive.py','print pending','source orders.py','print pending'],['queue of 3 = ','queue of 4 [BROKEN: count is 3, but 4 linked]'])
  run(check+['-x','check_orders.py','orders'],['CHECK FAILED: count is 2, but 3 linked after handle(-7)'],expected=1)
  run(check+['-x','check_orders.py','orders_ok'],['CHECK PASSED: 10 calls'])
+ (root/'tree.c').write_text('''struct tree { int value; struct tree *left, *right; };
+static struct tree n1={1,0,0}, n3={3,0,0}, n2={2,&n1,&n3};
+struct tree *root=&n2;
+int main(void){ return root->value-2; }
+''')
+ run(['gcc','-g','-O0','tree.c','-o','tree'])
+ gdb('tree',['source tree_dot.py','break main','run','tree-dot root tree.dot','tree-dot root->left->left empty.dot','set var root->right->left = root','set var root->left->right = 0xdead0000','tree-dot root broken.dot'],['wrote tree.dot: 3 nodes','wrote empty.dot: 0 nodes','wrote broken.dot: 4 nodes'])
  # A check that never ran, or that broke, must fail as well.
  text=(root/'check_orders.py').read_text()
- (root/'check_typo_name.py').write_text(text.replace('QueueCheck("handle")','QueueCheck("handel")').replace('QueueCheck("total")\n','',1))
+ (root/'check_typo_name.py').write_text(text.replace('QueueCheck("handle")','QueueCheck("handel")'))
  (root/'check_typo_variable.py').write_text(text.replace('"pending"','"pendng"'))
- run(check+['-x','check_typo_name.py','orders_ok'],['no breakpoint was hit'],expected=1)
+ run(check+['-x','check_typo_name.py','orders_ok'],['never reached handel'],expected=1)
  run(check+['-x','check_typo_variable.py','orders_ok'],['stopped before the program ended'],expected=1)
  path=run(['lldb-19','-P']).strip();external={'PYTHONPATH':path,'LLDB_DEBUGSERVER_PATH':shutil.which('lldb-server-19')}
  result=subprocess.run(['python3','check_orders_lldb.py','./orders_ok'],cwd=root,env={**os.environ,**external},text=True,capture_output=True,timeout=120)
