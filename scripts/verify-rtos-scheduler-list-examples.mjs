@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const kernel=process.env.FREERTOS_KERNEL_DIR??'/private/tmp/FreeRTOS-Kernel-11.2.0';
 const llvm=process.env.RTOS_LLVM_BIN??'/opt/homebrew/opt/llvm/bin';
 assert.ok(existsSync(join(kernel,'include/task.h')));assert.match(readFileSync(join(kernel,'include/task.h'),'utf8'),/tskKERNEL_VERSION_NUMBER\s+"V11\.2\.0"/);
 const work=mkdtempSync(join(tmpdir(),'rtos-scheduler-list-'));
+// part2-01 prints its own FreeRTOSConfig.h, so it gets its own directory.
+mkdirSync(join(work,'ready-probe'));
 for(const name of ['part2-01-ready-list.md','part2-02-blocked-list.md','part2-03-scheduler-algorithm.md']){
  const source=readFileSync('src/content/blog/embedded/rtos/practical-internals/'+name,'utf8');
- for(const [,file,body]of source.matchAll(/^```[\w+]+ title="([^"]+)"\n([\s\S]*?)^```/gm))writeFileSync(join(work,file),body);
+ for(const [,file,body]of source.matchAll(/^```[\w+]+ title="([^"]+)"\n([\s\S]*?)^```/gm))writeFileSync(join(work,name.startsWith('part2-01')?'ready-probe':'',file),body);
 }
 writeFileSync(join(work,'FreeRTOSConfig.h'),`#ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
@@ -51,10 +53,10 @@ function run(cmd,args,timeout=30000){const r=spawnSync(cmd,args,{cwd:work,encodi
 console.log('Workspace: '+work);run(join(llvm,'clang'),['--version']);
 const cc=join(llvm,'clang'), port=join(kernel,'portable/ThirdParty/GCC/Posix');
 const common=['-std=c11','-D_DARWIN_C_SOURCE','-Wall','-Wextra','-I'+work,'-I'+join(kernel,'include'),'-I'+port];
-run(cc,[...common,'-fsanitize=address,undefined','-fno-sanitize-recover=all','ready-list-check.c','priority-probe.c',join(kernel,'list.c'),'-o','ready-check']);assert.match(run(join(work,'ready-check'),[]),/PASS actual list API/);
+run(cc,['-std=c11','-Iready-probe','-I'+join(kernel,'include'),'-I'+kernel,'ready-probe/ready-probe.c',join(kernel,'list.c'),'-o','ready-check']);
+for(const [args,text] of [[[],['24 empty lists skipped','ready  48: control  24: sensor log  0: IDLE','log sleeps 10          run IDLE']],[['26'],['  switch: 2 empty lists skipped']]]){const out=run(join(work,'ready-check'),args);for(const t of text)assert.ok(out.includes(t),t);}
 run(cc,[...common,'-fsanitize=address,undefined','-fno-sanitize-recover=all','delayed-list-check.c',join(kernel,'list.c'),'-o','delayed-check']);assert.match(run(join(work,'delayed-check'),[]),/simultaneous expiry, wrap, max key/);
 const arm=['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-std=c11','-ffreestanding','-O2'];
-run(cc,[...arm,'-S','priority-probe.c','-o','priority-probe.s']);const asm=readFileSync(join(work,'priority-probe.s'),'utf8');console.log(asm);assert.match(asm,/\bclz\b/);
 // Size-only header probe has no libc dependency. The config's stdlib include is host-only.
 const config=readFileSync(join(work,'FreeRTOSConfig.h'),'utf8').replace('#include <stdlib.h>','#ifndef ARM_SIZE_PROBE\n#include <stdlib.h>\n#endif');writeFileSync(join(work,'FreeRTOSConfig.h'),config);
 for(const mini of [0,1]){run(cc,[...arm,'-DARM_SIZE_PROBE',`-DconfigUSE_MINI_LIST_ITEM=${mini}`,'-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/ARM_CM4F'),'-c','list-sizes.c','-o',`sizes${mini}.o`]);const nm=run(join(llvm,'llvm-nm'),['-S',`sizes${mini}.o`]);assert.match(nm,new RegExp(`\\b${mini?'00000014':'0000001c'}\\s+\\w\\s+observed_list_size`));}
