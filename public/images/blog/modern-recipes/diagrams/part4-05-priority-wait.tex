@@ -1,0 +1,50 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+% x scale: 1 cm = 10 us
+\begin{document}
+\begin{tikzpicture}[blog,
+  lbl/.style={font=\sffamily\small, text=inkc, anchor=east},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west},
+  tim/.style={draw=absbord, fill=absfill, line width=0.5pt},
+  usa/.style={draw=impbord, fill=impfill, line width=0.5pt},
+  tick/.style={draw=hibord, line width=0.7pt, dashed},
+  wait/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}, draw=conbord, line width=0.8pt},
+  tag/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% panel 1: same priority
+\node[ttl] at (0,1.5) {둘 다 같은 우선순위};
+\node[lbl] at (-0.3,0.3) {\texttt{TIM2} ISR};
+\node[lbl] at (-0.3,-0.6) {\texttt{USART1} ISR};
+\draw[tim] (0,0) rectangle (10,0.6);
+\node[tag] at (5,0.3) {100 $\mu$s 동안 실행};
+\draw[usa] (10,-0.9) rectangle (10.4,-0.3);
+\draw[wait] (1,-0.6) -- (9.95,-0.6);
+\node[tag, fill=white] at (5.2,-0.6) {90 $\mu$s 대기};
+\draw[tick] (1,1.0) -- (1,-1.2);
+\draw[tick] (9.68,1.0) -- (9.68,-1.2);
+\node[tag] at (1,-1.5) {바이트 A 도착};
+\node[tag] at (9.68,-1.5) {바이트 B 도착: A가 아직 남아 B를 잃음};
+% panel 2: USART1 more urgent
+\begin{scope}[yshift=-4.4cm]
+\node[ttl] at (0,1.5) {\texttt{USART1}을 더 급하게 (작은 숫자)};
+\node[lbl] at (-0.3,0.3) {\texttt{TIM2} ISR};
+\node[lbl] at (-0.3,-0.6) {\texttt{USART1} ISR};
+\draw[tim] (0,0) rectangle (1,0.6);
+\draw[tim] (1.4,0) rectangle (9.68,0.6);
+\draw[tim] (10.08,0) rectangle (10.8,0.6);
+\node[tag] at (5.5,0.3) {끊겼다가 이어서 실행};
+\draw[usa] (1,-0.9) rectangle (1.4,-0.3);
+\draw[usa] (9.68,-0.9) rectangle (10.08,-0.3);
+\draw[tick] (1,1.0) -- (1,-1.2);
+\draw[tick] (9.68,1.0) -- (9.68,-1.2);
+\node[tag] at (1,-1.5) {A를 바로 읽음};
+\node[tag] at (9.68,-1.5) {B도 바로 읽음};
+\end{scope}
+\end{tikzpicture}
+\end{document}

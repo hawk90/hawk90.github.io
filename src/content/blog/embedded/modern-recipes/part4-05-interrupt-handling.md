@@ -2,7 +2,7 @@
 title: "Cortex-M 인터럽트 핸들링 — NVIC·Priority·Vector·EXTI"
 slug: "embedded/modern-recipes/part4-05-interrupt-handling"
 date: 2026-04-13T09:39:00
-description: "NVIC 설정·ISR 작성·prologue/epilogue·priority."
+description: "폴링하던 버튼을 STM32F407의 인터럽트로 옮깁니다. EXTI와 NVIC를 켜는 순서, ISR 이름이 벡터 테이블에 들어가는 방법, 그리고 버튼·타이머·UART의 우선순위 숫자를 마감 시간으로 정하고 계산으로 확인하는 방법을 다룹니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 39
 tags: [recipes, bare-metal, interrupt]
@@ -12,191 +12,246 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"peripheral 설정, ISR 이름 일치, NVIC 설정이 맞아야 인터럽트가 들어옵니다."** Cortex-M 인터럽트의 기본 흐름은 이 세 축으로 확인하고, flag clear·priority grouping·vector 배치는 코어와 peripheral 문서로 함께 검증합니다.
+> **"요청하는 쪽과 받는 쪽을 모두 켜고, 우선순위는 마감이 짧은 순서로 정합니다."** 주변장치, 인터럽트 컨트롤러(NVIC), 인터럽트가 부르는 함수(ISR)의 이름 가운데 하나라도 어긋나면 ISR은 실행되지 않습니다. 실행된 뒤에는 누가 누구를 기다리게 하는지가 문제가 됩니다.
 
 ## 어떤 상황에서 쓰나
 
-polling으로 처리하던 UART 수신, button press, timer expire, ADC complete, DMA done은 인터럽트로 옮길 수 있습니다. 차이는 CPU가 기다리는 동안 다른 일을 할 수 있느냐입니다. ISR이 동작은 하는데 의도와 다른 결과가 나오는 원인으로 이 글은 세 가지를 실제로 재현합니다. flag clear를 안 한 경우, priority가 잘못된 경우, ISR 이름이 vector table의 weak symbol과 안 맞아 default handler로 빠지는 경우입니다.
+`main()`의 루프가 한 바퀴 돌 때마다 버튼 핀을 읽는 펌웨어가 있습니다. 화면 갱신을 넣자 한 바퀴가 80 ms로 늘었고, 50 ms쯤 짧게 누른 버튼이 가끔 무시됩니다. 핀을 읽는 두 순간 사이에 눌렀다 뗐기 때문입니다.
 
-이 글은 Cortex-M NVIC 사용법을 STM32F4 기준으로 정리하고, priority·preemption·이름 오타를 QEMU 11.1.3 `netduinoplus2`(STM32F405)에서 직접 돌려 확인합니다.
+폴링으로 충분한지는 두 시간을 비교하면 됩니다. **루프 한 바퀴의 최댓값이 신호가 남아 있는 가장 짧은 시간보다 짧으면** 놓치지 않습니다. 이 버튼은 80 ms와 50 ms라 놓칩니다. 115200 baud로 들어오는 UART(Universal Asynchronous Receiver/Transmitter) 바이트는 다음 바이트가 올 때까지 86.8 µs만 남아 있으므로 여유가 더 적습니다.
+
+이 글은 이 버튼을 인터럽트로 옮깁니다. 그다음 1 ms 타이머와 UART 수신을 더해 세 인터럽트의 우선순위를 정합니다. 기준은 STM32F407(Cortex-M4)이고, 레지스터 이름은 ST의 CMSIS 헤더를 따릅니다. NVIC의 동작은 QEMU 11.1.3의 `netduinoplus2`(STM32F405)에서 확인했습니다. 핀과 주변장치 코드는 컴파일만 했습니다.
 
 ## 핵심 개념
 
-### Vector table과 ISR 명명
+### 요청이 지나는 세 곳
 
-ARMv7-M ARM(DDI 0403E.b) B1.5.3의 Table B1-5는 vector table의 word 0이 `SP_main` 초기값, 그 뒤가 exception 번호 순이라고 정의합니다. 외부 인터럽트 IRQ n은 exception 번호 16+n이므로 offset `0x40 + 4n`에 있습니다. reset 때 table 주소는 "IMPLEMENTATION DEFINED"이고 VTOR로 옮길 수 있습니다([4-01](/blog/embedded/modern-recipes/part4-01-first-baremetal)). IRQ 번호는 `stm32f407xx.h`의 `IRQn_Type`에서 왔고(`WWDG_IRQn = 0`, `PVD_IRQn = 1`, `EXTI0_IRQn = 6`, `TIM2_IRQn = 28`, `USART1_IRQn = 37`, `EXTI15_10_IRQn = 40`), 아래 offset은 ST startup으로 빌드한 ELF의 `.isr_vector`에서 읽은 값과 같습니다.
+NVIC(Nested Vectored Interrupt Controller)는 코어에 붙어 있는 인터럽트 접수처입니다. 칩의 주변장치가 요청을 올리면 받을지, 언제 실행할지를 정합니다. 그래서 켜는 곳도 한 군데가 아닙니다.
 
-| Offset | Vector |
-| --- | --- |
-| `0x00` | Initial MSP |
-| `0x04` | `Reset_Handler` |
-| `0x08` | `NMI_Handler` |
-| `0x0C` | `HardFault_Handler` |
-| `0x10`·`0x14`·`0x18` | `MemManage_Handler`·`BusFault_Handler`·`UsageFault_Handler` |
-| `0x40` | `WWDG_IRQHandler` (IRQ 0) |
-| `0x44` | `PVD_IRQHandler` (IRQ 1) |
-| `0x58` | `EXTI0_IRQHandler` (IRQ 6) |
-| `0xB0` | `TIM2_IRQHandler` (IRQ 28) |
-| `0xD4` | `USART1_IRQHandler` (IRQ 37) |
-| `0xE0` | `EXTI15_10_IRQHandler` (IRQ 40) |
+| 곳 | 할 일 | 빠뜨렸을 때 |
+| --- | --- | --- |
+| 주변장치 | 어떤 사건을 요청으로 올릴지 고르고 허용 | 요청이 생기지 않음 |
+| NVIC | 해당 IRQ 번호의 우선순위를 정하고 허용 | 요청이 기다리기만 함 |
+| 벡터 테이블 | 정해진 이름으로 ISR(Interrupt Service Routine)을 작성 | 엉뚱한 무한 루프로 감 |
 
-ST의 GCC startup(cmsis-device-f4 `Source/Templates/gcc/startup_stm32f405xx.s`)은 handler마다 weak alias를 둡니다.
+IRQ(Interrupt Request) 번호는 칩 제조사가 정합니다. 버튼이 PC13에 있으면 핀 번호 13을 맡는 EXTI13을 쓰고, EXTI10부터 EXTI15까지는 `EXTI15_10_IRQn`(40번) 하나를 함께 씁니다. EXTI(External Interrupt/Event Controller)는 핀의 엣지를 요청으로 바꾸는 주변장치입니다.
+
+NVIC에는 IRQ마다 다음 상태가 있습니다.
+
+| 상태 | 레지스터 | 뜻 |
+| --- | --- | --- |
+| 허용(enable) | `ISER`로 켜고 `ICER`로 끔 | 꺼져 있어도 요청은 기록됨 |
+| 대기(pending) | `ISPR`, `ICPR` | 요청이 왔고 아직 실행 전 |
+| 실행 중(active) | `IABR` | ISR이 시작했고 아직 끝나지 않음 |
+| 우선순위 | `IPR` | 작을수록 급함 |
+
+직접 쓸 때는 CMSIS 함수를 부릅니다.
+
+```c
+NVIC_SetPriority(EXTI15_10_IRQn, 12);   // smaller number = more urgent
+NVIC_EnableIRQ(EXTI15_10_IRQn);         // start accepting
+NVIC_DisableIRQ(EXTI15_10_IRQn);        // stop accepting, requests still become pending
+```
+
+### 이름이 벡터 테이블에 들어가는 방법
+
+코어는 ISR의 이름을 모릅니다. 벡터 테이블에 적힌 주소로 갈 뿐입니다. IRQ n의 주소는 테이블의 `0x40 + 4n`에 있습니다. 앞의 16칸은 스택 시작값과 리셋, HardFault 같은 코어 예외가 씁니다([2-04](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions#1-vector-table)).
+
+| IRQ | 번호 | 오프셋 | 테이블에 적힌 이름 |
+| --- | ---: | --- | --- |
+| 워치독 | 0 | `0x40` | `WWDG_IRQHandler` |
+| EXTI0 | 6 | `0x58` | `EXTI0_IRQHandler` |
+| TIM2 | 28 | `0xB0` | `TIM2_IRQHandler` |
+| USART1 | 37 | `0xD4` | `USART1_IRQHandler` |
+| EXTI10~15 | 40 | `0xE0` | `EXTI15_10_IRQHandler` |
+
+이 이름은 ST의 startup 파일에 있습니다. 그리고 이름마다 다음 두 줄이 붙어 있습니다.
 
 ```text
    .weak      EXTI15_10_IRQHandler
    .thumb_set EXTI15_10_IRQHandler,Default_Handler
 ```
 
-`Default_Handler`는 같은 파일에서 `Infinite_Loop: b Infinite_Loop` 한 줄입니다. 사용자가 같은 이름으로 함수를 정의하면 그쪽이 vector에 들어가고, 이름이 한 글자라도 다르면 weak alias가 그대로 남아 인터럽트가 이 무한 loop로 갑니다. 아래 "자주 보는 함정"에서 실제로 돌려 봅니다.
+"같은 이름의 함수가 따로 없으면 `Default_Handler`를 쓴다"는 뜻입니다. `Default_Handler`는 제자리를 도는 무한 루프입니다. C로 같은 이름의 함수를 만들면 링커가 그 주소를 대신 넣습니다. **이름이 한 글자라도 다르면 링크는 성공하고 무한 루프가 남습니다.** 이름은 외워 쓰지 말고 startup 파일의 `.word` 목록에서 복사합니다.
 
-### NVIC 구성
+C++ 파일에 ISR을 쓸 때도 같은 일이 생깁니다. C++ 컴파일러가 함수 이름을 바꾸므로 `extern "C"`를 붙입니다.
 
-| 흐름 | NVIC 내부 상태 / 필드 | 비고 |
-| --- | --- | --- |
-| peripheral IRQ → NVIC | enable (`ISER`/`ICER`) | 받을지 결정 |
-| NVIC 내부 | pending (`ISPR`/`ICPR`) | 미처리 IRQ 표시 |
-| NVIC 내부 | active (`IABR`) | 처리 중 표시 |
-| NVIC 내부 | priority (`IPR`) | 작을수록 높음 |
-| NVIC → CPU | 가장 높은 priority의 pending 선택 | CPU에 인터럽트 신호 |
+### 우선순위 숫자
 
-CMSIS의 핵심 API는 세 개입니다.
+숫자가 **작을수록** 급합니다. 실행 중인 ISR을 끊고 들어가는 것을 선점(preemption)이라고 하며, 더 작은 숫자만 할 수 있습니다. 숫자가 같으면 먼저 시작한 ISR이 끝날 때까지 기다립니다. 같은 숫자의 요청이 여럿 기다리면 IRQ 번호가 작은 쪽이 먼저입니다.
 
-```c
-NVIC_EnableIRQ(USART1_IRQn);            // mask 풀어서 받기 시작
-NVIC_DisableIRQ(USART1_IRQn);           // mask 걸기
-NVIC_SetPriority(USART1_IRQn, 6);       // priority 설정
-```
+STM32F4는 우선순위에 4비트를 쓰므로 0부터 15까지 넣습니다. 리셋 직후에는 모두 0입니다. 곧 **아무것도 정하지 않으면 어느 ISR도 다른 ISR을 끊지 못합니다.**
 
-### Priority
+4비트를 다시 둘로 나눠 앞쪽만 선점에 쓰는 설정(priority grouping)도 있습니다. 리셋값에서는 네 비트를 모두 선점에 쓰므로 이 글은 그대로 둡니다. FreeRTOS도 네 비트를 모두 선점에 쓰도록 요구합니다. `configASSERT`를 정의해 두면 ISR에서 FreeRTOS 함수를 부를 때 이 설정을 검사합니다([port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c)). 비트를 나누는 표는 [2-04](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions#4-priority와-grouping)에 있습니다.
 
-DDI 0403E.b B1.5.4는 priority 값이 작을수록 높고, 모든 priority field가 8 bit이며, 구현이 256단계보다 적으면 "low-order bits of these fields are RAZ"라고 합니다. 구현 단계 수는 8~256 사이의 2의 거듭제곱입니다(Table B1-6). STM32F4는 ST 헤더의 `__NVIC_PRIO_BITS`가 4이고, QEMU의 F405 모델도 `num-prio-bits`를 4로 둡니다. CMSIS_6 `core_cm4.h`의 `NVIC_SetPriority()`는 넘긴 값을 `8U - __NVIC_PRIO_BITS`(= 4) bit만큼 왼쪽으로 밀어 상위 bit에 넣으므로, 4 bit 구현에서는 0~15를 씁니다.
+## 버튼을 인터럽트로 옮기기
+
+### 1. 막아 둔 채 설정하고 마지막에 엽니다
+
+버튼은 누르면 PC13이 GND에 닿는다고 가정합니다. 그래서 풀업을 켜고 하강 엣지를 받습니다. `gpio_init()`은 [4-03](/blog/embedded/modern-recipes/part4-03-gpio-driver)의 드라이버입니다.
 
 ```c
-// priority bit가 4개인 STM32F4
-NVIC_SetPriority(EXTI0_IRQn, 0);     // 가장 높음
-NVIC_SetPriority(USART1_IRQn, 8);    // 중간
-NVIC_SetPriority(TIM2_IRQn, 15);     // 가장 낮음
-```
-
-같은 절은 "When multiple pending exceptions have the same priority number, the exception with the lowest exception number takes precedence. When an exception is active, only an exception with a higher priority can preempt it"라고 적습니다. 같은 priority끼리는 선점하지 못합니다.
-
-### Pre-empt vs Sub-priority
-
-B1.5.4의 priority grouping은 `AIRCR.PRIGROUP`으로 8 bit field를 group priority와 subpriority로 나눕니다. PRIGROUP 0이면 group이 bit[7:1], 3이면 bit[7:4], 6이면 bit[7]뿐입니다. 문서는 "The group priority field defines the priority for preemption"이라고 하고, subpriority는 같은 group 안에서 동시에 pending일 때 순서만 정합니다. 4 bit 구현(bit[7:4])에서 PRIGROUP 0~3은 네 bit가 모두 group priority가 됩니다.
-
-FreeRTOS도 이 설정을 요구합니다. FreeRTOS-Kernel(2026-10 main)의 `portable/GCC/ARM_CM4F/port.c`의 `vPortValidateInterruptPriority()`는 "For simplicity all bits must be defined to be pre-emption priority bits"라고 적고, CMSIS만 쓰는 경우 "calling NVIC_SetPriorityGrouping( 0 ); before starting the scheduler"로 맞출 수 있다며 `configASSERT`로 검사합니다.
-
-```c
-NVIC_SetPriorityGrouping(0);   // 4-bit 구현에서는 네 bit 모두 pre-empt
-```
-
-### Tail-Chaining과 Late Arrival
-
-STM32F4 계열이 쓰는 Cortex-M4 r0p1의 TRM([100166_0001_04_en](https://developer.arm.com/documentation/100166/0001/)) 3.9.2절은 late-arrival과 tail-chaining을 "as defined by the Armv7-M architecture"로 구현한다고 하고, zero wait state 메모리 기준으로 세 값을 적습니다. 인터럽트 assert부터 ISR 첫 명령까지 최대 12 cycle, 복귀는 10 cycle, tail-chaining은 "six cycles"이고 이때는 "No stack pushes or pops are performed"입니다.
-
-## 코드 예제
-
-### 1. EXTI button — GPIO interrupt
-
-PC13 button(active-low)을 EXTI13으로 받습니다. `SYSCFG->EXTICR[3]`의 bit 7:4가 EXTI13 source이고(`SYSCFG_EXTICR4_EXTI13_Pos` = 4), port C 값은 `SYSCFG_EXTICR4_EXTI13_PC` = `0x0020`, 즉 field 값 2입니다. `gpio_init()`은 [4-03](/blog/embedded/modern-recipes/part4-03-gpio-driver)의 드라이버입니다.
-
-```c
-void exti_init(void) {
-    // 1. GPIOC enable, PC13 input + pull-up
-    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOCEN;
-    gpio_init(GPIOC, 13, &(gpio_config_t){
-        .mode = GPIO_MODE_INPUT, .pull = GPIO_PULL_UP,
-    });
-
-    // 2. SYSCFG enable, EXTI13 source = port C
-    RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
-    SYSCFG->EXTICR[3] &= ~(0xFu << 4);     // EXTI13 (EXTICR4 = EXTICR[3], bits 7:4)
-    SYSCFG->EXTICR[3] |=  (2u  << 4);      // 2 = PortC
-
-    // 3. EXTI 설정 — falling edge trigger
-    EXTI->IMR  |=  (1u << 13);   // unmask
-    EXTI->FTSR |=  (1u << 13);   // falling
-    EXTI->RTSR &= ~(1u << 13);   // rising off
-
-    // 4. NVIC
-    NVIC_SetPriority(EXTI15_10_IRQn, 8);
-    NVIC_EnableIRQ(EXTI15_10_IRQn);
-}
+/* button.c: PC13, pressed = low */
+#include "gpio.h"
 
 volatile uint32_t button_count;
 
 void EXTI15_10_IRQHandler(void) {
-    if (EXTI->PR & (1u << 13)) {
-        EXTI->PR = (1u << 13);   // clear (write 1 to clear)
+    if (EXTI->PR & EXTI_PR_PR13) {
+        EXTI->PR = EXTI_PR_PR13;                 // write 1 to clear, before the work
         button_count++;
     }
 }
+
+void button_init(void) {
+    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOCEN;
+    RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;        // EXTICR is inside SYSCFG
+    (void)RCC->APB2ENR;                          // read back: wait for the clock enable
+
+    gpio_init(GPIOC, 13, &(gpio_config_t){ .mode = GPIO_MODE_INPUT, .pull = GPIO_PULL_UP });
+
+    // EXTI13: port C, falling edge only
+    SYSCFG->EXTICR[3] = (SYSCFG->EXTICR[3] & ~SYSCFG_EXTICR4_EXTI13) | SYSCFG_EXTICR4_EXTI13_PC;
+    EXTI->RTSR &= ~EXTI_RTSR_TR13;
+    EXTI->FTSR |=  EXTI_FTSR_TR13;
+
+    EXTI->PR = EXTI_PR_PR13;                     // drop an edge seen during setup
+    NVIC_ClearPendingIRQ(EXTI15_10_IRQn);
+
+    NVIC_SetPriority(EXTI15_10_IRQn, 12);        // chosen below
+    EXTI->IMR |= EXTI_IMR_MR13;                  // open EXTI, then the NVIC
+    NVIC_EnableIRQ(EXTI15_10_IRQn);
+}
 ```
 
-EXTI의 PR은 1을 써서 지웁니다. HAL v1.8.6의 `__HAL_GPIO_EXTI_CLEAR_IT(__EXTI_LINE__)`도 `(EXTI->PR = (__EXTI_LINE__))`입니다.
+순서에는 이유가 있습니다. `RTSR`을 쓰는 동안 상승 엣지가 오면 요청 기록이 남을 수 있습니다(RM0090 12.3.3절). `FTSR`로 하강 엣지를 고른 뒤 아직 열지 않은 사이에 온 하강 엣지도 `PR`에 기록됩니다. 그대로 허용하면 버튼을 누르지 않았는데 ISR이 한 번 실행됩니다. 그래서 기록을 지운 뒤 엽니다. 우선순위도 허용하기 전에 정합니다.
 
-### 2. TIM2 periodic interrupt
+`EXTICR[3]`은 매뉴얼의 `EXTICR4`입니다. 배열은 0부터, 매뉴얼은 1부터 셉니다. 핀 13은 `13 / 4 = 3`번 배열에 있습니다.
 
-TIM2는 APB1 timer이고, [4-04](/blog/embedded/modern-recipes/part4-04-clock-setup)의 설정(APB1 = 168/4 = 42 MHz, prescaler ≠ 1)에서는 timer clock이 그 두 배인 84 MHz입니다.
+### 2. 플래그는 주변장치에 맞게 지웁니다
+
+`EXTI->PR`은 요청이 왔다는 기록입니다. 지우지 않으면 요청선이 켜진 채로 남아 ISR이 끝나자마자 다시 실행되고, `main()`은 거의 진행하지 못합니다. NVIC의 대기 표시는 ISR에 들어갈 때 저절로 지워지지만, 주변장치의 플래그는 직접 지웁니다.
+
+지우는 방법은 주변장치마다 다릅니다. 1 ms마다 요청을 올리는 TIM2와 비교합니다. TIM2에는 [4-04](/blog/embedded/modern-recipes/part4-04-clock-setup)의 설정에서 84 MHz가 들어갑니다.
 
 ```c
-void tim2_init_1khz(void) {
-    RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
-
-    // TIM2 clock = 84 MHz (APB1 × 2)
-    // prescaler 84 → 1 MHz; period 1000 → 1 kHz
-    TIM2->PSC = 84 - 1;
-    TIM2->ARR = 1000 - 1;
-    TIM2->DIER = TIM_DIER_UIE;     // update interrupt enable
-    TIM2->CR1  = TIM_CR1_CEN;
-
-    NVIC_SetPriority(TIM2_IRQn, 10);
-    NVIC_EnableIRQ(TIM2_IRQn);
-}
+/* tick.c: TIM2 at 84 MHz -> 1 kHz */
+#include "stm32f4xx.h"
 
 volatile uint32_t ms_count;
 
 void TIM2_IRQHandler(void) {
     if (TIM2->SR & TIM_SR_UIF) {
-        TIM2->SR = ~TIM_SR_UIF;    // clear UIF only (write 0 to clear, 1 = no change)
+        TIM2->SR = ~TIM_SR_UIF;                  // write 0 to clear, 1 = no change
         ms_count++;
     }
 }
+
+void tick_init(void) {
+    RCC->APB1ENR |= RCC_APB1ENR_TIM2EN;
+    (void)RCC->APB1ENR;
+    TIM2->PSC = 84 - 1;                          // 1 MHz
+    TIM2->ARR = 1000 - 1;                        // 1 ms
+    TIM2->EGR = TIM_EGR_UG;                      // load PSC now, not at the first overflow
+    TIM2->SR  = 0;                               // UG also set UIF
+    TIM2->DIER = TIM_DIER_UIE;
+    NVIC_SetPriority(TIM2_IRQn, 8);              // chosen below
+    NVIC_EnableIRQ(TIM2_IRQn);
+    TIM2->CR1 = TIM_CR1_CEN;
+}
 ```
 
-UIF 지우기는 `SR &= ~TIM_SR_UIF`가 아니라 `SR = ~TIM_SR_UIF`로 씁니다. HAL v1.8.6 `stm32f4xx_hal_tim.h`의 `__HAL_TIM_CLEAR_IT()`가 `((__HANDLE__)->Instance->SR = ~(__INTERRUPT__))`입니다. `&=`는 SR을 읽고 다시 쓰므로, 읽은 뒤 쓰기 전에 다른 flag가 서면 그 flag가 읽은 값(0)으로 덮여 함께 지워집니다. [4-02](/blog/embedded/modern-recipes/part4-02-mmio-access)의 read-modify-write 경합과 같은 구조입니다.
+`UIF`(Update Interrupt Flag)는 카운터가 `ARR`까지 센 뒤 0으로 돌아갈 때 서는 플래그입니다. EXTI는 1을, TIM은 0을 써서 지웁니다. 둘 다 읽지 않고 **대입 한 번**으로 끝냅니다. `TIM2->SR &= ~TIM_SR_UIF`로 쓰면 읽고 쓰는 사이에 새로 선 다른 플래그까지 지울 수 있습니다. [4-02](/blog/embedded/modern-recipes/part4-02-mmio-access)에서 본 읽고-고치고-쓰기 문제와 같습니다.
 
-### 3. ISR이 깨우는 WFE loop
+`EGR` 줄이 없으면 첫 주기가 짧습니다. `PSC`에 쓴 값은 다음 갱신 때 적용되므로, 첫 1000번은 84 MHz로 세어 12 µs 만에 첫 인터럽트가 옵니다.
 
-RTOS 없이 main을 재우고 ISR이 깨우는 패턴입니다.
+### 3. main()에 넘기고 잠듭니다
+
+ISR은 횟수만 올리고, 오래 걸리는 일은 `main()`이 합니다. `on_button()`은 화면을 바꾸는 등의 응용 코드입니다.
 
 ```c
-volatile int g_flag;
+void button_init(void);
+void tick_init(void);
+void on_button(void);
+void clock_init_168mhz(void);                    // 4-04
+extern volatile uint32_t button_count;
 
-void EXTI0_IRQHandler(void) {
-    EXTI->PR = (1u << 0);
-    g_flag = 1;
-    __SEV();   // event signal — WFE 깨움
-}
-
-// main
-while (1) {
-    if (!g_flag) {
-        __WFE();   // wait for event (low power)
-    } else {
-        g_flag = 0;
-        handle_event();
+int main(void) {
+    uint32_t seen = 0;
+    clock_init_168mhz();                         // first: tick_init() assumes 84 MHz
+    button_init();
+    tick_init();
+    for (;;) {
+        if (seen == button_count) {
+            __WFE();                             // sleep until an event or interrupt
+            continue;
+        }
+        seen++;
+        on_button();
     }
 }
 ```
 
-`if (!g_flag)`를 본 직후, `__WFE()` 전에 인터럽트가 들어와도 놓치지 않는 이유는 Event Register에 있습니다. DDI 0403E.b B1.5.18은 "Any WFE wakeup event, or the execution of an exception return instruction, sets the Event Register"라고 하고, WFE는 Event Register가 set이면 지우기만 하고 바로 돌아옵니다. ISR에서 돌아오는 것만으로 Event Register가 서므로, 이 구조에서 ISR의 `__SEV()`는 없어도 됩니다.
+`button_count`에는 `volatile`이 필요합니다. 없으면 컴파일러가 값을 한 번만 읽고 루프를 돌 수 있습니다. 쓰는 곳은 ISR 하나이고 `main()`은 읽기만 하므로 여기서는 이것으로 충분합니다. `main()`이 `button_count = 0`처럼 값을 고치기 시작하면 ISR이 올린 횟수를 지울 수 있습니다. 두 곳이 함께 고치는 변수는 [6-09](/blog/embedded/modern-recipes/part6-09-isr-api)에서 다룹니다.
+
+비교한 직후, 잠들기 직전에 버튼이 눌리면 어떻게 될까요? 잠든 채 놓치지는 않습니다. ISR에서 돌아오는 동작이 코어의 이벤트 표시를 세우고, `__WFE()`(Wait For Event)는 그 표시가 있으면 지우기만 하고 바로 돌아옵니다. `__WFI()`(Wait For Interrupt)에는 이런 표시가 없으므로 같은 자리에 그대로 바꿔 넣으면 다음 인터럽트까지 잠들 수 있습니다.
+
+## 우선순위 정하기
+
+버튼에 12, TIM2에 8을 넣었습니다. 이 숫자는 어디서 왔을까요? 이제 USART1 수신을 더하고, TIM2의 ISR에서 100 µs짜리 필터 계산을 한다고 합시다. 실행 시간은 이 예에서 정한 값이고, 실제로는 자기 코드를 재서 넣습니다.
+
+| ISR | 실행 시간 | 마감 | 마감의 근거 |
+| --- | ---: | ---: | --- |
+| `USART1` | 2 µs | 86.8 µs | 다음 바이트가 다 도착하기 전에 읽어야 함 |
+| `TIM2` | 100 µs | 1000 µs | 다음 요청이 오기 전에 끝나야 함 |
+| 버튼 | 1 µs | 50 ms | 이보다 늦으면 사람이 느낀다고 정함 |
+
+### 모두 같은 숫자일 때
+
+TIM2의 ISR이 막 시작했을 때 바이트 A가 도착하면 USART1은 기다립니다. 100 µs 뒤에야 A를 읽는데, 그 전에 바이트 B가 도착합니다. A가 아직 수신 레지스터에 있어 B는 들어갈 곳이 없고, 사라집니다.
+
+![TIM2 ISR이 100 µs 실행되는 동안 USART1에 바이트가 도착한다. 같은 우선순위면 90 µs를 기다리다 다음 바이트를 잃고, USART1이 더 급하면 두 바이트를 바로 읽고 TIM2가 이어서 실행된다](/images/blog/modern-recipes/diagrams/part4-05-priority-wait.svg)
+
+그림에서 A는 TIM2가 시작하고 10 µs 뒤에 도착합니다. USART1 ISR의 너비는 보이도록 늘렸습니다.
+
+### 마감이 짧은 쪽에 작은 숫자를 줍니다
+
+출발점은 간단합니다. 마감이 짧은 순서로 작은 숫자를 줍니다. USART1에 5, TIM2에 8, 버튼에 12입니다. 0부터 채우지 않고 사이를 띄운 것은 나중에 끼워 넣기 위해서입니다. FreeRTOS를 쓸 계획이라면 `...FromISR()` 함수를 부르는 ISR은 `configMAX_SYSCALL_INTERRUPT_PRIORITY`가 정한 숫자보다 급하면 안 된다는 조건도 있습니다([10-07](/blog/embedded/modern-recipes/part10-07-interrupt-debugging#급한-isr에서-freertos-함수를-부릅니다)).
+
+숫자를 정했으면 마감에 들어오는지 더해 봅니다. 가장 나쁜 경우에 기다리는 것은 세 가지입니다.
+
+1. 인터럽트를 막아 둔 구간 가운데 가장 긴 것
+2. 숫자가 같은 다른 ISR
+3. 숫자가 더 작은 ISR이 그동안 실행된 시간 전부
+
+이 예에서 막아 둔 구간이 없다고 하고, 마감까지 걸리는 시간을 계산했습니다.
+
+| ISR | 자기 시간 | 끼어드는 시간 | 끝날 때까지 | 마감 |
+| --- | ---: | --- | ---: | ---: |
+| `USART1` (5) | 2 µs | 없음 | 2 µs | 86.8 µs |
+| `TIM2` (8) | 100 µs | USART1 두 번, 4 µs | 104 µs | 1000 µs |
+| 버튼 (12) | 1 µs | TIM2 한 번 100 µs, USART1 두 번 4 µs | 105 µs | 50 ms |
+
+셋 다 들어옵니다. 우선순위가 모두 같았다면 USART1은 자기 시간 2 µs에 TIM2의 100 µs와 버튼의 1 µs를 더해 103 µs로, 86.8 µs를 넘습니다. ISR에 들어가고 나오는 시간은 뺐습니다. Cortex-M4의 진입은 메모리 대기가 없을 때 최대 12클록이라([2-04](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions#3-tail-chaining과-late-arrival)) 168 MHz에서 0.1 µs가 안 되므로 이 예의 결론은 바뀌지 않습니다.
+
+### 숫자로 풀리지 않는 경우
+
+마감 순서는 출발점일 뿐입니다. 합이 마감을 넘으면 ISR을 줄이는 것이 먼저입니다. 숫자를 같게 두면 끼어드는 횟수가 줄어 맞는 경우도 있지만, 급한 ISR이 기다리는 시간은 늘어납니다. 그래서 숫자를 바꿀 때마다 모든 ISR을 다시 계산합니다. 다음은 숫자만으로 풀기 어려운 경우입니다.
+
+- **막아 둔 구간이 길 때.** `main()`이 `__disable_irq()`로 100 µs를 막으면 USART1이 가장 급해도 바이트를 잃습니다. 막는 구간을 줄여야 합니다.
+- **급한 ISR이 길 때.** USART1의 ISR이 30 µs로 늘면 TIM2의 100 µs를 끝내는 동안 두 번 끼어들어 160 µs가 됩니다. 마감이 150 µs였다면 어떤 숫자로도 셋을 모두 맞추지 못합니다. TIM2를 USART1과 같거나 더 급하게 두면 이번에는 USART1이 100 µs 넘게 기다립니다. 긴 일을 `main()`으로 옮깁니다.
+- **요청이 잦을 때.** 여러 요청은 대기 표시 하나로 합쳐집니다. UART를 더 빠르게 받으려면 우선순위보다 DMA가 맞습니다([4-10](/blog/embedded/modern-recipes/part4-10-dma-basics)).
+
+위의 예도 TIM2의 필터를 `main()`으로 옮기면 모두 같은 숫자로 두어도 됩니다. 세 ISR이 2 µs, 2 µs, 1 µs라면 더해도 5 µs이기 때문입니다. **ISR을 짧게 만드는 것이 먼저이고, 숫자 정하기는 그다음입니다.**
 
 ## 측정 / 동작 확인
 
-### QEMU에서 priority와 preemption 보기
+### QEMU에서 선점 보기
 
-`netduinoplus2`의 NVIC와 TIM2는 QEMU가 모델링합니다(`hw/arm/stm32f405_soc.c`는 "only Timer 2 to 5 are modelled"라고 적음). 아래 프로그램은 ST의 startup과 `system_stm32f4xx.c` 템플릿을 그대로 링크하고, 결과를 semihosting으로 찍습니다. TIM2 ISR(priority 10) 안에서 EXTI0를 pending으로 만들어, EXTI0 ISR이 TIM2 ISR 중간에 끼어드는지(`[0]`) 끝난 뒤에 도는지(`[]0`)를 기록합니다.
+숫자가 정말 이렇게 동작하는지 확인합니다. TIM2의 ISR(우선순위 10) 안에서 EXTI0를 소프트웨어로 요청하고, EXTI0의 ISR이 중간에 끼어드는지 끝난 뒤 실행되는지를 글자로 남깁니다. `[`와 `]`는 TIM2 ISR의 시작과 끝, `0`은 EXTI0 ISR입니다. 결과는 디버거 통로로 글자를 내보내는 semihosting으로 찍습니다.
+
+<details>
+<summary><code>int_test.c</code>와 빌드 방법</summary>
 
 ```c
 /* int_test.c */
@@ -288,6 +343,8 @@ int main(void) {
 }
 ```
 
+`stm32f411.ld`는 [4-01](/blog/embedded/modern-recipes/part4-01-first-baremetal#3-linker-script-최소-골격)의 링커 스크립트이고, `cmsis-device-f4`와 `CMSIS_6`는 ST와 Arm의 공개 저장소를 받은 폴더입니다.
+
 ```bash
 T=cmsis-device-f4/Source/Templates
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffreestanding -nostdlib -O2 -Wall \
@@ -295,6 +352,8 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -ffreestanding -nostd
     -T stm32f411.ld -o int_test.elf $T/gcc/startup_stm32f405xx.s $T/system_stm32f4xx.c int_test.c
 qemu-system-arm -M netduinoplus2 -nographic -semihosting -kernel int_test.elf -serial null -monitor none
 ```
+
+</details>
 
 ```text
 ISPR[1] while disabled = 0x00000100
@@ -309,47 +368,20 @@ WFE loop without __SEV(): 3 events handled
 __NVIC_PRIO_BITS = 0x00000004
 ```
 
-| 결과 | 의미 |
+| 출력 | 뜻 |
 | --- | --- |
-| `ISPR[1] = 0x00000100` | disable 상태에서 pending만 섰습니다. IRQ 40은 `ISPR[1]`의 bit 8입니다 |
-| `after enable: E` | enable하는 순간 pending이던 IRQ가 바로 처리됐습니다 |
-| prio 4·9 → `[0]` | TIM2(10)보다 값이 작으면 TIM2 ISR 중간에 선점합니다 |
-| prio 10·12 → `[]0` | 같거나 낮으면 TIM2 ISR이 끝난 뒤 처리됩니다(실보드에서는 이 전환이 TRM 3.9.2의 tail-chaining) |
-| PRIGROUP 6, prio 9 → `[]0` | group이 bit[7]뿐이면 9(`0x90`)와 10(`0xA0`)은 같은 group이라 선점하지 못합니다 |
+| `ISPR[1] = 0x00000100` | 허용하지 않은 IRQ 40도 대기 표시는 섭니다. 40번은 `ISPR[1]`의 8번 비트입니다. 보드에서 ISR이 안 들어올 때도 디버거의 `p/x NVIC->ISPR[1]`로 이 비트부터 봅니다. 서 있으면 NVIC의 허용과 우선순위를, 0이면 주변장치의 설정을 봅니다 |
+| `after enable: E` | 허용하는 순간 기다리던 요청이 실행됩니다. `button_init()`에서 먼저 지운 이유입니다 |
+| 4와 9는 `[0]` | TIM2의 10보다 작으면 중간에 끼어듭니다 |
+| 10과 12는 `[]0` | 같거나 크면 TIM2가 끝난 뒤 실행됩니다 |
+| `PRIGROUP 6`에서 9는 `[]0` | 선점에 맨 위 비트 하나만 쓰면 9(`0x90`)와 10(`0xA0`)이 같은 묶음이 됩니다 |
+| `WFE` 두 줄 | ISR에서 `__SEV()`로 이벤트를 따로 보내지 않아도 세 번 모두 처리했습니다 |
 
-TIM2를 쓴 WFE loop는 `__SEV()`가 있든 없든 세 번 모두 깨어났습니다. QEMU에서 WFE가 실제로 잠드는지는 이 실험으로 알 수 없으므로, `__SEV()`가 필요 없다는 근거는 위의 Event Register 정의입니다. 또 QEMU의 TIM2 모델은 `clock-frequency`를 1 GHz로 받으므로(`stm32f405_soc.c`), `PSC = 83`, `ARR = 999`가 QEMU 안에서 1 kHz가 되지는 않습니다. 주기는 보드에서 확인합니다.
+QEMU로 볼 수 있는 것은 순서까지입니다. 이 모델의 TIM2는 84 MHz가 아니라 1 GHz로 세므로 주기는 맞지 않고, `__WFE()`에서 정말 잠들었는지도 알 수 없습니다. 이 TIM 모델은 요청을 짧은 펄스로 내보내서, 플래그를 지우지 않아 ISR이 되풀이되는 증상도 나타나지 않습니다.
 
-### 보드에서 ISR 시간 재기
+### 이름을 틀렸을 때의 모습
 
-ISR이 들어오는지와 얼마나 걸리는지는 GPIO toggle로 봅니다.
-
-```c
-void EXTI15_10_IRQHandler(void) {
-    GPIOA->BSRR = (1u << 5);    // PA5 high
-    if (EXTI->PR & (1u << 13)) {
-        EXTI->PR = (1u << 13);
-        button_count++;
-    }
-    GPIOA->BSRR = (1u << 21);   // PA5 low
-}
-```
-
-scope로 PA5를 보면 ISR 본문의 실행 시간이 pulse 폭으로 보입니다. entry·exit의 stacking 시간(위 TRM의 12 cycle)은 pulse 바깥에 있습니다.
-
-ISR이 들어오지 않으면 NVIC pending register부터 봅니다. `EXTI15_10_IRQn` = 40이면 `ISPR[1]`(`0xE000E204`)의 bit 8입니다.
-
-```text
-(gdb) p/x NVIC->ISPR[1]
-$1 = 0x100   ← IRQ 40 (EXTI15_10) pending
-```
-
-위 QEMU 실행에서도 disable 상태의 pending은 `0x00000100`으로 읽혔습니다. pending이 섰는데 ISR이 안 들어온다면 enable(`ISER`)이나 PRIMASK·BASEPRI 마스크를 봅니다.
-
-## 자주 보는 함정
-
-> ⚠️ ISR 이름 오타
-
-위 `int_test.c`를 `-DTYPO`로 빌드하면 handler 이름이 `Exti15_10_IRQHandler`가 됩니다. 링크는 경고 없이 끝나고, `nm`은 두 symbol을 따로 보여 줍니다.
+같은 파일을 `-DTYPO`로 빌드하면 핸들러 이름이 `Exti15_10_IRQHandler`가 됩니다. 경고 없이 링크되고, `arm-none-eabi-nm`에는 두 이름이 따로 보입니다. 주소는 컴파일러와 헤더의 버전에 따라 달라집니다.
 
 ```text
 080001ec T Default_Handler
@@ -357,7 +389,7 @@ $1 = 0x100   ← IRQ 40 (EXTI15_10) pending
 080001ec W EXTI15_10_IRQHandler
 ```
 
-vector table의 `EXTI15_10_IRQHandler`는 weak(`W`)로 남아 `Default_Handler`와 같은 주소입니다. 실행하면 첫 줄만 찍히고 멈추며, monitor로 보면 이렇습니다.
+테이블에 들어가는 `EXTI15_10_IRQHandler`가 `W`(weak)이고 `Default_Handler`와 주소가 같습니다. 직접 만든 함수가 들어갔다면 `T`로 나옵니다. **보드에 올리기 전에 이 한 글자로 확인할 수 있습니다.** 실행하면 첫 줄만 찍고 멈춥니다. 그때의 레지스터입니다.
 
 ```text
 ISPR[1] while disabled = 0x00000100
@@ -365,42 +397,61 @@ R12=00000100 R14=fffffff9 R15=080001ec
 XPSR=21000038 --C- T handler
 ```
 
-PC는 `Default_Handler`(`0x080001ec`)이고, XPSR의 하위 bit(IPSR) `0x38` = 56 = 16 + 40이 지금 처리 중인 exception이 IRQ 40이라는 뜻입니다. 오류 메시지 없이 멈추므로, handler 이름은 startup 파일의 `.word` 목록에서 복사해 씁니다.
+`R15`(PC)가 `Default_Handler`에 있습니다. `XPSR`의 아래 9비트 `0x38`은 56이고, 16을 빼면 40입니다. 40번 IRQ를 처리하려다 갇혔다는 뜻입니다.
 
-> ⚠️ Flag clear를 안 함
+### 보드에서 실행 시간 재기
 
-DDI 0403E.b B3.4.1은 level 인터럽트에 대해 "If the interrupt is still asserted on return from the ISR, it becomes pending again"이라고 적습니다. peripheral flag를 지우지 않으면 ISR이 끝나자마자 다시 들어와 main이 진행하지 못합니다. ST HAL의 `HAL_GPIO_EXTI_IRQHandler()`도 callback을 부르기 전에 `__HAL_GPIO_EXTI_CLEAR_IT()`로 PR부터 지웁니다. QEMU의 `stm32f2xx_timer`는 IRQ를 `qemu_irq_pulse()`로 내보내므로 이 재진입은 QEMU에서 재현되지 않습니다.
+우선순위 표에 넣을 실행 시간은 핀으로 잴 수 있습니다. PA5를 출력으로 설정해 두고 ISR의 처음과 끝에서 바꿉니다.
 
-> ⚠️ Priority를 모두 같은 값으로 설정
+```c
+void EXTI15_10_IRQHandler(void) {
+    GPIOA->BSRR = GPIO_BSRR_BS5;                 // PA5 high
+    if (EXTI->PR & EXTI_PR_PR13) {
+        EXTI->PR = EXTI_PR_PR13;
+        button_count++;
+    }
+    GPIOA->BSRR = GPIO_BSRR_BR5;                 // PA5 low
+}
+```
 
-위 실행의 prio 10 결과처럼 같은 priority끼리는 선점이 없습니다. 반응이 급한 인터럽트는 값을 낮춰(높은 priority) 따로 둡니다. reset 직후 모든 설정 가능 priority는 0입니다(B1.5.4, "A reset clears these software-configured priority settings to 0").
+스코프에 보이는 펄스의 폭이 ISR 본문의 실행 시간입니다. 더 급한 ISR이 끼어들면 그 시간까지 들어가고, 진입과 복귀는 들어가지 않습니다. 버튼 핀을 다른 채널에 걸면 엣지에서 펄스까지의 간격, 곧 기다린 시간도 보입니다. 표에는 평균이 아니라 여러 번 잰 최댓값을 넣습니다.
 
-> ⚠️ ISR 안에서 긴 작업
+## 자주 보는 함정
 
-ISR이 도는 동안 같거나 낮은 priority의 인터럽트는 기다립니다(위 `[]0`). ISR에서는 flag만 세우고 처리를 main loop나 task로 넘기는 bottom-half 패턴이 그래서 쓰입니다.
+> ⚠️ ISR 안에서 시간을 기다림
 
-> ⚠️ Shared 변수에 `volatile` 누락
+`HAL_Delay()`는 SysTick의 ISR이 올리는 값을 기다립니다. SysTick보다 급하거나 같은 숫자의 ISR에서 부르면 SysTick이 실행되지 못해 영원히 기다립니다. ISR에서는 표시만 남기고 `main()`에서 기다립니다.
 
-main과 ISR이 공유하는 변수는 `volatile`로 선언합니다. [4-02](/blog/embedded/modern-recipes/part4-02-mmio-access)에서 `volatile` 없는 polling loop가 `-O2`에서 한 번만 읽고 무한 loop가 되는 것을 disassembly로 봤습니다. RAM 변수도 같습니다.
+> ⚠️ ISR 횟수를 누른 횟수로 믿음
 
-> ⚠️ Floating-point in ISR (Cortex-M4F/M7)
+버튼은 한 번 눌러도 접점이 떨려 엣지가 여러 번 생깁니다. 반대로 ISR이 늦으면 엣지 여러 번이 요청 하나로 합쳐집니다. `button_count`가 실제와 다를 때 가려내는 방법은 [10-07](/blog/embedded/modern-recipes/part10-07-interrupt-debugging)에 있습니다.
 
-DDI 0403E.b B1.5.6의 exception entry 의사코드에서 `CONTROL.FPCA == '1'`이면 stack frame이 `0x20`(32 byte) 대신 `0x68`(104 byte)이 되고, `FPCCR.LSPEN`이 1이면 FP register 저장을 미룹니다(lazy stacking). reset 때 `FPCCR.ASPEN`·`LSPEN`은 둘 다 1입니다(B1.5.5 `TakeReset()`). FPCA는 exception 진입 때 0이 되고(`CONTROL.FPCA = '0'`) FP 명령을 실행하면 1이 되므로, 104 byte frame이 쌓이는지는 **선점당하는 쪽**이 FP를 쓰고 있었는지로 정해집니다. FP를 쓴 task가 선점되면 그 task stack에, float을 쓰는 ISR이 다시 선점되면 MSP에 104 byte frame이 쌓이므로, 해당 stack 크기를 이 기준으로 잡습니다.
+> ⚠️ 함께 쓰는 IRQ에서 한 라인만 확인함
+
+EXTI10부터 EXTI15까지는 ISR이 하나입니다. 12번도 켰는데 13번만 확인하면 12번의 플래그가 지워지지 않아 ISR이 끝없이 되풀이됩니다. 켠 라인을 모두 확인하고 지웁니다.
+
+> ⚠️ 부동소수점을 쓰면 스택이 더 필요함
+
+부동소수점을 쓰던 코드가 끊기면 스택에 32바이트가 아니라 104바이트가 쌓입니다. 기준은 **끊긴 쪽**입니다. ISR이 `float`을 쓰지 않아도 `main()`이 쓰고 있었다면 104바이트입니다. 선점이 겹칠수록 이 크기가 더해지므로, 우선순위를 여러 단계로 나눴다면 단계 수만큼 메인 스택에 여유를 둡니다.
 
 ## 정리
 
-- ISR은 **weak symbol을 같은 이름으로 덮어** 등록합니다. 이름이 다르면 링크는 성공하고 인터럽트는 `Default_Handler`의 무한 loop로 갑니다.
-- 세 단계: **peripheral configure → priority set → NVIC enable**. enable 전에 pending된 IRQ는 enable 순간 처리됩니다.
-- **Flag clear**는 ST HAL과 같은 형태(`EXTI->PR = line`, `TIM->SR = ~flag`)로 씁니다.
-- Cortex-M priority는 **값이 작을수록 높고**, 선점은 group priority로만 정해집니다.
-- ISR은 짧게, 긴 일은 **main loop으로 넘깁니다**. WFE loop는 exception return이 Event Register를 세우므로 깨움을 놓치지 않습니다.
+- 루프 한 바퀴가 신호보다 길 때 인터럽트로 옮깁니다. 주변장치와 NVIC를 모두 켜고, 이름은 startup 파일에서 복사합니다.
+- 설정하는 동안은 막아 두고, 남은 기록을 지운 뒤 엽니다. ISR에서는 주변장치의 플래그를 먼저 지웁니다.
+- 마감이 짧은 ISR에 작은 숫자를 주고, 자기 시간과 끼어드는 시간을 더해 마감과 비교합니다.
+- 합이 마감을 넘으면 ISR의 길이와 막아 둔 구간부터 줄이고, 숫자를 바꿨다면 모두 다시 계산합니다.
 
-다음 편은 **SysTick 타이머**입니다. RTOS 없이 시간 처리, delay, jiffies를 다룹니다.
+다음 편은 [4-06: SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer)입니다. TIM2 대신 코어에 들어 있는 타이머로 1 ms를 세고 시간 제한을 만듭니다.
+
+## 참고 자료
+
+- [Armv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/latest/) DDI 0403E.b — B1.5.4는 우선순위와 선점, B1.5.18은 이벤트 표시와 `WFE`, B3.4.1은 요청이 다시 대기 상태가 되는 조건
+- [RM0090](https://www.st.com/resource/en/reference_manual/rm0090-stm32f407-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) Rev 23 — 12.3절은 EXTI 레지스터(12.3.3절의 주는 `RTSR`을 쓰는 동안의 엣지), 18.3.1절은 `PSC`가 적용되는 시점, 30.3.3절은 USART 수신 넘침
+- [cmsis-device-f4](https://github.com/STMicroelectronics/cmsis-device-f4) — IRQ 번호(`stm32f407xx.h`)와 핸들러 이름(`startup_stm32f407xx.s`)
 
 ## 관련 항목
 
-- [Part 2-04: Cortex-M 예외 처리](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions)
-- [Part 4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)
-- [Part 4-06: SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer)
-- [Part 10-07: 인터럽트 디버깅](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) — 인터럽트가 안 들어오거나, 두 번 들어오거나, 가끔 빠질 때
-- [Practical RTOS Internals 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos)
+- [2-04: Cortex-M4 예외 처리](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions) — 코어가 예외에 들어가고 나올 때 하는 일
+- [4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup) — TIM2에 84 MHz가 들어가는 이유
+- [10-07: 인터럽트 진단](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) — 안 들어오거나, 두 번 들어오거나, 가끔 빠질 때
+- [Practical RTOS Internals 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — RTOS가 있을 때의 우선순위 경계
