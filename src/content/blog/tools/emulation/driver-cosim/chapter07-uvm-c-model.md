@@ -2,7 +2,7 @@
 title: "UVM C Reference Model 통합 — DUT와 황금 모델 비교 검증"
 slug: "tools/emulation/driver-cosim/chapter07-uvm-c-model"
 date: 2026-05-22T09:07:00
-description: "UVM testbench의 reference model을 C로 — driver와 공유."
+description: "RTL과 C 기준 모델의 결과가 1,000번 모두 같아도 믿을 수 없는 세 가지 경우를 UVM으로 재현합니다. 다르게 나왔을 때 RTL, C 모델, 드라이버 가운데 무엇이 틀렸는지 가리는 방법도 봅니다."
 series: "Driver-RTL Co-simulation"
 seriesOrder: 7
 tags: [uvm, reference-model, dpi-c, scoreboard, single-source]
@@ -10,337 +10,782 @@ draft: false
 topics: ["tools", "tools/emulation"]
 ---
 
-검증 팀과 driver 팀이 같은 알고리즘을 각각 다시 구현하면, 두 구현이 어긋났을 때 어느 쪽이 맞는지부터 따져야 합니다. C reference 하나를 공유하면 중복 구현이 사라집니다. 대신 같은 결함을 양쪽이 함께 놓치는 위험이 생기므로, 손으로 계산한 golden vector로 reference 자체를 따로 점검합니다. 이런 구조를 **UVM C reference model** 패턴으로 살펴봅니다.
+RTL이 계산을 옳게 하는지 확인하려고 같은 계산을 C로 한 번 더 만들었습니다. 임의의 입력 1,000개를 양쪽에 넣었더니 결과가 모두 같습니다. **이제 RTL이 맞다고 해도 될까요?** 그리고 하나라도 다르면 어느 쪽을 고쳐야 할까요?
 
-이 장은 UVM의 핵심 어휘를 짚고, reference model을 C로 두는 이유, driver와의 공유 패턴, 유지 관리 trade-off까지 다룹니다. C reference와 DPI open-array adapter는 macOS 27.2.1(Apple M2 Pro)에서 Homebrew clang 23.1.5와 Verilator 5.054로 실행했습니다. UVM library 자체는 실행하지 않았습니다.
+이렇게 정답을 대신 계산해 주는 프로그램을 **기준 모델**(reference model), 또는 황금 모델(golden model)이라고 합니다. 시험에 견주면 모범 답안입니다. 모범 답안이 틀렸거나, 어려운 문제가 빠졌거나, 채점을 아예 하지 않았거나, 엉뚱한 문제를 풀었다면 만점도 의미가 없습니다. 이 장에서는 이 네 경우를 차례로 만들어 보고 하나씩 막습니다.
 
-## UVM이란 무엇인가
+[5장](/blog/tools/emulation/driver-cosim/chapter05-systemc-tlm)의 가속기를 이어서 씁니다. 6장에서 붙인 AXI4-Lite 포트는 떼고, `write`를 한 사이클 켜면 쓰기가 끝나는 5장의 단순한 포트에 연결합니다. 이 장에서 확인할 것은 버스가 아니라 계산이기 때문입니다. 실행 환경은 Verilator 5.054, UVM 2020.3.1, macOS 27.2.1(Apple M2 Pro, clang 21)입니다. 코드는 [전체 코드](#전체-코드)에 모두 있습니다.
 
-**UVM**(Universal Verification Methodology)은 SystemVerilog 기반의 *검증 프레임워크*입니다. Accellera가 reference implementation을 배포하고, 표준 번호는 IEEE 1800.2입니다. Accellera 다운로드 페이지의 현재 판은 "UVM v2020.3.2 Library Code for IEEE 1800.2"입니다. 아래 file:line 인용은 GitHub `uvm-core` 저장소에서 받을 수 있었던 최신 tag인 2020.3.1 기준입니다. UVM testbench의 구성 요소를 Accellera `uvm-core` 저장소(GitHub `accellera-official/uvm-core`, tag 2020.3.1, commit 78c0654)의 base class와 주석으로 정리하면 다음과 같습니다.
+## 시험할 계산
 
-| 컴포넌트 | base class (파일:줄) | 주석이 적은 역할 |
-|----------|------|------|
-| **Sequence** | `uvm_sequence` (`src/seq/uvm_sequence.svh:47`) | "create streams of sequence items and/or other sequences" (`:41-42`) |
-| **Sequencer** | `uvm_sequencer` (`src/seq/uvm_sequencer.svh:44`) | driver의 pull port가 연결되는 상대 (`uvm_driver.svh:42-44`) |
-| **Driver** | `uvm_driver` (`src/comps/uvm_driver.svh:58`) | "initiate requests for new transactions via a uvm_seq_item_pull_port" (`:42-43`) |
-| **Monitor** | `uvm_monitor` (`src/comps/uvm_monitor.svh:45`) | "the base class for user-defined monitors" (`:36`) |
-| **Agent** | `uvm_agent` (`src/comps/uvm_agent.svh:51`) | "typically contains three subcomponents: a driver, sequencer, and monitor" (`:44-45`) |
-| **Scoreboard** | `uvm_scoreboard` (`src/comps/uvm_scoreboard.svh:47`) | "the base class for user-defined scoreboards" (`:37-38`) |
-| **Env** | `uvm_env` (`src/comps/uvm_env.svh:44`) | "hierarchical containers of other components" (`:37`) |
+5장의 가속기는 시간만 흉내 냈습니다. 이번에는 실제로 계산을 시킵니다. 숫자 쌍을 받아 곱해서 모두 더하고, 256으로 나눈 값을 돌려줍니다. 레지스터는 하나 늘었습니다.
 
-**Reference model**에 해당하는 base class는 uvm-core에 없습니다. 기대값을 계산하는 부분은 사용자가 scoreboard 안이나 별도 component로 만들고, 이 장은 그 자리에 C 함수를 둡니다.
+| 주소 | 이름 | 뜻 |
+| --- | --- | --- |
+| `0x0` | `LEN` | 숫자 쌍의 개수. 쓰고 나면 3사이클 동안 설정 중 |
+| `0x4` | `CTRL` | 1을 쓰면 시작. 설정 중에 쓰면 버려짐 |
+| `0x8` | `STATUS` | 비트 0은 완료(`DONE`), 비트 1은 설정 중(`CFG_BUSY`) |
+| `0xC` | `DATA`, `RESULT` | 쓰면 숫자 쌍 하나를 넣고, 읽으면 결과를 받음 |
 
-UVM은 *재사용 가능한 testbench 구조*에 표준을 부여합니다. 그런데 *reference model*을 SV class로 쓰면 driver 팀이 그 코드를 쓸 수 없습니다. driver는 C로 같은 알고리즘을 *다시* 짜야 하고, 두 구현이 어긋나면 어느 쪽이 맞는지 모호해집니다. 비유하면 시험 출제자와 학원 강사가 모범 답안을 따로 쓰는 상황입니다.
+이 예제의 사양은 결과를 이렇게 정합니다.
 
-## 어떤 문제를 푸는가
+- 입력은 부호 있는 16비트 정수입니다.
+- 256으로 나눈 뒤 가장 가까운 정수로 반올림합니다. **정확히 가운데(.5)이면 0에서 먼 쪽으로** 갑니다. 0.5는 1, -0.5는 -1입니다.
+- 16비트에 들어가지 않으면 32767이나 -32768로 자릅니다. 이것을 포화(saturation)라고 합니다.
 
-NPU 한 세대를 다시 가정합시다. matrix multiply unit이 들어 있고, 다음 셋이 *기능적으로 같은* 코드를 들고 있어야 합니다.
-
-1. **검증 reference model** — RTL output을 비교할 *expected value* 계산.
-2. **driver의 software fallback** — 하드웨어 실패 시 CPU로 동일 결과를.
-3. **컴파일러의 emit verifier** — 컴파일러가 생성한 명령 sequence가 동일 출력을 내는지 끝-끝 확인.
-
-세 곳이 각자 알고리즘을 *재구현*하면 *세 가지 진실*이 생기고, 불일치가 나올 때마다 세 구현을 모두 의심해야 합니다. 이 장의 답은 **알고리즘을 C 한 곳에 두고 세 영역이 그것을 link하는 것**입니다.
-
-## 패턴 — C reference + DPI 노출 + driver 공유
-
-전체 그림.
-
-![C Reference Model — Shared Across 3 Domains](/images/blog/driver-cosim/diagrams/ch07-c-ref-fanout.svg)
-
-세 영역 모두 *동일 C 함수*를 호출. 알고리즘 변경은 한 곳만 고치면 됩니다.
-
-### C reference 작성
-
-```c title="matmul_ref.c"
-// matmul_ref.c — 모든 곳에서 공유되는 reference
-#include <stdint.h>
-#include <stddef.h>
-#include <limits.h>
-int checked_count(int m, int n, int k, size_t *a_count,
-                  size_t *b_count, size_t *c_count);
-
-int matmul_ref(const int16_t *A, const int16_t *B,
-               int32_t *C, int M, int N, int K) {
-    size_t a_count, b_count, c_count;
-    if (!A || !B || !C || !checked_count(M, N, K, &a_count, &b_count, &c_count))
-        return -1;
-    (void)a_count; (void)b_count;
-    for (size_t m = 0; m < (size_t)M; m++) {
-        for (size_t n = 0; n < (size_t)N; n++) {
-            int64_t acc = 0;
-            for (size_t k = 0; k < (size_t)K; k++) {
-                acc += (int64_t)A[m*(size_t)K + k] * (int64_t)B[k*(size_t)N + n];
-            }
-            if (acc < INT32_MIN || acc > INT32_MAX) return -2;
-            C[m*(size_t)N + n] = (int32_t)acc;
-        }
-    }
-    return 0;
-}
-```
-
-### DPI-C로 scoreboard에 노출
-
-scoreboard 쪽에서는 open array로 C reference를 import합니다. 처음에는 기대값 배열을 `output int C[]`로 선언하고 dynamic array를 넘겼는데, Verilator 5.054가 거부했습니다.
-
-```text
-%Error: sb.sv:12:30: DPI output open array argument 'C' may not be passed a dynamic array or queue (IEEE 1800-2023 7.7)
-```
-
-그래서 `C`를 `inout`으로 바꿨습니다. 아래는 UVM class 없이 module 함수로 쓴 scoreboard 비교 로직입니다. UVM에서는 이 함수를 `uvm_scoreboard`(`uvm_scoreboard.svh:47`)를 상속한 class의 메서드로 옮기고 `$display`를 `` `uvm_error(ID, MSG) `` 매크로(`src/macros/uvm_message_defines.svh:188`)로 바꿉니다. 그 UVM 판은 실행하지 않았습니다.
+RTL을 만든 사람과 C 모델을 만든 사람은 반올림을 똑같이 구현했습니다. 128을 더하고 오른쪽으로 8칸 미는, 흔히 쓰는 방법입니다.
 
 ```systemverilog
-import "DPI-C" function int matmul_ref_dpi(
-    input  shortint A[],
-    input  shortint B[],
-    inout  int      C[],
-    input  int      M, input int N, input int K
-);
-function automatic int compare_output(shortint A[], shortint B[], int actual_C[], int M, int N, int K);
-  int expected_C[];
-  int errors = 0;
-  expected_C = new[M*N];
-  if (matmul_ref_dpi(A, B, expected_C, M, N, K) != 0) begin
-    $display("MATMUL: reference input invalid or result overflow");
-    return -1;
-  end
-  foreach (actual_C[i])
-    if (actual_C[i] !== expected_C[i]) begin
-      $display("MATMUL mismatch at %0d: got %0d expected %0d", i, actual_C[i], expected_C[i]);
-      errors++;
-    end
-  return errors;
+assign rounded = (sum + 128) >>> 8;      // accel.sv
+```
+
+```c
+return (sum + 128) >> 8;                 // accel_ref.c
+```
+
+## UVM이 하는 일
+
+비교를 하려면 입력을 만들고, 버스로 넣고, 결과를 받아 견주는 틀이 필요합니다. **UVM**(Universal Verification Methodology)은 이 틀을 만드는 SystemVerilog 라이브러리입니다. IEEE 1800.2 표준이고, 소스가 공개되어 있습니다. 부품마다 하는 일이 정해져 있어서 하나씩 상속해 채웁니다.
+
+![임의의 입력이 UVM driver와 버스를 거쳐 RTL로 간다. monitor가 버스를 보고 입력과 결과를 scoreboard에 넘기고, scoreboard는 accel_ref.c가 계산한 기댓값과 비교한다. golden.c는 accel_ref.c를 검사하고, 실제 드라이버도 accel_ref.c를 함께 쓴다](/images/blog/driver-cosim/diagrams/ch07-scoreboard.svg)
+
+| 부품 | 이 장의 클래스 | 하는 일 |
+| --- | --- | --- |
+| sequence | `random_jobs` | 무엇을 시험할지 정함 |
+| driver | `accel_driver` | 입력을 레지스터 쓰기로 바꿈 |
+| monitor | `accel_monitor` | 버스를 지켜보고 일의 시작과 결과를 알림 |
+| scoreboard | `accel_scoreboard` | 기댓값과 결과를 비교 |
+
+표에 없는 이름도 셋 있습니다. sequencer는 sequence가 만든 입력을 driver에 건넵니다. agent는 driver, monitor, sequencer를 한데 묶고, env는 agent와 scoreboard 같은 부품을 담습니다. 이 예제는 부품이 적어 agent와 env 없이 `accel_test`에서 바로 만듭니다.
+
+여기서 driver는 버스에 신호를 넣는 시험 부품입니다. 우리가 만드는 장치 드라이버와 이름만 같습니다. 다만 이 장에서는 장치 드라이버가 할 순서, 곧 `LEN`을 쓰고 기다렸다가 시작시키는 일을 그대로 따라 합니다.
+
+**기준 모델은 UVM에 정해진 부품이 없습니다.** scoreboard가 직접 부르면 됩니다. 둘은 하는 일이 다릅니다.
+
+| | 기준 모델 | scoreboard |
+| --- | --- | --- |
+| 답하는 질문 | 이 입력의 정답은? | 이 결과가 정답과 같은가? |
+| 아는 것 | 계산 규칙 | 작업의 순서와 짝, 비교한 횟수 |
+| 이 장의 코드 | `accel_ref.c` | `accel_scoreboard` |
+
+시작할 때 C 모델로 기댓값을 계산해 줄을 세우고, 결과가 오면 맨 앞의 것과 견줍니다.
+
+```systemverilog
+function void write_started(job j);
+  // ...
+  if (accel_ref_dpi(j.a, j.b, sum, y) != 0) `uvm_fatal("REF", "bad argument")
+  expected.push_back(y);
+  // ...
+endfunction
+
+function void write_finished(job j);
+  // ...
+  want = expected.pop_front();
+  if (j.y != want)
+    `uvm_error("SB", $sformatf("job %0d: got %0d, expected %0d, previous %0d",
+                               compared, j.y, want, previous))
+  // ...
 endfunction
 ```
 
-SV 선언의 open array는 C 쪽에서 raw pointer가 아니라 `svOpenArrayHandle`로 전달됩니다. Verilator가 생성한 prototype도 그렇습니다.
+기댓값을 driver가 넘겨준 값이 아니라 **monitor가 버스에서 본 값**으로 계산하는 점이 중요합니다. driver가 숫자를 잘못 넣었다면 그 잘못된 숫자에 맞는 답과 비교해야 RTL을 탓하지 않습니다. 대신 driver의 실수는 가려집니다. 이 문제는 [거짓말 4](#거짓말-4-다른-입력을-시험했다)에서 막습니다.
+
+### C 함수를 부르는 얇은 연결
+
+SystemVerilog에서 C 함수를 부르는 방법은 [2장](/blog/tools/emulation/driver-cosim/chapter02-dpi-c-basics)의 DPI-C입니다. 길이가 정해지지 않은 배열은 포인터가 아니라 핸들(`svOpenArrayHandle`)로 넘어옵니다. 그래서 핸들을 포인터로 바꾸는 함수를 하나 둡니다. 계산하는 C 파일은 SystemVerilog를 몰라도 되고, 드라이버에서도 그대로 쓸 수 있습니다.
 
 ```c
-extern int matmul_ref_dpi(const svOpenArrayHandle A, const svOpenArrayHandle B, const svOpenArrayHandle C, int M, int N, int K);
-```
-
-따라서 C core의 `const int16_t *` 인자와 바로 연결되지 않습니다. 다음 wrapper는 1D 배열 길이와 차원을 확인하고 simulator가 연속 storage를 제공하는 경우에만 core를 부릅니다. `svGetArrayPtr`가 NULL을 반환하는 layout을 지원하려면 element-wise copy 경로를 추가해야 합니다.
-
-```c title="matmul-dpi-adapter.c"
-#include "svdpi.h"
-#include <stdint.h>
-#include <stddef.h>
-#include <limits.h>
-int checked_count(int, int, int, size_t *, size_t *, size_t *);
-int matmul_ref(const int16_t *, const int16_t *, int32_t *, int, int, int);
-int matmul_ref_dpi(const svOpenArrayHandle A, const svOpenArrayHandle B,
-                   const svOpenArrayHandle C, int M, int N, int K) {
-    size_t a_count, b_count, c_count;
-    if (!A || !B || !C || !checked_count(M, N, K, &a_count, &b_count, &c_count))
-        return -1;
-    if (a_count > INT_MAX || b_count > INT_MAX || c_count > INT_MAX) return -1;
-    if (svDimensions(A) != 1 || svDimensions(B) != 1 || svDimensions(C) != 1 ||
-        (size_t)svSize(A, 1) != a_count || (size_t)svSize(B, 1) != b_count ||
-        (size_t)svSize(C, 1) != c_count || svLeft(A, 1) != 0 ||
-        svLeft(B, 1) != 0 || svLeft(C, 1) != 0 ||
-        svRight(A, 1) != (int)a_count - 1 || svRight(B, 1) != (int)b_count - 1 ||
-        svRight(C, 1) != (int)c_count - 1)
-        return -1;
-    const int16_t *a = (const int16_t *)svGetArrayPtr(A);
-    const int16_t *b = (const int16_t *)svGetArrayPtr(B);
-    int32_t *c = (int32_t *)svGetArrayPtr(C);
-    if (!a || !b || !c) return -1;
-    return matmul_ref(a, b, c, M, N, K);
+int accel_ref_dpi(const svOpenArrayHandle a, const svOpenArrayHandle b,
+                  int64_t *sum, int16_t *y) {
+    if (svDimensions(a) != 1 || svDimensions(b) != 1 || svSize(a, 1) != svSize(b, 1)) return -1;
+    return accel_ref((const int16_t *)svGetArrayPtr(a), (const int16_t *)svGetArrayPtr(b),
+                     svSize(a, 1), sum, y);
 }
 ```
 
-빌드에서도 한 번 막혔습니다. Verilator는 `--binary`에 넘긴 `.c` 파일을 C++ 컴파일러로 컴파일해서 `matmul_ref_dpi`가 C++ 이름으로 mangling됐고, link 단계가 `Undefined symbols ... "_matmul_ref_dpi"`로 실패했습니다. C 파일을 C 컴파일러로 따로 묶어 넘기면 해결됩니다.
+`svGetArrayPtr`는 배열이 메모리에 C처럼 이어져 있지 않으면 NULL을 돌려줄 수 있습니다. 이때는 `accel_ref`의 NULL 검사에 걸려 -1이 되고, scoreboard가 `uvm_fatal`로 멈춥니다.
+
+`accel_ref`는 전역 변수나 `static` 변수에 아무것도 남기지 않습니다. 받은 입력만으로 답을 정해야 부르는 순서나 횟수가 바뀌어도 답이 같습니다. 앞 작업의 합이 남는 모델이라면 RTL이 맞아도 비교가 어긋납니다.
+
+다음 두 가지는 빌드에서 막히는 곳입니다.
+
+| 오류 | 원인과 해결 |
+| --- | --- |
+| `DPI output open array argument 'c' may not be passed a dynamic array or queue` | 크기가 바뀌는 배열을 `output`으로 넘김. 크기를 먼저 잡고 `inout`으로 선언 |
+| `Undefined symbols … "_bar"` | Verilator가 `.c`를 C++로 컴파일해 함수 이름이 바뀜. 선언을 `extern "C"`로 감쌈 |
+
+## 첫 실행: 1,000번 모두 같다
+
+`run.sh`는 로그에서 비교 결과만 골라 보여 줍니다.
 
 ```text
-$ VLTSTD=/opt/homebrew/Cellar/verilator/5.054/share/verilator/include/vltstd
-$ cc -std=c11 -O2 -Wall -c -I$VLTSTD matmul-dpi-adapter.c matmul_ref.c checked-count.c && ar rcs libmatmul.a matmul-dpi-adapter.o matmul_ref.o checked-count.o
-$ verilator --binary -j 0 sb.sv libmatmul.a
-$ ./obj_dir/Vsb
-good DUT: errors=0
-MATMUL mismatch at 2: got 42 expected 43
-bad DUT:  errors=1
-MATMUL: reference input invalid or result overflow
-overflow: rc=-1
-MATMUL: reference input invalid or result overflow
-wrong size (M=3): rc=-1
+$ bash build.sh
+$ bash run.sh
+UVM_INFO tb.sv(158) @ 217296: uvm_test_top.scoreboard [SB] compared 1000, saturated 986, negative ties 0, left over 0
+UVM_ERROR :    0
+UVM_FATAL :    0
 ```
 
-정상 DUT 출력, index 2에 오류를 넣은 DUT 출력, int32 overflow가 나는 입력, 배열 크기와 맞지 않는 M=3을 차례로 넣었습니다. Verilator 5.054는 dynamic array에 대해 `svGetArrayPtr`가 연속 storage를 돌려줘서 core까지 도달했고, 크기가 틀린 호출은 adapter의 `svSize` 검사에서 거절됐습니다.
+`compared`는 비교한 횟수이고, `@` 뒤는 시뮬레이션 시각입니다. 나머지 숫자는 뒤에서 하나씩 봅니다. 1,000번 비교해서 오류가 0입니다. 그런데 이 RTL은 사양과 다릅니다.
 
-`M*N`, `M*K`, `K*N` 계산과 accumulator 범위도 검사해야 합니다. 다음 helper는 dimension 곱을 `size_t` overflow 전에 확인합니다.
+## 거짓말 1: 둘이 똑같이 틀렸다
 
-```c title="checked-count.c"
-#include <stdint.h>
-#include <stddef.h>
-int checked_count(int m, int n, int k, size_t *a_count,
-                  size_t *b_count, size_t *c_count) {
-    if (m <= 0 || n <= 0 || k <= 0 || !a_count || !b_count || !c_count)
-        return 0;
-    if ((size_t)m > SIZE_MAX / (size_t)k ||
-        (size_t)k > SIZE_MAX / (size_t)n ||
-        (size_t)m > SIZE_MAX / (size_t)n)
-        return 0;
-    *a_count = (size_t)m * (size_t)k;
-    *b_count = (size_t)k * (size_t)n;
-    *c_count = (size_t)m * (size_t)n;
-    return 1;
-}
-```
-
-공유 C reference가 expected를 계산해 비교합니다. 다만 reference 자체의 결함은 이 비교로 드러나지 않으므로, 손으로 계산한 golden vector로 reference를 따로 검사합니다. `[1 2; 3 4] × [5 6; 7 8] = [19 22; 43 50]`, int16 최솟값끼리의 곱 두 개가 int32를 넘는 경우(-2 반환), 잘못된 차원(-1 반환)을 host에서 ASan/UBSan으로 돌렸습니다.
-
-```text
-$ clang -std=c11 -Wall -Wextra -g -fsanitize=address,undefined matmul_ref.c checked-count.c check.c -o check && ./check
-golden [19 22 43 50], overflow -> -2, 1x1x1 extreme = 1073741824, invalid -> -1: passed
-```
-
-### driver의 software fallback
-
-driver의 fallback도 같은 함수를 부릅니다. `matmul_ref`의 반환값을 버리고 0을 돌려주면 overflow(-2)나 잘못된 차원(-1)이 성공으로 보고되므로, 반환값을 그대로 올려야 합니다.
+비교는 **두 결과가 같은지**만 봅니다. 맞는지는 보지 않습니다. 그래서 C 모델부터 따로 검사합니다. 사양을 보고 손으로 계산한 입력과 답을 몇 개 적어 두는 방법입니다. 이런 표를 golden vector라고 합니다.
 
 ```c
-// my_driver.c (스케치: struct device와 hw_matmul은 driver 쪽 정의)
-int my_driver_matmul(struct device *dev, const int16_t *A, const int16_t *B,
-                     int32_t *C, int M, int N, int K) {
-    if (dev->state == DEVICE_HEALTHY)
-        return hw_matmul(dev, A, B, C, M, N, K);
-    return matmul_ref(A, B, C, M, N, K);   /* 동일 알고리즘, 오류 코드도 그대로 */
-}
+{    1, 128,      1, "0.5 -> 1" },
+{   -1, 127,      0, "-0.496 -> 0" },
+{   -1, 128,     -1, "-0.5 -> -1" },
 ```
 
-알고리즘 한 줄을 고치면 검증·driver·컴파일러 *셋이 동시에* 갱신됩니다.
+```text
+$ cc -Wall -Wextra golden.c accel_ref.c -o golden && ./golden
+ok    768/256 = 3    got 3 want 3
+ok    0.496 -> 0     got 0 want 0
+ok    0.5 -> 1       got 1 want 1
+ok    -0.496 -> 0    got 0 want 0
+FAIL  -0.5 -> -1     got 0 want -1
+ok    saturate high  got 32767 want 32767
+ok    saturate low   got -32768 want -32768
+```
 
-## Scoreboard vs Reference Model — 헷갈리기 쉬운 둘
-
-처음 UVM을 배우면 이 둘이 섞입니다. 명확히 정리.
-
-| 항목 | Reference Model | Scoreboard |
-|------|------------------|------------|
-| 무엇을 하는가 | *expected*를 계산 | actual ↔ expected를 비교 |
-| 어디에 사는가 | C 라이브러리·SV class | UVM env 안의 별도 컴포넌트 |
-| 재사용도 | 도메인 표준(여러 testbench·driver와 공유) | testbench 별로 다를 수 있음 |
-| 입력 | 자극(input transaction) | (input transaction, RTL output) |
-| 출력 | expected output | pass/fail · log |
-
-비유: reference는 *모범 답안*, scoreboard는 *채점관*.
-
-## C로 작성하는 이유
-
-reference를 *SV class*로 둘 수도 있습니다. 왜 굳이 C인가?
-
-- **언어 친화도** — driver 팀은 C를 씁니다. reference를 SV class로 두면 driver 팀이 읽고 고치기 어렵습니다.
-- **포팅성** — C ABI는 Python(`ctypes`)·Rust(`extern "C"`)·Go(`cgo`)에서 부를 수 있습니다. 4장에서 ctypes로 C callback을 부른 것이 그 예입니다.
-- **명시적 ABI 경계** — DPI open array는 wrapper에서 검사하고 C core용 pointer로 바꿉니다. core는 svdpi.h를 몰라도 됩니다.
-
-구현을 C++로 하더라도 공유 헤더는 `extern "C"`의 plain C로 둡니다. 위 빌드에서 본 것처럼 C 선언이 C++로 컴파일되면 symbol 이름이 바뀌어 link가 깨집니다.
-
-## 알고리즘 reference의 도메인 예
-
-이 시리즈가 이 패턴의 적용 후보로 꼽는 도메인입니다. 아래 행은 이 장에서 실행한 matmul을 빼면 설계 제안이며, 해당 분야 제품이 이렇게 한다는 주장이 아닙니다.
-
-| 도메인 | reference 예 | 공유 대상 |
-|--------|---------------|----------|
-| NPU 연산 | matmul, conv2d, attention, layernorm | driver fallback · compiler verifier · scoreboard |
-| FEC/ECC | LDPC encoder, Reed-Solomon | modem firmware · driver · TB |
-| Crypto | AES round, SHA-256 | secure driver · HSM TB |
-| Video codec | DCT, motion estimate | playback driver · encoder TB |
-| Compression | LZ77, Huffman | filesystem driver · TB |
-
-이 패턴을 적용하면 각 후보에서 reference C 한 벌이 *기능적 진실* 역할을 합니다. 이 장에서 실행한 것은 matmul뿐입니다.
-
-## Coverage feedback — reference로 coverage 채우기
-
-reference model은 *output*만 만들 게 아닙니다. *path*를 기록해 coverage로 환산할 수 있습니다.
+128을 더하고 미는 방법은 가운데 값을 언제나 **큰 쪽으로** 올립니다. 양수에서는 사양과 같지만 -0.5는 -1이 아니라 0이 됩니다. 두 사람이 같은 관용구를 썼으니 비교로는 드러날 수 없었습니다. C 모델의 한 줄을 고칩니다.
 
 ```c
-struct cov { unsigned vec_dot, large_inner, signed_input; };
-static int any_negative(const int16_t *v, int n) { for (int i = 0; i < n; ++i) if (v[i] < 0) return 1; return 0; }
-int matmul_ref_with_cov(const int16_t *A, const int16_t *B, int32_t *C,
-                        int M, int N, int K, struct cov *cov) {
-    int rc = matmul_ref(A, B, C, M, N, K);
-    if (rc != 0) return rc;                 /* record coverage only for valid calls */
-    if (M == 1) cov->vec_dot++;             /* 1×K · K×N 케이스 */
-    if (K > 64) cov->large_inner++;         /* 큰 inner dim */
-    if (any_negative(A, M * K) || any_negative(B, K * N)) cov->signed_input++;
-    return 0;
+return sum < 0 ? -((-sum + 128) / 256) : (sum + 128) / 256;
+```
+
+golden vector에는 **규칙이 갈리는 자리**를 넣습니다. 가운데 값, 가운데의 바로 옆, 음수, 최댓값과 최솟값입니다. `256 × 3` 같은 평범한 값만 있었다면 이 검사도 통과했습니다. 답을 C 모델로 뽑아서 적어 넣어도 소용없습니다. 틀린 답이 정답으로 굳어집니다.
+
+## 거짓말 2: 어려운 입력이 한 번도 없었다
+
+이제 C 모델은 맞고 RTL은 틀렸습니다. 다시 비교하면 걸릴 것 같습니다.
+
+```text
+$ bash build.sh && bash run.sh
+UVM_INFO tb.sv(158) @ 217296: uvm_test_top.scoreboard [SB] compared 1000, saturated 986, negative ties 0, left over 0
+UVM_ERROR :    0
+UVM_FATAL :    0
+```
+
+여전히 모두 같습니다. 이유는 같은 줄에 나와 있습니다. 1,000번 가운데 **986번이 포화**했습니다. 16비트 전체에서 고른 두 수를 곱하면 너무 커서, 대부분 32767이나 -32768로 잘립니다. 잘린 뒤에는 반올림이 틀려도 보이지 않습니다. 버그가 드러나는 입력인 음수의 가운데 값(`negative ties`)은 0번 나왔습니다. 난수의 시작값(seed)을 1부터 10까지 바꿔도 모두 0번이었습니다.
+
+두 숫자는 scoreboard가 C 모델의 중간 합을 받아 센 것입니다.
+
+```systemverilog
+if (sum >= 32768 * 256 || sum < -32768 * 256) saturated++;
+else if (sum < 0 && (-sum) % 256 == 128) negative_ties++;
+```
+
+이렇게 **어떤 경우를 시험했는지 세는 것**을 functional coverage라고 합니다. SystemVerilog에는 이 일을 하는 `covergroup` 문법도 있지만, 시작은 숫자 두 개로도 됩니다. 입력을 -128~127로 줄여 다시 돌립니다.
+
+```text
+$ bash run.sh +RANGE=128
+UVM_ERROR tb.sv(151) @ 27695: uvm_test_top.scoreboard [SB] job 120: got -39, expected -40, previous 110
+UVM_ERROR tb.sv(151) @ 51725: uvm_test_top.scoreboard [SB] job 234: got 0, expected -1, previous 17
+UVM_ERROR tb.sv(151) @ 58715: uvm_test_top.scoreboard [SB] job 264: got -12, expected -13, previous 27
+UVM_ERROR tb.sv(151) @ 192375: uvm_test_top.scoreboard [SB] job 874: got -97, expected -98, previous -82
+UVM_INFO tb.sv(158) @ 217296: uvm_test_top.scoreboard [SB] compared 1000, saturated 0, negative ties 4, left over 0
+UVM_ERROR :    4
+UVM_FATAL :    0
+```
+
+음수의 가운데 값이 네 번 나왔고 네 번 모두 걸렸습니다. seed 1~10에서는 한 번에서 여섯 번까지 나왔습니다. 1,000번에 몇 번뿐이니 운에 맡기지 않는 편이 낫습니다. golden vector를 RTL에도 넣습니다. 입력을 만드는 `random_jobs`의 `body()`에서 난수를 돌리기 전에 보내고, 돌아온 결과를 손으로 계산한 답과 견줍니다.
+
+```systemverilog
+if ($test$plusargs("GOLDEN")) begin          // the vectors of golden.c
+  shortint a[] = '{256, 1, 1, -1, -1, 32767, -32768};
+  shortint b[] = '{3, 127, 128, 127, 128, 32767, 32767};
+  shortint want[] = '{3, 0, 1, 0, -1, 32767, -32768};   // worked out by hand
+  foreach (a[i]) begin
+    job j = job::type_id::create("j");
+    j.a = '{a[i]}; j.b = '{b[i]};
+    start_item(j);
+    finish_item(j);                          // returns after RESULT is read
+    sent++;
+    if (j.y != want[i])
+      `uvm_error("GOLD", $sformatf("vector %0d: got %0d, want %0d", i, j.y, want[i]))
+  end
+end
+```
+
+난수 작업은 0개로 하고 이것만 돌립니다.
+
+```text
+$ bash run.sh +GOLDEN +JOBS=0
+UVM_ERROR tb.sv(151) @ 475: uvm_test_top.scoreboard [SB] job 4: got 0, expected -1, previous 0
+UVM_ERROR tb.sv(43) @ 476: uvm_test_top.sequencer@@jobs [GOLD] vector 4: got 0, want -1
+UVM_INFO tb.sv(158) @ 656: uvm_test_top.scoreboard [SB] compared 7, saturated 2, negative ties 1, left over 0
+UVM_ERROR :    2
+UVM_FATAL :    0
+```
+
+번호는 0부터 세므로 4번은 다섯 번째 입력, 곧 -0.5입니다. 첫 줄은 C 모델과, 둘째 줄은 손으로 계산한 답과 비교한 것입니다. 이제 이 버그는 운과 상관없이 매번 걸립니다.
+
+난수의 범위도 하나로는 모자랍니다. 작은 입력만 써도 안 됩니다. 이번에는 포화가 0번이었습니다. **두 범위를 모두 돌립니다.**
+
+크기뿐 아니라 길이도 넓혀야 합니다. 지금까지는 숫자 쌍을 1~16개만 넣었습니다. 17번째 쌍부터 앞자리를 덮어쓰게 RTL을 망가뜨려도 두 범위가 모두 오류 0입니다. `+MAXLEN=512 +JOBS=50 +RANGE=128`로 길게 넣으면 50번 가운데 48번 걸립니다.
+
+RTL도 고칩니다. 음수일 때는 128 대신 127을 더하면 가운데 값이 아래로 내려갑니다. 고친 뒤에는 golden vector와 두 범위 모두 오류가 0입니다.
+
+```systemverilog
+assign rounded = (sum + (sum < 0 ? 127 : 128)) >>> 8;
+```
+
+## 거짓말 3: 비교를 한 번도 하지 않았다
+
+이번에는 UVM driver가 5장의 틀린 드라이버처럼 `CFG_BUSY`를 기다리지 않고 바로 시작을 쓰게 합니다. 숫자 쌍은 한두 개만 넣습니다.
+
+```text
+$ bash run.sh +WAIT_CFG=0 +MAXLEN=2
+UVM_INFO tb.sv(158) @ 8035006: uvm_test_top.scoreboard [SB] compared 0, saturated 981, negative ties 0, left over 1000
+UVM_ERROR :    0
+UVM_FATAL :    0
+```
+
+오류가 0이니 통과입니다. 그런데 비교한 횟수도 0입니다. 설정이 끝나기 전에 쓴 시작 명령을 RTL이 모두 버렸고, driver는 `DONE`을 기다리다 포기했습니다. 결과를 읽지 않으니 scoreboard의 비교 코드는 한 번도 불리지 않았습니다. 기댓값 1,000개만 줄에 남았습니다(`left over`).
+
+**오류가 없다는 것과 비교를 했다는 것은 다릅니다.** 시험이 끝날 때 불리는 `check_phase`를 `report_phase` 앞에 넣어 둘 다 확인합니다. `asked`는 sequence가 보낸 작업 수입니다. 비교가 0번인지만 보면 1,000번 가운데 1번만 비교해도 통과하므로, 보낸 수와 같은지 봅니다.
+
+```systemverilog
+function void check_phase(uvm_phase phase);
+  if (compared == 0 || compared != asked)
+    `uvm_error("SB", $sformatf("compared %0d of %0d jobs", compared, asked))
+  if (expected.size() != 0)
+    `uvm_error("SB", $sformatf("%0d jobs started but never finished", expected.size()))
+endfunction
+```
+
+```text
+$ bash build.sh && bash run.sh +WAIT_CFG=0 +MAXLEN=2
+UVM_ERROR tb.sv(158) @ 8035006: uvm_test_top.scoreboard [SB] compared 0 of 1000 jobs
+UVM_ERROR tb.sv(160) @ 8035006: uvm_test_top.scoreboard [SB] 1000 jobs started but never finished
+UVM_INFO tb.sv(165) @ 8035006: uvm_test_top.scoreboard [SB] compared 0, saturated 981, negative ties 0, left over 1000
+UVM_ERROR :    2
+UVM_FATAL :    0
+```
+
+### 종료 코드도 믿지 않는다
+
+CI는 프로그램의 종료 코드로 성공과 실패를 가립니다. 그런데 위의 실행을 직접 부르면 오류가 있어도 0이 나옵니다.
+
+```text
+$ ./obj_dir/Vtb +WAIT_CFG=0 +MAXLEN=2 > run.log; echo $?
+0
+```
+
+UVM은 오류를 세기만 하고 `$finish`로 정상 종료하기 때문입니다. `uvm_fatal`로 멈춘 실행도 이 환경에서는 0이었습니다. 그래서 `run.sh`의 마지막 줄은 로그에 적힌 오류 수가 0인지 확인합니다. 중간에 죽어서 그 줄이 없는 경우도 실패가 됩니다.
+
+```bash
+grep -q '^UVM_ERROR : *0$' run.log && grep -q '^UVM_FATAL : *0$' run.log
+```
+
+## 거짓말 4: 다른 입력을 시험했다
+
+scoreboard는 monitor가 본 값으로 기댓값을 만듭니다. driver가 값을 잘못 넣으면 RTL도 C 모델도 그 잘못된 값으로 계산하니 결과는 같습니다. driver가 숫자의 아래 8비트만 쓰도록 망가뜨려 봤습니다. RTL과 C 모델은 모두 고친 상태입니다.
+
+```systemverilog
+foreach (req.a[i]) access(1, 4'hc, {8'b0, req.b[i][7:0], 8'b0, req.a[i][7:0]}, v);
+```
+
+```text
+$ bash build.sh && bash run.sh
+UVM_INFO tb.sv(165) @ 217296: uvm_test_top.scoreboard [SB] compared 1000, saturated 0, negative ties 0, left over 0
+UVM_ERROR :    0
+UVM_FATAL :    0
+```
+
+난수 1,000번은 모두 같다고 나옵니다. 포화가 986번에서 0번으로 줄어든 것만 이상합니다. 실제로 256이나 -1 같은 입력은 한 번도 RTL에 들어가지 않았습니다. 앞에서 만든 `+GOLDEN`이 이것을 찾습니다.
+
+```text
+$ bash run.sh +GOLDEN +JOBS=0
+UVM_ERROR tb.sv(43) @ 116: uvm_test_top.sequencer@@jobs [GOLD] vector 0: got 0, want 3
+UVM_ERROR tb.sv(43) @ 386: uvm_test_top.sequencer@@jobs [GOLD] vector 3: got 127, want 0
+UVM_ERROR tb.sv(43) @ 476: uvm_test_top.sequencer@@jobs [GOLD] vector 4: got 128, want -1
+UVM_ERROR tb.sv(43) @ 566: uvm_test_top.sequencer@@jobs [GOLD] vector 5: got 254, want 32767
+UVM_ERROR tb.sv(43) @ 656: uvm_test_top.sequencer@@jobs [GOLD] vector 6: got 0, want -32768
+UVM_INFO tb.sv(165) @ 656: uvm_test_top.scoreboard [SB] compared 7, saturated 0, negative ties 0, left over 0
+UVM_ERROR :    5
+UVM_FATAL :    0
+```
+
+scoreboard(`[SB]`)는 여전히 조용하고, 손으로 계산한 답과 견준 줄만 걸립니다. **내가 요청한 입력**에서 답까지를 monitor를 거치지 않고 비교하기 때문입니다. 이 방법은 golden vector의 7개만 봅니다. 난수 작업까지 보려면 요청한 입력도 scoreboard에 넘겨 버스에서 본 값과 견줍니다. 확인이 끝나면 driver를 되돌립니다.
+
+## 다르게 나왔을 때 누가 틀렸나
+
+결과가 다르면 의심할 곳은 RTL만이 아닙니다. C 모델일 수도 있고, 둘 다 맞는데 장치를 쓰는 순서가 틀렸을 수도 있습니다. 어긋난 값의 모양이 첫 단서입니다. 이번에는 `CFG_BUSY`를 기다리지 않으면서 숫자 쌍을 1~16개로 섞어 넣습니다. RTL과 C 모델은 모두 고친 상태입니다.
+
+```text
+$ bash run.sh +WAIT_CFG=0 +RANGE=128 | head -3
+UVM_ERROR tb.sv(151) @ 8475: uvm_test_top.scoreboard [SB] job 40: got 7, expected -21, previous 7
+UVM_ERROR tb.sv(151) @ 14515: uvm_test_top.scoreboard [SB] job 63: got 79, expected -56, previous 79
+UVM_ERROR tb.sv(151) @ 17745: uvm_test_top.scoreboard [SB] job 76: got -181, expected -41, previous -181
+```
+
+받은 값(`got`)이 **바로 앞 작업의 기댓값(`previous`)과 같습니다.** 계산이 틀린 것이 아니라 새 일이 시작되지 않았고, 앞 작업이 켜 둔 `DONE`을 보고 옛 결과를 읽은 것입니다. 시작 명령이 두 번 이어서 버려지면 `got`은 그보다 더 앞 작업의 답이라 `previous`와는 다르고, 바로 앞 오류의 `got`과 같습니다. 숫자를 세 쌍 이상 넣으면 그 사이에 설정이 끝나므로, 짧은 작업에서만 생깁니다.
+
+C 모델은 이 규칙을 모릅니다. 입력과 답만 알고 **시간과 순서는 모르기** 때문입니다. 그래서 어긋난 것 자체는 옳은 경고이지만, 산술을 들여다봐서는 답이 나오지 않습니다.
+
+| 받은 값의 모양 | 먼저 볼 것 | 확인 방법 |
+| --- | --- | --- |
+| 바로 앞의 기댓값과 같음, 또는 바로 앞 오류의 `got`과 같음 | 옛 결과를 읽음 | 파형에서 `CTRL`을 쓸 때를 봄. `CFG_BUSY`가 켜져 있었으면 드라이버. 꺼져 있었으면 RTL이 `DONE`을 제때 껐는지. 둘 다 아니면 우연이므로 계산을 확인 |
+| 다음 작업의 기댓값과 같고, 뒤로 계속 어긋남 | 앞에서 결과 하나가 오지 않아 짝이 밀림 | 처음 어긋난 작업과 `never finished` 확인 |
+| 드물게 1 차이가 남 | 반올림 규칙 | 그 입력을 사양대로 손으로 계산 |
+
+두 번째 모양은 첫 작업이 버려졌을 때 나옵니다. 앞선 `DONE`이 없어 결과를 읽지 못하고, 그다음부터 기댓값이 하나씩 밀립니다. 이때는 **첫 오류만** 봅니다. 나머지는 거기서 따라온 것입니다.
+
+값의 모양은 단서일 뿐 증거는 아닙니다. 앞의 `+GOLDEN` 출력에서도 `got 0`이 `previous 0`과 같았지만, 원인은 옛 결과가 아니라 반올림이었습니다. 앞의 실행은 세 줄만 옮겼지만 오류가 모두 133개였습니다. 같은 실행을 `+RANGE` 없이 넓은 범위로 돌리면 74개로 줄어드는데, 버려진 작업이 줄어든 것이 아닙니다. 답이 32767과 -32768에 몰려 옛 결과와 새 기댓값이 우연히 같아진 것입니다. 마지막 판단은 항상 **사양**으로 합니다. C 모델이 먼저 있었다거나 RTL을 고치기 어렵다는 것은 어느 쪽이 맞는지와 상관이 없습니다.
+
+## 드라이버와 C 모델을 함께 쓸 때
+
+`accel_ref.c`는 평범한 C 파일이라 장치 드라이버에도 넣을 수 있습니다. 장치가 응답하지 않을 때 CPU로 대신 계산하는 경우입니다. 같은 계산을 두 번 만들지 않아도 되고, 규칙이 바뀌면 한 곳만 고칩니다.
+
+```c
+int accel_run(struct accel *dev, const int16_t *a, const int16_t *b, int n, int16_t *y) {
+    int rc = dev->hw(a, b, n, y);
+    if (rc != -ETIMEDOUT) return rc;
+    int64_t sum;
+    dev->fallbacks++;                       /* tests must be able to see this */
+    return accel_ref(a, b, n, &sum, y);     /* -1 is passed up, not turned into success */
 }
 ```
 
-음수가 섞인 2×2와 1×2 입력을 한 번씩 넣으면 hit 수가 다음과 같습니다. `K > 64`는 한 번도 안 맞았으니, 이 test set에는 큰 inner dimension이 빠져 있다는 것이 숫자로 드러납니다.
+대신 함정이 생깁니다. `hw`를 항상 시간 초과로 실패하는 함수로 바꾸고, 받은 값을 `accel_ref`의 답과 비교했습니다.
 
 ```text
-vec_dot=1 large_inner=0 signed_input=2
+$ cc -Wall -Wextra fallback.c accel_ref.c -o fallback && ./fallback
+rc 0, got 11, expected 11, fallbacks 1
 ```
 
-testbench가 reference를 부르고 나서 `cov`를 UVM covergroup으로 옮기면 *algorithm-level functional coverage*가 됩니다. 그 UVM 연결은 이 장에서 실행하지 않았습니다.
+장치가 완전히 죽었는데 비교는 통과합니다. **C 모델을 C 모델과 비교했기 때문입니다.** 그래서 대신 계산한 횟수를 밖에서 볼 수 있게 하고, 장치를 시험할 때는 이 값이 0인지 함께 확인합니다.
 
-## Maintenance trade-off
+함께 쓰면 C 모델의 버그도 함께 퍼집니다. 거짓말 1의 반올림 버그가 남아 있었다면 드라이버의 대체 계산도 똑같이 틀리고, 둘을 비교해서는 알 수 없습니다. 공유할수록 golden vector가 더 필요합니다.
 
-이 패턴의 비용도 명확합니다.
+## 언제 C 기준 모델을 둘까
 
-- **단일 진실의 책임** — bug 수정이 검증·driver·compiler 셋 모두에 즉시 반영됩니다. 반대로 *어느 한 영역만 임시 우회할 수 없습니다*. 검증을 통과시키려고 reference를 살짝 비틀면 driver의 동작도 같이 바뀝니다.
-- **C 인터페이스 동결** — 시그니처를 바꾸면 세 영역과 DPI adapter를 함께 고쳐야 합니다. buffer 소유권·endian·alignment를 헤더에 적어 둡니다.
-- **버전 관리** — *RTL이 새 instruction을 추가*할 때 reference도 같은 branch에서 함께 바뀌어야 합니다.
+입력이 같으면 답이 하나로 정해지는 계산일수록 잘 맞습니다. 시간이나 순서가 답인 것은 다른 방법으로 확인합니다.
 
-그래서 이 시리즈는 이 패턴을 *출력이 bit 단위로 일치해야 하는 알고리즘*(NPU 연산·FEC·crypto)에만 쓰고, control register 같은 sub-block에는 쓰지 않습니다.
+| 확인하려는 것 | C 기준 모델 | 이유 |
+| --- | --- | --- |
+| 정수 계산처럼 비트까지 같아야 하는 결과 | 잘 맞음 | 답이 하나로 정해짐 |
+| 부동소수점 누적 | 조건부 | 더하는 순서까지 같아야 비트가 같음 |
+| 기다려야 하는 규칙, 버스 신호의 순서 | 맞지 않음 | 모델에 시간이 없음. 5장의 RTL 비교나 [6장](/blog/tools/emulation/driver-cosim/chapter06-bfm)의 monitor로 확인 |
+| 값을 저장했다가 돌려주는 단순한 레지스터 | 대개 필요 없음 | 쓴 값을 읽어 비교하면 됨 |
 
-## 코드 조직 예
-
-저장소 layout 한 예:
-
-```text
-src/
-├─ algo/                  ← single source
-│  ├─ matmul_ref.c
-│  ├─ matmul_ref.h
-│  ├─ conv2d_ref.c
-│  └─ conv2d_ref.h
-├─ driver/
-│  └─ my_driver.c         ← matmul_ref.h include
-├─ tb/
-│  └─ uvm/
-│     ├─ matmul_scoreboard.sv  ← DPI import
-│     └─ ...
-└─ compiler/
-   └─ verifier/
-      └─ matmul_check.c   ← matmul_ref.h include
-```
-
-`algo/`가 *모든 영역의 입력*이 됩니다. 같은 헤더를 빌드 시 include해서, 각자 다른 binary에 link되지만 *기능은 동일*.
-
-## 흔한 함정
-
-- **endian 차이** — driver는 host CPU endian, RTL은 device endian입니다. reference에서 byte 순서 정책을 헤더에 적어 둡니다(2장의 `unpack_words`처럼 shift로 명시).
-- **floating-point 순서** — float 덧셈은 결합 법칙이 성립하지 않습니다. 같은 네 값 `{1e8, 1, -1e8, 1}`을 순서대로 더하면 1, 큰 값끼리 먼저 묶어 `(1e8 + -1e8) + (1 + 1)`로 더하면 2가 나왔습니다(`sequential=1 pairwise=2`). RTL accumulator의 덧셈 순서와 reference의 순서가 다르면 bit 단위 비교는 실패합니다. 이 장의 matmul이 정수(int16 × int16 → int64 누적)인 이유입니다.
-- **side effect 금지** — reference는 인자만 읽고 쓰는 함수로 둡니다. global state가 있으면 여러 호출 측이 같은 상태를 공유합니다.
-- **버전 잠금** — RTL이 *새 feature*를 추가하는 시점에 reference의 호환 동작을 두지 않으면 testbench가 깨집니다.
+부동소수점은 더하는 순서에 따라 답이 달라집니다. `float` 값 1e8, 1, -1e8, 1을 차례로 더하면 1이고, 큰 값끼리 먼저 묶으면 2였습니다. RTL이 여러 개를 나눠 더한다면 C 모델도 같은 순서로 더하거나, 허용할 오차를 사양에 정해 두고 비교합니다.
 
 ## 정리
 
-- **UVM C reference model**은 검증·driver·compiler가 같은 알고리즘 구현을 공유해 중복을 줄이는 패턴.
-- DPI-C wrapper가 SV array와 C core 사이 ABI 경계를 처리합니다. 공유 reference는 independent golden check와 함께 씁니다.
-- Scoreboard와 reference는 다른 것: scoreboard는 *비교*, reference는 *기대값 계산*.
-- C로 두는 이유: 언어 친화·포팅성·명시적 ABI 경계. Verilator에서는 output open array에 dynamic array를 넘길 수 없고, C 파일이 C++로 컴파일되면 link가 깨지는 것까지 실행으로 확인했습니다.
-- NPU 연산·FEC·crypto·video codec·압축처럼 *알고리즘 자체가 product*인 도메인에 효과적.
-- Coverage feedback에도 활용: reference 안에서 path 기록 → UVM coverage로.
-- 유지 비용: 단일 진실의 책임·인터페이스 동결·버전 분기. 모든 sub-block에 적용하지는 않음.
+비교 결과를 믿기 전에 다섯 가지를 봅니다.
 
-## 다음 장 예고
+1. C 모델이 **손으로 계산한 답**과 맞는가. 규칙이 갈리는 값이 들어 있는가.
+2. 버그가 드러날 만한 입력이 **몇 번** 나왔는가. 크기와 길이를 모두 넓혔는가.
+3. 비교한 횟수가 보낸 작업 수와 같고, 끝나지 않은 작업은 없는가.
+4. 비교한 값이 정말 RTL에서 왔는가.
+5. 버스에 들어간 입력이 **요청한 입력**과 같은가.
 
-마지막 장에서는 지금까지 다룬 도구(Verilator·DPI-C·CocoTB·BFM·reference model)를 *하나로 묶는* end-to-end cosim 청사진을 봅니다. 실 NPU prototype을 가정한 통합 환경 설계와 CI 파이프라인까지.
+그래도 다르게 나오면 받은 값이 앞뒤 작업의 답과 같은지부터 보고, 판단은 사양으로 합니다. 이 다섯 가지를 모두 지켜도 시험하지 않은 입력까지 맞다는 증명은 아닙니다. 무엇을 시험했는지 말할 수 있게 될 뿐입니다.
+
+다음 장 [End-to-End 통합](/blog/tools/emulation/driver-cosim/chapter08-end-to-end)에서는 드라이버와 RTL을 한 프로그램으로 묶어 pytest로 돌립니다.
+
+## 전체 코드
+
+아래 파일을 한 폴더에 저장하고 그 폴더에서 UVM 소스를 받아 빌드합니다. 이 PC에서는 빌드에 30~50초 걸렸습니다. Verilator는 [변경 기록](https://github.com/verilator/verilator/blob/v5.054/Changes)에 UVM 지원이 적힌 5.052부터 씁니다. 빌드할 때 `.c`를 C++로 취급한다는 경고가 두 줄 나오는데, 헤더에 `extern "C"`가 있으므로 그대로 두어도 됩니다.
+
+```bash
+curl -L -o uvm.tar.gz https://github.com/accellera-official/uvm-core/archive/refs/tags/2020.3.1.tar.gz
+tar xzf uvm.tar.gz
+bash build.sh
+bash run.sh
+```
+
+파일은 모두 **고치기 전**의 것입니다. 본문의 순서대로 `accel_ref.c`, `accel.sv`, `tb.sv`를 고치면 같은 결과가 나옵니다. `run.sh`에 줄 수 있는 값은 작업 수 `+JOBS`, 숫자 쌍의 최대 개수 `+MAXLEN`(512까지), 입력 범위 `+RANGE`, golden vector를 먼저 넣는 `+GOLDEN`, `CFG_BUSY`를 기다릴지 정하는 `+WAIT_CFG`입니다. seed는 `+verilator+seed+3`처럼 바꿉니다.
+
+<details>
+<summary>C 모델, RTL, UVM 시험 환경과 스크립트</summary>
+
+```c title="accel_ref.h"
+// accel_ref.h - the only description of the arithmetic; shared by testbench and driver
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+// y = round(sum(a[i] * b[i]) / 256), saturated to int16. Returns 0, or -1 for a bad argument.
+int accel_ref(const int16_t *a, const int16_t *b, int n, int64_t *sum, int16_t *y);
+#ifdef __cplusplus
+}
+#endif
+```
+```c title="accel_ref.c"
+#include "accel_ref.h"
+
+static int64_t round_div256(int64_t sum) {
+    return (sum + 128) >> 8;
+}
+
+int accel_ref(const int16_t *a, const int16_t *b, int n, int64_t *sum, int16_t *y) {
+    if (!a || !b || !sum || !y || n < 1 || n > 512) return -1;
+    int64_t acc = 0;
+    for (int i = 0; i < n; i++) acc += (int64_t)a[i] * b[i];
+    int64_t r = round_div256(acc);
+    *sum = acc;
+    *y = r > INT16_MAX ? INT16_MAX : r < INT16_MIN ? INT16_MIN : (int16_t)r;
+    return 0;
+}
+```
+```c title="golden.c"
+// golden.c - expected values worked out by hand from the specification
+#include "accel_ref.h"
+#include <stdio.h>
+
+int main(void) {
+    static const struct { int16_t a, b, want; const char *why; } v[] = {
+        {  256,   3,      3, "768/256 = 3" },
+        {    1, 127,      0, "0.496 -> 0" },
+        {    1, 128,      1, "0.5 -> 1" },
+        {   -1, 127,      0, "-0.496 -> 0" },
+        {   -1, 128,     -1, "-0.5 -> -1" },
+        { 32767, 32767, 32767, "saturate high" },
+        { -32768, 32767, -32768, "saturate low" },
+    };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof v / sizeof v[0]; i++) {
+        int64_t sum; int16_t y;
+        int rc = accel_ref(&v[i].a, &v[i].b, 1, &sum, &y);
+        int ok = rc == 0 && y == v[i].want;
+        printf("%s  %-14s got %d want %d\n", ok ? "ok  " : "FAIL", v[i].why, y, v[i].want);
+        bad += !ok;
+    }
+    return bad != 0;
+}
+```
+```c title="accel_ref_dpi.c"
+// accel_ref_dpi.c - turns SystemVerilog open arrays into C pointers
+#include "accel_ref.h"
+#include "svdpi.h"
+#ifdef __cplusplus
+extern "C"
+#endif
+int accel_ref_dpi(const svOpenArrayHandle a, const svOpenArrayHandle b,
+                  int64_t *sum, int16_t *y) {
+    if (svDimensions(a) != 1 || svDimensions(b) != 1 || svSize(a, 1) != svSize(b, 1)) return -1;
+    return accel_ref((const int16_t *)svGetArrayPtr(a), (const int16_t *)svGetArrayPtr(b),
+                     svSize(a, 1), sum, y);
+}
+```
+```systemverilog title="accel.sv"
+// accel.sv - the block from chapter 5 with a data path
+// RESULT = round(sum(a[i] * b[i]) / 256), saturated to int16
+module accel (
+  input  logic        clk, rst,
+  input  logic        write,
+  input  logic [3:0]  addr,
+  input  logic [31:0] wdata,
+  output logic [31:0] rdata
+);
+  logic [31:0] len, left;
+  logic [1:0]  cfg;
+  logic        busy, done;
+  logic [31:0] pairs [512];                 // {b, a}
+  logic [8:0]  wr, rd;
+  logic signed [47:0] acc, sum, rounded;
+  logic signed [15:0] a, b, result;
+
+  assign {b, a}  = pairs[rd];
+  assign sum     = acc + a * b;
+  assign rounded = (sum + 128) >>> 8;
+
+  always_comb
+    case (addr)
+      4'h8:    rdata = {30'b0, cfg != 0, done};
+      4'hc:    rdata = 32'(result);
+      default: rdata = 0;
+    endcase
+
+  always_ff @(posedge clk) begin
+    if (rst) begin
+      len <= 0; left <= 0; cfg <= 0; busy <= 0; done <= 0;
+      wr <= 0; rd <= 0; acc <= 0; result <= 0;
+    end else begin
+      if (cfg != 0) cfg <= cfg - 1;
+      if (busy) begin
+        left <= left - 1; rd <= rd + 1; acc <= sum;
+        if (left == 1) begin
+          busy <= 0; done <= 1;
+          result <= rounded > 32767 ? 16'sh7fff : rounded < -32768 ? 16'sh8000 : 16'(rounded);
+        end
+      end
+      if (write && addr == 4'h0) begin len <= wdata; cfg <= 3; wr <= 0; end
+      if (write && addr == 4'hc) begin pairs[wr] <= wdata; wr <= wr + 1; end
+      if (write && addr == 4'h4 && wdata[0] && cfg == 0) begin
+        left <= len; busy <= 1; done <= 0; rd <= 0; acc <= 0;
+      end
+    end
+  end
+endmodule
+```
+```systemverilog title="tb.sv"
+// tb.sv - UVM testbench. Plusargs: +JOBS=n +MAXLEN=n +RANGE=n +WAIT_CFG=0|1 +GOLDEN
+`include "uvm_macros.svh"
+import uvm_pkg::*;
+import "DPI-C" function int accel_ref_dpi(input shortint a[], input shortint b[],
+                                          output longint sum, output shortint y);
+
+interface bus_if(input logic clk);
+  logic rst, write, read;                      // read is seen by the monitor only
+  logic [3:0]  addr;
+  logic [31:0] wdata, rdata;
+endinterface
+
+class job extends uvm_sequence_item;
+  shortint a[], b[];
+  shortint y;                                  // the result, filled in when RESULT is read
+  `uvm_object_utils(job)
+  function new(string name = "job"); super.new(name); endfunction
+endclass
+
+class random_jobs extends uvm_sequence #(job);
+  int jobs = 1000, max_len = 16, range = 32768;
+  int sent;                                    // jobs given to the driver
+  `uvm_object_utils(random_jobs)
+  function new(string name = "random_jobs"); super.new(name); endfunction
+  function shortint value();
+    return shortint'(int'($urandom_range(2 * range - 1)) - range);
+  endfunction
+  task body();
+    void'($value$plusargs("JOBS=%d", jobs));
+    void'($value$plusargs("MAXLEN=%d", max_len));
+    void'($value$plusargs("RANGE=%d", range));
+    if ($test$plusargs("GOLDEN")) begin          // the vectors of golden.c
+      shortint a[] = '{256, 1, 1, -1, -1, 32767, -32768};
+      shortint b[] = '{3, 127, 128, 127, 128, 32767, 32767};
+      shortint want[] = '{3, 0, 1, 0, -1, 32767, -32768};   // worked out by hand
+      foreach (a[i]) begin
+        job j = job::type_id::create("j");
+        j.a = '{a[i]}; j.b = '{b[i]};
+        start_item(j);
+        finish_item(j);                          // returns after RESULT is read
+        sent++;
+        if (j.y != want[i])
+          `uvm_error("GOLD", $sformatf("vector %0d: got %0d, want %0d", i, j.y, want[i]))
+      end
+    end
+    repeat (jobs) begin
+      job j = job::type_id::create("j");
+      int n = $urandom_range(max_len, 1);
+      j.a = new[n]; j.b = new[n];
+      foreach (j.a[i]) begin j.a[i] = value(); j.b[i] = value(); end
+      start_item(j);
+      finish_item(j);
+      sent++;
+    end
+  endtask
+endclass
+
+class accel_driver extends uvm_driver #(job);
+  virtual bus_if bus;
+  int wait_cfg = 1;
+  `uvm_component_utils(accel_driver)
+  function new(string name, uvm_component parent); super.new(name, parent); endfunction
+
+  task access(bit write, bit [3:0] addr, bit [31:0] wdata, output bit [31:0] rdata);
+    @(negedge bus.clk);
+    bus.write = write; bus.read = !write; bus.addr = addr; bus.wdata = wdata;
+    @(posedge bus.clk);
+    rdata = bus.rdata;
+    #1 bus.write = 0; bus.read = 0;
+  endtask
+
+  task run_phase(uvm_phase phase);
+    bit [31:0] v;
+    void'($value$plusargs("WAIT_CFG=%d", wait_cfg));
+    bus.write = 0; bus.read = 0; bus.rst = 1;
+    repeat (2) @(negedge bus.clk);
+    bus.rst = 0;
+    forever begin
+      int polls = 0;
+      seq_item_port.get_next_item(req);
+      access(1, 4'h0, req.a.size(), v);                                // LEN
+      foreach (req.a[i]) access(1, 4'hc, {req.b[i], req.a[i]}, v);     // DATA
+      if (wait_cfg) do access(0, 4'h8, 0, v); while (v[1]);            // CFG_BUSY
+      access(1, 4'h4, 1, v);                                           // START
+      do access(0, 4'h8, 0, v); while (!v[0] && ++polls < 800);        // DONE
+      if (v[0]) begin access(0, 4'hc, 0, v); req.y = v[15:0]; end      // RESULT
+      seq_item_port.item_done();
+    end
+  endtask
+endclass
+
+class accel_monitor extends uvm_monitor;
+  virtual bus_if bus;
+  uvm_analysis_port #(job) started, finished;
+  `uvm_component_utils(accel_monitor)
+  function new(string name, uvm_component parent);
+    super.new(name, parent);
+    started = new("started", this); finished = new("finished", this);
+  endfunction
+  task run_phase(uvm_phase phase);
+    shortint a[$], b[$];
+    forever begin
+      @(posedge bus.clk);
+      if (bus.write && bus.addr == 4'h0) begin a.delete(); b.delete(); end
+      if (bus.write && bus.addr == 4'hc) begin
+        a.push_back(bus.wdata[15:0]); b.push_back(bus.wdata[31:16]);
+      end
+      if (bus.write && bus.addr == 4'h4 && bus.wdata[0]) begin
+        job j = job::type_id::create("j");
+        j.a = a; j.b = b;
+        started.write(j);
+      end
+      if (bus.read && bus.addr == 4'hc) begin
+        job j = job::type_id::create("j");
+        j.y = bus.rdata[15:0];
+        finished.write(j);
+      end
+    end
+  endtask
+endclass
+
+`uvm_analysis_imp_decl(_started)
+`uvm_analysis_imp_decl(_finished)
+class accel_scoreboard extends uvm_scoreboard;
+  uvm_analysis_imp_started  #(job, accel_scoreboard) started;
+  uvm_analysis_imp_finished #(job, accel_scoreboard) finished;
+  shortint expected[$], previous;
+  int compared, saturated, negative_ties;
+  int asked;                                   // jobs that the sequence sent, for check_phase
+  `uvm_component_utils(accel_scoreboard)
+  function new(string name, uvm_component parent);
+    super.new(name, parent);
+    started = new("started", this); finished = new("finished", this);
+  endfunction
+
+  function void write_started(job j);
+    longint sum;
+    shortint y;
+    if (accel_ref_dpi(j.a, j.b, sum, y) != 0) `uvm_fatal("REF", "bad argument")
+    expected.push_back(y);
+    if (sum >= 32768 * 256 || sum < -32768 * 256) saturated++;
+    else if (sum < 0 && (-sum) % 256 == 128) negative_ties++;
+  endfunction
+
+  function void write_finished(job j);
+    shortint want;
+    if (expected.size() == 0) begin `uvm_error("SB", "result without a job") return; end
+    want = expected.pop_front();
+    if (j.y != want)
+      `uvm_error("SB", $sformatf("job %0d: got %0d, expected %0d, previous %0d",
+                                 compared, j.y, want, previous))
+    previous = want;
+    compared++;
+  endfunction
+
+  function void report_phase(uvm_phase phase);
+    `uvm_info("SB", $sformatf("compared %0d, saturated %0d, negative ties %0d, left over %0d",
+                              compared, saturated, negative_ties, expected.size()), UVM_NONE)
+  endfunction
+endclass
+
+class accel_test extends uvm_test;
+  virtual bus_if bus;
+  uvm_sequencer #(job) sequencer;
+  accel_driver driver;
+  accel_monitor monitor;
+  accel_scoreboard scoreboard;
+  `uvm_component_utils(accel_test)
+  function new(string name, uvm_component parent); super.new(name, parent); endfunction
+  function void build_phase(uvm_phase phase);
+    if (!uvm_config_db#(virtual bus_if)::get(this, "", "bus", bus)) `uvm_fatal("TEST", "no bus")
+    sequencer  = uvm_sequencer#(job)::type_id::create("sequencer", this);
+    driver     = accel_driver::type_id::create("driver", this);
+    monitor    = accel_monitor::type_id::create("monitor", this);
+    scoreboard = accel_scoreboard::type_id::create("scoreboard", this);
+    driver.bus = bus; monitor.bus = bus;
+  endfunction
+  function void connect_phase(uvm_phase phase);
+    driver.seq_item_port.connect(sequencer.seq_item_export);
+    monitor.started.connect(scoreboard.started);
+    monitor.finished.connect(scoreboard.finished);
+  endfunction
+  task run_phase(uvm_phase phase);
+    random_jobs jobs = random_jobs::type_id::create("jobs");
+    phase.raise_objection(this);
+    jobs.start(sequencer);
+    scoreboard.asked = jobs.sent;
+    phase.drop_objection(this);
+  endtask
+endclass
+
+module tb;
+  logic clk = 0;
+  always #5 clk = ~clk;
+  bus_if bus(clk);
+  accel dut(.clk, .rst(bus.rst), .write(bus.write), .addr(bus.addr),
+            .wdata(bus.wdata), .rdata(bus.rdata));
+  initial begin
+    uvm_config_db#(virtual bus_if)::set(null, "*", "bus", bus);
+    run_test("accel_test");
+  end
+endmodule
+```
+```bash title="build.sh"
+UVM=uvm-core-2020.3.1/src
+verilator --binary -j 0 -Wno-lint -Wno-style --top-module tb \
+    +incdir+$UVM +define+UVM_NO_DPI -CFLAGS "-I$PWD" \
+    $UVM/uvm_pkg.sv accel.sv tb.sv accel_ref.c accel_ref_dpi.c > build.log
+```
+```bash title="run.sh"
+# usage: bash run.sh [+PLUSARG=value ...]   exit status 0 only when UVM counted no error
+./obj_dir/Vtb +UVM_NO_RELNOTES "$@" > run.log
+grep -E '^UVM_[A-Z]+ .*\[(SB|REF|GOLD)\]|^UVM_(ERROR|FATAL) :' run.log
+grep -q '^UVM_ERROR : *0$' run.log && grep -q '^UVM_FATAL : *0$' run.log
+```
+```c title="fallback.c"
+#include "accel_ref.h"
+#include <errno.h>
+#include <stdio.h>
+
+struct accel { int (*hw)(const int16_t *a, const int16_t *b, int n, int16_t *y); unsigned fallbacks; };
+
+int accel_run(struct accel *dev, const int16_t *a, const int16_t *b, int n, int16_t *y) {
+    int rc = dev->hw(a, b, n, y);
+    if (rc != -ETIMEDOUT) return rc;
+    int64_t sum;
+    dev->fallbacks++;                       /* tests must be able to see this */
+    return accel_ref(a, b, n, &sum, y);     /* -1 is passed up, not turned into success */
+}
+
+static int dead_hw(const int16_t *a, const int16_t *b, int n, int16_t *y) {
+    (void)a; (void)b; (void)n; (void)y;
+    return -ETIMEDOUT;
+}
+
+int main(void) {
+    struct accel dev = { dead_hw, 0 };
+    const int16_t a[] = { 256, 512 }, b[] = { 3, 4 };
+    int16_t y = 0, want = 0;
+    int64_t sum;
+    int rc = accel_run(&dev, a, b, 2, &y);
+    accel_ref(a, b, 2, &sum, &want);
+    printf("rc %d, got %d, expected %d, fallbacks %u\n", rc, y, want, dev.fallbacks);
+    return 0;
+}
+```
+</details>
+
+`UVM_NO_DPI`는 UVM이 자기 C 코드를 쓰지 않게 하는 옵션입니다. 빌드가 간단해지는 대신 경고가 두 줄 나옵니다. 우리가 만든 C 모델과는 상관이 없습니다.
 
 ## 1차 자료와 실행 환경
 
-- [Accellera UVM 다운로드](https://www.accellera.org/downloads/standards/uvm) — IEEE 1800.2, UVM v2020.3.2
-- [accellera-official/uvm-core](https://github.com/accellera-official/uvm-core) tag 2020.3.1(commit 78c0654) — `src/comps/*.svh`, `src/seq/*.svh`, `src/macros/uvm_message_defines.svh:188`
-- Verilator 5.054가 생성한 `Vsb__Dpi.h`와 오류 메시지(IEEE 1800-2023 7.7 인용)
+- [accellera-official/uvm-core 2020.3.1](https://github.com/accellera-official/uvm-core/tree/2020.3.1): `src/comps/uvm_scoreboard.svh`, `uvm_monitor.svh`, `uvm_driver.svh`, `src/seq/uvm_sequence.svh`, 종료 처리는 `src/base/uvm_root.svh`
+- [Verilator 5.054 Changes](https://github.com/verilator/verilator/blob/v5.054/Changes): 5.052 항목에 UVM 2020-3.2 지원과 남은 제약의 링크
 
-실행 환경은 macOS 27.2.1, Apple M2 Pro, Homebrew clang 23.1.5, Apple clang 21.0.0(`cc`), Verilator 5.054입니다(2026-11-16). UVM library, 상용 simulator, compiler verifier는 실행하지 않았습니다.
+상용 시뮬레이터와 실제 장치 드라이버는 실행하지 않았습니다. 종료 코드와 난수의 결과는 시뮬레이터마다 다를 수 있습니다.
 
 ## 관련 항목
 
-- [Ch 6: Bus Functional Model](/blog/tools/emulation/driver-cosim/chapter06-bfm)
-- [Ch 8: End-to-End — Driver + RTL Co-sim](/blog/tools/emulation/driver-cosim/chapter08-end-to-end)
-- GoF Design Patterns — Strategy — algorithm interchangeability
-- Khorikov Unit Testing — Anti-Patterns — duplicated reference 안티패턴
+- [Ch 2: DPI-C 기초](/blog/tools/emulation/driver-cosim/chapter02-dpi-c-basics) — C와 SystemVerilog 사이의 자료형
+- [Ch 5: SystemC TLM](/blog/tools/emulation/driver-cosim/chapter05-systemc-tlm) — 같은 가속기에서 시간과 순서를 확인하기
+- [Ch 6: Bus Functional Model](/blog/tools/emulation/driver-cosim/chapter06-bfm) — 버스 신호를 만들고 지켜보기
+- [Ch 8: End-to-End](/blog/tools/emulation/driver-cosim/chapter08-end-to-end) — 실제 C 드라이버를 RTL에 붙이기
