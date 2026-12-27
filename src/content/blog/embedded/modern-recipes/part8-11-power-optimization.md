@@ -149,5 +149,5 @@ DVFS(Dynamic Voltage and Frequency Scaling)는 전압과 주파수를 조절하�
 다음은 [8-12 WCET 분석 준비](/blog/embedded/modern-recipes/part8-12-wcet-analysis)입니다. 절전 복귀와 클록 변경이 들어간 뒤에도 작업 마감 시각을 지킬 수 있도록, 관측 실행시간과 응답시간 분석의 범위를 나눕니다.
 
 - [8-10 펌웨어 용량 줄이기](/blog/embedded/modern-recipes/part8-10-code-size-optimization) — 이미지 크기와 실행 경로가 바뀌면 같은 작업을 비교하는 조건도 확인합니다.
-- [6-03 RTOS 스케줄러 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) — 준비 상태와 대기 상태가 스케줄러의 실행 선택으로 이어지는 과정을 봅니다.
+- [6-03 RTOS 스케줄러 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) — 인터럽트가 깨운 task가 늦게 실행되는 원인을 찾고, tickless가 tick 인터럽트를 얼마나 줄이는지 봅니다.
 - [Performance 3-09 전력과 성능](/blog/embedded/performance-engineering/part3-09-power-vs-performance) — 같은 작업량에서 빠르게 끝내고 쉬는 전략과 전압·주파수 변경을 비교합니다.
