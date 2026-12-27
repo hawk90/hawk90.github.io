@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1.05cm, y=0.032cm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  tick/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\fill[neutfill] (0,135) rectangle (8.5,170);
+\node[tick, anchor=west] at (8.6,179) {잰 상한 135\textasciitilde170};
+\foreach \v in {50,100,150} {
+  \draw[draw=mutec!40, line width=0.4pt] (0,\v) -- (8.5,\v);
+  \node[tick, anchor=east] at (-0.1,\v) {\v};}
+\node[tick, anchor=east] at (-0.1,0) {0};
+\draw[draw=edgec, line width=0.7pt] (0,190) -- (0,0) -- (8.5,0);
+\foreach \t in {1,2,4,8} \node[tick, anchor=north] at (\t,-3) {\t};
+\node[txt, anchor=north] at (4.25,-20) {스레드 수};
+\node[txt, anchor=south west] at (-0.6,192) {GB/s};
+% ideal for smooth32
+\draw[draw=mutec, dashed, line width=0.7pt] (1,86.9) -- (2.15,186.8);
+\node[tick, anchor=west] at (2.3,184) {비례해서 늘 때};
+\draw[draw=conbord, line width=1.2pt] (1,86.9) -- (2,129.9) -- (4,143.7) -- (8,156.9);
+\foreach \p in {(1,86.9),(2,129.9),(4,143.7),(8,156.9)} \fill[conbord] \p circle[radius=2pt];
+\node[txt, anchor=west] at (8.6,157) {smooth32};
+\draw[draw=absbord, line width=1.2pt] (1,11.4) -- (2,22.4) -- (4,43.9) -- (8,73.3);
+\foreach \p in {(1,11.4),(2,22.4),(4,43.9),(8,73.3)} \fill[absbord] \p circle[radius=2pt];
+\node[txt, anchor=west] at (8.6,73.3) {heavy32};
+\end{tikzpicture}
+\end{document}
