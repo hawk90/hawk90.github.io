@@ -96,7 +96,7 @@ try {
     ['02', ['ceil(N/32)', 'little-endian byte 계약', 'len < 0 || len > 32', 'host sleep이나 별도 thread는 simulation clock을 자동 진행시키지 않습니다']],
     ['03', ['--top-module top', 'cycle < 100', 'wave.fst', 'eventsPending/nextTimeSlot']],
     ['04', ['Clock(dut.clk, 10, unit="ns")', 'await event.wait()', 'cocotb_tools.runner', '동기 ctypes callback은 Python coroutine을 await할 수 없습니다']],
-    ['05', ['delay += sc_time(10, SC_NS)', '양쪽 방식을 동시에 쓰면 같은 지연을 두 번 셀 수 있습니다']],
+    ['05', ['delay += sc_core::sc_time(10, sc_core::SC_NS)', '같은 시간을 두 번 셌습니다', 'value |= CFG_BUSY', 'AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았습니다']],
     ['06', ['aw_done', 'w_done', 'AXI write address/data timeout', 'AWREADY와 WREADY가 동시에 올라오는 경우만 가정하지 않고']],
     ['07', ['svOpenArrayHandle', 'svGetArrayPtr', 'svLeft(A, 1) != 0', 'SIZE_MAX / (size_t)k', 'golden vector']],
     ['08', ['newly_pending(cur, prev)', 'ctypes.CDLL("./libcosim.so")', '실행 파일을 임의로 shared library처럼 불러오지 않습니다']],
