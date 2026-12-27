@@ -15,7 +15,7 @@
 \foreach \i/\n/\p in {
   0/SPL/{ROM이 이미지를\\[2pt]읽음, 콘솔 동작},
   1/BL31/{SPL이 이미지를\\[2pt]모두 읽음},
-  2/U-Boot/{BL31이 넘겨줌,\\[2pt]DRAM 동작},
+  2/U-Boot/{DRAM 동작,\\[2pt]U-Boot 실행},
   3/커널/{\texttt{Image}와\\[2pt]DTB를 읽음},
   4/init/{저장 장치와\\[2pt]파일 시스템 동작}} {
   \node[box] (b\i) at (\i*3.6, 0) {\textbf{\n}};

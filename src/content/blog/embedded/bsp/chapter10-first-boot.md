@@ -43,7 +43,7 @@ topics: ["embedded"]
 
 i.MX 8M Plus에서는 앞부분의 주자가 다릅니다. SoC의 BootROM과 U-Boot SPL이 BL1과 BL2의 일을 합니다([Ch 7](/blog/embedded/bsp/chapter07-tfa-trustzone)). SPL의 첫 줄은 `U-Boot SPL 2024.04 (...)`이고, BL31부터는 순서가 같습니다. 그림은 이 보드에서 각 주자의 첫 줄이 보였을 때 이미 끝난 일입니다.
 
-![SPL, BL31, U-Boot, 커널, init의 첫 줄이 보이면 이미 된 일. SPL은 ROM의 이미지 읽기와 콘솔, BL31은 SPL의 이미지 읽기, U-Boot는 BL31의 인계와 DRAM, 커널은 Image와 DTB 읽기, init은 저장 장치와 파일 시스템](/images/blog/bsp/diagrams/ch10-line-proves.svg)
+![SPL, BL31, U-Boot, 커널, init의 첫 줄이 보이면 이미 된 일. SPL은 ROM의 이미지 읽기와 콘솔, BL31은 SPL의 이미지 읽기, U-Boot는 DRAM과 U-Boot 코드의 실행, 커널은 Image와 DTB 읽기, init은 저장 장치와 파일 시스템](/images/blog/bsp/diagrams/ch10-line-proves.svg)
 
 ## 첫 줄이 나오기까지
 
@@ -83,7 +83,9 @@ INFO:    Entry point address = 0x60000000
 INFO:    SPSR = 0x3c5
 ```
 
-debug로 빌드한 BL31이라 `INFO` 줄이 보입니다. 기본인 release 빌드에서는 `NOTICE` 줄만 나옵니다. `Entry point address`가 U-Boot의 `CONFIG_TEXT_BASE`와 같아야 다음 줄이 나옵니다. BL31의 줄이 없는데 U-Boot 배너가 나왔다면 BL31은 일을 마친 것이고, 콘솔 주소만 다릅니다.
+debug로 빌드한 BL31이라 `INFO` 줄이 보입니다. 기본인 release 빌드에서는 `NOTICE` 줄만 나옵니다. `Entry point address`는 U-Boot를 읽어 둔 주소여야 합니다. 이 QEMU용 U-Boot는 어느 주소에 올려도 도는 위치 독립 빌드라 이 조건만 맞으면 됩니다. i.MX 8M Plus EVK의 U-Boot는 `CONFIG_TEXT_BASE`인 `0x40200000`에서 돌도록 만들어지므로 그 값과도 같아야 합니다.
+
+BL31의 줄이 없는데 U-Boot 배너가 나왔다면 셋 중 하나입니다. BL31이 다른 UART에 찍었거나, `LOG_LEVEL`을 낮춰 빌드했거나, `u-boot.itb`에 `atf`가 아예 없는 경우입니다. 마지막이면 SPL이 [U-Boot로 바로 넘어가고](https://github.com/u-boot/u-boot/blob/v2024.04/common/spl/spl_fit.c#L786-L843), 코어를 켜 줄 BL31이 없어 커널에서야 문제가 드러납니다. U-Boot가 떴다고 BL31까지 믿지는 않습니다.
 
 ```text
 U-Boot 2024.04 (Nov 16 2026 - 07:07:34 +0000)
@@ -106,7 +108,11 @@ U-Boot 배너가 보이면 DRAM이 동작합니다. U-Boot는 DRAM에서 실행�
 
 ## U-Boot에서 커널로
 
-U-Boot가 커널과 DTB를 메모리에 읽고 `booti`로 넘깁니다.
+U-Boot가 커널과 DTB를 메모리에 읽고 `booti`로 넘깁니다. 커널 인자는 `bootargs` 변수에 담습니다. 이 부팅에 준 값은 다음과 같고, 부팅 뒤 `/proc/cmdline`에도 같은 문자열이 있었습니다.
+
+```text
+console=ttyAMA0 earlycon root=PARTUUID=1f342af3-3c35-4bc7-9e48-59628a9a5f7a rootwait ro
+```
 
 ```text
 => booti ${kernel_addr_r} - ${fdtcontroladdr}
@@ -118,7 +124,7 @@ U-Boot가 커널과 DTB를 메모리에 읽고 `booti`로 넘깁니다.
 Starting kernel ...
 ```
 
-`Starting kernel ...`은 U-Boot가 찍는 마지막 줄입니다. **커널이 시작했다는 증거가 아니라 U-Boot가 할 일을 마쳤다는 증거입니다.** `booti`는 이 줄 앞에서 커널 파일의 표식을 확인하므로, 엉뚱한 파일을 읽었다면 `Bad Linux ARM64 Image magic!`에서 멈춥니다. DTB의 형식도 이때 확인합니다. 여기까지 왔다면 저장 장치나 네트워크에서 파일을 읽는 것도 됩니다.
+`Starting kernel ...`은 U-Boot가 찍는 마지막 줄입니다. **커널이 시작했다는 증거가 아니라 U-Boot가 할 일을 마쳤다는 증거입니다.** `booti`는 이 줄 앞에서 [커널 파일의 표식을 확인하므로](https://github.com/u-boot/u-boot/blob/v2024.04/arch/arm/lib/image.c#L41-L46), 엉뚱한 파일을 읽었다면 `Bad Linux ARM64 Image magic!`에서 멈춥니다. DTB의 형식도 이때 확인합니다. 여기까지 왔다면 저장 장치나 네트워크에서 파일을 읽는 것도 됩니다.
 
 커널이 정말 시작했는지는 다음 줄로 압니다.
 
@@ -147,7 +153,7 @@ Starting kernel ...
 [    0.458936]  vda: vda1 vda15
 ```
 
-`vda: vda1 vda15`는 디스크와 파티션 표를 모두 읽었다는 뜻입니다. i.MX에서는 `mmcblk1: p1 p2`와 같은 모양입니다. 이 줄 없이 root를 찾지 못한다는 오류가 나오면 `root=`를 고칠 일이 아니라 저장 장치의 드라이버와 DT를 볼 일입니다.
+`vda: vda1 vda15`는 디스크와 파티션 표를 모두 읽었다는 뜻입니다. i.MX에서는 `mmcblk1: p1 p2`와 같은 모양입니다. 이 줄 없이 root를 찾지 못한다는 오류가 나오면 `root=`의 값보다 저장 장치를 먼저 봅니다. 장치가 늦게 나타나는 것이라면 커널 인자의 `rootwait`가 기다려 줍니다. 이미 넣었는데도 나타나지 않으면 드라이버와 DT를 봅니다.
 
 ```text
 [    0.599186] EXT4-fs (vda1): INFO: recovery required on readonly filesystem
@@ -191,13 +197,14 @@ localhost login:
 | `U-Boot SPL ...` | ROM, 콘솔 | PMIC 설정, DRAM([Ch 5](/blog/embedded/bsp/chapter05-ddr-params)) |
 | `Trying to boot from BOOTROM` | DRAM 초기화 단계를 지나감 | `u-boot.itb`와 BL31([Ch 7](/blog/embedded/bsp/chapter07-tfa-trustzone)) |
 | `NOTICE:  BL31: ...` | SPL의 이미지 읽기 | U-Boot 주소와 콘솔 |
+| `U-Boot 2024.04 ...`와 그 아래 몇 줄 | DRAM, U-Boot 읽기 | `DRAM:`의 크기, 환경의 `bootcmd`, 커널과 DTB의 위치와 파일 이름 |
 | `Starting kernel ...` | U-Boot 전체, 커널 파일과 DTB의 형식 | [Ch 11의 첫 갈래](/blog/embedded/bsp/chapter11-bootlog-debugging) |
 | `psci: probing for conduit method from DT.` | DTB 읽기 | PSCI의 `method`([Ch 9](/blog/embedded/bsp/chapter09-smp-bringup)) |
 | `... bootconsole [...] disabled` | 커널 초기화의 앞부분 | `console=`의 이름, UART 드라이버 |
 | `Run /sbin/init as init process` | 저장 장치, root 파일 시스템 | rootfs 안의 init, 콘솔 이름 |
 | `Reached target multi-user.target` | 부팅 전체 | `serial-getty@<콘솔>.service` |
 
-`Trying to boot from BOOTROM`에서 멈췄다면 `u-boot.itb`에 BL31(`atf`)이 들어 있는지, 그 `load`와 `entry`가 모두 `0x970000`인지 봅니다. 다른 주소면 실행 중인 SPL을 덮을 수 있습니다.
+`Trying to boot from BOOTROM`에서 멈췄다면 `u-boot.itb`에 BL31(`atf`)이 들어 있는지, 그 `load`와 `entry`가 모두 `0x970000`인지 봅니다. TF-A가 i.MX 8M Plus의 BL31 자리(`BL31_BASE`)로 정한 주소입니다. 다른 주소면 실행 중인 SPL을 덮을 수 있습니다.
 
 "DRAM 초기화 단계를 지나감"은 DRAM이 멀쩡하다는 말이 아닙니다. 설정이 아슬아슬하면 이 줄을 지나 커널에서 엉뚱하게 죽습니다. 죽는 자리가 부팅할 때마다 바뀌면 표의 줄과 상관없이 DRAM부터 다시 봅니다.
 
@@ -205,7 +212,7 @@ localhost login:
 
 표는 어느 보드에나 맞게 적은 것이라 거칩니다. 내 보드가 한 번이라도 끝까지 부팅했다면 더 좋은 기준이 생깁니다. 시리얼 프로그램의 기록 기능으로 그 로그를 저장합니다.
 
-두 로그를 `diff`로 바로 비교하면 모든 줄이 다르다고 나옵니다. 시각과 주소가 부팅할 때마다 바뀌기 때문입니다. 아래 스크립트는 숫자를 지운 뒤, 정상 로그에서 마지막으로 같았던 줄과 그 뒤에 나왔어야 할 줄을 보여 줍니다.
+두 로그를 `diff`로 바로 비교하면 모든 줄이 다르다고 나옵니다. 시각과 주소가 부팅할 때마다 바뀌기 때문입니다. 아래 스크립트는 숫자를 지운 뒤, 두 로그에 함께 나온 마지막 줄을 찾고, 그 앞에서 빠진 줄과 그 뒤에 나왔어야 할 줄을 보여 줍니다.
 
 ```python title="lastgood.py"
 # usage: python3 lastgood.py good.log bad.log
@@ -216,7 +223,7 @@ def lines(path):
     out = []
     for raw in open(path, errors="replace"):
         text = re.sub(r"^\[ *\d+\.\d+\] ", "", raw.strip())  # drop the kernel time
-        text = re.sub(r"0x[0-9a-fA-F]+|\d+", "N", text)      # numbers change every boot
+        text = re.sub(r"0x[0-9a-fA-F]+|\b[0-9a-f]{8,}\b|\d+", "N", text)  # numbers change every boot
         if text:
             out.append((text, raw.rstrip()))
     return out
@@ -225,6 +232,9 @@ def lines(path):
 good, bad = lines(sys.argv[1]), lines(sys.argv[2])
 seen = {text for text, _ in bad}
 last = max((i for i, (text, _) in enumerate(good) if text in seen), default=-1)
+for text, raw in good[: max(last, 0)]:
+    if text not in seen:
+        print("missing before it:", raw)
 if last >= 0:
     print("last common line :", good[last][1])
 for text, raw in good[last + 1 : last + 4]:
@@ -235,7 +245,7 @@ for text, raw in bad:
         print("only in bad log  :", raw)
 ```
 
-이 글의 로그 조각과, [Ch 11](/blog/embedded/bsp/chapter11-bootlog-debugging)에서 `root=`를 빼고 부팅한 로그 조각을 넣은 결과입니다.
+사용법을 보이려고 이 글과 다음 글에 실린 조각으로 만든 두 파일을 넣었습니다. `good.log`는 이 글의 조각을 이은 것입니다. `bad.log`는 `vda1 vda15` 줄까지는 같고, 그 뒤에 [Ch 11](/blog/embedded/bsp/chapter11-bootlog-debugging)에서 `root=`를 빼고 부팅한 panic 조각을 이었습니다.
 
 ```text
 $ python3 lastgood.py good.log bad.log | head -7
@@ -248,7 +258,7 @@ only in bad log  : [    0.604370] Kernel panic - not syncing: VFS: Unable to mou
 only in bad log  : [    0.604734] CPU: 2 UID: 0 PID: 1 Comm: swapper/0 Not tainted 6.12.0 #1
 ```
 
-디스크와 파티션은 보였고(`vda1 vda15`) 그다음에 할 mount가 없습니다. 저장 장치가 아니라 `root=`를 볼 차례라는 것이 panic 메시지를 해석하기 전에 드러납니다. 숫자를 모두 지우므로 용량이나 주소가 달라진 것은 찾지 못합니다. 메모리 크기와 `Machine model`은 눈으로 봅니다. 여러 코어가 동시에 찍는 줄은 순서가 바뀔 수 있으니, 결과가 이상하면 두 로그의 그 부분을 직접 펼쳐 봅니다.
+`missing before it`이 한 줄도 없으므로 여기까지는 빠진 줄이 없습니다. 디스크와 파티션은 보였고(`vda1 vda15`) 그다음에 할 mount가 없습니다. 저장 장치가 아니라 `root=`를 볼 차례라는 것이 panic 메시지를 해석하기 전에 드러납니다. 숫자를 모두 지우므로 용량이나 주소가 달라진 것은 찾지 못합니다. 메모리 크기와 `Machine model`은 눈으로 봅니다. 여러 코어가 동시에 찍는 줄은 순서가 바뀔 수 있으니, 결과가 이상하면 두 로그의 그 부분을 직접 펼쳐 봅니다.
 
 > ⚠️ 정상 로그는 커널 인자에 `quiet`를 넣지 않고 받습니다. 넣으면 비교할 줄이 대부분 사라집니다. 저장할 때는 U-Boot와 커널의 버전, `printenv` 결과도 함께 둡니다.
 
@@ -257,7 +267,7 @@ only in bad log  : [    0.604734] CPU: 2 UID: 0 PID: 1 Comm: swapper/0 Not taint
 - 단계의 첫 줄은 앞 단계가 일을 마쳤다는 증거입니다. 첫 줄이 나온 단계보다 앞은 뒤로 미룹니다.
 - `Starting kernel ...`과 `Run /sbin/init`은 넘긴 쪽의 말입니다. 받은 쪽이 시작했는지는 그다음 줄로 확인합니다.
 - 첫 부팅에서는 `DRAM:`의 크기, `Linux version`의 날짜, `Machine model`의 이름을 읽습니다. 틀린 파일로 디버깅하는 일을 막아 줍니다.
-- 한 번 성공하면 로그를 저장합니다. 다음에 멈췄을 때 처음 달라진 줄부터 봅니다.
+- 한 번 성공하면 로그를 저장합니다. 다음에 멈췄을 때 빠진 줄과 마지막으로 같았던 줄부터 봅니다.
 
 ## 다음 편 예고
 
