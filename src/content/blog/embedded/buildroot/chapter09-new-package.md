@@ -428,7 +428,7 @@ $ file output/target/usr/bin/htop
 output/target/usr/bin/htop: ELF 64-bit LSB pie executable, ARM aarch64, version 1 (SYSV), dynamically linked, interpreter /lib/ld-linux-aarch64.so.1, for GNU/Linux 6.18.0, not stripped
 ```
 
-`series` 파일(quilt 형식)도 지원합니다. 매뉴얼 "How patches are applied"에 따르면 `series`가 있으면 그 순서를, 없으면 `*.patch`를 알파벳 순으로 적용합니다. legal-info도 적용 순서를 `series` 파일로 기록합니다(아래 License 절).
+패치는 파일 이름의 알파벳 순으로 적용되므로 `0001-`, `0002-`처럼 번호로 순서를 정합니다. 패키지 디렉터리에 `series` 파일(quilt 형식)이 있으면 아직은 그 순서를 따르지만, 새로 만들지는 않습니다. 매뉴얼의 패치 절이 이 방식을 곧 없앨 기능으로 분류하고 "Do not use a series file"이라고 적습니다. 이와 별개로 legal-info는 적용 순서를 `series` 파일로 기록합니다(아래 License 절).
 
 ## 디버깅 흐름 — *-rebuild의 활용
 

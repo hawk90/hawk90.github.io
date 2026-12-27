@@ -214,22 +214,24 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
 
 ```yaml
 - name: Cache dl/
-  uses: actions/cache@v4
+  uses: actions/cache@v6
   with:
     path: dl/
     key: buildroot-dl-${{ hashFiles('configs/freescale_imx8mpevk_defconfig') }}
     restore-keys: buildroot-dl-
 
 - name: Cache ccache
-  uses: actions/cache@v4
+  uses: actions/cache@v6
   with:
-    path: ~/.buildroot-ccache
+    path: ccache/
     key: buildroot-ccache-${{ github.ref }}-${{ github.sha }}
     restore-keys: |
       buildroot-ccache-${{ github.ref }}-
       buildroot-ccache-
 
 - name: Build
+  env:
+    BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
   run: |
     make freescale_imx8mpevk_defconfig
     echo "BR2_CCACHE=y" >> .config
@@ -237,7 +239,13 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
     make
 ```
 
-`restore-keys`의 fallback이 핵심입니다. actions/cache README는 `restore-keys`를 "used for restoring stale cache if no cache hit occurred for key"로 설명하고, `tips-and-workarounds.md`는 캐시가 "immutable and cannot be updated"라서 매번 새로 저장하려면 run마다 고유한 key와 `restore-keys`를 함께 쓰라고 적습니다. ccache key에 `github.sha`를 넣은 이유가 그것입니다. 이 workflow는 이 장에서 GitHub에서 실행하지 않았고, 형식은 위 두 문서를 따랐습니다. [Ch 19](/blog/embedded/buildroot/chapter19-cicd)에서 CI 전략을 더 다룹니다.
+`restore-keys`의 fallback이 핵심입니다. actions/cache README는 `restore-keys`를 "used for restoring stale cache if no cache hit occurred for key"로 설명하고, `tips-and-workarounds.md`는 캐시가 "immutable and cannot be updated"라서 매번 새로 저장하려면 run마다 고유한 key와 `restore-keys`를 함께 쓰라고 적습니다. ccache key에 `github.sha`를 넣은 이유가 그것입니다.
+
+ccache의 위치는 `BR2_CCACHE_DIR`로 직접 정했습니다. 기본값인 `$(HOME)/.buildroot-ccache`를 그대로 두면, 컨테이너 안에서 빌드할 때 `HOME`이 달라져 캐시 단계가 저장하는 디렉터리와 빌드가 쓰는 디렉터리가 어긋날 수 있습니다. 컨테이너를 쓴다면 이 변수가 안까지 전달되는지도 확인합니다.
+
+캐시가 보이는 범위에도 제한이 있습니다. GitHub 문서에 따르면 PR(Pull Request) 작업이 저장한 캐시는 그 PR에서만 복원할 수 있고, 다른 PR은 기본 브랜치가 저장한 캐시를 씁니다. 그래서 `main`에 push할 때도 이 workflow를 돌려야 새 PR이 채워진 캐시로 시작합니다.
+
+이 workflow는 이 장에서 GitHub에서 실행하지 않았고, 형식은 위 두 문서를 따랐습니다. [Ch 19](/blog/embedded/buildroot/chapter19-cicd)에서 CI 전략을 더 다룹니다.
 
 ## 흔한 실수
 
@@ -267,7 +275,7 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
 - [Ch 4: 첫 빌드 — QEMU에서 동작하는 시스템](/blog/embedded/buildroot/chapter04-first-build) — 첫 빌드가 왜 30분인지의 출발점
 - [Ch 11: Toolchain 선택 — internal vs external](/blog/embedded/buildroot/chapter11-toolchain) — toolchain 결정이 ccache hit rate에 미치는 영향
 - [Ch 15: post-build·post-image 심화](/blog/embedded/buildroot/chapter15-post-build-deep) — 캐싱 다음 단계의 산출물 후처리
-- [Ch 19: CI/CD 파이프라인](/blog/embedded/buildroot/chapter19-cicd) — 캐시 전략을 CI에 녹이는 실전
+- [Ch 19: CI/CD 구축 — Container Build와 Cache 공유](/blog/embedded/buildroot/chapter19-cicd) — 캐시를 설정했는데도 이어지지 않을 때 확인하는 순서
 - [Ch 20: Yocto로의 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — sstate와의 비교
 - [원문 — Buildroot Manual: Using ccache in Buildroot](https://buildroot.org/downloads/manual/manual.html#ccache)
 - [원문 — Buildroot Manual: Top-level parallel build](https://buildroot.org/downloads/manual/manual.html#top-level-parallel-build)
