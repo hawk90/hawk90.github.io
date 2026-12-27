@@ -143,6 +143,8 @@ FP를 쓴 task가 나가고 정수 task가 들어오는 경우를 계산합니�
 (gdb) info symbol $s[25 + 6]
 ```
 
+이 네 명령은 위의 배치로 적은 것이고, 보드나 QEMU에 GDB를 붙여 실행해 보지는 않았습니다.
+
 두 번째 줄이 EXC_RETURN입니다. `0xfffffffd`면 프레임이 +9에서 시작하므로 셋째 줄이 PC이고, `0xffffffed`면 +25에서 시작하므로 넷째 줄이 PC입니다. 프레임의 순서가 R0, R1, R2, R3, R12, LR, PC, xPSR이라 PC는 여섯 칸 뒤입니다. +5는 LR입니다.
 
 기다리는 task의 PC는 대개 `vTaskDelay()`나 queue 함수 안에 있습니다. 어떤 물건을 기다리는지는 [2-01](/blog/embedded/rtos/practical-internals/part2-01-ready-list)의 방법으로 TCB에서 찾습니다. FreeRTOS를 아는 디버그 서버는 이 일을 대신합니다. OpenOCD 0.12.0도 저장된 EXC_RETURN의 bit 4를 보고 두 배치 중 하나를 고릅니다([`FreeRTOS.c` L469-L472](https://github.com/openocd-org/openocd/blob/v0.12.0/src/rtos/FreeRTOS.c#L469-L472)). 디버거가 보여 주는 task 목록이 이상할 때는 손으로 읽은 값과 비교합니다.

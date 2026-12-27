@@ -103,7 +103,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 |---|---|---|
 | 1-01 | [RTOS가 필요한 이유](/blog/embedded/rtos/practical-internals/part1-01-why-rtos) | 슈퍼루프의 한계, 실시간 요구사항 |
 | 1-02 | [Task와 Thread 개념](/blog/embedded/rtos/practical-internals/part1-02-task-thread) | TCB, 상태 머신, 생명 주기 |
-| 1-03 | [스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) | RR, Priority-based, EDF, Rate Monotonic |
+| 1-03 | [스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) | 우선순위를 주는 순서, 마감을 지키는지 계산(RTA), EDF와 비교 |
 | 1-04 | [Preemption과 Cooperation](/blog/embedded/rtos/practical-internals/part1-04-preemption) | 선점형 vs 협력형, trade-off |
 | 1-05 | [인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) | ISR context, deferred processing |
 | 1-06 | [동기화 기초](/blog/embedded/rtos/practical-internals/part1-06-sync-basics) | Critical section, mutual exclusion |

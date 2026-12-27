@@ -191,6 +191,8 @@ FreeRTOS의 task에는 list에 거는 고리가 두 개 있습니다. `xStateLis
 (gdb) print pxCurrentTCB->pcTaskName
 ```
 
+이 세 명령은 V11.2.0 소스의 필드 이름으로 적은 것이고, 보드나 QEMU에 GDB를 붙여 실행해 보지는 않았습니다.
+
 | `info symbol`이 가리키는 곳 | 뜻 | 다음에 볼 것 |
 |---|---|---|
 | `pxReadyTasksLists` | 돌 준비가 됐음 | 지금 도는 task의 우선순위. 더 높거나 같은 task가 CPU를 놓지 않는지 |

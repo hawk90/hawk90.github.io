@@ -84,7 +84,31 @@ else
 
 ### Tick ISR
 
-`xTaskIncrementTick()`은 tick을 올린 뒤 값이 0이 되면 `taskSWITCH_DELAYED_LISTS()`를 부릅니다([`tasks.c` L4754](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L4754)). 이 매크로(L264-L276)는 두 포인터를 맞바꾸고, 그 직전에 지금 list가 비어 있는지 `configASSERT`로 확인하며, `xNumOfOverflows`를 1 올립니다. 만료 검사 루프는 2-01에서 본 `for( ; ; )` 루프(L4767)입니다.
+`xTaskIncrementTick()`은 tick을 올린 뒤 값이 0이 되면 `taskSWITCH_DELAYED_LISTS()`를 부릅니다([`tasks.c` L4754](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L4754)). 이 매크로(L264-L276)는 두 포인터를 맞바꾸고, 그 직전에 지금 list가 비어 있는지 `configASSERT`로 확인하며, `xNumOfOverflows`를 1 올립니다.
+
+만료 검사는 delayed list의 맨 앞만 봅니다. 깨어날 tick 순으로 정렬돼 있으므로, 맨 앞이 아직이면 나머지도 아직입니다. [`tasks.c` L4767-L4822](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L4767-L4822)에서 주석과 선점 판정을 뺐습니다.
+
+```c
+for( ; ; )
+{
+    if( listLIST_IS_EMPTY( pxDelayedTaskList ) != pdFALSE )
+    {
+        xNextTaskUnblockTime = portMAX_DELAY;
+        break;
+    }
+    pxTCB = listGET_OWNER_OF_HEAD_ENTRY( pxDelayedTaskList );
+    xItemValue = listGET_LIST_ITEM_VALUE( &( pxTCB->xStateListItem ) );
+    if( xConstTickCount < xItemValue )
+    {
+        xNextTaskUnblockTime = xItemValue;      /* nothing to do before this tick */
+        break;
+    }
+    listREMOVE_ITEM( &( pxTCB->xStateListItem ) );
+    if( listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) != NULL )
+        listREMOVE_ITEM( &( pxTCB->xEventListItem ) );   /* it timed out: stop waiting */
+    prvAddTaskToReadyList( pxTCB );
+}
+```
 
 만료가 없는 tick에는 이 루프에 들어가지도 않습니다. `xConstTickCount >= xNextTaskUnblockTime`일 때만 들어가고, 들어가면 만료된 task 수 k만큼 반복합니다.
 
