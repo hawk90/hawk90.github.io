@@ -36,6 +36,11 @@ run(cxx, ['--version']);
 function compile(source, output, extra = [], failure) { return run(cxx, [...options, ...extra, source, '-o', output], failure); }
 compile(sources[chapter], 'example', ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']);
 run(join(work, 'example'), []);
+if (chapter === '01') {
+  for (const name of ['sensor.cpp', 'sensor_fixed.cpp']) { compile(name, 'sensor', ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']); run(join(work, 'sensor'), []); }
+  compile('init_gate.cpp', 'gate', []);
+  assert.match(run(join(work, 'gate'), ['reserve']), /20 readings, no late allocation/);
+}
 if (chapter === '04') {
   compile(sources[chapter], 'identity-only', ['-fno-rtti', '-DIDENTITY_ONLY', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']);
   run(join(work, 'identity-only'), []);
