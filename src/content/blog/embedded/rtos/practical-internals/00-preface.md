@@ -161,12 +161,12 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 4-05 | [메모리 풀 구현](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | Fixed-size block allocator |
 | 4-06 | [스택 오버플로 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) | Canary, MPU 활용 |
 | 4-07 | [SMP RTOS 설계](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos) | 멀티코어, 로드 밸런싱 |
-| 4-08 | [Spinlock과 SMP 동기화](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | ticket lock·MCS·WFE/SEV |
+| 4-08 | [Spinlock과 SMP 동기화](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | LDREX/STREX, EXTEXCLALL, WFE/SEV, ticket lock·MCS |
 | 4-09 | [Software Timer 구현](/blog/embedded/rtos/practical-internals/part4-09-software-timer) | Timer task, callback |
 | 4-10 | [System Call 구현](/blog/embedded/rtos/practical-internals/part4-10-syscall) | User/Kernel 모드 분리 |
 | 4-11 | [TrustZone과 TF-M 통합](/blog/embedded/rtos/practical-internals/part4-11-trustzone-tfm) | Cortex-M33 보안 격리, 태스크별 secure context, PSA |
 | 4-12 | [AMP와 OpenAMP](/blog/embedded/rtos/practical-internals/part4-12-amp-openamp) | Heterogeneous SoC, RPMsg, remoteproc |
-| 4-13 | [C++ in RTOS](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) | RAII·std::thread·coroutine |
+| 4-13 | [C++ in RTOS](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) | task를 가진 객체의 수명, std::thread, coroutine |
 
 ### Part 5: RTOS Source Analysis & Comparison (7편)
 

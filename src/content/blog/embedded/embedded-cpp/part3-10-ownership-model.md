@@ -509,7 +509,7 @@ exit=0
 
 ### 넘기지 않아도 되면 넘기지 않습니다
 
-이 모든 장치는 메시지를 복사하지 않으려고 넣었습니다. 메시지가 몇 바이트라면 큐가 값을 통째로 복사하게 두는 편이 낫습니다. 보낸 쪽과 받은 쪽이 각자의 복사본을 가지므로 돌려줄 것이 없습니다. 이때는 바이트로 복사해도 되는 타입인지 `static_assert`로 확인합니다. 그 검사를 넣은 큐가 [Practical RTOS 4-13의 `StaticQueue`](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos#static-queue-template--type-safety--no-heap)입니다. 구조체 안에 포인터가 있으면 검사는 통과하지만 주소만 복사되므로 이 글의 문제로 돌아옵니다.
+이 모든 장치는 메시지를 복사하지 않으려고 넣었습니다. 메시지가 몇 바이트라면 큐가 값을 통째로 복사하게 두는 편이 낫습니다. 보낸 쪽과 받은 쪽이 각자의 복사본을 가지므로 돌려줄 것이 없습니다. 이때는 바이트로 복사해도 되는 타입인지 `static_assert`로 확인합니다. 그 검사를 넣은 큐가 [Practical RTOS 4-13의 `StaticQueue`](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos#데이터는-복사해서-넘긴다)입니다. 구조체 안에 포인터가 있으면 검사는 통과하지만 주소만 복사되므로 이 글의 문제로 돌아옵니다.
 
 설정값이나 최근 상태처럼 여러 태스크가 계속 함께 보는 것도 넘길 필요가 없습니다. 전역 객체가 계속 소유하고, 태스크는 mutex를 쥔 동안만 빌려 읽거나 복사해 갑니다. 그 잠금은 [Part 2-02의 `RtosMutex`](/blog/embedded/embedded-cpp/part2-02-raii-patterns#stdmutex가-없는-툴체인에서-rtos-잠금-쓰기)에 있습니다.
 
