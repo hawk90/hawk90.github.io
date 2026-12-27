@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc},
+  host/.style={box, draw=absbord, fill=absfill, minimum width=3.4cm, minimum height=1.6cm},
+  hostb/.style={box, draw=prpbord, fill=prpfill, minimum width=3.4cm, minimum height=1.6cm},
+  ln/.style={draw=edgec, line width=1pt},
+  ttl/.style={font=\sffamily\bfseries\small, text=inkc, align=center}
+]
+% left: pooled
+\node[ttl] at (2.1,4.9) {나누어 쓰기 (pooled)};
+\node[host]  (a1) at (0,3.4)   {host A\\[2pt]캐시: A 구역의 값};
+\node[hostb] (b1) at (4.2,3.4) {host B\\[2pt]캐시: B 구역의 값};
+\node[box, draw=absbord, fill=absfill, minimum width=3.4cm, minimum height=1.4cm] (ma) at (0,0) {A 전용 구역};
+\node[box, draw=prpbord, fill=prpfill, minimum width=3.4cm, minimum height=1.4cm] (mb) at (4.2,0) {B 전용 구역};
+\draw[ln] (a1) -- (ma); \draw[ln] (b1) -- (mb);
+\node[box, draw=neutbord, fit=(ma)(mb), inner sep=9pt] (d1) {};
+\node[ttl, anchor=north] at (d1.south) {CXL 메모리 장치};
+% right: shared
+\begin{scope}[xshift=11cm]
+\node[ttl] at (2.1,4.9) {함께 쓰기 (shared)};
+\node[host]  (a2) at (0,3.4)   {host A\\[2pt]캐시: flag = 1};
+\node[hostb] (b2) at (4.2,3.4) {host B\\[2pt]캐시: flag = 0};
+\node[box, draw=hibord, fill=hifill, minimum width=7.6cm, minimum height=1.4cm] (ms) at (2.1,0) {두 host가 함께 쓰는 구역\\[2pt]flag = 0};
+\draw[ln] (a2.south) -- (a2.south |- ms.north);
+\draw[ln] (b2.south) -- (b2.south |- ms.north);
+\node[box, draw=neutbord, fit=(ms), inner sep=9pt] (d2) {};
+\node[ttl, anchor=north] at (d2.south) {CXL 메모리 장치};
+\end{scope}
+\end{tikzpicture}
+\end{document}
