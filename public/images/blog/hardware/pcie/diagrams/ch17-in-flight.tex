@@ -1,0 +1,38 @@
+% Return direction of the link for 512-byte reads with 1, 4 and 8 requests in flight (Ch 17).
+% Scale: 0.007 cm per ns. One read takes 612 ns, its data occupies the link for 76.3 ns.
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  lane/.style={draw=neutbord, fill=neutfill},
+  data/.style={draw=absbord, fill=absfill},
+  name/.style={anchor=east, align=right},
+  rate/.style={anchor=west}]
+\def\T{4.284}   % 612 ns
+\def\W{0.534}   % 76.3 ns
+\foreach \n/\y/\r in {1/0/6.7,4/-1.5/26.8,8/-3.0/53.6}{
+  \draw[lane] (0,\y) rectangle (12.306,\y+0.7);
+  \pgfmathtruncatemacro{\last}{\n-1}
+  \foreach \p in {0,1}{
+    \foreach \k in {0,...,\last}{
+      \pgfmathsetmacro{\x}{\p*\T+\T-\W+\k*\W}
+      \draw[data] (\x,\y) rectangle (\x+\W,\y+0.7);
+    }
+  }
+  \node[name] at (-0.25,\y+0.35) {동시 요청 \n 개};
+  \node[rate] at (12.55,\y+0.35) {\r\ Gb/s};
+}
+\draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, draw=hibord, line width=0.7pt] (0,1.1) -- (\T,1.1);
+\node[anchor=south] at (\T/2,1.15) {읽기 하나 612 ns};
+\draw[draw=hibord, line width=0.5pt] (0,0.85) -- (0,1.35);
+\draw[draw=hibord, line width=0.5pt] (\T,0.85) -- (\T,1.35);
+\node[anchor=south west] at (\T+0.5,1.15) {파란 칸: 512 B가 링크를 쓰는 76 ns};
+\draw[-{Stealth[length=2.4mm]}, draw=mutec] (0,-3.4) -- (12.306,-3.4);
+\node[anchor=north east, text=mutec] at (12.306,-3.45) {시간};
+\end{tikzpicture}
+\end{document}
