@@ -138,6 +138,7 @@ if (auto* d = dynamic_cast<Derived*>(b)) {
 `-fno-rtti` 효과:
 
 - 다형 클래스마다 만들던 type_info 객체(`_ZTI*`)와 이름 문자열(`_ZTS*`)이 사라집니다. Part1-01의 재현 소스에서는 readonly section·typeinfo 심볼을 설정별로 대조했습니다([Part 1-01](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c#2-rtti))
+- 타입 정보가 끌고 오던 라이브러리 함수도 함께 사라집니다. 작은 펌웨어에서는 이쪽이 더 큽니다. [Part 3-08](/blog/embedded/embedded-cpp/part3-08-no-rtti-design#rtti를-끄면-줄어드는-크기)의 드라이버 세 개짜리 예제는 `dynamic_cast`를 쓰지 않는데도 RTTI를 켜면 1,340바이트, 끄면 196바이트였습니다
 - runtime typeinfo를 요구하는 downcast·crosscast `dynamic_cast`와 `typeid`가 컴파일 오류가 됩니다. 접근 가능한 기반으로의 upcast와 다형 객체에서 `void*`로의 cast는 가능합니다(아래 직접 확인 절의 `up()`·`complete_object()`)
 - `std::function::target_type()`처럼 `typeid`에 기대는 멤버를 쓸 수 없습니다
 
