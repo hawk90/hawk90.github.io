@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  box/.style={draw=nodebord, fill=white, thick, rounded corners=2pt, minimum width=3.0cm, minimum height=0.95cm, align=center},
+  cachebox/.style={box, draw=hibord, fill=hifill},
+  port/.style={draw=absbord, fill=absfill, thick, rounded corners=2pt, minimum width=2.6cm, minimum height=0.95cm, align=center, font=\sffamily\small},
+  path/.style={{Stealth[length=2.4mm]}-{Stealth[length=2.4mm]}, thick, draw=edgec},
+  hp/.style={path, very thick, draw=absbord},
+  acp/.style={path, very thick, draw=hibord},
+  note/.style={font=\sffamily\small, text=edgec, align=left},
+}
+% columns: ports x=0, middle x=5.4, right x=10.8
+\node[port] (gp)  at (0,3.2)  {S\_AXI\_GP\\32비트};
+\node[port] (acp) at (0,0)    {S\_AXI\_ACP\\64비트};
+\node[port] (hp)  at (0,-3.2) {S\_AXI\_HP0--3\\32 또는 64비트};
+\node[cachebox] (l1) at (5.4,1.7) {CPU, L1 캐시};
+\node[cachebox] (scu) at (5.4,0) {SCU};
+\node[cachebox] (l2) at (5.4,-1.7) {L2 캐시 512 KB};
+\node[box] (ic) at (10.8,3.2) {interconnect};
+\node[box] (fifo) at (5.4,-3.2) {FIFO 1 KB};
+\node[box] (ddr) at (10.8,-3.2) {DDR};
+\draw[path] (gp) -- (ic);
+\draw[path] (ic) -- (ddr);
+\draw[acp] (acp) -- (scu);
+\draw[acp] (l1) -- (scu);
+\draw[acp] (scu) -- (l2);
+\draw[acp] (l2.east) -| ([xshift=-0.8cm]ddr.north);
+\draw[hp] (hp) -- (fifo);
+\draw[hp] (fifo) -- (ddr);
+\node[note, anchor=north] at (5.4,-4.0) {HP가 쓴 값은 캐시를 지나지 않습니다};
+\node[note, anchor=south] at (5.4,3.35) {버퍼 없음, 폭이 절반};
+\end{tikzpicture}
+\end{document}
