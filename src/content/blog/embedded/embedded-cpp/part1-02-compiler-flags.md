@@ -146,8 +146,9 @@ if (auto* d = dynamic_cast<Derived*>(b)) {
 
 대안은 다음과 같습니다.
 
-- enum 기반 type tag로 직접 분기합니다
+- 타입마다 다른 일을 가상 함수로 옮깁니다. 타입을 물을 필요가 없어집니다
 - `std::variant` + `std::visit`로 closed type set을 다룹니다
+- enum 기반 type tag로 직접 분기합니다. 파생 클래스를 빠뜨리지 않게 범위로 비교합니다
 - CRTP로 컴파일 타임 다형성을 구현합니다
 
 자세한 대안은 [Part 3-08](/blog/embedded/embedded-cpp/part3-08-no-rtti-design)에서 다룹니다.

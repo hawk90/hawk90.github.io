@@ -368,4 +368,4 @@ consteval PinId make_pin(int port, int pin);
 
 ## 다음 글
 
-[Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) — 컴파일 타임 다형성의 핵심 도구입니다. type-safe하고 zero-cost인 generic 코드를 다룹니다.
+[Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) — 링 버퍼를 복사해 크기만 바꿨다가 생긴 버그에서 시작해, 타입과 크기를 인자로 받는 원본 하나로 합칩니다.

@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 어떤 문제를 푸는가
 
-[Part 2-06](/blog/embedded/embedded-cpp/part2-06-templates-basics)에서 봤듯 템플릿 호출에는 런타임 dispatch가 없습니다. 다만 비용이 두 형태로 나타납니다.
+[Part 2-06](/blog/embedded/embedded-cpp/part2-06-templates-basics#크기가-다르면-다른-타입입니다)의 링 버퍼는 크기나 타입을 바꿀 때마다 `push()`와 `pop()`이 60~92바이트씩 따로 생겼습니다. 실행 비용은 직접 쓴 코드와 같지만, 다른 비용이 두 형태로 나타납니다.
 
 1. **Code bloat** — 같은 함수가 여러 인스턴스로 중복됩니다.
 2. **Compile time** — 인스턴스마다 컴파일러가 추가 작업을 합니다.
