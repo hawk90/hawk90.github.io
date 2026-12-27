@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% scale: 1 cm = 25 GB. weight 140 GB, usable 90 % of the capacity in 1e9 bytes
+\begin{tikzpicture}[blog]
+\foreach \y/\name/\kv/\res/\users in {
+  0/{H100 2장}/13.9/17.1/{10명},
+  -1.5/{H100 4장}/167.9/34.2/{125명},
+  -3.0/{H200 2장}/132.5/30.3/{98명},
+  -4.5/{MI325X 1장}/107.4/27.5/{80명}
+}{
+  \pgfmathsetmacro\a{140/25}
+  \pgfmathsetmacro\b{(140+\kv)/25}
+  \pgfmathsetmacro\c{(140+\kv+\res)/25}
+  \node[anchor=east, text=inkc] at (-0.3, \y) {\name};
+  \draw[draw=absbord, fill=absfill] (0, \y-0.42) rectangle (\a, \y+0.42);
+  \draw[draw=hibord, fill=hifill] (\a, \y-0.42) rectangle (\b, \y+0.42);
+  \draw[draw=neutbord, fill=neutfill] (\b, \y-0.42) rectangle (\c, \y+0.42);
+  \node[anchor=west, text=inkc, font=\sffamily\bfseries\small] at (\c+0.2, \y) {\users};
+}
+\node[text=inkc] at (2.8, 0) {weight 140 GB};
+\node[text=inkc] at (2.8, -1.5) {weight 140 GB};
+\node[text=inkc] at (2.8, -3.0) {weight 140 GB};
+\node[text=inkc] at (2.8, -4.5) {weight 140 GB};
+\node[text=inkc] at (8.96, -1.5) {KV 168 GB};
+\node[text=inkc] at (8.25, -3.0) {KV 133 GB};
+\node[text=inkc] at (7.75, -4.5) {KV 107 GB};
+\node[anchor=west, text=inkc] (lab) at (8.2, 0) {KV 자리는 14 GB};
+\draw[edge] (5.88, 0.42) -- (5.88, 0.75) -- (9.3, 0.75) -- (9.3, 0.25);
+\node[text=mutec, font=\sffamily\footnotesize, anchor=west] at (0, -5.5) {회색은 실행에 쓰려고 남긴 10\%. 사용자 한 명이 4,096 token을 채운 경우의 계산값};
+\end{tikzpicture}
+\end{document}
