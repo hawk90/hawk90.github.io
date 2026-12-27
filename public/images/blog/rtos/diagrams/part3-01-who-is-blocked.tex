@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  who/.style={font=\sffamily\small, text=inkc, anchor=east, align=right},
+  tool/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=north, align=center},
+  bar/.style={draw=impbord, fill=impfill, line width=0.6pt, rounded corners=2pt},
+  open/.style={font=\sffamily\footnotesize, text=conbord},
+  shut/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% rows, bottom to top: task, kernel irq, urgent irq, nmi, dma/core
+\foreach \y in {0,1.1,2.2,3.3,4.4,5.5} {\draw[draw=mutec!35, line width=0.4pt] (0,\y) -- (12.4,\y);}
+\node[who] at (-0.2,0.55) {같은 코어의 다른 태스크};
+\node[who] at (-0.2,1.65) {경계와 같거나 덜 급한\\인터럽트 (tick 포함)};
+\node[who] at (-0.2,2.75) {경계보다 급한 인터럽트};
+\node[who] at (-0.2,3.85) {NMI, HardFault};
+\node[who] at (-0.2,4.95) {DMA};
+\foreach \x/\h/\t in {1.6/1.1/mutex, 4.7/1.1/vTaskSuspendAll, 7.8/2.2/{taskENTER\_CRITICAL\\(BASEPRI)}, 10.9/3.3/{PRIMASK}} {
+  \draw[bar] (\x-1.1,0.06) rectangle (\x+1.1,\h-0.06);
+  \node[tool] at (\x,-0.15) {\t};}
+\foreach \x/\y in {4.7/0.55,7.8/0.55,7.8/1.65,10.9/0.55,10.9/1.65,10.9/2.75} {\node[shut] at (\x,\y) {막음};}
+\foreach \x/\y in {1.6/1.65,1.6/2.75,1.6/3.85,1.6/4.95,4.7/1.65,4.7/2.75,4.7/3.85,4.7/4.95,7.8/2.75,7.8/3.85,7.8/4.95,10.9/3.85,10.9/4.95} {\node[open] at (\x,\y) {들어옴};}
+\node[shut, align=center] at (1.6,0.55) {같은 mutex를\\잡는 쪽만 막음};
+\end{tikzpicture}
+\end{document}
