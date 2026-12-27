@@ -14,7 +14,7 @@ topics: ["embedded", "embedded/hardware"]
 
 > **"MSI·MSI-X는 장치가 지정된 주소에 값을 써서 인터럽트를 알리고, INTx는 선 인터럽트의 assert·deassert 상태를 흉내 냅니다."** INTx는 PCI의 공유 인터럽트 선을 흉내 낸 방식이고, MSI와 MSI-X는 장치가 인터럽트 컨트롤러의 doorbell 주소에 메모리 쓰기를 하는 방식입니다. MSI는 최대 32개를 연속으로, MSI-X는 BAR 안의 table로 최대 2048개를 각자 따로 잡습니다. 장치가 MSI 주소 변환을 사용하는 IOMMU DMA domain에 붙어 있으면 doorbell 주소도 IOVA로 바뀝니다. IOMMU 존재 자체와 주소 변환·인터럽트 격리는 구분해야 합니다.
 
-[Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 BAR 배치를 봤습니다. MSI-X table은 그 BAR 안에 있습니다. 이 장은 시리즈 VM(QEMU 11.1.3 virt + SMMUv3, Debian 13, 커널 6.12.116)에서 실제 MSI-X table을 읽고, 인터럽트가 어느 CPU에 떨어지는지 확인합니다. 2026-12-01 재검증은 Linux6.12.118·TCG/max의 같은 토폴로지에서 수행했습니다. 기존 GICv2m 경로·NVMe MSI-X table·CPU2 읽기의 IRQ 증가를 대조하고, e1000e의 실제 module option으로 INTx·MSI-X 선택과 MSI 요청 후 fallback도 확인했습니다.
+[Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)에서 BAR 배치를 봤습니다. MSI-X table은 그 BAR 안에 있습니다. 이 장은 시리즈 VM(QEMU 11.1.3 virt + SMMUv3, Debian 13, 커널 6.12.116)에서 실제 MSI-X table을 읽고, 인터럽트가 어느 CPU에 떨어지는지 확인합니다. 2026-12-01 재검증은 Linux 6.12.118·TCG/max의 같은 토폴로지에서 수행했습니다. 기존 GICv2m 경로·NVMe MSI-X table·CPU2 읽기의 IRQ 증가를 대조하고, e1000e의 실제 module option으로 INTx·MSI-X 선택과 MSI 요청 후 fallback도 확인했습니다.
 
 ## 이 VM의 인터럽트 컨트롤러
 
