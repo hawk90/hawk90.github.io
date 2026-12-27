@@ -1,22 +1,50 @@
 // Extract the published examples; host sanitizers and boardless Cortex-M fault/UART probes.
+//   --no-qemu           host tests and Cortex-M builds only; QEMU probes are reported as SKIP
+//   RECIPES_POSTS_DIR   read the posts from another directory (to check that broken input fails)
+//   CMSIS_CORE_INCLUDE, CMSIS_L4_INCLUDE   headers for the QEMU UART probe
 import assert from 'node:assert/strict';
-import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 const work=resolve(process.env.RECIPES_REVIEW_WORK ?? '/private/tmp/recipes-fault-uart-review');
+const qemu=!process.argv.includes('--no-qemu');
 mkdirSync(work,{recursive:true});
 const put=(name,s)=>writeFileSync(join(work,name),s);
 put('commands.log','');
-for(const f of ['part10-03-gdb-remote-debug.md','part10-04-hardfault-analysis.md','part10-05-uart-not-printing.md']) {
- const path='src/content/blog/embedded/modern-recipes/'+f;
- const s=readFileSync(path,'utf8');
- const old=spawnSync('git',['show','HEAD:'+path],{encoding:'utf8'});
+const posts='src/content/blog/embedded/modern-recipes/';
+const source=process.env.RECIPES_POSTS_DIR ?? posts;
+const needed={
+ 'part10-03-gdb-remote-debug.md':['wp.c','startup.c','sh.c','flash_and_test.py'],
+ 'part10-04-hardfault-analysis.md':['fault_frame.h','fault_handler.c','hf.c'],
+ 'part10-05-uart-not-printing.md':['uart_l4.c','uart_write.c'],
+ 'part10-12-postmortem-analysis.md':['dump.c','crash_record.h','crash.c','trail.c'],
+};
+const text={};
+for(const [f,names] of Object.entries(needed)) {
+ const s=text[f]=readFileSync(join(source,f),'utf8');
+ const old=spawnSync('git',['show','HEAD:'+posts+f],{encoding:'utf8'});
  assert.equal(old.status,0); assert.equal(s.split('---')[1],old.stdout.split('---')[1]);
- for(const [,body] of s.matchAll(/^```(?:c|python)\n([\s\S]*?)^```/gm)) {
-  const name=body.match(/^(?:\/\/|#) ([\w-]+\.(?:c|h|py))\b/m)?.[1];
-  if(name) put(name,body);
+ for(const name of names) rmSync(join(work,name),{force:true}); // never test a file left by an earlier run
+ const found=new Set();
+ for(const [,title,body] of s.matchAll(/^```(?:c|python)(?: title="([^"]+)")?\n([\s\S]*?)^```/gm)) {
+  const name=title ?? body.match(/^(?:\/\/|#) ([\w-]+\.(?:c|h|py))\b/)?.[1];
+  if(name){put(name,body);found.add(name);}
  }
+ for(const name of names) assert.ok(found.has(name),`${f}: no code block named ${name}`);
 }
+// Unnamed blocks are located by the definition they contain; exactly one must match.
+function block(f,re) {
+ const hits=[...text[f].matchAll(/^```\w+[^\n]*\n([\s\S]*?)^```/gm)].map(m=>m[1]).filter(b=>re.test(b));
+ assert.equal(hits.length,1,`${f}: ${hits.length} blocks match ${re}`); return hits[0];
+}
+const wp=readFileSync(join(work,'wp.c'),'utf8');
+const session=wp.match(/^struct session \{[\s\S]*?^\};\nstruct session g_sess[^\n]*\n/m);
+assert.ok(session,'wp.c: struct session and g_sess not found');
+put('watch_fixed.c','#include <stdint.h>\n#include <stddef.h>\n'+session[0]+block('part10-03-gdb-remote-debug.md',/^bool process_input\(/m));
+// hf.c must carry the step 1 handler exactly as the post shows it.
+const hits=[...text['part10-04-hardfault-analysis.md'].matchAll(/^```c\n([\s\S]*?)^```/gm)].map(m=>m[1]).filter(b=>/^void hardfault_report\(uint32_t \*sp,/m.test(b));
+assert.equal(hits.length,1); assert.ok(readFileSync(join(work,'hf.c'),'utf8').includes(hits[0]),'hf.c and step 1 show different handlers');
+put('link.ld',block('part10-03-gdb-remote-debug.md',/^ENTRY\(Reset_Handler\)/m));
 function run(cmd,args,{status=0,match,timeout=30000}={}) {
  const r=spawnSync(cmd,args,{cwd:work,encoding:'utf8',timeout,maxBuffer:4*1024*1024});
  const out=(r.stdout??'')+(r.stderr??'');
@@ -26,7 +54,6 @@ function run(cmd,args,{status=0,match,timeout=30000}={}) {
  if(match)assert.match(out,match); return out;
 }
 put('frame-test.c',`#include "fault_frame.h"
-#include "fault_record.h"
 #include <assert.h>
 int main(void) {
  _Alignas(8) uint32_t a[28]={0}; uintptr_t lo=(uintptr_t)a,hi=lo+sizeof a;
@@ -45,10 +72,58 @@ int main(void) {
  assert(!fault_core_frame(hi+4,returns[0],0,lo,hi));
  assert(!fault_core_frame(lo,returns[0],0,hi,lo));
  assert(!fault_core_frame(UINTPTR_MAX-3,returns[0],0,0,UINTPTR_MAX));
- volatile fault_record_t r={0}; assert(!fault_record_valid(&r));
- fault_record_save(&r,1,2,3,4,5); assert(fault_record_valid(&r));
- r.pc^=1; assert(!fault_record_valid(&r));r.pc^=1;
- r.magic=0;assert(!fault_record_valid(&r));
+}
+`);
+// Core register double: what the two 10-12 listings use, nothing about real hardware.
+put('stm32f4xx.h',`#pragma once
+#include <stdint.h>
+typedef struct {uint32_t CFSR,HFSR,BFAR,MMFAR;} scb_double;
+typedef struct {uint32_t CSR;} rcc_double;
+extern scb_double scb; extern rcc_double rcc; extern uint32_t primask; extern unsigned resets;
+#define SCB (&scb)
+#define RCC (&rcc)
+#define RCC_CSR_RMVF (1u<<24)
+#define RCC_CSR_BORRSTF (1u<<25)
+#define RCC_CSR_PORRSTF (1u<<27)
+#define RCC_CSR_IWDGRSTF (1u<<29)
+static inline uint32_t __get_PRIMASK(void){return primask;}
+static inline void __set_PRIMASK(uint32_t v){primask=v;}
+static inline void __disable_irq(void){primask=1;}
+static inline void NVIC_SystemReset(void){++resets;}
+`);
+put('crash-test.c',`#ifdef __APPLE__
+#define section(x) used /* Mach-O rejects the ELF section name */
+#endif
+#define BUILD_ID 0x1c72f11bu
+#include "crash.c"
+#include "trail.c"
+#include <assert.h>
+#include <string.h>
+scb_double scb={0x8200,0x40000000,0x60000000,0}; rcc_double rcc; uint32_t primask; unsigned resets; volatile uint32_t g_ms;
+unsigned char __ram_start__,__ram_end__;
+int main(void){
+ const uint32_t frame[8]={0,1,2,3,12,0x31d,0x2ee,0x61000000}; bool has=true;
+ rcc.CSR=RCC_CSR_IWDGRSTF; assert(crash_boot(&has)==RCC_CSR_IWDGRSTF&&!has&&(rcc.CSR&RCC_CSR_RMVF));
+ crash_save(frame,0x2001ff00); assert(resets==1); crash_boot(&has); assert(has);
+ assert(g_crash.pc==0x2ee&&g_crash.lr==0x31d&&g_crash.psr==0x61000000&&g_crash.build_id==BUILD_ID&&g_crash.sp==0x2001ff00);
+ assert(g_crash.cfsr==0x8200&&g_crash.hfsr==0x40000000&&g_crash.bfar==0x60000000&&g_crash.mmfar==0);
+ const unsigned bits=sizeof g_crash*8; uint8_t *p=(uint8_t*)&g_crash; assert(bits==352);
+#define FLIP(b) (p[(b)/8]^=1u<<((b)%8))
+ for(unsigned a=0;a<bits;a++){FLIP(a);assert(!crash_valid(&g_crash));
+  for(unsigned b=a+1;b<bits;b++){FLIP(b);assert(!crash_valid(&g_crash));FLIP(b);} FLIP(a);}
+ assert(crash_valid(&g_crash));
+ scb.CFSR=1u<<12; crash_save(NULL,0x1ffffff0); assert(resets==2&&crash_valid(&g_crash)); // stack could not be read
+ assert(!g_crash.pc&&!g_crash.lr&&!g_crash.psr&&g_crash.sp==0x1ffffff0&&g_crash.cfsr==1u<<12);
+ hardfault_report((uint32_t*)(uintptr_t)0x100,0xfffffff9u); assert(resets==3&&crash_valid(&g_crash)&&!g_crash.pc&&g_crash.sp==0x100);
+ g_crash.magic=0;crash_boot(&has);assert(!has);
+ assert(trail_boot(0)==0);
+ for(unsigned i=0;i<3;i++){g_ms=i;trail_add(i,0);} assert(trail_boot(RCC_CSR_IWDGRSTF)==3);
+ assert(trail_prev(0)->code==2&&trail_prev(2)->code==0);
+ for(unsigned i=0;i<70;i++)trail_add(i,0); assert(trail_boot(0)==64);
+ assert(trail_prev(0)->code==69&&trail_prev(63)->code==6&&primask==0);
+ primask=1;trail_add(1,0);assert(primask==1);
+ assert(trail_boot(RCC_CSR_PORRSTF)==0); trail_add(1,0); assert(trail_boot(RCC_CSR_BORRSTF)==0);
+ g_trail.magic=0;assert(trail_boot(0)==0);
 }
 `);
 put('watch-test.c',`#include "watch_fixed.c"
@@ -84,12 +159,12 @@ int main(void){char c='x';
  result=HAL_TIMEOUT;assert(_write(1,&c,1)==-1&&errno==ETIMEDOUT);
  result=HAL_ERROR;assert(_write(1,&c,1)==-1&&errno==EIO);assert(calls==4);}
 `);
-for(const name of ['frame-test','watch-test','write-test']) {
+for(const name of ['frame-test','crash-test','watch-test','write-test']) {
  run('clang',['-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',name+'.c','-o',name]);
  run(join(work,name),[]);console.log('PASS ASan/UBSan '+name);
 }
 put('bug-control.c',`#define main example_main
-#include "watch_bug.c"
+#include "wp.c"
 #undef main
 #include <stdarg.h>
 void pr(const char *s,...){(void)s;}
@@ -98,6 +173,16 @@ int main(void){return example_main();}
 run('clang',['-O1','-g','-fsanitize=undefined','-fno-sanitize-recover=all','bug-control.c','-o','bug-control']);
 run(join(work,'bug-control'),[],{status:'failure',match:/index 8 out of bounds/});
 console.log('PASS UBSan rejects original out-of-bounds example');
+
+run('python3',['-I','-c','import ast,sys; ast.parse(open(sys.argv[1]).read())','flash_and_test.py']);
+{
+ const ci=readFileSync(join(work,'flash_and_test.py'),'utf8');
+ const at=t=>{const i=ci.indexOf(t);assert.ok(i>=0,'flash_and_test.py: missing '+t);return i;};
+ assert.ok(at('"load "')<at('reset_input_buffer()')&&at('reset_input_buffer()')<at('reader.start()')&&at('reader.start()')<at('"monitor reset run"'),
+  'flash_and_test.py: order must be load, clear UART, start reader, reset run');
+ assert.ok(!/["']-ex["']/.test(ci),'flash_and_test.py: several -ex commands hide a failed load');
+}
+console.log('PASS flash_and_test.py parses and keeps its order (text check, not a run)');
 
 // Shared freestanding startup and semihosting, with actual nonzero process exit propagation.
 put('io.c',`#include <stdint.h>
@@ -119,16 +204,6 @@ void __attribute__((weak)) HardFault_Handler(void){for(;;){}}
 __attribute__((section(".vectors"),used)) const uintptr_t vectors[]={
  (uintptr_t)&_estack,(uintptr_t)Reset_Handler,0,(uintptr_t)HardFault_Handler};
 `);
-const linker=origin=>`ENTRY(Reset_Handler)
-MEMORY { FLASH(rx):ORIGIN=${origin},LENGTH=1M RAM(rwx):ORIGIN=0x20000000,LENGTH=128K }
-SECTIONS { .text : { KEEP(*(.vectors)) *(.text*) *(.rodata*) . = ALIGN(4); } >FLASH
- .data : { _sdata=.; *(.data*) . = ALIGN(4); _edata=.; } >RAM AT>FLASH
- _sidata=LOADADDR(.data);
- .bss (NOLOAD): { _sbss=.; *(.bss*) *(COMMON) . = ALIGN(4); _ebss=.; } >RAM
- .noinit (NOLOAD): { *(.noinit*) } >RAM
- __ram_start__=ORIGIN(RAM); __ram_end__=ORIGIN(RAM)+LENGTH(RAM); _estack=__ram_end__; }
-`;
-put('mps2.ld',linker('0'));put('l4.ld',linker('0x08000000'));
 put('fault-trigger.c',`#include <stdint.h>
 void pr(const char *,...);
 #ifndef CASE
@@ -162,9 +237,26 @@ int main(void){
  trigger();}
 `);
 const arm='arm-none-eabi-gcc';
+// The harness printed in 10-03 must build with the listings that point to it.
+put('an386.ld',readFileSync(join(work,'link.ld'),'utf8').replace(/ORIGIN = 0x08000000/,'ORIGIN = 0x00000000'));
+assert.match(readFileSync(join(work,'an386.ld'),'utf8'),/FLASH[^\n]*ORIGIN = 0x00000000/);
+const harness=['-mcpu=cortex-m4','-mthumb','-g','-ffreestanding','-nostdlib','-Wall','-Wextra','-Werror'];
+run(arm,[...harness,'-O0','-T','link.ld','startup.c','sh.c','wp.c','-lgcc','-o','wp.elf']);
+run(arm,[...harness,'-O1','-T','an386.ld','startup.c','sh.c','dump.c','-lgcc','-o','dump.elf']);
+const hfLines={3:['read_unmapped',40],4:['write_null_next',35],5:['divide',48]}; // printed addr2line output of 10-04
+for(let i=1;i<=5;++i){
+ run(arm,[...harness,'-O1','-DCASE='+i,'-T','an386.ld','startup.c','sh.c','hf.c','-lgcc','-o',`hf${i}.elf`]);
+ if(!hfLines[i]) continue;
+ const [fn,line]=hfLines[i], symbols=run('arm-none-eabi-nm',[`hf${i}.elf`]);
+ run('arm-none-eabi-addr2line',['-s','-e',`hf${i}.elf`,'0x'+symbols.match(new RegExp(`^(\\w+) T ${fn}$`,'m'))[1]],{match:new RegExp(`^hf\\.c:${line}\\b`)});
+ assert.match(text['part10-04-hardfault-analysis.md'],new RegExp(`^${fn}\\nhf\\.c:${line}$`,'m'));
+}
+run(arm,[...harness,'-O1','-T','an386.ld','startup.c','sh.c','fault_handler.c','fault-trigger.c','-lgcc','-o','fault_handler.elf']);
+console.log('PASS arm-none-eabi-gcc builds the 10-03 harness with wp.c, dump.c, hf.c (five cases, line numbers match) and fault_handler.c');
 const flags=['-mcpu=cortex-m4','-mthumb','-O1','-g','-ffreestanding','-fno-builtin','-nostdlib'];
 for(let i=1;i<=7;++i){
- run(arm,[...flags,'-DCASE='+i,'-mfpu=fpv4-sp-d16','-mfloat-abi=softfp','-T','mps2.ld','io.c','fault_handler.c','fault-trigger.c','-lgcc','-o',`fault${i}.elf`]);
+ run(arm,[...flags,'-DCASE='+i,'-mfpu=fpv4-sp-d16','-mfloat-abi=softfp','-T','an386.ld','io.c','fault_handler.c','fault-trigger.c','-lgcc','-o',`fault${i}.elf`]);
+ if(!qemu){console.log(`PASS build, SKIP QEMU fault case ${i}`);continue;}
  const out=run('qemu-system-arm',['-M','mps2-an386','-display','none','-serial','none','-monitor','none','-semihosting-config','enable=on,target=native','-kernel',`fault${i}.elf`],{status:1,match:/PC=0x/});
  const cfsr=Number.parseInt(out.match(/CFSR=0x([0-9a-f]+)/)[1],16);
  const expected=i===2?1<<17:i===3?1<<25:i===7?1<<24:0x8200;
@@ -175,25 +267,35 @@ for(let i=1;i<=7;++i){
  run('arm-none-eabi-addr2line',['-e',`fault${i}.elf`,pc],{match:/fault-trigger.c:/});
  console.log(`PASS QEMU fault case ${i}: EXC_RETURN=${exc}, CFSR=${cfsr.toString(16)}, stacked PC resolves to trigger`);
 }
-put('retained.c',`#include "fault_record.h"
+put('retained.c',`#include "crash_record.h"
 void pr(const char *,...);
-__attribute__((section(".noinit"))) volatile fault_record_t record;
-int main(void){if(fault_record_valid(&record)){record.magic=0;pr("retained record verified and cleared\\n");return 0;}
- fault_record_save(&record,1,2,3,4,5);__asm volatile("dsb":::"memory");
+__attribute__((section(".noinit"))) crash_record_t record;
+int main(void){if(crash_valid(&record)){record.magic=0;pr("retained record verified and cleared\\n");return 0;}
+ record.magic=0;record.pc=1;record.lr=2;record.psr=3;record.cfsr=4;record.hfsr=5;crash_commit(&record);
+ __asm volatile("dsb":::"memory");
  *(volatile uint32_t*)0xe000ed0c=0x05fa0004;__asm volatile("dsb":::"memory");for(;;){}}
 `);
-run(arm,[...flags,'-T','mps2.ld','io.c','retained.c','-lgcc','-o','retained.elf']);
+run(arm,[...flags,'-T','an386.ld','io.c','retained.c','-lgcc','-o','retained.elf']);
+if(!qemu) {
+ console.log('PASS build, SKIP QEMU retained record; SKIP QEMU dump.elf and hf.c; SKIP QEMU UART probes (uart_l4.c not built)');
+} else {
 run('qemu-system-arm',['-M','mps2-an386','-display','none','-serial','none','-monitor','none','-semihosting-config','enable=on,target=native','-kernel','retained.elf'],{match:/retained record verified and cleared/});
 console.log('PASS QEMU NOLOAD record survives SYSRESETREQ and validates next boot');
-const deps='/private/tmp/recipes-fault-uart-20261129';
-const core='/private/tmp/recipes-mpmc-debug-20261129/CMSIS_5-5.9.0/CMSIS/Core/Include';
+run('qemu-system-arm',['-M','mps2-an386','-display','none','-serial','none','-monitor','none','-semihosting-config','enable=on,target=native','-kernel','dump.elf'],{match:/first boot: running[\s\S]*Previous crash: PC=0x[0-9a-f]{8} LR=0x[0-9a-f]{8} CFSR=0x00008200 BFAR=0x60000000/});
+for(const [i,cfsr] of [[3,'00008200'],[4,'00020000'],[5,'02000000']])
+ run('qemu-system-arm',['-M','mps2-an386','-display','none','-serial','none','-monitor','none','-semihosting-config','enable=on,target=native','-kernel',`hf${i}.elf`],{status:1,match:new RegExp(`CFSR = 0x${cfsr}`)});
+console.log('PASS QEMU hf.c cases 3-5 report the CFSR printed in 10-04');
+console.log('PASS QEMU dump.c reports the previous crash after SYSRESETREQ');
+const core=process.env.CMSIS_CORE_INCLUDE, l4=process.env.CMSIS_L4_INCLUDE;
+assert.ok(core&&l4,'set CMSIS_CORE_INCLUDE and CMSIS_L4_INCLUDE for the UART probe');
 for(const variant of ['normal','NO_TE','NO_CLOCK']){
  const serial=join(work,`uart-${variant}.txt`);put(`uart-${variant}.txt`,'');
- run(arm,[...flags,'-DSTM32L475xx',...(variant==='normal'?[]:['-D'+variant]),'-I'+core,'-I'+deps+'/cmsis-device-l4-1.7.3/Include','-T','l4.ld','io.c','uart_l4.c','-lgcc','-o',`uart-${variant}.elf`]);
+ run(arm,[...flags,'-DSTM32L475xx',...(variant==='normal'?[]:['-D'+variant]),'-I'+core,'-I'+l4,'-T','link.ld','io.c','uart_l4.c','-lgcc','-o',`uart-${variant}.elf`]);
  const out=run('qemu-system-arm',['-M','b-l475e-iot01a','-display','none','-serial','null','-serial','file:'+serial,'-monitor','none','-semihosting-config','enable=on,target=native','-kernel',`uart-${variant}.elf`],{status:variant==='NO_TE'?2:0,match:variant==='NO_TE'?/TX incomplete/:/sent/});
  assert.equal(readFileSync(serial,'utf8'),variant==='NO_TE'?'':'Hello\r\n',out);
  console.log(`PASS QEMU UART ${variant}: bounded exit and exact serial bytes; NO_CLOCK is a model limitation`);
 }
+}
 assert.equal(Math.round(84000000/115200),729);
 assert.ok(Math.abs((84000000/729/115200-1)*100-0.02286)<0.00001);
-console.log('PASS baud arithmetic; evidence: '+work);
+console.log('PASS baud arithmetic; evidence: '+work+(qemu?'':' (QEMU probes were skipped)'));
