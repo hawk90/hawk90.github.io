@@ -133,14 +133,18 @@ def example(overlap):
     return db
 
 def report(db):
+    have = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not {"NVTX_EVENTS", "StringIds"} <= have:
+        sys.exit("no NVTX_EVENTS or StringIds table in this recording")
     ranges = db.execute("""SELECT COALESCE(e.text, s.value), e.start, e.end FROM NVTX_EVENTS e
         LEFT JOIN StringIds s ON s.id = e.textId
         WHERE e.eventType IN (59, 60) AND e.end IS NOT NULL ORDER BY e.start""").fetchall()
     frames = [(a, b) for name, a, b in ranges if name == "frame"][2:]  # skip warm-up
+    if len(frames) < 2:
+        sys.exit("fewer than 4 ranges named 'frame' in this recording")
     count, begin, stop = len(frames) - 1, frames[0][0], frames[-1][0]
 
     idle, cursor = [], begin                     # gaps between pieces of GPU work
-    have = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     work = [f"SELECT start, end FROM {table}" for table in     # a table exists only if it has data
             (f"CUPTI_ACTIVITY_KIND_{kind}" for kind in ("MEMCPY", "MEMSET", "KERNEL", "GRAPH_TRACE"))
             if table in have]
@@ -188,7 +192,7 @@ nsys export --type=sqlite yolo.nsys-rep
 python3 gpu_idle.py yolo.sqlite
 ```
 
-표 이름을 먼저 확인하는 까닭이 있습니다. 내보낸 데이터베이스에는 [기록이 있는 표만 생깁니다](https://docs.nvidia.com/nsight-systems/AnalysisGuide/index.html). 복사가 한 번도 없던 프로그램이라면 복사 표도 없습니다. 여러 kernel을 묶어 한 번에 실행하는 CUDA graph는 kernel 표가 아니라 `GRAPH_TRACE` 표에 들어갑니다.
+표 이름을 먼저 확인하는 까닭이 있습니다. 내보낸 데이터베이스에는 [기록이 있는 표만 생깁니다](https://docs.nvidia.com/nsight-systems/AnalysisGuide/index.html). 복사가 한 번도 없던 프로그램이라면 복사 표도 없습니다. NVTX 이름을 하나도 붙이지 않은 기록이라면 `NVTX_EVENTS` 표가 없으므로, 코드는 그 사실을 알리고 끝납니다. 여러 kernel을 묶어 한 번에 실행하는 CUDA graph는 kernel 표가 아니라 `GRAPH_TRACE` 표에 들어갑니다.
 
 단계별 시간을 더해도 `GPU idle`에 못 미치면 나머지는 이름을 붙이지 않은 곳에서 쉰 것입니다. 카메라를 기다리는 곳에도 `wait_camera` 같은 NVTX 이름을 붙이면 고칠 시간과 기다릴 시간이 갈립니다.
 
