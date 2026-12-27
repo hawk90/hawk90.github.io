@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=white, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=1.9cm, minimum height=1.2cm, inner sep=3pt},
+  link/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  zone/.style={rounded corners=3pt, line width=0.5pt, inner sep=9pt}
+]
+\node[box, draw=hibord, fill=hifill] (q) at (0,0) {\texttt{pending}\\[2pt]\texttt{count = 3}};
+\node[box] (a) at (3.6,0) {주문 6};
+\node[box] (b) at (6.8,0) {주문 4};
+\node[box] (c) at (10.0,0) {주문 3};
+\node[box, draw=conbord, fill=confill] (d) at (13.9,0) {주문 1};
+\node[tag] (n) at (16.6,0) {\texttt{NULL}};
+\draw[link] (q) -- (a); \draw[link] (a) -- (b); \draw[link] (b) -- (c); \draw[link] (c) -- (d); \draw[link] (d) -- (n);
+\begin{scope}[on background layer]
+\node[zone, draw=absbord, fill=absfill!60, fit=(a)(b)(c)] (z) {};
+\end{scope}
+\node[tag, anchor=south] at (z.north) {\texttt{count}만큼만 읽으면 보이는 것};
+\node[tag, anchor=north, text=conbord] at (d.south) {숨은 주문};
+\end{tikzpicture}
+\end{document}
