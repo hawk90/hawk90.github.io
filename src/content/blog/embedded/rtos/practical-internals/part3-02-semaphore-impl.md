@@ -108,7 +108,7 @@ void event_irq(void) {
 }
 ```
 
-`record_event_drop`도 ISR 안에서 도므로 block하는 API를 부르면 안 됩니다. binary semaphore는 이미 pending인 사건을 합치므로, 사건 수가 중요하면 counting semaphore를, 사건마다 데이터가 있으면 queue를 씁니다. `xSemaphoreTakeFromISR()`도 있지만 block할 수 없고, mutex에 쓰면 holder 없는 mutex를 만듭니다(1-08의 QEMU 실험).
+`record_event_drop`도 ISR 안에서 도므로 block하는 API를 부르면 안 됩니다. binary semaphore는 이미 pending인 사건을 합치므로, 사건 수가 중요하면 counting semaphore를, 사건마다 데이터가 있으면 queue를 씁니다. `xSemaphoreTakeFromISR()`도 있지만 block할 수 없고, mutex에 쓰면 holder 없는 mutex를 만듭니다(1-08의 실험).
 
 ## Lost Wakeup 방지
 
