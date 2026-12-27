@@ -244,5 +244,4 @@ GLIBC_2.38
 - [Ch 12: Linux 커널 customize — defconfig fragment와 DTS](/blog/embedded/buildroot/chapter12-kernel-customize)
 - [Ch 17: SDK 생성·배포 — make sdk와 application 워크플로](/blog/embedded/buildroot/chapter17-sdk) — toolchain을 application 개발자에게 배포
 - [Ch 10: 실전 — BeagleBone Black](/blog/embedded/buildroot/chapter10-real-board) — 호스트 아키텍처 때문에 바뀐 외부 toolchain
-- [BSP Development Ch 7: 크로스 컴파일 toolchain](/blog/embedded/bsp/chapter07-tfa-trustzone) — BSP 관점에서의 toolchain
 - [원문 — Buildroot Manual: Cross-compilation toolchain](https://buildroot.org/downloads/manual/manual.html)

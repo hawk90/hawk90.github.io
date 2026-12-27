@@ -400,6 +400,6 @@ capability처럼 이미지 메타데이터에 의존하는 설정은 *생성된 
 - [Ch 7: 보드 추가·커스터마이즈 — defconfig·external tree·overlay](/blog/embedded/buildroot/chapter07-board-customize) — 세 hook의 *기본 소개*. 이 장은 그 후속.
 - [Ch 13: U-Boot 통합 — bootloader·환경변수·FIT 이미지](/blog/embedded/buildroot/chapter13-uboot-integration) — post-image에서 만드는 FIT 이미지의 *부트로더 쪽 절반*.
 - [Ch 16: OTA·이미지 업데이트 — RAUC·SWUpdate·Mender](/blog/embedded/buildroot/chapter16-ota) — post-image 산출물을 *업데이트 번들*로 묶기.
-- [Ch 18: 보안·SBOM·라이선스 — 이미지 서명과 공급망](/blog/embedded/buildroot/chapter18-security-cve) — secure boot signing 흐름을 *공급망 관점*에서 재정리.
+- [Ch 18: Security·CVE 추적 — pkg-stats와 Reproducible Builds](/blog/embedded/buildroot/chapter18-security-cve) — 이미지에 든 패키지의 CVE와 라이선스를 확인하고 SBOM을 만드는 방법.
 - [BSP Development Ch 17: 이미지 패키징](/blog/embedded/bsp/chapter17-image-packaging) — `genimage`로 만든 이미지의 배치를 굽기 전에 검사하는 방법
 - [원문 — Buildroot Manual §9.10: post-build, post-fakeroot, post-image scripts](https://buildroot.org/downloads/manual/manual.html)
