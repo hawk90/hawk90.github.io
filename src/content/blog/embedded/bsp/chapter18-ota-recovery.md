@@ -20,7 +20,7 @@ topics: ["embedded"]
 
 이 글은 그다음을 다룹니다. **이때 보드는 무엇을 하고, 사람이 가지 않고 되살리려면 무엇을 미리 넣어 두어야 하는가**입니다. A에서 B로 넘어가고 돌아오는 과정은 이미 다른 글에 있습니다. 부팅 횟수를 QEMU로 확인한 기록은 [Bootloader Ch 17](/blog/embedded/bootloader/chapter17-ab-update), 번들을 만드는 방법은 [Buildroot Ch 16](/blog/embedded/buildroot/chapter16-ota), RAUC와 SWUpdate를 설치까지 돌린 비교는 [Bootloader Ch 20](/blog/embedded/bootloader/chapter20-rauc-swupdate)입니다.
 
-여기서는 업데이트 도구로 RAUC(Robust Auto-Update Controller) 1.13, 부트로더로 U-Boot v2024.04를 씁니다. 파티션은 [Ch 17](/blog/embedded/bsp/chapter17-image-packaging)의 배치에 `recovery` 하나를 더합니다. 복구 절차는 소스와 문서를 따라 만든 것이고 보드에서 실행하지는 않았습니다. 그래서 끝에 직접 해 볼 시험을 둡니다.
+여기서는 업데이트 도구로 RAUC(Robust Auto-Update Controller) 1.13, 부트로더로 U-Boot v2024.04를 씁니다. 파티션은 [Ch 17](/blog/embedded/bsp/chapter17-image-packaging)의 배치에 `recovery` 하나를 더합니다. Ch 17의 카드는 Orange Pi PC용이지만, 이 글의 장치 번호와 콘솔 이름은 i.MX 8M Plus EVK의 값입니다. 복구 절차는 소스와 문서를 따라 만든 것이고 보드에서 실행하지는 않았습니다. 그래서 끝에 직접 해 볼 시험을 둡니다.
 
 ## 두 슬롯이 함께 실패하는 까닭
 
@@ -54,7 +54,7 @@ if test -n "${bootargs}"; then
   saveenv
 else
   echo "No slot left, starting recovery"
-  setenv load_kernel 'part number mmc 0 recovery rp; load mmc 0:${rp} ${fit_addr} /fit.itb'
+  setenv load_kernel 'part number mmc 1 recovery rp; load mmc 1:${rp} ${fit_addr} /fit.itb'
   setenv bootargs "console=ttymxc1,115200 rauc.external"
 fi
 
@@ -63,7 +63,11 @@ echo "Boot failed, resetting"
 reset
 ```
 
-바뀐 점은 셋입니다.
+`mmc 1`은 EVK의 SD 카드이고 eMMC라면 `mmc 2`입니다. `fit_addr`는 EVK의 환경에 없는 변수라 직접 정합니다. FIT을 읽어 둔 곳과 커널이 풀리는 곳이 겹치지 않아야 합니다.
+
+커널의 크기 제한도 봅니다. `imx8mp_evk_defconfig`의 `CONFIG_SYS_BOOTM_LEN`은 32 MB인데 [Ch 8](/blog/embedded/bsp/chapter08-kernel-config)의 `Image`는 38,246,912바이트입니다. 그대로 두면 `bootm`이 [커널을 옮기거나 풀다가 실패합니다](https://github.com/u-boot/u-boot/blob/v2024.04/boot/bootm.c#L653-L663). 이 커널을 쓰려면 64 MB(`0x4000000`)로 늘립니다.
+
+스크립트에서 바뀐 점은 셋입니다.
 
 - **횟수를 되돌리지 않습니다.** recovery가 설치에 성공해야 횟수가 다시 찹니다. 설치 도중 전원이 끊겨도 다음 부팅은 다시 recovery입니다.
 - **`rauc.external`을 넘깁니다.** RAUC는 커널 명령줄의 `rauc.slot=`으로 지금 쓰는 슬롯을 알아내고 그 반대편에 씁니다. recovery는 A도 B도 아니므로, [두 슬롯 모두 비어 있으니 써도 된다](https://github.com/rauc/rauc/blob/v1.13/docs/integration.rst)고 알려 주는 표시가 필요합니다. 없으면 RAUC는 지금 슬롯을 찾지 못해 설치를 거부합니다.
@@ -73,9 +77,10 @@ reset
 
 ### 버튼으로도 들어가게 합니다
 
-횟수가 남았는데 사람이 recovery를 원할 때가 있습니다. 반복문 **앞**에 한 줄을 넣습니다.
+횟수가 남았는데 사람이 recovery를 원할 때가 있습니다. 순서의 기본값을 채우는 줄보다 **뒤**, 반복문보다 **앞**에 한 줄을 넣습니다. 기본값보다 앞에 두면 비운 순서가 곧바로 다시 채워집니다.
 
 ```text
+test -n "${BOOT_ORDER}" || setenv BOOT_ORDER "A B"
 if gpio input ${recovery_gpio}; then setenv BOOT_ORDER; fi
 ```
 
@@ -174,7 +179,9 @@ path=/etc/rauc/keyring.pem
 use-bundle-signing-time=true
 ```
 
-대가는 분명합니다. 서명 시각은 서명한 사람이 적는 값입니다. 만료된 서명 키를 훔친 사람이 날짜를 과거로 적으면 통과합니다. 그래서 이 설정을 쓴다면 만료가 키를 막아 줄 것으로 기대하지 말고, 새어 나간 키는 폐기 목록(CRL, Certificate Revocation List)과 `check-crl` 설정으로 막습니다.
+대가는 분명합니다. 서명 시각은 서명한 사람이 적는 값입니다. 만료된 서명 키를 훔친 사람이 날짜를 과거로 적으면 통과합니다. 폐기 목록(CRL, Certificate Revocation List)도 이 구멍을 메우지 못합니다. RAUC가 정한 [검사 시각](https://github.com/rauc/rauc/blob/v1.13/src/signature.c#L1342-L1369)은 폐기 목록의 유효 기간에도 쓰이기 때문입니다. 공장 번들에 서명한 뒤에 발행한 목록을 넣으면, 그 서명 시각에는 목록이 아직 유효하지 않습니다. 같은 조건을 `openssl verify -attime`과 `-crl_check`로 만들어 보면 `CRL is not yet valid`로 거부됩니다. 키를 막으려던 목록이 공장 번들을 막는 셈입니다. RAUC로 실행한 결과는 아닙니다.
+
+**그러므로 이 설정을 켠 recovery에서는 만료도 폐기도 기대하지 않습니다.** 서명 키가 새어 나갔다면 recovery가 믿는 인증서를 바꾸고, 공장 번들도 새 키로 서명한 것으로 바꿉니다.
 
 root CA를 바꿀 때는 recovery의 인증서도 바꿔야 합니다. 잊으면 슬롯은 새 번들을 받는데 recovery만 거부하는 보드가 됩니다. 평소에는 드러나지 않고, 두 슬롯이 모두 실패한 날에야 알게 됩니다. 옛 버전의 진짜 번들로 되돌리는 공격은 [Embedded Security Ch 6](/blog/embedded/embedded-security/chapter06-ota-update)에서 다룹니다.
 
@@ -230,18 +237,50 @@ ROM이 저절로 USB를 기다려 줄 것으로 기대하지는 않습니다. �
 ## 더 알아둘 규칙
 
 <details>
+<summary>슬롯을 나누는 네 가지 방식</summary>
+
+| 방식 | 두 벌인 것 | 새 버전이 실패하면 | 이 글의 고장에서 |
+|---|---|---|---|
+| 슬롯 하나와 recovery | 없음 | recovery가 다시 설치 | recovery가 유일한 길 |
+| A/B, 데이터도 따로 | 부트 파일, rootfs, 데이터 | 다른 슬롯으로 재부팅 | 옛 데이터가 남지만 최근 기록은 잃음 |
+| A/B와 공유 데이터 | 부트 파일, rootfs | 다른 슬롯으로 재부팅 | 데이터가 원인이면 둘 다 실패 |
+| A/B와 recovery | 부트 파일, rootfs | 다른 슬롯, 그다음 recovery | 이 글의 구성 |
+
+저장 공간이 두 벌을 담지 못하면 첫째를 씁니다. 업데이트하는 동안 제품을 쓸 수 없는 것이 대가입니다.
+
+</details>
+
+<details>
 <summary>성공했다고 기록하는 때</summary>
 
 `CONFIG_BOOTCOUNT_ENV`는 `upgrade_available`이 0이 아닐 때만 횟수를 저장합니다. 업데이트 프로그램은 새 슬롯을 쓴 뒤 `bootcount=0`, `upgrade_available=1`로 두고, 정상을 확인하면 `upgrade_available`부터 0으로 내립니다. RAUC라면 `rauc status mark-good`이 그 일입니다.
 
 어느 쪽이든 앱이 뜨자마자 부르면 그 뒤에 앱이 죽어도 돌아오지 않습니다. 반대로 부르지 않으면 멀쩡한 보드가 재부팅 몇 번 만에 recovery로 갑니다. 카메라라면 설정을 읽고 첫 영상을 얻은 뒤에 부릅니다.
 
+[Ch 14](/blog/embedded/bsp/chapter14-thermal-watchdog)의 `camera.service`처럼 첫 영상을 얻고 `READY=1`을 보내는 앱이라면 서비스 하나로 묶을 수 있습니다. 앱이 준비된 뒤 60초를 더 기다리고, 그때도 살아 있으면 성공으로 기록합니다. 실행해 보지 않은 예입니다.
+
+```ini
+# /etc/systemd/system/mark-good.service
+[Unit]
+Requires=camera.service
+After=camera.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'sleep 60 && systemctl is-active --quiet camera.service && exec rauc status mark-good'
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`mark-good`은 대상을 적지 않으면 [지금 부팅한 슬롯](https://github.com/rauc/rauc/blob/v1.13/src/mark.c)에 기록합니다. 60초 뒤에 앱이 살아 있지 않으면 `&&`에서 멈춰 기록하지 않습니다. `Type=oneshot`으로 두면 `multi-user.target`이 이 60초를 함께 기다리므로 `simple`로 둡니다.
+
 </details>
 
 <details>
 <summary>파티션은 PARTUUID나 PARTLABEL로 찾습니다</summary>
 
-두 rootfs를 같은 이미지로 만들면 파일 시스템의 `LABEL=`과 `UUID=`도 같습니다. 이것으로 마운트하면 어느 쪽이 잡힐지 정해지지 않습니다. RAUC의 `system.conf`에는 `/dev/disk/by-partlabel/rootfs-a`처럼 GPT의 이름으로 적습니다. initramfs에 udev가 없으면 이 링크도 없으므로 recovery에서 실제로 보이는지 확인합니다.
+두 rootfs를 같은 이미지로 만들면 파일 시스템의 `LABEL=`과 `UUID=`도 같습니다. 이것으로 마운트하면 어느 쪽이 잡힐지 정해지지 않습니다. RAUC의 `system.conf`에는 `/dev/disk/by-partlabel/rootfs-a`처럼 GPT의 이름으로 적습니다. 슬롯을 정의하는 파일 전체는 [Buildroot Ch 16](/blog/embedded/buildroot/chapter16-ota)에 있습니다. initramfs에 udev가 없으면 이 링크도 없으므로 recovery에서 실제로 보이는지 확인합니다.
 
 </details>
 
