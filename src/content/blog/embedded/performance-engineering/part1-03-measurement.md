@@ -308,7 +308,7 @@ void sensor_main(void *arg) {
 
 | 내보내는 방법 | 재는 코드가 하는 일 | 조심할 점 |
 | --- | --- | --- |
-| [RAM의 기록 버퍼](/blog/embedded/modern-recipes/part10-09-timing-race-diag#방해가-적은-trace-버퍼) | 메모리 쓰기 몇 번 | ISR과 함께 쓰면 칸을 잡을 때 인터럽트를 막음 |
+| [RAM의 기록 버퍼](/blog/embedded/modern-recipes/part10-09-timing-race-diag#틀린-순간에-기록을-멈춥니다) | 메모리 쓰기 몇 번 | ISR과 함께 쓰면 칸을 잡을 때 인터럽트를 막음 |
 | SEGGER RTT(Real-Time Transfer), SystemView | RAM 버퍼에 쓰고, 디버그 프로브가 실행 중에 읽어 감 | 프로브가 필요함. 버퍼가 찼을 때 버릴지 기다릴지 설정 |
 | ITM(Instrumentation Trace Macrocell) | 레지스터에 쓰면 핀 하나로 나감 | CMSIS의 `ITM_SendChar()`는 자리가 날 때까지 기다림. M0·M0+에는 없음 |
 | ETM(Embedded Trace Macrocell) | 없음. 실행한 명령의 흐름을 하드웨어가 내보냄 | 칩과 trace 장비가 지원해야 함([5-06](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach)) |

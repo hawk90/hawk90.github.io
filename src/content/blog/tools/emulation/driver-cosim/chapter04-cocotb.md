@@ -267,7 +267,7 @@ $ COCOTB_TEST_FILTER=FastBus make
 gaps {1: 0, 2: 0, 3: 1, 4: 0, 5: 1}
 ```
 
-라이브러리의 버스는 3 이하가 모두 0입니다. 장치의 규칙은 "3사이클 안에 온 시작은 버린다"인데 **그 구간을 한 번도 시험하지 않은 것**입니다. 테스트가 전부 통과해도 이 칸이 0이면 통과를 믿지 않습니다. 무엇을 셀지 고르는 방법은 [11장](/blog/tools/emulation/driver-cosim/chapter11-sva-coverage)에 있습니다.
+라이브러리의 버스는 3 이하가 모두 0입니다. 장치의 규칙은 "3사이클 안에 온 시작은 버린다"인데 **그 구간을 한 번도 시험하지 않은 것**입니다. 테스트가 전부 통과해도 이 칸이 0이면 통과를 믿지 않습니다. 무엇을 셀지는 장치의 규칙에서 고릅니다. 규칙에 적힌 경계의 양쪽, 여기서는 3과 4에 칸을 둡니다.
 
 ## 확인하지 않고 통과하는 테스트
 
@@ -558,4 +558,3 @@ include $(shell cocotb-config --makefiles)/Makefile.sim
 
 - [Ch 3: Verilator](/blog/tools/emulation/driver-cosim/chapter03-verilator) — cocotb 없이 C++로 클록을 돌리는 방법
 - [Ch 6: BFM](/blog/tools/emulation/driver-cosim/chapter06-bfm) — 버스의 지연을 바꿔 RTL과 드라이버의 버그를 나눠 찾기
-- [Ch 15: 실패 분류](/blog/tools/emulation/driver-cosim/chapter15-failure-triage) — 많은 테스트가 한꺼번에 실패했을 때
