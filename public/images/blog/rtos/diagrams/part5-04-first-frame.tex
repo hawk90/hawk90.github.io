@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=10mm, y=8mm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  note/.style={txt, text=mutec},
+  head/.style={font=\sffamily\bfseries\footnotesize, text=inkc},
+  cell/.style={txt, draw=edgesc, line width=0.5pt, minimum width=44mm, minimum height=8mm, inner sep=0pt},
+  hot/.style={cell, draw=absbord, fill=absfill},
+  stepbox/.style={txt, draw=impbord, fill=impfill, line width=0.5pt, rounded corners=1.5pt,
+    align=center, minimum width=46mm, minimum height=9mm},
+  go/.style={-{Stealth[length=2mm]}, draw=edgesc, line width=0.7pt}
+]
+\node[head] at (0,5.2) {새 task의 stack};
+\node[note] at (0,4.55) {높은 주소};
+\node[cell] (fp)  at (0,3.8) {d8 -- d15};
+\node[hot]  (ra)  at (0,2.8) {x30 = task\_entry};
+\node[cell] (rest) at (0,1.8) {x21 -- x29};
+\node[hot]  (arg) at (0,0.8) {x20 = 인자};
+\node[hot]  (fn)  at (0,-0.2) {x19 = task 함수};
+\draw[go] (-3.9,-0.55) -- (-2.25,-0.55);
+\node[txt, anchor=east] at (-3.95,-0.55) {pxTopOfStack};
+\node[head] at (7.2,5.2) {처음 전환할 때};
+\node[stepbox] (s1) at (7.2,3.8) {switch\_stack이 모두 꺼냄};
+\node[stepbox] (s2) at (7.2,2.1) {ret이 x30으로 감};
+\node[stepbox] (s3) at (7.2,0.2) {task\_entry가 인터럽트를 켜고\\[-1pt] x19(x20)을 부름};
+\draw[go] (s1) -- (s2);
+\draw[go] (s2) -- (s3);
+\draw[go, draw=absbord] (ra.east) -- ++(1.2,0) |- (s2.west);
+\draw[go, draw=absbord] (fn.east) -- ++(1.2,0) |- ($(s3.west)+(0,-0.15)$);
+\draw[draw=absbord, line width=0.7pt] (arg.east) -- ++(1.2,0) |- ($(s3.west)+(0,-0.15)$);
+\end{tikzpicture}
+\end{document}
