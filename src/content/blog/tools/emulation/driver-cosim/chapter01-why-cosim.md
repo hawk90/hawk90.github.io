@@ -126,7 +126,7 @@ static uint32_t bus(bool wr, uint32_t off, uint32_t val)
 }
 ```
 
-이 두 사이클 동안 장치도 두 걸음 나아갑니다. 앞서 맡긴 작업이 계속 돌고, 그 사이에 끝나기도 합니다. 이렇게 함수 호출을 버스 신호의 순서로 바꾸는 코드를 **BFM**(Bus Functional Model)이라고 합니다. 여기서는 가장 단순한 버스를 썼고, AXI(Advanced eXtensible Interface) 버스용은 [6장](/blog/tools/emulation/driver-cosim/chapter06-bfm)에서 SystemVerilog로, [8장](/blog/tools/emulation/driver-cosim/chapter08-end-to-end)에서 C++로 만듭니다.
+이 두 사이클 동안 장치도 두 걸음 나아갑니다. 앞서 맡긴 작업이 계속 돌고, 그 사이에 끝나기도 합니다. 이렇게 함수 호출을 버스 신호의 순서로 바꾸는 코드를 **BFM**(Bus Functional Model)이라고 합니다. 여기서는 가장 단순한 버스를 썼고, AXI(Advanced eXtensible Interface) 버스용은 [6장](/blog/tools/emulation/driver-cosim/chapter06-bfm)에서 C++로 만들고 [8장](/blog/tools/emulation/driver-cosim/chapter08-end-to-end)에서 드라이버, 시험과 함께 조립합니다.
 
 `dut`는 Verilator가 `csum.sv`를 번역해 만든 C++ 객체입니다. 입력 핀에 값을 넣고 클록을 움직이면 출력 핀의 값이 바뀝니다. 번역이 어떻게 이루어지는지는 [3장](/blog/tools/emulation/driver-cosim/chapter03-verilator)에 있습니다.
 
@@ -792,7 +792,7 @@ for i, r in enumerate(low[start - 1:start + 10], -1):
 | RTL이 C++ 객체가 되는 과정, 파형 형식 | [3장 Verilator](/blog/tools/emulation/driver-cosim/chapter03-verilator) |
 | 시험을 Python으로 쓰기 | [4장 cocotb](/blog/tools/emulation/driver-cosim/chapter04-cocotb) |
 | 기능 모델에 시간을 체계적으로 넣기 | [5장 SystemC TLM](/blog/tools/emulation/driver-cosim/chapter05-systemc-tlm) |
-| AXI 버스를 다루는 BFM을 SystemVerilog로 쓰기 | [6장 BFM](/blog/tools/emulation/driver-cosim/chapter06-bfm) |
+| AXI 버스를 다루는 BFM을 C++로 쓰기 | [6장 BFM](/blog/tools/emulation/driver-cosim/chapter06-bfm) |
 | 기댓값을 만드는 기준 모델 | [7장 UVM과 C 모델](/blog/tools/emulation/driver-cosim/chapter07-uvm-c-model) |
 | AXI를 다루는 C++ 포트, `readl`을 쓰는 드라이버, pytest와 CI | [8장 통합](/blog/tools/emulation/driver-cosim/chapter08-end-to-end) |
 
