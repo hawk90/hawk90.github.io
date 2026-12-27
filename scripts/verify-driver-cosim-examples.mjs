@@ -18,7 +18,7 @@ const simulatorLimits = [
   'NOT RUN: RTL simulation, Linux integration, and board execution',
   'NOT RUN: simulator-generated DPI header and DPI callback execution',
   'NOT RUN: Verilator compile/run and FST generation',
-  'NOT RUN: cocotb simulator, AXI BFM, coverage, and runner execution',
+  'NOT RUN: cocotb tests (set COCOTB_BIN to a virtual environment to run them)',
   'NOT RUN: SystemC kernel and TLM scheduler execution',
   'NOT RUN: SystemVerilog compile and AXI skew-channel simulation',
   'NOT RUN: simulator DPI open-array ABI and UVM scoreboard execution',
@@ -95,7 +95,7 @@ try {
     ['01', ['버그 네 개를 돌려 봅니다', '소켓으로 다른 프로그램과 잇기도 합니다', 'FPGA와 실제 칩은 문서로만 비교했습니다']],
     ['02', ['`words[0]`이 최하위 32 bit', 'little-endian byte 계약', 'len < 0 || len > 32', 'thread는 simulation clock을 한 tick도 진행시키지 않습니다']],
     ['03', ['--top-module top', 'cycle < 100', 'wave.fst', 'top->eventsPending()', 'top->nextTimeSlot()']],
-    ['04', ['Clock(dut.clk, 10, unit="ns")', 'await event.wait()', 'cocotb_tools.runner', '동기 ctypes callback은 Python coroutine을 await할 수 없습니다']],
+    ['04', ['Clock(dut.clk, 10, unit="ns")', 'cocotb_tools.runner', 'except BaseException:', 'with_timeout(bus.read(addr), 10, "us")', 'bus_type=[LibraryBus, FastBus], wait_config=[False, True]']],
     ['05', ['delay += sc_core::sc_time(10, sc_core::SC_NS)', '같은 시간을 두 번 셌습니다', 'value |= CFG_BUSY', 'AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았습니다']],
     ['06', ['dut.bready  = aw_done && w_done', 'BVALID dropped before BREADY', 'BVALID before both AW and W', 'AWVALID or AWADDR changed before AWREADY', '&& !(awvalid && wvalid && !ready && !bvalid)', 'assign addr    = write ? awaddr : araddr']],
     ['07', ['svOpenArrayHandle', 'svGetArrayPtr', 'svSize(a, 1) != svSize(b, 1)', 'n < 1 || n > 512', 'golden vector', 'compared != asked', 'if (j.y != want[i])']],
@@ -115,14 +115,63 @@ try {
   expect(result.status === 0, `DPI byte helper check failed:\n${result.output}`);
   record('02', result.output.trim());
 
+  // Chapter 4 runs chapter 6's driver on chapter 5's block. The host part checks
+  // that shim.c carries values and errors between C and Python.
   const cocotb = docs[3];
-  fs.writeFileSync(path.join(tmp, 'driver-hooks.c'), block(cocotb, 'driver-hooks.c'));
-  fs.writeFileSync(path.join(tmp, 'ffi-check.py'), block(cocotb, 'ffi-check.py'));
-  result = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC', 'driver-hooks.c', '-o', 'libdriver-hooks.so'], { cwd: tmp });
-  expect(result.status === 0, `C callback fixture compile failed:\n${result.output}`);
-  result = run('python3', ['ffi-check.py', './libdriver-hooks.so'], { cwd: tmp });
-  expect(result.status === 0, `C callback FFI fixture failed:\n${result.output}`);
+  const coco = path.join(tmp, 'cocotb');
+  fs.mkdirSync(coco);
+  for (const [source, names] of [
+    [cocotb, ['test_accel.py', 'test_driver.py', 'test_pytest.py', 'shim.c', 'Makefile']],
+    [docs[4], ['accel.sv']],
+    [docs[5], ['port3.sv', 'accel_driver.c', 'accel_driver.h']],
+  ]) for (const name of names) fs.writeFileSync(path.join(coco, name), block(source, name));
+  result = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-shared', '-fPIC', 'accel_driver.c', 'shim.c', '-o', 'libdriver.so'], { cwd: coco });
+  expect(result.status === 0, `chapter 04 driver library compile failed:\n${result.output}`);
+  fs.writeFileSync(path.join(coco, 'ffi-check.py'), `import ctypes
+lib = ctypes.CDLL("./libdriver.so")
+WRITE = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_uint32, ctypes.c_uint32)
+READ = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32))
+lib.accel_run.argtypes = [ctypes.c_uint32, ctypes.c_bool]
+seen = []
+@WRITE
+def write(addr, value):
+    seen.append((addr, value))
+    return 0
+@READ
+def read(addr, out):
+    out[0] = 1
+    return 0
+lib.set_mmio(write, read)
+assert lib.accel_run(0x80000001, True) == 0
+assert seen == [(0, 0x80000001), (4, 1)], seen
+failing = READ(lambda addr, out: -1)
+lib.set_mmio(write, failing)
+assert lib.accel_run(1, True) == -1
+print("shim.c passes 32-bit values and the -1 of a failed access")
+`);
+  result = run('python3', ['ffi-check.py'], { cwd: coco });
+  expect(result.status === 0, `chapter 04 shim check failed:\n${result.output}`);
   record('04', result.output.trim());
+
+  // Optional: COCOTB_BIN=<venv>/bin with cocotb 2.0.1, cocotbext-axi 0.1.28, pytest.
+  const cocotbBin = process.env.COCOTB_BIN;
+  if (cocotbBin) {
+    const env = { ...process.env, PATH: `${cocotbBin}:${process.env.PATH}` };
+    const pytest = () => run(path.join(cocotbBin, 'pytest'), ['-q', 'test_pytest.py'], { cwd: coco, env, timeout: 300000 });
+    result = pytest();
+    expect(result.status === 1 && result.output.includes('2 failed, 2 passed'), `chapter 04 must reject the driver that does not wait:\n${result.output}`);
+    const rewrite = (name, from, to) => {
+      const text = fs.readFileSync(path.join(coco, name), 'utf8');
+      expect(text.includes(from), `chapter 04 ${name} missing: ${from}`);
+      fs.writeFileSync(path.join(coco, name), text.replace(from, to));
+    };
+    rewrite('test_driver.py', 'wait_config=[False, True]', 'wait_config=[True]');
+    rewrite('test_pytest.py', '"test_driver", 4', '"test_driver", 2');
+    result = pytest();
+    expect(result.status === 0 && result.output.includes('4 passed'), `chapter 04 must accept the driver that waits:\n${result.output}`);
+    simulatorLimits[3] = 'RUN: cocotb on Verilator and Icarus rejects the driver that does not wait and accepts the one that does';
+    record('04', simulatorLimits[3]);
+  }
 
   // Chapter 7 prints the reference with its rounding bug and then the one-line
   // fix. The golden vectors must reject the first and accept the second.
@@ -172,7 +221,7 @@ try {
     `date: ${new Date().toISOString()}`,
     `compiler: ${cc.output.split('\n')[0]}`,
     `python: ${py.output.trim()}`,
-    'simulation tools: NOT RUN (Verilator, Icarus, SystemC unavailable in this environment)',
+    `simulation tools: ${process.env.COCOTB_BIN ? 'chapter 04 only' : 'NOT RUN'}`,
     ...logs,
   ].join('\n') + '\n';
   fs.writeFileSync(path.join(root, `${outDir}/driver-cosim-examples.txt`), log);
