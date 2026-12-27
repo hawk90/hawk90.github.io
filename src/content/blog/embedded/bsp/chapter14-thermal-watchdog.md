@@ -93,7 +93,7 @@ watchdog은 정해진 시간(timeout) 안에 신호를 받지 못하면 보드�
 
 ![watchdog에 신호를 보내는 쪽이 SPL과 U-Boot, 커널, systemd 순서로 바뀌는 그림. systemd가 열지 않으면 커널이 끝없이 대신 보내므로 앱이 멈춰도 reset되지 않는다. 서비스는 WatchdogSec으로 systemd에 신호를 보내고, 끊기면 재시작된다](/images/blog/bsp/diagrams/ch14-who-feeds.svg)
 
-`imx8mp_evk_defconfig`로 만든 설정에는 `CONFIG_SPL_WDT`, `CONFIG_WDT`, `CONFIG_WATCHDOG_AUTOSTART`가 켜져 있고 timeout은 60초입니다. SPL부터 watchdog을 켜고 신호를 보낸다는 뜻입니다. 커널로 넘어간 뒤에도 타이머는 멈추지 않으므로, 커널의 watchdog 드라이버가 60초 안에 넘겨받아야 합니다.
+`imx8mp_evk_defconfig`로 만든 설정에는 `CONFIG_SPL_WDT`, `CONFIG_WDT`, `CONFIG_WATCHDOG_AUTOSTART`가 켜져 있고 timeout은 60초입니다. SPL부터 watchdog을 켜고 신호를 보낸다는 뜻입니다. 다만 SPL은 [DRAM을 켠 다음에](https://github.com/u-boot/u-boot/blob/v2024.04/common/spl/spl.c) watchdog을 켭니다. DRAM 초기화에서 멈춘 보드는 watchdog이 되살리지 못합니다. 커널로 넘어간 뒤에도 타이머는 멈추지 않으므로, 커널의 watchdog 드라이버가 60초 안에 넘겨받아야 합니다. 그 드라이버를 넣는 설정이 `CONFIG_IMX2_WDT=y`입니다. `CONFIG_WATCHDOG=y`만으로는 공통 코드만 들어가고 `/dev/watchdog`이 생기지 않습니다.
 
 ### 커널은 끝없이 대신 보냅니다
 
@@ -146,15 +146,15 @@ int main(void)
 }
 ```
 
-마지막으로 남는 틈은 systemd가 시작조차 못 하는 경우입니다. rootfs를 기다리며 멈춰 있으면 커널은 살아 있으니 계속 신호를 보냅니다. 커널 명령줄에 `watchdog.open_timeout=120`을 주면 커널은 드라이버가 올라온 뒤 120초까지만 버텨 주고, 그때까지 아무도 열지 않으면 reset되게 둡니다. `/dev/watchdog`을 한 번 열고 나면 이 제한은 사라집니다.
+마지막으로 남는 틈은 systemd가 시작조차 못 하는 경우입니다. rootfs를 기다리며 멈춰 있으면 커널은 살아 있으니 계속 신호를 보냅니다. 커널 명령줄에 `watchdog.open_timeout=120`을 주면 커널은 드라이버가 올라온 뒤 120초까지만 버텨 주고, 그때까지 아무도 열지 않으면 reset되게 둡니다. 하드웨어의 60초가 그 뒤에 더해지지는 않습니다. 커널이 [마지막 신호를 그만큼 앞당겨](https://github.com/torvalds/linux/blob/v6.12/drivers/watchdog/watchdog_dev.c#L99-L128) 보내기 때문입니다. `/dev/watchdog`을 한 번 열고 나면 이 제한은 사라집니다.
 
 > ⚠️ `open_timeout`은 `RuntimeWatchdogSec`를 켠 뒤에만 넣습니다. systemd가 watchdog을 열지 않는 이미지에 넣으면 멀쩡한 보드가 2분마다 재부팅합니다.
 
 ### 프로그램이 죽으면 켜진 채로 남깁니다
 
-systemd 대신 직접 만든 프로그램이 watchdog을 맡을 수도 있습니다. 이때는 프로그램이 죽은 것과 정상으로 끝난 것을 구분해야 합니다. 그 규칙이 magic close입니다. 닫기 전에 문자 `'V'`를 쓰면 정상 종료이고, 쓰지 않고 닫히면 죽은 것으로 보아 watchdog을 켠 채로 둡니다([커널 문서](https://github.com/torvalds/linux/blob/v6.12/Documentation/watchdog/watchdog-api.rst)).
+systemd 대신 직접 만든 프로그램이 watchdog을 맡을 수도 있습니다. 이때는 프로그램이 죽은 것과 정상으로 끝난 것을 구분해야 합니다. 그 규칙이 magic close입니다. 닫기 전에 문자 `'V'`를 쓰면 정상 종료이고, 쓰지 않고 닫히면 죽은 것으로 보아 watchdog을 켠 채로 둡니다([커널 문서](https://github.com/torvalds/linux/blob/v6.12/Documentation/watchdog/watchdog-api.rst)). 드라이버에 `nowayout`을 켰다면 `'V'`를 써도 멈추지 않습니다.
 
-QEMU에 `-device i6300esb -action watchdog=poweroff`를 주고 Debian 13 guest에서 시험했습니다. 이 가상 watchdog은 만료되면 reset 대신 전원을 끄게 해서 결과가 분명합니다. 시험 프로그램은 신호를 `n`번 보낸 뒤 `'V'`를 쓰거나 쓰지 않고 닫습니다.
+QEMU에 `-device i6300esb -action watchdog=poweroff`를 주고 Debian 13 guest에서 시험했습니다. 이 가상 watchdog은 만료되면 reset 대신 전원을 끄게 해서 결과가 분명합니다. 시험 프로그램 `wdt`는 인자 셋을 받습니다. 차례로 timeout(초), 신호를 보낼 횟수 `n`, `'V'`를 쓸지(`1`이면 씀)입니다. 아래는 핵심 부분이고, 인자를 읽는 줄과 결과를 찍는 줄은 뺐습니다.
 
 ```c
 int fd = open("/dev/watchdog", O_WRONLY);
@@ -169,7 +169,19 @@ if (magic)
 close(fd);
 ```
 
-`'V'`를 쓰고 닫으면 `state`가 `inactive`로 돌아가고 아무 일도 없었습니다. 쓰지 않고 닫은 결과는 다음과 같습니다.
+`'V'`를 쓰고 닫으면 `state`가 `inactive`로 돌아가고 아무 일도 없었습니다.
+
+```text
+$ ./wdt 10 2 1
+timeout now 10 s
+1794816122 keepalive 1
+1794816127 keepalive 2
+1794816127 closed (magic=1)
+$ cat /sys/class/watchdog/watchdog0/state
+inactive
+```
+
+쓰지 않고 닫은 결과는 다음과 같습니다.
 
 ```text
 $ ./wdt 10 1 0
@@ -187,7 +199,7 @@ i.MX에서는 `'V'`의 뜻이 하나 다릅니다. `imx2_wdt`에는 타이머를
 
 ### reset이 PMIC까지 닿게 합니다
 
-SoC만 reset하면 DRAM이나 SD 카드는 멈추기 직전의 상태로 남을 수 있습니다. EVK는 watchdog의 출력 핀 `WDOG_B`를 PMIC에 연결하고, DT에 그 핀을 쓰라고 적습니다.
+SoC만 reset하면 DRAM이나 SD 카드는 멈추기 직전의 상태로 남을 수 있습니다. EVK는 watchdog의 출력 핀 `WDOG_B`를 PMIC(Power Management IC)에 연결하고, DT에 그 핀을 쓰라고 적습니다.
 
 ```c
 &wdog1 {
@@ -200,30 +212,30 @@ SoC만 reset하면 DRAM이나 SD 카드는 멈추기 직전의 상태로 남을 
 
 `fsl,ext-reset-output`은 **U-Boot의 DT에도 있어야 합니다.** timeout이 났을 때 `WDOG_B`를 내보낼지 정하는 비트는 watchdog을 처음 켜는 쪽이 씁니다. EVK에서는 U-Boot입니다. 이미 도는 watchdog을 넘겨받은 커널은 timeout 값만 고칩니다. `timeout-sec`을 적으면 커널이 쓰는 timeout도 바꿀 수 있고, 없으면 60초입니다.
 
-신호를 받은 PMIC(PCA9450C)는 LDO1·LDO2를 뺀 모든 전원을 껐다 켭니다. U-Boot와 커널의 PMIC 드라이버가 모두 [그렇게 설정합니다](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/pca9450-regulator.c#L994-L1001).
+신호를 받은 PMIC(PCA9450C)는 LDO1·LDO2 두 출력을 뺀 모든 전원을 껐다 켭니다. U-Boot와 커널의 PMIC 드라이버가 모두 [그렇게 설정합니다](https://github.com/torvalds/linux/blob/v6.12/drivers/regulator/pca9450-regulator.c#L994-L1001).
 
 ## 흔적으로 원인 가리기
 
 돌아온 보드에서 가장 먼저 떠오르는 곳은 `/sys/class/watchdog/watchdog0/bootstatus`입니다. `imx2_wdt`는 SoC 안의 기록에 timeout 표시가 있으면 여기에 32(`WDIOF_CARDRESET`)를 넣습니다. 그런데 방금 본 것처럼 EVK의 PMIC는 SoC의 전원까지 껐다 켭니다. 이 값이 0이라고 watchdog이 아니었다고 말할 수는 없습니다.
 
-기록은 전원이 끊기지 않은 PMIC 쪽에 남습니다. [PCA9450 데이터시트](https://www.nxp.com/docs/en/data-sheet/PCA9450.pdf)(Rev. 2.3) 8.2.6절의 `PWRON_STAT`(0x05)는 보드가 왜 켜졌는지를 적는 레지스터입니다. 0x40은 `WDOG_B`로 다시 켜졌다는 뜻이고, 0x80은 전원을 새로 켰다는 뜻입니다. 읽어야 지워지므로 부팅할 때마다 한 번 읽어 로그에 남깁니다. 읽지 않고 두면 지난 기록과 겹쳐 0xC0처럼 보입니다.
+기록은 전원이 끊기지 않은 PMIC 쪽에 남습니다. [PCA9450 데이터시트](https://www.nxp.com/docs/en/data-sheet/PCA9450.pdf)(Rev. 2.3) 8.2.6절의 `PWRON_STAT`(0x05)는 보드가 왜 켜졌는지를 적는 레지스터입니다. 0x40은 `WDOG_B`로 다시 켜졌다는 뜻이고, 0x80은 전원을 새로 켰다는 뜻입니다. 읽어야 지워지므로 부팅할 때마다 한 번 읽어 로그에 남깁니다. 읽지 않고 두면 지난번에 선 비트가 남아 0xC0처럼 두 비트가 함께 섭니다. 그래서 값 전체를 0x40과 비교하지 않고 그 비트가 1인지 봅니다.
 
 ```bash
 i2cget -f -y 0 0x25 0x05          # PMIC power-on source, cleared by reading
 journalctl -b -1 -n 30 --no-pager # how the previous boot ended
 ```
 
-**PMIC의 기록만으로는 부족합니다.** 평범한 `reboot`도 TF-A에서 `WDOG_B`를 씁니다([Ch 7](/blog/embedded/bsp/chapter07-tfa-trustzone)). 멈춰서 reset된 보드와 누가 재부팅한 보드가 모두 0x40입니다. 둘을 가르는 것은 직전 부팅의 로그가 어떻게 끝났는가입니다. 로그를 디스크에 남기려면 `/var/log/journal`이 있어야 합니다.
+**PMIC의 기록만으로는 부족합니다.** 평범한 `reboot`도 TF-A에서 `WDOG_B`를 씁니다([Ch 7](/blog/embedded/bsp/chapter07-tfa-trustzone)). 멈춰서 reset된 보드와 누가 재부팅한 보드에 모두 0x40 비트가 섭니다. 둘을 가르는 것은 직전 부팅의 로그가 어떻게 끝났는가입니다. 로그를 디스크에 남기려면 `/var/log/journal`이 있어야 합니다.
 
 | 돌아온 방식 | `PWRON_STAT` | 직전 로그의 끝 | 원인 |
 |---|---|---|---|
-| 저절로 | 0x40 | 갑자기 끊김 | watchdog reset |
+| 저절로 | 0x40 | 갑자기 끊김 | watchdog reset. `panic=N`에 따른 재부팅과 `reboot -f`도 같은 모양 |
 | 저절로 | 0x40 | 서비스를 차례로 멈춤 | `reboot`. `StartLimitAction`이 부른 것인지 로그에서 확인 |
 | 전원 버튼을 누름 | 0x80 | `critical temperature reached` 뒤에 종료 | 과열 |
 | 전원이 들어오자 | 0x80 | 갑자기 끊김 | 정전이나 전원 불량 |
-| 돌아오지 않음, LED는 켜짐 | | | 누군가 계속 신호를 보내는 중. `state`가 `inactive`인지 확인 |
+| 돌아오지 않음, LED는 켜짐 | — | — | 누군가 계속 신호를 보내는 중. `state`가 `inactive`인지 확인 |
 
-로그의 마지막 몇 초는 디스크에 닿지 못했을 수 있습니다. 표는 어디부터 볼지를 정하는 용도이고, 마지막 메시지까지 보려면 시리얼 콘솔을 따로 기록합니다.
+첫 줄의 셋은 디스크의 로그로 갈리지 않습니다. 커널 명령줄에 `panic=`이 있는지 보고, 시리얼에 `Kernel panic`과 `Rebooting in`이 남았는지 확인합니다. 로그의 마지막 몇 초는 디스크에 닿지 못했을 수 있습니다. 표는 어디부터 볼지를 정하는 용도이고, 마지막 메시지까지 보려면 시리얼 콘솔을 따로 기록합니다.
 
 ## 보드에서 시험하기
 
@@ -231,13 +243,39 @@ journalctl -b -1 -n 30 --no-pager # how the previous boot ended
 
 | 낼 고장 | 명령 | 나와야 하는 결과 |
 |---|---|---|
-| 뜨거워짐 | `echo $((passive+1000)) > emul_temp` | cooling device의 `cur_state`가 1 이상 |
-| 너무 뜨거워짐 | `echo $((critical+1000)) > emul_temp` | 정상 종료 뒤 꺼진 채로 남음 |
+| 뜨거워짐 | 아래 블록의 첫째 `echo` | cooling device의 `cur_state`가 1 이상 |
+| 너무 뜨거워짐 | 아래 블록의 둘째 `echo` | 정상 종료 뒤 꺼진 채로 남음 |
 | 커널이 멈춤 | `echo c > /proc/sysrq-trigger` | panic 뒤 timeout 안에 reset, `PWRON_STAT`은 0x40 |
 | 앱이 멈춤 | `camera`에 무한 대기를 넣음 | 10초 뒤 재시작, 되풀이하면 재부팅 |
 | systemd가 시작 못 함 | 커널 명령줄에 `init=/bin/sh` | `open_timeout` 뒤 reset |
 
-`emul_temp`는 zone 디렉터리에 있는 파일로, 센서 대신 읽힐 온도를 적습니다. `passive`와 `critical`에는 앞에서 읽은 trip 값을 넣고, 끝나면 `echo 0`으로 되돌립니다. arm64 `defconfig`에는 켜져 있지만 양산 이미지에서는 `CONFIG_THERMAL_EMULATION`을 끕니다. 낮은 온도를 계속 써서 보호를 막을 수 있다고 [`Kconfig`](https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/Kconfig#L223-L233)가 경고합니다.
+`emul_temp`는 zone 디렉터리에 있는 파일로, 센서 대신 읽힐 온도를 적습니다. 단위는 1/1000 °C입니다. trip 값을 변수에 담고 화면에 찍어 본 뒤에 씁니다. 변수가 비어 있으면 1 °C가 들어가 아무 일도 일어나지 않고, 시험이 통과한 것처럼 보입니다.
+
+```bash
+cd /sys/class/thermal/thermal_zone0
+passive=$(cat trip_point_0_temp); critical=$(cat trip_point_1_temp)
+cat trip_point_0_type trip_point_1_type     # must print passive, then critical
+echo "$passive $critical"                   # for example 85000 95000
+echo $((passive + 1000)) > emul_temp        # test 1
+grep . /sys/class/thermal/cooling_device*/cur_state
+echo 0 > emul_temp                          # back to the real sensor
+echo $((critical + 1000)) > emul_temp       # test 2: powers the board off
+```
+
+`cur_state`가 0에 머물면 DT의 `cooling-maps`부터 봅니다. trip과 cooling device를 잇는 이 줄이 없으면 온도는 읽히지만 할 일이 없습니다.
+
+가짜 온도는 커널의 반응만 시험합니다. 방열판이 충분한지는 진짜 열로 봅니다. 제품 케이스를 닫고 가장 더운 사용 온도에서 부하를 건 채, 온도와 클록이 더 변하지 않을 때까지 기록합니다. 온도 센서가 없는 QEMU에서는 할 수 없는 시험이라 결과는 싣지 않습니다.
+
+```bash
+stress-ng --cpu "$(nproc)" --timeout 30m &
+while sleep 5; do
+  echo "$(date +%s) $(cat /sys/class/thermal/thermal_zone0/temp) $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq)"
+done | tee heat.log
+```
+
+passive trip 근처에서 클록이 내려가고 온도가 멈추면 보호가 일한 것입니다. 클록이 가장 낮은데도 온도가 critical로 오르면 소프트웨어가 아니라 방열을 고칩니다.
+
+`emul_temp`는 arm64 `defconfig`에는 켜져 있지만 양산 이미지에서는 `CONFIG_THERMAL_EMULATION`을 끕니다. 낮은 온도를 계속 써서 보호를 막을 수 있다고 [`Kconfig`](https://github.com/torvalds/linux/blob/v6.12/drivers/thermal/Kconfig#L223-L233)가 경고합니다.
 
 > ⚠️ 두 번째 시험은 보드를 정말로 끄고, 커널 panic은 저장하지 않은 데이터를 잃습니다. 전원 버튼을 누를 수 있는 자리에서 합니다.
 
