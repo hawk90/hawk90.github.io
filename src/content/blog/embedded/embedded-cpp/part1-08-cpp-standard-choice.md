@@ -2,7 +2,7 @@
 title: "임베디드 C++ 표준 선택 가이드 — C++11/14/17/20/23 트레이드오프"
 slug: "embedded/embedded-cpp/part1-08-cpp-standard-choice"
 date: 2026-04-28T09:08:00
-description: "C++11/14/17/20/23 — 임베디드에서 어느 표준을 골라야 하나. 컴파일러 지원, 표준 라이브러리 변화, 핵심 기능 비교."
+description: "C++11 펌웨어에서 std::span을 쓰려고 -std를 올립니다. 필요한 기능으로 표준을 고르고, 베어메탈 툴체인에서 링크까지 되는지 재고, 오류 없이 동작만 바뀌는 코드를 찾는 순서를 정합니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 8
 tags: [cpp, embedded, standard, cpp11, cpp17, cpp20, cpp23, compiler-support]
@@ -12,359 +12,386 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **표준은 필요한 기능과 실제 target toolchain의 언어·라이브러리 지원으로 고릅니다.** C++17을 비교 기준으로 삼고, C++20의 concepts·span이나 C++23의 expected가 필요한 경우 해당 기능의 컴파일·링크 probe를 추가합니다.
+> **필요한 기능이 처음 들어온 표준을 고르고, 그 기능이 내 툴체인에서 링크까지 되는지 확인한 뒤, `-std`만 바꾼 커밋으로 올립니다.**
 
 ## 어떤 문제를 푸는가
 
-C++ 표준 선택은 프로젝트 수명 전체에 영향을 줍니다. 너무 낮으면 좋은 기능을 쓸 수 없고, 너무 높으면 컴파일러 지원이 부족하거나 인증에 막힙니다.
+C++11로 만든 펌웨어가 있습니다. UART 송신 함수는 `send(const uint8_t* data, size_t len)`인데, 버퍼와 다른 길이를 넘기는 실수가 되풀이됩니다. 포인터와 길이를 한 묶음으로 넘기는 `std::span`을 쓰면 나을 것 같습니다. 찾아보니 C++20 기능입니다. 그러면 `-std=c++11`을 `-std=c++20`으로 바꾸면 될까요?
 
-임베디드의 관점은 데스크톱과 다릅니다. 다음을 함께 평가해야 합니다.
+바꾸기 전에 세 가지를 확인해야 합니다.
 
-- **컴파일러와 라이브러리 판**: 같은 vendor도 제품·release·target에 따라 지원 범위가 다릅니다
-- **표준 라이브러리 크기**: 새 타입을 사용해도 최종 코드 증가는 인스턴스화·최적화·사용한 연산과 라이브러리 구현에 따라 달라집니다. 측정 방법은 [Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)에 있습니다
-- **안전 요구와 도구 근거**: 코딩 지침의 언어 판, 분석기 지원, compiler/tool qualification 범위를 구분합니다
-- **팀 친숙도**: C++20 concepts는 학습 곡선이 있습니다
+1. 그 기능이 정말 C++20까지 올려야 얻을 수 있는 것인가
+2. 우리 툴체인의 라이브러리에 있고, 보드에 올릴 만한 크기인가
+3. 지금 잘 돌아가는 코드가 새 표준에서도 똑같이 동작하는가
 
-## 각 표준의 핵심 기능
+세 번째가 가장 까다롭습니다. 컴파일 오류가 나는 코드는 고치면 되지만, **아무 말 없이 다른 함수를 부르게 되는 코드**도 있습니다. 이 글은 세 질문을 차례로 풀고 끝에 올리는 순서를 정리합니다.
 
-### C++11 — 임베디드의 최소 baseline
+보드용 빌드는 [Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#실험-준비)과 같은 Arm GNU Toolchain 14.2.Rel1(GCC 14.2.1)로, PC에서 돌리는 예제는 g++-16으로 합니다.
 
-언어 기능은 해당 compiler의 지원 표에서 확인하고 표준 라이브러리는 별도로 확인합니다. GCC·Clang 버전 하나만으로 모든 target 라이브러리까지 보장되지는 않습니다.
+## 무엇이 필요한지부터 정하기
 
-| 기능 | 임베디드 가치 |
-| --- | --- |
-| `constexpr` (제한적) | 컴파일 타임 계산의 *시작* |
-| `auto` | 가독성 |
-| Range-based for | 가독성 |
-| `nullptr` | `NULL` 매크로 대체, 타입 안전 |
-| `enum class` | 네임스페이스 분리, 암묵 변환 차단 |
-| `static_assert` | 컴파일 타임 검증 |
-| `unique_ptr` | 단독 소유권. deleter와 runtime 요구는 구현별 확인 |
-| `noexcept` | 예외 없음 명시 |
-| `final`, `override` | virtual 오류 잡기 |
-| Rvalue reference, move semantics | 복사 비용 감소 |
-| Variadic template | type-safe printf 대체 |
-| `std::array` | 고정 크기 컨테이너 |
-| Initializer list | 균일한 초기화 |
-| Lambda | 콜백 단순화 |
-| `std::function` | 저장 대상·구현에 따라 heap 사용 가능 |
+표준마다 기능이 수십 개씩 들어왔지만 펌웨어를 올리게 만드는 것은 몇 개입니다. 올리지 않고 대신할 방법이 있는지도 함께 봅니다.
 
-위 표의 기능은 모두 C++11에서 들어왔습니다. 그래서 C++03에서 C++11로 가는 변화가 가장 크고, 새 프로젝트를 C++11 미만으로 시작할 이유는 거의 남지 않습니다.
+| 하려는 일 | 기능 | 처음 들어온 표준 | 올리지 않는다면 |
+| --- | --- | --- | --- |
+| 포인터와 길이를 한 인자로 | `std::span` | C++20 | 배열이면 `template <size_t N> void send(const uint8_t (&data)[N])` |
+| "값이 없음"을 반환 | `std::optional` | C++17 | `bool`을 돌려주고 값은 포인터 인자로 |
+| 실패한 이유까지 반환 | `std::expected` | C++23 | [`tl::expected`](/blog/embedded/embedded-cpp/part3-05-no-exception-design#패턴-4--tlexpected-c11-이후)(C++11부터) |
+| 템플릿이 받을 타입의 조건 | [concept](/blog/embedded/embedded-cpp/part2-10-concepts) | C++20 | `enable_if`나 `static_assert`([Part 2-09](/blog/embedded/embedded-cpp/part2-09-type-traits)) |
+| 타입에 따라 코드 고르기 | `if constexpr` | C++17 | 함수를 나눠 오버로드 |
+| 컴파일할 때 표 만들기 | 반복문이 든 `constexpr` 함수 | C++14 | 재귀 `constexpr` 함수, 생성 스크립트 |
+| 전역 변수의 실행 중 초기화 막기 | [`constinit`](/blog/embedded/embedded-cpp/part2-05-consteval-constinit) | C++20 | 값을 바꾸지 않을 변수라면 `constexpr` |
+| 버린 반환값 경고 | `[[nodiscard]]` | C++17 | GCC·Clang의 `__attribute__((warn_unused_result))` |
+
+앞의 `send()`는 어떨까요? 늘 배열을 통째로 보낸다면 길이를 스스로 알아내는 첫 줄의 템플릿으로 충분하고, C++11에 머물러도 됩니다. DMA 버퍼에서 받은 만큼만 잘라 보내야 한다면 길이가 실행 중에 정해지므로 `std::span`이 맞습니다.
+
+```cpp
+// Bad: nothing ties len to the buffer
+void send(const std::uint8_t* data, std::size_t len);
+send(rx, sizeof(tx));
+
+// Good: C++20, the length travels with the pointer
+void send(std::span<const std::uint8_t> data);
+send(tx);                                  // the whole array
+send(std::span(rx).first(received));       // the part that arrived
+```
+
+`std::span`은 메모리를 소유하지 않습니다. 원래 배열이 사라진 뒤까지 보관하면 안 되고, `data[i]`가 범위를 벗어나도 막아 주지 않습니다. 줄어드는 것은 길이를 따로 적는 실수입니다.
+
+이렇게 **필요한 기능이 처음 들어온 표준**이 하한입니다. 이미 도는 펌웨어라면 하한에서 멈춥니다. 더 올려도 얻는 것 없이 확인할 코드만 늘어납니다. 새 프로젝트에는 고칠 옛 코드가 없으니 사정이 다릅니다. 이때는 C++17에서 시작하는 것이 무난합니다. GCC 11부터 15까지의 기본값이고, 안전 분야의 [MISRA C++:2023](https://misra.org.uk/product/misra-cpp2023/)도 C++17을 대상으로 합니다. `std::span`이나 concept을 쓸 계획이고 아래 확인을 통과했다면 처음부터 C++20으로 시작합니다.
+
+## 툴체인에서 링크까지 해 보기
+
+`-std=c++23`을 받아들이는 컴파일러라도 C++23 라이브러리가 모두 있지는 않습니다. 언어 기능은 컴파일러에, `std::span`이나 `std::expected`는 함께 배포된 표준 라이브러리에 들어 있기 때문입니다. 게다가 표준 라이브러리는 운영체제가 있다고 보고 만든 부분이 많습니다.
+
+지원 표를 읽는 것보다 써 보는 편이 빠릅니다. 관심 있는 기능을 한 번씩 부르는 파일을 만듭니다. 결과에 나오는 `text`는 플래시에 들어가는 코드와 상수의 크기(바이트)입니다.
+
+```cpp title="probe.cpp"
+#if defined(SPAN)
+#include <span>
+int numbers[] = {20, 22};
+int main() { std::span<int> s(numbers); return s[0] + s[1]; }
+#elif defined(EXPECTED)
+#include <expected>
+volatile int input;
+std::expected<int, int> half(int x) { if (x % 2) return std::unexpected(5); return x / 2; }
+int main() { auto r = half(input); return r ? *r : r.error(); }
+#elif defined(JTHREAD)
+#include <thread>
+int main() { std::jthread worker([] {}); }
+#elif defined(MDSPAN)
+#include <mdspan>
+int main() {}
+#elif defined(FILESYSTEM)
+#include <filesystem>
+int main() { return std::filesystem::exists("/log"); }
+#elif defined(PRINT)
+#include <print>
+int main() { std::println("t={}", 25); }
+#else
+int main() {}
+#endif
+```
+
+```bash title="probe.sh"
+#!/bin/bash
+# usage: ./probe.sh c++23      compile, link, then print the text size of each feature
+CXX="arm-none-eabi-g++ -std=$1 -mcpu=cortex-m4 -mthumb -Os -ffunction-sections -fdata-sections"
+for f in BASE SPAN EXPECTED JTHREAD MDSPAN FILESYSTEM PRINT; do
+    rm -f $f.o $f.elf
+    if ! $CXX -D$f -c probe.cpp -o $f.o > $f.log 2>&1; then
+        printf '%-11s %s\n' $f "$(grep -m1 -o 'error: .*' $f.log)"
+    elif ! $CXX --specs=nosys.specs -Wl,--gc-sections $f.o -o $f.elf > $f.log 2>&1; then
+        printf '%-11s link failed, see %s.log\n' $f $f
+    else
+        printf '%-11s text %s\n' $f "$(arm-none-eabi-size $f.elf | awk 'NR == 2 { print $1 }')"
+    fi
+done
+```
+
+```text
+$ chmod +x probe.sh && ./probe.sh c++23
+BASE        text 972
+SPAN        text 984
+EXPECTED    text 1020
+JTHREAD     error: 'jthread' is not a member of 'std'
+MDSPAN      error: mdspan: No such file or directory
+FILESYSTEM  text 91468
+PRINT       text 555180
+```
+
+여섯 기능 모두 C++23까지의 표준에 있지만 결과는 네 갈래입니다.
+
+| 결과 | 기능 | 판단 |
+| --- | --- | --- |
+| 작게 링크됨 | `span`, `expected` | 씁니다. 빈 프로그램보다 12바이트, 48바이트 큽니다 |
+| 컴파일 안 됨 | `jthread`, `mdspan` | 이 툴체인에는 없습니다. `jthread`는 스레드를 지원하지 않게 빌드한 라이브러리라서, `mdspan`은 GCC 14에 아직 없어서입니다 |
+| 링크되지만 큼 | `print` | 한 줄에 `text`가 약 542 KB(555,180바이트)입니다. 플래시 512 KB 칩에는 들어가지 않습니다 |
+| 링크되지만 동작 안 함 | `filesystem` | 물어볼 파일 시스템이 없습니다 |
+
+마지막 줄이 가장 속기 쉽습니다. 링크는 성공했지만 `FILESYSTEM.log`를 보면 링커가 이유를 남겼습니다.
+
+```text
+$ grep -o '_stat is not.*' FILESYSTEM.log
+_stat is not implemented and will always fail
+```
+
+`nosys.specs`가 채워 준 `_stat()`은 언제나 실패하는 빈 함수입니다. [Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#2-stdfilesystem이-링크되니-된다고-생각)에서 이 호출을 실행했을 때는 예외로 끝났습니다. 링크 로그를 버리지 말고 읽습니다.
+
+### 소스에는 기능 매크로로 남깁니다
+
+확인한 결과는 코드에 적어 둡니다. 누군가 `-std`를 낮추거나 라이브러리가 오래된 툴체인으로 바꾸면 첫 줄에서 멈춥니다.
+
+```cpp title="require.h"
+#include <version>
+#if !defined(__cpp_lib_span) || __cpp_lib_span < 202002L
+#error "std::span is required: use -std=c++20 or later"
+#endif
+```
+
+`<version>` 헤더 자체가 C++20에서 들어왔습니다. 그보다 오래된 라이브러리에서는 헤더가 없다는 오류로 멈추므로, 어느 쪽이든 빌드는 실패합니다.
+
+매크로가 있다는 것은 **헤더에 구현이 있다**는 뜻일 뿐입니다. 이 툴체인은 C++17 모드에서 `__cpp_lib_filesystem`도 `201703`으로 정의합니다. 크기와 동작은 위처럼 링크해 보거나 보드에서 돌려 봐야 압니다.
+
+## 기존 코드에서 걸리는 곳
+
+이제 세 번째 질문입니다. C++11에서 경고 없이 컴파일되던 코드 조각을 한 파일에 모았습니다.
+
+```cpp title="legacy.cpp"
+#include <cstdint>
+
+struct Config {
+    int baud;
+    constexpr int divisor() { return 16000000 / baud; }
+};
+constexpr Config uart{115200};
+int uart_divisor() { return uart.divisor(); }
+
+std::uint32_t read_primask() {
+    register std::uint32_t value;
+    __asm volatile("mrs %0, primask" : "=r"(value));
+    return value;
+}
+
+volatile std::uint32_t tick;
+void SysTick_Handler() { ++tick; }
+
+volatile std::uint32_t port_out;
+void led_on() { port_out |= 1u << 5; }
+
+const char* degree() { return u8"\u00b0C"; }
+```
+
+`-std`만 바꿔 가며 다섯 번 컴파일하고 `error`와 `warning` 줄만 봅니다.
+
+```bash
+for s in 11 14 17 20 23; do
+    echo "== C++$s"
+    arm-none-eabi-g++ -std=c++$s -mcpu=cortex-m4 -mthumb -Os -Wall -Wextra \
+        -c legacy.cpp -o legacy.o 2>&1 | grep -E 'error|warning'
+done
+```
+
+| 줄 | C++11 | C++14 | C++17 | C++20, 23 |
+| --- | --- | --- | --- | --- |
+| `uart.divisor()` | 통과 | **오류** | **오류** | **오류** |
+| `register` | 통과 | 통과 | 경고 | 경고 |
+| `++tick` | 통과 | 통과 | 통과 | 경고 |
+| `port_out \|= …` | 통과 | 통과 | 통과 | 통과 |
+| `u8"…"` | 통과 | 통과 | 통과 | **오류** |
+
+하나씩 이유와 고치는 법을 봅니다.
 
 ### C++14 — 작은 개선
 
-loop를 포함한 constexpr와 generic lambda 등이 추가됩니다. compiler의 언어 지원 표와 target library를 함께 확인합니다.
-
-| 기능 | 임베디드 가치 |
-| --- | --- |
-| Generalized `constexpr` (변수, loop) | 더 많은 컴파일 타임 |
-| `auto` 반환 타입 | 가독성 |
-| Generic lambda | template 람다 |
-| Binary literal `0b1010` | 비트 마스크 가독성 |
-| Variable templates | `pi<double>` 같은 사용 |
-| Deprecated `[[deprecated]]` | API migration |
-
-C++11에서 C++14로 올릴 때 코드가 바뀌어야 하는 경우도 있습니다. 표준의 호환성 부록은 C++14에서 "constexpr 비정적 멤버 함수가 더 이상 암묵적으로 const 멤버 함수가 아니다"를 C++11과의 차이로 적습니다([diff.cpp11.dcl.dcl]/1). `struct Reg { int v; constexpr int get() { return v; } };`의 `get()`을 `constexpr Reg` 객체에서 부르는 코드는 g++-16 `-std=c++11`에서 통과하고, `-std=c++14`에서는 `error: passing 'const Reg' as 'this' argument discards qualifiers`로 멈춥니다. C++14부터는 `const`를 직접 붙여야 합니다.
-
-### C++17 — 권장 기본
-
-GCC와 Clang의 공식 C++ status 표는 개별 기능별 지원 판을 제공합니다. vendor toolchain은 정확한 release notes와 library 구성까지 확인해야 하므로 제품명만으로 완전 지원을 단정하지 않습니다.
-
-| 기능 | 임베디드 가치 |
-| --- | --- |
-| `if constexpr` | 컴파일 타임 분기, 템플릿 단순화 |
-| Structured bindings | `auto [a, b] = ...` |
-| `std::optional` | 값 또는 없음 — 예외 대안 |
-| `std::variant` | tagged union, type-safe |
-| `std::string_view` | 0-copy 문자열 |
-| `[[nodiscard]]` | 반환값 무시 경고 |
-| `[[fallthrough]]` | switch fallthrough 명시 |
-| Inline variables | 헤더에 변수 정의 |
-| Class template argument deduction | `std::array{1, 2, 3}` |
-| Folding expressions | variadic template 단순화 |
-| Filesystem | OS 파일 시스템 필요. freestanding 헤더 목록에 없음 |
-
-`std::optional`과 `std::variant`만으로도 C++17 채택 가치가 충분합니다. 값/없음 표현과 closed sum type을 가능하게 합니다. 다만 optional의 value()·variant의 잘못된 get() 같은 연산은 예외 경로가 있으므로 타입 선택과 접근 계약을 구분합니다.
-
-### C++20 — concept이 게임 체인저
-
-concepts·modules·coroutines 같은 언어 기능과 span·ranges 같은 라이브러리는 지원 시점이 서로 다릅니다. `-std=c++20`이 받아들여지는 것과 모든 기능이 구현되는 것은 다릅니다.
-
-| 기능 | 임베디드 가치 |
-| --- | --- |
-| Concepts | 템플릿 제약, 에러 메시지 명확 |
-| `std::span` | 비소유 연속 범위 view. 수명과 범위 접근 조건은 호출자가 지킴 |
-| Ranges (제한적) | `<algorithm>` 대체 |
-| `consteval` | 컴파일 타임 *강제* |
-| `constinit` | static/thread 저장 기간 변수의 상수 초기화 요구 |
-| Designated initializers | `S{.x=1, .y=2}`. C++은 선언 순서 등 C와 다른 제약이 있음 |
-| Modules | 헤더 재파싱 제거. GCC 16.2.0 문서는 아직 실험적이며 `-fmodules`로 켠다고 적음 |
-| Coroutines (기본) | async. 코루틴 상태는 할당 함수(promise 타입에서 먼저 찾고, 없으면 전역 `operator new`)로 얻음([dcl.fct.def.coroutine]/9) |
-| `std::bit_cast` | type-safe bit manipulation |
-| Three-way comparison `<=>` | 비교 연산자 자동 |
-| `std::endian` | 엔디안 컴파일 타임 확인 |
-| Lambda in unevaluated context | template 단순화 |
-
-C++20의 가장 큰 가치는 concepts와 `std::span`입니다. concepts는 template error message를 읽을 수 있게 만듭니다. `std::span`은 포인터와 길이를 한 인자로 묶지만 C++20/23의 기본 subscript가 범위 오류를 예외로 처리하거나 소유권을 제공한다고 보장하지 않습니다. 원본 배열보다 오래 저장한 span은 dangling이 됩니다.
-
-```cpp
-// C++17 이전
-void process(int* buf, size_t len);
-
-// C++20
-void process(std::span<int> buf);   // pointer와 크기를 함께 전달. 수명·범위 조건 확인 필요
-```
-
-### C++23 — 필요한 기능별로 확인
-
-C++23 mode와 개별 기능 지원을 구분합니다. `<expected>`, `<mdspan>`, `<print>` 등은 compiler 자체보다 표준 라이브러리와 target runtime의 제공 여부가 중요합니다.
-
-| 기능 | 임베디드 가치 |
-| --- | --- |
-| `std::expected<T, E>` | 예외 없는 Result type |
-| `std::mdspan` | 다차원 배열 view |
-| `std::print` | iostream 없는 출력 |
-| `if consteval` | 컴파일 타임 분기 명시 |
-| Deducing `this` | CRTP 단순화 |
-| `std::byteswap` | 엔디안 변환 |
-
-`std::expected`는 값과 오류를 표현하고, byteswap이나 mdspan도 각각 endian 변환과 다차원 view가 필요한 프로젝트에서 가치가 있습니다. `std::expected`는 Rust의 `Result<T, E>`에 대응합니다. 라이브러리 지원은 언어 모드보다 늦게 왔습니다. [cppreference의 C++23 지원 표](https://en.cppreference.com/w/cpp/compiler_support/23)에 따르면 `std::expected`는 libstdc++ 12·libc++ 16부터, `std::print`는 libstdc++ 14부터 들어 있습니다. 자세한 내용은 [Part 3-07](/blog/embedded/embedded-cpp/part3-07-expected)에서 다룹니다.
-
-새 프로젝트에서 C++20을 선택할지는 제품 수명, 인증 도구, 표준 라이브러리와 실제 toolchain 지원을 함께 보고 결정합니다. C++23은 `std::expected` 같은 기능이 필요하고 toolchain이 제공할 때 선택하는 식으로 범위를 좁힐 수 있습니다.
-
-## 채택 전에 남길 toolchain 기록
-
-"GCC 13이면 C++23", "vendor compiler는 C++17까지" 같은 최대 표준 표는 개별 기능과 라이브러리 구성을 놓칩니다. 다음 정보를 실제 빌드에서 수집하면 compiler 업그레이드 때도 같은 판단을 반복할 수 있습니다.
-
-| 확인 대상 | 남길 증거 | 실패 시 조치 |
-| --- | --- | --- |
-| 언어 기능 | compiler 전체 버전·target triple·-std·기능별 compile probe | 지원되는 표현으로 대체하거나 compiler 변경 |
-| 표준 라이브러리 | libc++/libstdc++/vendor library 판·feature macro·link 결과 | 대체 타입 또는 제공되는 subset 선택 |
-| runtime | 예외·RTTI·heap·thread·OS 의존 symbol | runtime 제공 또는 기능 제한 |
-| 안전 요구 | 적용 지침 판·도구 지원 범위·프로젝트 qualification 근거 | 안전 계획과 도구 검증 갱신 |
-| 회귀 | 동일 workload의 기능·크기·경고·실시간 제약 결과 | 문제 기능을 좁혀 원인 분석 |
-
-C++17을 현재 프로젝트의 비교 baseline으로 둘 수 있지만, 이것이 모든 신규 임베디드 제품의 의무 표준은 아닙니다. C++20/23을 선택할 때는 필요한 기능을 좁히고 실제 target toolchain의 compile·link·runtime 결과로 판단합니다. 인증 환경에서도 특정 연도나 언어 판만으로 도구가 인증되었다고 결론내리지 않습니다.
-
-## 컴파일러 플래그 — 표준 명시
-
-```makefile
-# C++17 (권장 기본)
-CXXFLAGS += -std=c++17
-
-# C++20
-CXXFLAGS += -std=c++20
-
-# C++23 (GCC 16.2.0 문서 기준 experimental)
-CXXFLAGS += -std=c++23   # 이전 이름 c++2b는 deprecated
-```
-
-`-std`를 빼면 컴파일러 기본값이 적용되고, 기본값은 컴파일러마다 다릅니다. 이 글을 쓴 Mac에서 아무 옵션 없이 `__cplusplus`를 출력해 보면 g++-16과 arm-none-eabi-g++ 16.2.0은 `202002L`(GCC 16 문서: `gnu++20`이 C++ 기본값), Homebrew Clang 23.1.5는 `201703L`, Apple clang 21은 `201402L`이었습니다. 같은 소스가 컴파일러만 바꿔도 다른 표준으로 빌드되므로 `-std`는 항상 명시합니다.
-
-`-std=gnu++17`은 GNU dialect를 선택합니다. `-std=c++17`에서도 GCC/Clang은 예약 표기인 `__attribute__`를 받아들입니다. 아래 probe의 `__attribute__((noinline))`은 `-std=c++17 -pedantic-errors`에서도 Clang 23.1.5와 g++-16 모두 오류 없이 컴파일됐습니다. 그래서 확장 하나가 컴파일된다고 dialect가 바뀐 것은 아니고, `-pedantic-errors`도 이중 밑줄 확장까지 막지는 않습니다.
-
-## 표준 라이브러리 vs 언어
-
-표준 언어 기능과 표준 라이브러리 지원이 분리되어 있을 수 있습니다.
-
-```cpp
-#include <concepts>   // C++20 헤더 — GCC 10+
-```
-
-```cpp
-// C++20 언어 기능 사용 (concept)
-template<std::integral T>
-T add(T a, T b) { return a + b; }
-```
-
-`<concepts>` 헤더는 libstdc++에 GCC 10부터 들어왔습니다. 언어 기능과 라이브러리 기능은 따로 들어오므로(위 `std::expected`가 그 예) 코드에서는 `__cpp_lib_*` feature test macro로 확인합니다.
-
-```cpp
-#include <version>
-
-#if __cpp_lib_concepts >= 202002L
-    // concept 라이브러리 사용 가능
-#endif
-
-#if __cpp_lib_expected >= 202202L
-    // std::expected 사용 가능
-#endif
-```
-
-## 실행 probe — 언어 모드와 라이브러리 지원
-
-다음 예시는 동일한 compiler와 library 조합에서 span과 expected의 제공 여부를 구분합니다. Apple Silicon에서 Homebrew Clang 23.1.5(libc++)와 g++-16(libstdc++)으로 실행했습니다. Arm GNU Toolchain 14.2.Rel1(GCC 14.2.1)로도 빌드해 QEMU의 Cortex-M4에서 C++17, C++20, C++23 모드로 실행했고, 세 모드 모두 종료 코드가 0이었습니다. `<iostream>` 때문에 text가 약 390 KB이므로, 펌웨어에서는 출력 부분을 빼고 확인합니다.
-
-```cpp title="standard-probe.cpp"
-#include <version>
-#include <iostream>
-#if defined(__cpp_lib_span) && __cpp_lib_span >= 202002L
-#include <span>
-#endif
-#if defined(__cpp_lib_expected) && __cpp_lib_expected >= 202202L
-#include <expected>
-#endif
-__attribute__((noinline)) int retained_extension() { return 7; }
-int main() {
-    std::cout << "cplusplus=" << __cplusplus << '\n';
-#if defined(REQUIRE_SPAN)
-#if !defined(__cpp_lib_span) || __cpp_lib_span < 202002L
-#error span support required
-#else
-    int values[] = {20, 22};
-    std::span<int> view(values);
-    if (view.size() != 2 || view[0] + view[1] != 42) return 1;
-    std::cout << "span=42\n";
-#endif
-#endif
-#if defined(REQUIRE_EXPECTED)
-#if !defined(__cpp_lib_expected) || __cpp_lib_expected < 202202L
-#error expected support required
-#else
-    std::expected<int, int> ok(42), error(std::unexpected(5));
-    if (!ok || *ok != 42 || error || error.error() != 5) return 2;
-    std::cout << "expected=42,error=5\n";
-#endif
-#endif
-    return retained_extension() == 7 ? 0 : 3;
-}
-```
-
-```bash
-clang++ -std=c++17 -pedantic-errors standard-probe.cpp -o probe17
-./probe17
-clang++ -std=c++20 -pedantic-errors -DREQUIRE_SPAN standard-probe.cpp -o probe20
-./probe20
-clang++ -std=c++23 -pedantic-errors -DREQUIRE_EXPECTED standard-probe.cpp -o probe23
-./probe23
-# 필요한 기능이 없는 모드에서는 명시적으로 실패
-clang++ -std=c++17 -DREQUIRE_SPAN standard-probe.cpp -o missing-span
-```
-
-두 컴파일러의 출력은 같았습니다.
+`constexpr` 함수에서 반복문과 지역 변수를 쓸 수 있게 되고, `auto`를 받는 람다와 `0b1010` 표기가 들어왔습니다. 그 대신 `constexpr` 멤버 함수가 자동으로 `const`가 되던 규칙이 [없어졌습니다](https://eel.is/c++draft/diff.cpp11). `uart`는 상수 객체라 `const`가 아닌 `divisor()`를 부를 수 없습니다.
 
 ```text
-cplusplus=201703
-cplusplus=202002
-span=42
-cplusplus=202302
-expected=42,error=5
+error: passing 'const Config' as 'this' argument discards qualifiers
 ```
 
-세 실행 모두 exit 0이었고, 마지막 C++17 + REQUIRE_SPAN은 의도대로 `#error span support required`로 컴파일이 멈췄습니다. libc++와 libstdc++ 모두 C++17 모드에서는 `__cpp_lib_span`을 정의하지 않는다는 뜻입니다.
+`constexpr int divisor() const`로 `const`를 직접 붙입니다. 이 표기는 C++11에서도 맞습니다.
 
-## 표준에 따라 변하는 best practice
+### C++17 — register 키워드가 사라집니다
 
-각 코드는 서로 다른 표준에서 쓰는 대안 조각입니다. 함께 붙여 컴파일하는 완성 프로그램이 아닙니다. 아래 나눗셈 예시는 int로 표현 가능한 몫과 유효한 out pointer를 전제로 하며, 실제 API는 INT_MIN/-1 overflow와 null 입력도 계약에 포함해야 합니다.
+`std::optional`, `std::string_view`, `if constexpr`, `[[nodiscard]]`, 헤더에 정의하는 `inline` 변수가 들어왔습니다. `register`는 [삭제](https://eel.is/c++draft/diff.cpp14)됐습니다. 오래된 코드의 인라인 어셈블리 근처에 남아 있곤 합니다. GCC 14.2는 경고로 넘어가지만 Clang 23.1.8은 같은 줄을 오류로 처리합니다. 키워드만 지우면 됩니다. `register uint32_t v asm("r0")`처럼 특정 레지스터를 지정한 GNU 확장 변수는 다릅니다. 여기서 `register`를 지우면 의미가 바뀌므로 그대로 둡니다.
 
-### Error 처리
+### C++20 — volatile 증가와 u8 문자열
 
-```cpp
-// C++11/14 — out-parameter
-bool divide(int a, int b, int* result) {
-    if (b == 0) return false;
-    *result = a / b;
-    return true;
+concept, `std::span`, `constinit`, `std::bit_cast`가 들어왔습니다. 이 파일에서 걸리는 것은 두 가지입니다.
+
+`++tick`은 읽기와 쓰기가 따로 일어나는데 한 동작처럼 보여서, C++20이 쓰지 말라고 표시(deprecated)했습니다. `tick = tick + 1;`로 풀어 쓰면 경고가 사라집니다. 표기만 분명해질 뿐 인터럽트가 사이에 끼어드는 문제는 그대로입니다. `port_out |= …` 같은 비트 연산도 처음에는 함께 표시됐다가 나중에 다시 허용됐습니다. GCC가 바뀐 규칙을 구현한 것은 [13부터](https://gcc.gnu.org/projects/cxx-status.html)입니다. 그보다 오래된 GCC에서 C++20을 켜면 이 줄에도 같은 경고가 붙습니다.
+
+`u8"…"`은 타입이 `const char`에서 `const char8_t`로 [바뀌었습니다](https://eel.is/c++draft/diff.cpp17). 소스 파일과 출력이 모두 UTF-8이면 접두사를 지우고 `"\u00b0C"`로 씁니다.
+
+다른 코드에서는 중괄호 초기화도 걸립니다. `struct Pin { Pin() = delete; int port, num; };`처럼 생성자를 선언한 구조체를 `Pin led{0, 5};`로 채우면 C++17까지는 통과하고 C++20에서는 오류입니다. 생성자를 직접 만들거나 선언을 지웁니다.
+
+### C++23 — 이 파일에서는 새로 걸리는 것이 없습니다
+
+`std::expected`, `std::byteswap`, `if consteval`, 명시적 객체 매개변수(deducing `this`)가 들어왔습니다. `legacy.cpp`의 결과는 C++20과 같았습니다. 다만 GCC 14.2 매뉴얼은 [C++20을 실험적(experimental), C++23을 매우 실험적](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/C-Dialect-Options.html)이라고 적고, 이후 버전에서 호환되지 않게 바뀔 수 있다고 밝힙니다. 그래서 이 표준으로 미리 빌드해 둔 C++ 라이브러리(`.a`)는 컴파일러를 올릴 때 함께 다시 빌드합니다. [GCC 16.2 매뉴얼](https://gcc.gnu.org/onlinedocs/gcc-16.2.0/gcc/C-Dialect-Options.html)에서는 C++20의 이 문구가 모듈에만 남았고 C++23은 여전히 실험적입니다.
+
+네 곳을 고친 파일은 다섯 표준 모두에서 `-Wall -Wextra -Werror`로 통과했고 `.text`도 바이트까지 같았습니다. `-std`를 올린다고 코드가 커지는 것은 아닙니다. 크기는 새로 부르는 라이브러리에서 늘어납니다.
+
+## 오류 없이 동작이 바뀌는 곳
+
+이번에는 컴파일이 되는 코드입니다. 이 펌웨어는 힙 사용을 한곳에서 관리하려고 `operator new`를 직접 정의했습니다. 여기서는 불린 횟수를 셉니다. `DmaBuffer`는 캐시 라인에 맞추려고 64바이트로 정렬했습니다.
+
+```cpp title="dma.cpp"
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <stdlib.h>                                // aligned_alloc without std::
+
+int project_new_calls = 0;
+void* operator new(std::size_t size) {
+    ++project_new_calls;
+    if (void* p = std::malloc(size)) return p;
+    std::abort();
 }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
-// C++17 — std::optional
-std::optional<int> divide(int a, int b) {
-    if (b == 0) return std::nullopt;
-    return a / b;
+#if defined(FIX) && defined(__cpp_aligned_new)
+void* operator new(std::size_t size, std::align_val_t alignment) {
+    ++project_new_calls;
+    const auto a = static_cast<std::size_t>(alignment);
+    if (void* p = aligned_alloc(a, (size + a - 1) / a * a)) return p;
+    std::abort();
 }
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+#endif
 
-// C++23 — std::expected
-std::expected<int, ErrorCode> divide(int a, int b) {
-    if (b == 0) return std::unexpected(ErrorCode::DivByZero);
-    return a / b;
+struct alignas(64) DmaBuffer { unsigned char data[64]; };
+
+int main() {
+    auto* p = new DmaBuffer;
+    std::printf("project operator new: %d call(s)\n", project_new_calls);
+    delete p;
 }
 ```
 
-### 배열 wrapping
-
-```cpp
-// C++11 — pointer + length
-void process(int* data, size_t len);
-
-// C++17 — 고정 배열 크기를 template 인자로 유지
-template<std::size_t N> void process(int (&data)[N]);
-
-// C++20 — std::span 비소유 view
-void process(std::span<int> data);
+```text
+$ g++-16 -std=c++14 dma.cpp -o dma14 && ./dma14
+project operator new: 1 call(s)
+$ g++-16 -std=c++17 dma.cpp -o dma17 && ./dma17
+project operator new: 0 call(s)
+$ g++-16 -std=c++17 -DFIX dma.cpp -o dmafix && ./dmafix
+project operator new: 1 call(s)
 ```
 
-### Template 제약
+C++17로 올리자 우리 `operator new`가 불리지 않습니다. C++17은 정렬 요구가 큰 타입을 위해 정렬 값을 함께 받는 `operator new(size_t, align_val_t)`를 [따로 만들었고](https://eel.is/c++draft/diff.cpp14), `new DmaBuffer`는 이제 그쪽을 부릅니다. 우리가 정의하지 않았으니 라이브러리의 것이 링크됩니다. 풀에서 꺼내던 버퍼가 힙에서 나오거나, "초기화 뒤에는 할당 금지"를 지키던 검사가 뚫립니다. 새 표준에서는 경고도 없습니다.
 
-```cpp
-// C++17 — SFINAE
-template<typename T, std::enable_if_t<std::is_integral_v<T>, int> = 0>
-T add(T a, T b);
+Cortex-M4 빌드도 같습니다. 기본 정렬이 8바이트라 `alignas(16)`부터 해당합니다. `new`로 만드는 함수가 있는 오브젝트에서 부르는 이름을 찾아봅니다.
 
-// C++20 — concept
-template<std::integral T>
-T add(T a, T b);
+```text
+$ arm-none-eabi-nm -u driver.o | grep -E '_Zn[wa]'
+         U _ZnwjSt11align_val_t
 ```
 
-C++20 쪽은 제약이 템플릿 매개변수 자리에 바로 보이고, 위반하면 컴파일러가 어느 concept이 실패했는지 알려 줍니다([Part 2-10](/blog/embedded/embedded-cpp/part2-10-concepts)).
+C++14에서는 `_Znwj`였습니다. 고치는 방법은 `-DFIX` 부분처럼 정렬 값을 받는 `new`와 `delete`도 정의하는 것입니다. `std::aligned_alloc`이라고 쓰면 Arm GNU 14.2.Rel1에서는 `'aligned_alloc' is not a member of 'std'`로 멈춥니다. 이 툴체인의 라이브러리가 그 이름을 `std` 안에 넣지 않았기 때문입니다. `<stdlib.h>`의 이름을 그대로 쓰면 PC와 Cortex-M4 양쪽에서 링크됩니다. 배열을 만든다면 `new[]`는 기본 구현이 `new`를 부르므로 그대로 이어집니다. 옛 코드가 옳았던 것도 아닙니다. C++14의 `operator new(size_t)`는 64바이트 정렬을 모르므로 어긋난 주소를 줄 수 있었습니다. GCC는 그때 이미 경고를 냅니다. `-Wall`에 들어 있습니다.
 
-## 안전 요구와 언어 표준을 구분하기
+```text
+warning: 'new' of type 'DmaBuffer' with extended alignment 64 [-Waligned-new=]
+```
 
-코딩 지침 준수, 정적 분석기의 기능 지원, compiler/tool qualification은 서로 다른 근거입니다. 지침마다 대상 언어 판이 정해져 있습니다. AUTOSAR C++14 지침은 이름대로 C++14, [MISRA C++:2023](https://misra.org.uk/product/misra-cpp2023/)은 C++17을 대상으로 합니다. 지침을 적용한다면 그 지침이 대상으로 삼은 언어와 deviation 정책을 먼저 고정합니다. DO-178C·ISO 26262 등 프로젝트 요구에 맞는 tool confidence/qualification 근거는 안전 계획에서 확인하며, 분석기 제품명이 나열되어 있다는 이유만으로 compiler와 모든 C++ 기능이 인증되었다고 보지 않습니다.
+올리고 나면 사라지는 경고입니다. 그래서 **올리기 전 마지막 빌드의 경고부터 읽습니다.**
 
-표준을 바꾸면 위 C++14의 `constexpr` 멤버 함수처럼 컴파일 결과가 달라지는 코드, 새 경고, 회귀 시험과 도구 검증 범위가 함께 바뀝니다. 학습 시간만 드는 무료 변경이 아닙니다.
+`u8` 문자열도 받는 함수에 따라 조용히 바뀝니다. `log(const char*)`와 `log(bool)`이 함께 있으면 `log(u8"…")`는 C++17에서 앞의 것을, C++20에서는 뒤의 것을 부릅니다. `const char8_t*`는 `const char*`로 바뀌지 못하지만 모든 포인터는 `bool`로 바뀌기 때문입니다. g++-16과 Clang 23.1.8 모두 `-Wall -Wextra`에서 경고하지 않았습니다. 소스에서 `u8"`를 검색해 확인합니다.
 
-## 자주 보는 함정과 안티패턴
+다른 프로젝트에서 만날 만한 것이 둘 더 있습니다. 첫째는 C++20의 `==`입니다. 컴파일러가 `a == b`를 `b == a`로 뒤집은 것도 후보로 봅니다. 그래서 순서만 바꿔 넘기던 함수가 자기 자신을 부를 수 있습니다.
 
-### 1. 너무 높은 표준 선택
+```cpp title="compare.cpp"
+#include <cstdio>
+struct Tick { unsigned t; operator unsigned() const { return t; } };
+bool operator==(unsigned a, Tick b) { return b == a; }   // C++20: calls itself
 
-"최신이니까 C++23"으로 갔다가 벤더 toolchain이 미지원이라 컴파일 실패하는 경우입니다. toolchain 확인이 먼저입니다.
+int main() { std::printf("%d\n", 5u == Tick{5}); }
+```
 
-### 2. 너무 낮은 표준 고수
+C++17에서는 `b`를 숫자로 바꿔 비교하고 1을 출력합니다. C++20에서는 끝없이 자기를 부르다 스택이 넘쳐 죽습니다. 빌드는 되지만 GCC와 Clang이 경고는 합니다. `return b.t == a;`처럼 비교할 값을 직접 적습니다.
 
-"우리 회사는 C++03"이 2026년에도 이어지면 `nullptr`, `enum class`, `unique_ptr` 같은 기본 안전 기능을 쓸 수 없습니다.
+둘째는 C++17의 `noexcept`입니다. 함수 타입의 일부가 되어, `void reg(void (*cb)() noexcept)`의 링크 이름이 `_Z3regPFvvE`에서 `_Z3regPDoFvvE`로 바뀝니다. C++14로 빌드해 둔 `.a`를 C++17 코드와 섞으면 컴파일은 되고 링크에서 `undefined reference`가 납니다. 라이브러리도 새 표준으로 다시 빌드합니다.
 
-### 3. gnu++와 c++ 혼동
+## 올리는 순서
 
-`-std=c++17`과 `-std=gnu++17`은 선택한 dialect가 다릅니다. `__attribute__` 등 일부 확장은 전자에서도 허용될 수 있으며 그 사용이 mode를 자동으로 바꾸지는 않습니다. 실제 옵션과 진단 결과로 정책을 검사합니다.
+1. **지금 표준에서 경고를 비웁니다.** `-Wall -Wextra`로 빌드해 `-Waligned-new` 같은 경고를 먼저 해결합니다.
+2. **새 표준에서도 컴파일되게 고칩니다.** `const`를 붙이고 `register`를 지우는 수정은 옛 표준에서도 유효하므로 `-std`를 바꾸기 전에 먼저 커밋할 수 있습니다.
+3. **`-std`만 바꾼 커밋을 만듭니다.** 새 기능은 넣지 않습니다. 동작이 달라졌을 때 원인이 이 한 줄로 좁혀집니다.
+4. **앞뒤 펌웨어를 비교합니다.** `size`로 크기를, `nm`으로 새로 생기거나 사라진 심볼을 봅니다. `align_val_t`가 든 이름이 새로 보이면 앞 절의 경우입니다.
+5. **보드 시험을 통과한 뒤 새 기능을 씁니다.**
 
-### 4. feature test macro 미사용
+`-std`는 프로젝트의 모든 C++ 파일에 똑같이 줍니다. 헤더가 `__cplusplus` 값에 따라 구조체나 인라인 함수를 다르게 정의하면, 파일마다 표준이 다를 때 같은 이름이 서로 다른 것을 뜻하게 됩니다.
 
-헤더만 include하고 기능 존재를 가정합니다. 위 probe에서 C++17 모드는 `<span>`을 제공하지 않았습니다. `__cpp_lib_*`로 확인하면 없는 기능을 명시적인 `#error`나 대체 구현으로 처리할 수 있습니다.
+4번에서 문제가 나왔는데 바로 고칠 수 없다면 3번 커밋만 되돌립니다. 새 기능을 섞지 않은 이유입니다.
 
-### 5. 표준 라이브러리가 임베디드에서 가능하다고 가정
+## `-std`를 적지 않으면
 
-`<filesystem>`, `<thread>`, `<regex>`는 표준의 freestanding 헤더 목록([compliance] 표 27)에 없습니다. OS 파일 시스템·스레드나 locale이 필요한 라이브러리이므로, bare-metal 라이브러리 구성이 무엇을 제공하는지 문서로 확인한 뒤 씁니다.
+컴파일러마다 기본값이 다릅니다. `echo __cplusplus | arm-none-eabi-g++ -x c++ -E -P -`처럼 옵션 없이 출력해 봤습니다.
 
-### 6. 팀에 표준을 알리지 않음
+| 컴파일러 | `__cplusplus` | 표준 |
+| --- | --- | --- |
+| Apple clang 21 | `201402L` | C++14 |
+| Arm GNU 14.2.Rel1, Homebrew Clang 23.1.8 | `201703L` | C++17 |
+| arm-none-eabi-g++ 16.2.0, g++-16 | `202002L` | C++20 |
 
-`auto`, `constexpr`, `concept`가 익숙하지 않은 팀에 한꺼번에 도입하면 리뷰어가 코드를 검증하기 어려워집니다. 기능 단위로 점진적으로 도입합니다.
+`-std` 없이 빌드하던 프로젝트는 컴파일러를 바꾸는 날 표준도 함께 바뀝니다. 앞 절의 변화를 모르는 사이에 겪게 되므로 `-std`는 늘 적습니다.
 
-## 1차 자료와 확인 범위
+GCC의 기본값은 정확히는 `gnu++17`, `gnu++20`처럼 GNU 확장을 켠 쪽입니다. `-std=c++17`로 바꿔도 `__attribute__`와 `__asm`처럼 밑줄 두 개로 시작하는 확장은 그대로 쓸 수 있습니다. 밑줄 없는 `asm`은 C++의 정식 키워드라 역시 됩니다. 다만 `M_PI`처럼 표준에 없는 이름은 라이브러리가 감출 수 있습니다. Arm GNU 14.2.Rel1에서 `<cmath>`의 `M_PI`는 `-std=gnu++17`이면 보이고 `-std=c++17`이면 `not declared` 오류가 납니다. 확장을 덜 쓰고 싶다면 `c++NN`, 벤더 헤더가 `gnu++`를 요구하면 `gnu++NN`을 고릅니다.
 
-- [GCC C++ language status](https://gcc.gnu.org/projects/cxx-status.html) — 기능별 언어 지원과 library 지원 표의 구분
-- [Clang C++ status](https://clang.llvm.org/cxx_status.html) — mode와 개별 기능의 구현 상태
-- [GCC language standards](https://gcc.gnu.org/onlinedocs/gcc/Standards.html) — ISO/GNU dialect
-- [C++ draft: span](https://eel.is/c++draft/views.span)와 [expected](https://eel.is/c++draft/expected) — 비소유 view와 값/오류 타입의 계약
-- [C++ draft: C++11과의 호환성](https://eel.is/c++draft/diff.cpp11) — C++14에서 바뀐 constexpr 멤버 함수 규칙
-- [cppreference C++23 compiler support](https://en.cppreference.com/w/cpp/compiler_support/23) — 라이브러리 기능별 지원 버전
+## 코딩 지침이 정해져 있다면
 
-2026-11-16 host probe(Clang 23.1.5, g++-16)는 compiler mode, 확장 허용, span 범위 정보와 expected의 성공·오류 상태를 확인했습니다. 기본 `__cplusplus`는 네 컴파일러에서 출력했습니다. target vendor compiler, bare-metal library 링크, 인증 근거와 코드 크기·시간 변화는 확인하지 않았습니다.
+자동차나 의료처럼 코딩 지침을 따르는 제품은 지침이 표준을 정합니다. AUTOSAR C++14 지침은 C++14를, MISRA C++:2023은 C++17을 대상으로 합니다. 지침보다 높은 표준의 기능에는 따를 규칙이 없습니다. 이때는 기능이 탐나도 지침의 표준에 머물거나, 벗어나는 이유와 확인 방법을 문서로 남기는 절차(deviation)를 밟습니다.
+
+지침을 지키는 것과 컴파일러를 믿어도 된다는 근거를 갖추는 것은 별개입니다. 자동차의 ISO 26262나 항공의 DO-178C를 따르는 제품이라면 컴파일러 버전과 옵션이 검증 기록에 묶여 있을 수 있습니다. `-std`를 바꾸는 일도 옵션 변경이므로 안전 담당자와 먼저 확인합니다.
+
+## 자주 보는 함정
+
+### 1. 새 기능과 `-std` 변경을 한 커밋에 넣기
+
+보드가 멈췄을 때 새로 쓴 `std::span` 탓인지 `operator new`가 바뀐 탓인지 알 수 없습니다. 커밋을 나눕니다.
+
+### 2. PC에서 되니 보드에서도 된다고 생각하기
+
+PC의 g++-16에는 `<mdspan>`도 `std::jthread`도 있습니다. 같은 GCC 계열이라도 라이브러리 버전과 빌드 설정이 다릅니다. `probe.sh`는 보드용 컴파일러로 돌립니다.
+
+### 3. 오래된 표준에 계속 머물기
+
+C++03에는 `nullptr`, `enum class`, `override`, `std::unique_ptr`, `std::array`, `static_assert`가 없습니다. 실수를 컴파일할 때 잡아 주는 기능들입니다. 컴파일러가 C++11을 지원하고 묶인 지침이 없다면 C++11까지는 올릴 이유가 충분합니다.
+
+### 4. 팀이 모르는 기능을 한꺼번에 열기
+
+`-std=c++20`을 켜는 순간 코루틴과 모듈까지 모두 쓸 수 있게 됩니다. 코루틴은 상태를 저장할 메모리를 [할당 함수로 얻으므로](https://eel.is/c++draft/dcl.fct.def.coroutine) 힙을 금지한 펌웨어에는 그냥 쓸 수 없습니다. 팀 규칙에 "지금 쓰기로 한 기능"을 적고 하나씩 늘립니다.
 
 ## 정리
 
-- C++17을 비교 baseline으로 둘 수 있지만 필요한 기능과 실제 target 지원을 먼저 확인합니다.
-- C++20 concepts·span, C++23 expected 등 필요한 기능은 실제 compiler와 library 조합으로 probe합니다.
-- 새 표준의 가치는 필요한 기능별로 판단하며 언어 mode만으로 library 지원을 가정하지 않습니다.
-- vendor 이름이나 대략적인 버전 상한보다 정확한 release·target·library 지원 표를 확인합니다.
-- 코딩 지침의 적용 판·도구 qualification·프로젝트 안전 근거를 구분하며, 언어 판이나 도구 이름만으로 인증 적합성을 판단하지 않습니다.
+| 상황 | 고를 표준 |
+| --- | --- |
+| 도는 펌웨어에 기능 하나가 필요함 | 그 기능이 처음 들어온 표준. 대신할 방법이 있으면 그대로 |
+| 새 프로젝트, 정해진 지침 없음 | C++17. `span`이나 concept을 쓰고 확인을 통과했다면 C++20 |
+| 코딩 지침이 있음 | 지침이 대상으로 삼은 표준 |
+| `expected` 하나 때문에 C++23을 고민함 | 지금 표준에 머물고 `tl::expected`를 씀. C++23의 다른 기능도 필요할 때만 올림 |
+
+- 라이브러리 기능은 매크로만 보지 말고 보드용 툴체인으로 링크해 크기와 로그를 봅니다.
+- 컴파일 오류보다 오류 없이 바뀌는 `operator new`, `u8` 문자열, 순서를 뒤집는 `==`를 먼저 찾습니다.
+- 문제가 생기면 `-std`만 바꾼 커밋을 되돌려 원인을 가립니다.
+
+## 1차 자료
+
+- C++ 초안의 호환성 부록: [C++11에서 바뀐 것](https://eel.is/c++draft/diff.cpp11), [C++14에서 바뀐 것](https://eel.is/c++draft/diff.cpp14), [C++17에서 바뀐 것](https://eel.is/c++draft/diff.cpp17) — 올릴 때 걸리는 코드의 공식 목록
+- [GCC의 C++ 지원 표](https://gcc.gnu.org/projects/cxx-status.html)와 [Clang의 지원 표](https://clang.llvm.org/cxx_status.html) — 언어 기능별 버전
+- [cppreference의 컴파일러 지원 표](https://en.cppreference.com/w/cpp/compiler_support) — 라이브러리 기능별 버전
+- GCC [14.2](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/C-Dialect-Options.html), [16.2](https://gcc.gnu.org/onlinedocs/gcc-16.2.0/gcc/C-Dialect-Options.html) 매뉴얼 — `-std` 값과 기본값, `-Waligned-new`
 
 ## 관련 항목
 
-- [Part 1-02: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — `-std=c++17` 등 표준 명시
-- [Part 2-10: Concepts (C++20)](/blog/embedded/embedded-cpp/part2-10-concepts) — C++20 핵심 기능
-- [Part 3-07: std::expected (C++23)](/blog/embedded/embedded-cpp/part3-07-expected) — Result type
-- AUTOSAR C++14 Guidelines — 인증 환경의 표준 subset
+- [Part 1-07: 링커 스크립트](/blog/embedded/embedded-cpp/part1-07-linker-scripts) — 이전 글. 커진 text가 플래시에 놓이는 방식
+- [Part 1-02: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — `-std`와 함께 정할 예외·RTTI 옵션
+- [Part 1-04: 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) — `size`와 `nm`으로 앞뒤 펌웨어 비교하기
+- [Part 3-01: 동적 할당 없는 C++](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — 힙 할당이 새어 나가는지 빌드에서 막는 방법
+- [Part 3-07: std::expected](/blog/embedded/embedded-cpp/part3-07-expected) — C++23을 켜면 얻는 결과 타입
 
 ## 다음 글 (Part 2 시작)
 
-[Part 2-01: RAII 기초](/blog/embedded/embedded-cpp/part2-01-raii-basics) — Modern C++의 가장 강력한 자원 관리 기법을 다룹니다. 정상적인 scope 이탈에서 소멸자가 자원을 정리하는 계약과, 강제 종료·reset 등 적용되지 않는 경계를 다룹니다.
+[Part 2-01: RAII 기초](/blog/embedded/embedded-cpp/part2-01-raii-basics) — 중간에 `return`이 끼어들어 센서 전원이 켜진 채 남는 문제를, 자원의 반납을 객체의 소멸자에 맡겨 풉니다.
