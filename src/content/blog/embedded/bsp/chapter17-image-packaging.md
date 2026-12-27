@@ -533,7 +533,7 @@ UBI가 가져가는 공간과 NAND의 블록 계산은 [Bootloader Ch 28](/blog/
 
 ## A/B 전환에서 배치가 책임지는 것
 
-이 글은 `bootable` 표시로 슬롯을 골랐습니다. 제품에서는 새 슬롯이 몇 번 실패하면 옛 슬롯으로 돌아가는 기능이 필요하고, 보통 U-Boot 환경 변수에 슬롯 이름과 시도 횟수를 적습니다. 전환 과정은 [Ch 18](/blog/embedded/bsp/chapter18-ota-recovery)에서 다루지만, 배치를 정하는 지금 결정할 것이 세 가지 있습니다.
+이 글은 `bootable` 표시로 슬롯을 골랐습니다. 제품에서는 새 슬롯이 몇 번 실패하면 옛 슬롯으로 돌아가는 기능이 필요하고, 보통 U-Boot 환경 변수에 슬롯 이름과 시도 횟수를 적습니다. 부트로더가 횟수를 세어 슬롯을 바꾸는 과정은 [Bootloader Ch 17](/blog/embedded/bootloader/chapter17-ab-update)에, 새 버전을 다른 슬롯에 설치하는 과정은 [Buildroot Ch 16](/blog/embedded/buildroot/chapter16-ota)에 있습니다. 배치를 정하는 지금 결정할 것이 세 가지 있습니다.
 
 - **환경 변수는 슬롯 밖에 둡니다.** U-Boot는 rootfs를 고르기 **전에** 슬롯 이름을 읽어야 합니다. 슬롯 안에 두면 어느 쪽을 읽을지부터 알 수 없고, 업데이트할 때 함께 지워집니다. 두 슬롯에 따로 두면 서로 다른 기록이 남아 어느 쪽으로 부팅할지도 어긋납니다.
 - **환경의 위치도 `layout.toml`에 적습니다.** 4번 카드처럼 GPT에 보이지 않는 영역이 겹치는 일을 막습니다.
@@ -925,7 +925,7 @@ sys.exit(failed)
 
 ## 다음 편 예고
 
-이제 두 슬롯이 제자리에 있습니다. [Ch 18](/blog/embedded/bsp/chapter18-ota-recovery)에서는 동작 중인 보드가 B 슬롯에 새 버전을 쓰고, 실패하면 A로 돌아오는 OTA와 현장 복구를 다룹니다.
+이제 두 슬롯이 제자리에 있습니다. [Ch 18](/blog/embedded/bsp/chapter18-ota-recovery)에서는 그 두 슬롯이 모두 부팅에 실패했을 때 보드가 어떻게 되는지 따라가고, 찾아가지 않고도 되살릴 수 있게 recovery를 준비합니다.
 
 ## 근거 자료
 
@@ -940,7 +940,7 @@ sys.exit(failed)
 ## 관련 항목
 
 - [Ch 16: RootFS 통합](/blog/embedded/bsp/chapter16-rootfs) — 여기서 파티션에 넣은 rootfs와 커널을 빌드 시스템으로 만드는 과정
-- [Ch 18: OTA와 Field Recovery](/blog/embedded/bsp/chapter18-ota-recovery) — 나눠 둔 슬롯을 업데이트와 복구에 쓰는 방법
+- [Ch 18: OTA와 Field Recovery](/blog/embedded/bsp/chapter18-ota-recovery) — 두 슬롯이 모두 실패했을 때 되살리는 방법
 - [Bootloader Ch 28: Flash Layout 설계](/blog/embedded/bootloader/chapter28-flash-layout) — i.MX 8M Mini의 카드 지도와 UBI가 가져가는 공간
 - [Bootloader Ch 13: U-Boot 환경 변수와 bootcmd](/blog/embedded/bootloader/chapter13-env-bootcmd) — 환경이 저장되는 형식과 사본을 두 개 두는 방법
 - [Buildroot Ch 7: 보드 Customize](/blog/embedded/buildroot/chapter07-board-customize) — `genimage`를 Buildroot의 마지막 단계에서 실행하기
