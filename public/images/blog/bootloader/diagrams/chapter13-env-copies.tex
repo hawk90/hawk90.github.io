@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Sources: U-Boot v2024.04
+%   env/env.c env_load(), env/common.c env_import(), env_set_default()
+%   common/autoboot.c bootdelay_process()
+\begin{tikzpicture}[blog,
+  bx/.style={cls, text width=46mm, minimum height=24mm, inner sep=5pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  alt2/.style={flow, dashed, draw=edgesc}
+]
+\node[bx, draw=absbord, fill=absfill] (def) at (0,0)
+  {\textbf{기본값}\\[3pt]U-Boot 바이너리 안\\[2pt]새로 빌드하면 바뀜};
+\node[bx, draw=hibord, fill=hifill] (ram) at (8.6,0)
+  {\textbf{RAM의 환경}\\[3pt]\texttt{printenv}가 보여 주고\\[2pt]\texttt{bootcmd}를 읽는 곳};
+\node[bx, draw=impbord, fill=impfill] (sto) at (17.2,0)
+  {\textbf{저장된 환경}\\[3pt]flash, eMMC, SD\\[2pt]새 U-Boot를 구워도 남음};
+
+\draw[flow] ([yshift=6mm]sto.west) -- node[lab, above]{부팅,\\[2pt]CRC 맞음} ([yshift=6mm]ram.east);
+\draw[flow] ([yshift=-6mm]ram.east) -- node[lab, below]{\texttt{saveenv}} ([yshift=-6mm]sto.west);
+\draw[alt2] ([yshift=6mm]def.east) -- node[lab, above]{부팅,\\[2pt]CRC 틀림} ([yshift=6mm]ram.west);
+\draw[flow] ([yshift=-6mm]def.east) -- node[lab, below]{\texttt{env default}} ([yshift=-6mm]ram.west);
+\draw[flow] (8.6,-3.0) -- node[lab, right=2mm]{\texttt{setenv}} (ram.south);
+\end{tikzpicture}
+\end{document}
