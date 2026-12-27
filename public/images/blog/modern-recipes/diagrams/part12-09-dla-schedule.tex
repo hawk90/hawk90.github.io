@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  bar/.style={rectangle, draw=#1, line width=0.4pt, minimum height=7mm, inner sep=0pt, anchor=west, font=\sffamily\footnotesize},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc},
+  sub/.style={font=\sffamily\scriptsize, text=mutec}
+]
+% 1 ms = 0.3 cm
+\draw[draw=focusc, dashed, line width=0.8pt] (9.99,-0.5) -- (9.99,8.0);
+\node[lbl, text=focusc] at (9.99,8.3) {다음 프레임 33.3 ms};
+% A
+\node[lbl, anchor=west, font=\sffamily\bfseries\footnotesize] at (-1.6,7.3) {A. 모두 GPU: 38 ms};
+\node[lbl, anchor=east] at (-0.3,6.5) {GPU};
+\node[bar=clibord, fill=clifill, minimum width=60mm] at (0,6.5) {자세 추정 20};
+\node[bar=impbord, fill=impfill, minimum width=54mm] at (6.0,6.5) {물체 검출 18};
+% B
+\node[lbl, anchor=west, font=\sffamily\bfseries\footnotesize] at (-1.6,5.3) {B. 검출 모델을 통째로 DLA로: 28 ms};
+\node[lbl, anchor=east] at (-0.3,4.5) {GPU};
+\node[lbl, anchor=east] at (-0.3,3.6) {DLA};
+\node[bar=clibord, fill=clifill, minimum width=60mm] at (0,4.5) {자세 추정 20};
+\node[bar=impbord, fill=impfill, minimum width=84mm] at (0,3.6) {물체 검출 28};
+% D
+\node[lbl, anchor=west, font=\sffamily\bfseries\footnotesize] at (-1.6,2.4) {D. 가운데 4 ms가 GPU에 남음: 38 ms};
+\node[lbl, anchor=east] at (-0.3,1.6) {GPU};
+\node[lbl, anchor=east] at (-0.3,0.7) {DLA};
+\node[bar=clibord, fill=clifill, minimum width=60mm] at (0,1.6) {자세 추정 20};
+\node[bar=impbord, fill=impfill, minimum width=12mm] at (6.0,1.6) {4};
+\node[bar=impbord, fill=impfill, minimum width=42mm] at (0,0.7) {앞부분 14};
+\node[bar=nodebord, fill=white, dashed, minimum width=30mm] at (4.2,0.7) {GPU를 기다림 10};
+\node[bar=impbord, fill=impfill, minimum width=42mm] at (7.2,0.7) {뒷부분 14};
+% axis
+\draw[draw=edgec, -{Stealth[length=2mm]}] (0,-0.1) -- (12.2,-0.1);
+\node[sub, anchor=west] at (12.3,-0.1) {시간};
+\end{tikzpicture}
+\end{document}
