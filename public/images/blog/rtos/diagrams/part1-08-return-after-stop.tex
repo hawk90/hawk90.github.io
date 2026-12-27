@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bar/.style={line width=0.5pt, font=\sffamily\footnotesize, text=inkc},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, anchor=east},
+  row/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west},
+  tmo/.style={draw=edgec, dashed, line width=0.5pt}
+]
+\newcommand{\blk}[6]{% x0 x1 y fill bord text
+  \draw[bar, draw=#5, fill=#4] (#1,#3-0.32) rectangle (#2,#3+0.32);
+  \node[font=\sffamily\footnotesize, text=inkc] at ({(#1+#2)/2},#3) {#6};}
+% panel 1
+\node[row] at (-2.6,1.0) {timeout 뒤 바로 give};
+\node[lab] at (-0.3,0) {bus 소유자};
+\node[lab] at (-0.3,-0.95) {DMA};
+\blk{0}{5}{0}{absfill}{absbord}{task A: 완료를 기다림}
+\blk{5}{8}{0}{impfill}{impbord}{task B}
+\blk{0.4}{7.4}{-0.95}{absfill}{absbord}{A의 전송}
+\blk{5.4}{8}{-1.65}{confill}{conbord}{B의 전송}
+\draw[tmo] (5,0.6) -- (5,-2.1);
+\node[font=\sffamily\footnotesize, text=conbord, anchor=west] at (8.2,-1.3) {두 전송이 겹침};
+\node[font=\sffamily\footnotesize, text=mutec, anchor=north] at (5,-2.1) {timeout};
+% panel 2
+\node[row] at (-2.6,-3.4) {DMA를 멈춘 뒤 give};
+\node[lab] at (-0.3,-4.4) {bus 소유자};
+\node[lab] at (-0.3,-5.35) {DMA};
+\blk{0}{5.7}{-4.4}{absfill}{absbord}{task A: 완료를 기다림, 멈춤}
+\blk{5.7}{8.7}{-4.4}{impfill}{impbord}{task B}
+\blk{0.4}{5.4}{-5.35}{absfill}{absbord}{A의 전송}
+\blk{6.1}{8.7}{-5.35}{impfill}{impbord}{B의 전송}
+\draw[tmo] (5,-3.8) -- (5,-5.85);
+\node[font=\sffamily\footnotesize, text=mutec, anchor=north] at (5,-5.85) {timeout};
+\draw[-{Stealth[length=2mm]}, draw=edgesc, line width=0.6pt] (0,-6.6) -- (9,-6.6);
+\node[font=\sffamily\footnotesize, text=mutec, anchor=west] at (9.1,-6.6) {시간};
+\end{tikzpicture}
+\end{document}

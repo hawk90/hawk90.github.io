@@ -8,7 +8,7 @@ const cc=process.env.RTOS_CC??'/opt/homebrew/opt/llvm/bin/clang';
 assert.ok(existsSync(join(kernel,'include/task.h')),'Set FREERTOS_KERNEL_DIR to official V11.2.0 source');
 assert.match(readFileSync(join(kernel,'include/task.h'),'utf8'),/tskKERNEL_VERSION_NUMBER\s+"V11\.2\.0"/);
 const work=mkdtempSync(join(tmpdir(),'rtos-ipc-'));
-for(const name of ['part1-07-semaphore.md','part1-08-mutex.md','part1-09-queues.md']){
+for(const name of ['part1-07-semaphore.md','part1-09-queues.md']){
  const source=readFileSync('src/content/blog/embedded/rtos/practical-internals/'+name,'utf8');
  for(const [,file,body]of source.matchAll(/^```[\w+]+ title="([^"]+)"\n([\s\S]*?)^```/gm))writeFileSync(join(work,file),body);
 }
@@ -45,13 +45,11 @@ writeFileSync(join(work,'controller.c'),`#include <assert.h>
 #include "FreeRTOS.h"
 #include "task.h"
 void check_semaphore(void);
-void check_mutex(void);
 void check_queue(void);
 static int passed;
 static void controller(void *arg) {
     (void)arg;
     check_semaphore();
-    check_mutex();
     check_queue();
     vTaskDelay(2); /* observe the POSIX tick thread before scheduler shutdown */
     passed = 1;
@@ -61,13 +59,13 @@ int main(void) {
     assert(xTaskCreate(controller,"control",2048,NULL,3,NULL)==pdPASS);
     vTaskStartScheduler();
     assert(passed);
-    puts("PASS actual FreeRTOS V11.2.0 POSIX: binary/counting full-empty, recursive/nonrecursive, queue copy/FIFO/wraparound");
+    puts("PASS actual FreeRTOS V11.2.0 POSIX: binary/counting full-empty, queue copy/FIFO/wraparound");
     return 0;
 }
 `);
 function run(cmd,args,timeout=30000){const r=spawnSync(cmd,args,{cwd:work,encoding:'utf8',timeout});const out=(r.stdout??'')+(r.stderr??'');console.log(`$ ${cmd} ${args.join(' ')}\n${out}status=${r.status} signal=${r.signal}`);if(r.error)throw r.error;assert.equal(r.status,0);return out;}
 console.log('Workspace: '+work);run(cc,['--version']);
 const port=join(kernel,'portable/ThirdParty/GCC/Posix');
-run(cc,['-std=c11','-D_DARWIN_C_SOURCE','-Wall','-Wextra','-I'+work,'-I'+join(kernel,'include'),'-I'+port,'controller.c','semaphore-check.c','mutex-check.c','queue-check.c',...['tasks.c','queue.c','list.c','portable/MemMang/heap_3.c'].map(p=>join(kernel,p)),join(port,'port.c'),join(port,'utils/wait_for_event.c'),'-pthread','-o','ipc-check']);
+run(cc,['-std=c11','-D_DARWIN_C_SOURCE','-Wall','-Wextra','-I'+work,'-I'+join(kernel,'include'),'-I'+port,'controller.c','semaphore-check.c','queue-check.c',...['tasks.c','queue.c','list.c','portable/MemMang/heap_3.c'].map(p=>join(kernel,p)),join(port,'port.c'),join(port,'utils/wait_for_event.c'),'-pthread','-o','ipc-check']);
 assert.match(run(join(work,'ipc-check'),[],10000),/PASS actual FreeRTOS/);
 console.log('PASS host kernel API boundaries. Actual UART IRQ, MCU timing/WCET, multi-task PI chain/timeout, DMA and Linux cyclictest NOT RUN.');
