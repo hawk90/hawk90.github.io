@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  ok/.style={draw=absbord, fill=absfill, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=2.5cm, minimum height=1.25cm, inner sep=4pt},
+  bad/.style={ok, draw=hibord, fill=hifill},
+  skip/.style={ok, draw=edgec, fill=white, dashed},
+  res/.style={ok, draw=clibord, fill=clifill!60, text width=3.6cm},
+  flow/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt},
+  lab/.style={font=\sffamily\small, text=inkc},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west}
+]
+\node[ttl] at (-1.4,1.35) {세미콜론으로 이음: 실패해도 다음 명령을 실행};
+\node[ok]  (a1) at (0,0) {\texttt{dhcp}\\성공};
+\node[bad] (a2) at (4.0,0) {\texttt{tftp Image}\\파일 없음};
+\node[ok]  (a3) at (8.0,0) {\texttt{booti}\\실행됨};
+\node[bad, text width=3.6cm] (a4) at (12.7,0) {메모리에 남은\\옛 커널로 부팅};
+\draw[flow] (a1) -- (a2); \draw[flow] (a2) -- (a3); \draw[flow] (a3) -- (a4);
+\node[ttl] at (-1.4,-1.85) {\&\& 로 묶고 || 로 대비: 실패하면 저장 장치로};
+\node[ok]   (b1) at (0,-3.2) {\texttt{dhcp}\\성공};
+\node[bad]  (b2) at (4.0,-3.2) {\texttt{tftp Image}\\파일 없음};
+\node[skip] (b3) at (8.0,-3.2) {\texttt{booti}\\건너뜀};
+\node[res]  (b4) at (12.7,-3.2) {저장 장치에 있는\\커널로 부팅};
+\draw[flow] (b1) -- (b2);
+\draw[flow] (b2.south) -- ++(0,-0.65) -| (b4.south);
+\end{tikzpicture}
+\end{document}
