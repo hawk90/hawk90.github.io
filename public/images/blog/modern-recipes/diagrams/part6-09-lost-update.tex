@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+
+\node[anchor=east] at (-0.3,4.0) {수신 인터럽트};
+\node[anchor=east] at (-0.3,2.4) {처리 task};
+\node[anchor=east] at (-0.3,0.8) {메모리의 pending};
+
+% ISR
+\draw[draw=clibord, fill=clifill] (4.6,3.5) rectangle (8.4,4.5);
+\node at (6.5,4.0) {3을 읽고 4를 저장};
+
+% task, split by the interrupt
+\draw[draw=conbord, fill=confill] (0,1.9) rectangle (4.2,2.9);
+\node at (2.1,2.4) {3을 읽음};
+\draw[draw=conbord, fill=confill] (8.8,1.9) rectangle (13.0,2.9);
+\node at (10.9,2.4) {3에서 1을 빼 2를 저장};
+\draw[draw=mutec, dashed, line width=0.6pt] (4.2,2.4) -- (8.8,2.4);
+
+% memory value
+\draw[draw=nodebord, fill=neutfill] (0,0.4) rectangle (7.6,1.2);
+\node at (3.8,0.8) {3};
+\draw[draw=nodebord, fill=neutfill] (7.6,0.4) rectangle (12.2,1.2);
+\node at (9.9,0.8) {4};
+\draw[draw=focusc, fill=white, line width=0.9pt] (12.2,0.4) rectangle (14.6,1.2);
+\node[text=focusc] at (13.4,0.8) {2};
+\node[anchor=north, text=focusc] at (13.4,0.25) {맞는 값은 3};
+
+\draw[->, draw=mutec, line width=0.7pt] (0,-0.5) -- (14.6,-0.5);
+\node[anchor=north, text=mutec] at (7.3,-0.6) {시간};
+\end{tikzpicture}
+\end{document}
