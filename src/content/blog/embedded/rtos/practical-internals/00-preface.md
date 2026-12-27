@@ -142,7 +142,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 3-04 | [Priority Inversion 문제](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) | 원인, 사례, Mars Pathfinder |
 | 3-05 | [Priority Inheritance 구현](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) | 상속·복원 시점·여러 mutex |
 | 3-06 | [Priority Ceiling Protocol](/blog/embedded/rtos/practical-internals/part3-06-priority-ceiling) | original·immediate ceiling |
-| 3-07 | [큐 내부 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) | Ring buffer, 복사 vs 참조 |
+| 3-07 | [큐 내부 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) | ring 위치, 대기 목록, 멈춘 큐 읽기 |
 | 3-08 | [Event Group 구현](/blog/embedded/rtos/practical-internals/part3-08-event-group) | 비트 플래그, AND/OR 대기 |
 | 3-09 | [ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) | FromISR 패턴, 지연 처리 |
 | 3-10 | [데드락 탐지와 회피](/blog/embedded/rtos/practical-internals/part3-10-deadlock) | wait-for graph·lock ordering·timeout |
