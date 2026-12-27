@@ -312,7 +312,21 @@ Thread 3 (Thread 0xffff94b4f180 (LWP 12931)):
 ...
 ```
 
-`info registers pc sp x0 x30`은 arm64 레지스터 이름입니다. x86-64라면 `rip rsp rdi`로 바꿉니다. 실행 파일이 core와 맞는지는 GDB가 build-id로 검사해 `core file may not match specified executable file` 경고를 냅니다(Ch 2). 자동화에서는 이 문자열을 찾아 보고서를 실패로 표시하면 됩니다.
+`info registers pc sp x0 x30`은 arm64 레지스터 이름입니다. x86-64라면 `rip rsp rdi`로 바꿉니다.
+
+실행 파일이 core와 맞는지는 GDB의 경고로 판단하지 않습니다. GDB 16.3의 `core file may not match specified executable file` 경고는 build-id가 다르고 **파일 이름도 다를 때만** 나옵니다. [Ch 2](/blog/tools/debugging/postmortem/chapter02-elf-core-format#build-id-매칭)에서 경고가 나온 것은 `server2`라는 다른 이름을 줬기 때문입니다. CI가 만든 다른 버전처럼 이름이 같으면 이 문자열 없이 틀린 스택이 나올 수 있습니다. 그래서 GDB를 부르기 전에 build-id를 직접 비교합니다.
+
+```bash
+exe_id=$(readelf -n "$EXE" | awk '/Build ID:/ {print $3}')
+[[ -n "$exe_id" ]] || { echo "no build-id in $EXE" >&2; exit 3; }
+core_ids=$(eu-unstrip -n --core "$CORE" | awk '{sub(/@.*/, "", $2); print $2}')
+grep -qxF "$exe_id" <<< "$core_ids" || {
+    echo "build-id of $EXE is not in $CORE" >&2
+    exit 3
+}
+```
+
+`postmortem.sh`의 `export DEBUGINFOD_URLS` 줄 앞에 넣습니다. `coredump_filter`의 비트 4를 끈 core에는 build-id가 없으므로 맞는 실행 파일을 줘도 여기서 멈춥니다. 이 조각은 Ch 2에 실은 `readelf`와 `eu-unstrip`의 출력을 넣어 시험했고, 위의 보고서를 만들 때는 없었습니다.
 
 ## minidump — 클라이언트 분포
 
