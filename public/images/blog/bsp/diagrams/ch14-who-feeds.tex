@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  who/.style={cls, draw=absbord, fill=absfill, minimum width=40mm, minimum height=17mm},
+  gap/.style={cls, draw=warnbord, fill=warnfill, minimum width=40mm, minimum height=17mm},
+  sees/.style={cls, draw=okbord, fill=okfill, minimum width=40mm, minimum height=15mm},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, align=right, anchor=east}
+]
+
+\node[lab] at (-2.4, 0)    {신호를 보내는 쪽};
+\node[lab] at (-2.4, -2.4) {멈추면 reset되는 대상};
+
+\node[who] (a) at (0, 0)    {\textbf{SPL, U-Boot}\\[2pt]1초마다};
+\node[gap] (b) at (4.7, 0)  {\textbf{커널}\\[2pt]아무도 열지 않으면\\[2pt]끝없이 대신 보냄};
+\node[who] (c) at (9.4, 0)  {\textbf{systemd}\\[2pt]\texttt{RuntimeWatchdogSec}};
+
+\node[sees] (a2) at (0, -2.4)   {부트로더};
+\node[sees] (b2) at (4.7, -2.4) {커널만};
+\node[sees] (c2) at (9.4, -2.4) {커널과 systemd};
+
+\draw[arr] (a) -- (b);
+\draw[arr] (b) -- (c);
+
+\node[cls, draw=prpbord, fill=prpfill, minimum width=40mm, minimum height=17mm] (d) at (9.4, -5.2)
+  {\textbf{서비스}\\[2pt]\texttt{WatchdogSec}\\[2pt]systemd에 신호를 보냄};
+\draw[arr] (d.north) -- node[right, font=\sffamily\footnotesize, text=mutec] {끊기면 재시작} (c2.south);
+
+\node[font=\sffamily\footnotesize, text=warnbord, align=center] at (4.7, -5.2)
+  {여기 머물면 앱이 멈춰도\\[2pt]보드는 그대로입니다};
+\draw[alt, draw=warnbord] (4.7, -4.6) -- (b2.south);
+
+\end{tikzpicture}
+\end{document}
