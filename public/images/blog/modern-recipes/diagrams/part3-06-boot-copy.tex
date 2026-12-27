@@ -1,0 +1,44 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  cell/.style={rectangle, line width=0.4pt, minimum width=46mm, inner sep=0pt, align=center, font=\footnotesize, anchor=north west},
+  keep/.style={cell, draw=black!45, fill=black!6},
+  copy/.style={cell, draw=hibord, fill=hifill},
+  zero/.style={cell, draw=okbord, fill=okfill},
+  free/.style={cell, draw=black!45, fill=white},
+  addr/.style={font=\ttfamily\scriptsize, text=black!65},
+  name/.style={font=\bfseries},
+  act/.style={font=\footnotesize, fill=white, inner sep=2pt},
+  flow/.style={-{Stealth[length=2.2mm]}, line width=0.8pt, draw=hibord}
+]
+\node[name] at (2.3, 0.6) {플래시};
+\node[keep, minimum height=12mm] at (0, 0) {.isr\_vector};
+\node[keep, minimum height=12mm] at (0,-1.2) {.text, .rodata};
+\node[keep, minimum height=10mm] at (0,-2.4) {.init\_array};
+\node[copy, minimum height=12mm] at (0,-3.4) {.data의 초기값\\[2pt]0x5EED1234};
+\node[addr, anchor=east] at (-0.15, -0.05) {0x08000000};
+\node[addr, anchor=east] at (-0.15, -1.2) {0x08000040};
+\node[addr, anchor=east] at (-0.15, -2.4) {0x080002d4};
+\node[addr, anchor=east] at (-0.15, -3.4) {\_sidata 0x080002d8};
+\node[name] at (11.3, 0.6) {SRAM};
+\node[free, minimum height=22mm] at (9, 0) {heap과 스택};
+\node[zero, minimum height=12mm] at (9,-2.2) {.bss\\[2pt]s\_sensor, zero\_area};
+\node[copy, minimum height=12mm] at (9,-3.4) {.data\\[2pt]boot\_magic};
+\node[addr, anchor=west] at (13.75, -0.05) {\_estack 0x20020000};
+\node[addr, anchor=west] at (13.75, -2.2) {\_ebss 0x20000028};
+\node[addr, anchor=west] at (13.75, -3.4) {\_edata, \_sbss 0x20000004};
+\node[addr, anchor=west] at (13.75, -4.6) {\_sdata 0x20000000};
+\draw[flow] (4.6,-0.6) -- (9,-0.6);
+\node[act] at (6.8,-0.6) {리셋: MSP = \_estack};
+\draw[flow] (4.6,-4.0) -- (9,-4.0);
+\node[act] at (6.8,-4.0) {1. 값을 복사};
+\draw[flow] (7.6,-2.8) -- (9,-2.8);
+\node[act] at (6.7,-2.8) {2. 0으로 채움};
+\end{tikzpicture}
+\end{document}
