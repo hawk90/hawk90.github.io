@@ -106,7 +106,7 @@ M2 Pro의 성능 코어는 L1 데이터 캐시 128 KB, 네 코어가 나눠 쓰�
 | 1-04 | [통계적 분석](/blog/embedded/performance-engineering/part1-04-statistics) | 평균, 분산, 백분위수, 히스토그램 |
 | 1-05 | [실시간 성능 분석](/blog/embedded/performance-engineering/part1-05-realtime) | 데드라인을 가끔 놓칠 때 기록할 것, 최악을 만들어 재고 계산과 맞추기 |
 | 1-06 | [벤치마킹 기초](/blog/embedded/performance-engineering/part1-06-benchmark) | 재현성·warmup·노이즈 제거 |
-| 1-07 | [성능 모델링](/blog/embedded/performance-engineering/part1-07-modeling) | Amdahl의 법칙, roofline model |
+| 1-07 | [성능 모델링](/blog/embedded/performance-engineering/part1-07-modeling) | SIMD와 코어를 늘리기 전에 상한 계산(Amdahl의 법칙, Roofline) |
 | 1-08 | [프로파일링 개요](/blog/embedded/performance-engineering/part1-08-profiling-overview) | Sampling vs instrumentation |
 
 ### Part 2: CPU & Microarchitecture (10편)
