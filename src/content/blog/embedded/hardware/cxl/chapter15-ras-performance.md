@@ -2,7 +2,7 @@
 title: "Ch 15: RAS·Performance·Compliance — 운용·검증의 마지막 단계"
 slug: "embedded/hardware/cxl/chapter15-ras-performance"
 date: 2026-05-16T09:15:00
-description: "CXL RAS(event log·poison·CVME·viral), spec의 성능 목표, compliance 시험과 ndctl 운용 명령."
+description: "CXL RAS(event log·poison·CVME·viral), 공개된 성능 목표, compliance 시험과 ndctl 운용 명령."
 series: "CXL 4.0 Internals"
 seriesOrder: 15
 tags: [cxl, ras, compliance, performance, cvme]
@@ -12,24 +12,25 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 한 줄 요약
 
-> **"CXL 운용의 마지막 단계는 *RAS*(event log·poison·CVME·viral), *성능 목표*(spec §13), *compliance*(spec §14)입니다."** — RAS는 PCIe 위에 coherency·메모리용 기능을 더한 구조이고, spec은 컴포넌트별 지연 목표를 권고하며, compliance 장이 상호운용성 시험을 정의합니다. 시리즈의 마무리 장입니다.
+> **"CXL 운용의 마지막 단계는 *RAS*(event log·poison·CVME·viral), *성능 목표*, *compliance*입니다."** — RAS는 PCIe 위에 coherency·메모리용 기능을 더한 구조이고, CXL은 2.0·3.0 시기 자료에서 메모리 접근의 지연 목표를 제시했으며, 컨소시엄은 시험 행사에서 상호운용성을 확인합니다. 시리즈의 마무리 장입니다.
 
 [Ch 14](/blog/embedded/hardware/cxl/chapter14-security)에서 *보안*을 봤습니다. 마지막 장은 *RAS·Performance·Compliance*입니다.
 
-규범과 목표 수치는 [CXL 3.1 §12~14](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf), 구현은 Linux v6.12와 ndctl v81을 기준으로 설명합니다. RAS 쪽은 QEMU 11.1.3의 QMP 오류 주입으로 Debian 13 arm64 게스트(최초 커널 6.12.116·재검증 6.12.118)에서 실제로 돌렸고, 지연·대역폭과 compliance 시험은 하드웨어가 없어 돌리지 않았습니다. 자동차 정비로 치면 이 장은 경고등(event), 부품 결함 기록(poison), 주행 성능 기준(§13), 차량 검사(§14)를 차례로 봅니다.
+RAS 기능은 컨소시엄의 [CXL 3.1 RAS 백서](https://computeexpresslink.org/wp-content/uploads/2024/08/An-Overview-of-RAS-for-Compute-Express-Link-3.1-Whitepaper.pdf), 목표 수치는 [CXL 소개 논문](https://arxiv.org/abs/2306.11227), 구현은 Linux v6.12와 ndctl v81을 기준으로 설명합니다. RAS 쪽은 QEMU 11.1.3의 QMP 오류 주입으로 Debian 13 arm64 게스트(최초 커널 6.12.116·재검증 6.12.118)에서 실제로 돌렸고, 지연·대역폭과 compliance 시험은 하드웨어가 없어 돌리지 않았습니다. 자동차 정비로 치면 이 장은 경고등(event), 부품 결함 기록(poison), 주행 성능 기준(지연 목표), 차량 검사(compliance)를 차례로 봅니다.
 
 ## RAS 기능 목록
 
-CXL 3.1 §12는 PCIe RAS에 coherency·메모리 기능을 더해 설명합니다. 아래는 이 판의 Table 12-1을 발췌한 것이며, 모든 CXL 세대·모드에 그대로 적용하는 표는 아닙니다.
+CXL은 PCIe의 오류 처리에 coherency·메모리용 기능을 더합니다. 공개 자료에서 확인한 기능을 막으려는 문제별로 정리하면 다음과 같습니다.
 
-| 기능 | CXL.io | CXL.cache·CXL.mem |
-|------|------|-----------|
-| Link CRC·Retry | 필수 | 필수 |
-| Link Retraining·Recovery | 필수 | 필수 |
-| Data Poisoning | 필수 | 필수 |
-| Viral | 해당 없음 | 필수 (§12.4) |
-| CXL Isolation | 해당 없음 | 선택 (§12.3) |
-| eDPC | 선택 | CXL.io 기능 활용. ERR_FATAL·ERR_NONFATAL로 알려 eDPC를 걸 수 있음 |
+| 기능 | 막으려는 문제 | 적용 범위 | 근거 |
+|------|------|------|------|
+| Link CRC·Retry | 링크에서 깨진 flit | 모든 프로토콜. 단, 68B flit에서 CXL.io는 flit CRC를 무시하고 TLP·DLLP 자체의 CRC를 씀 | 소개 논문 3.2·6.1절 |
+| 프로토콜 오류 보고 | 오류를 host가 모르는 것 | CXL.io 메시지로 전달해 AER의 internal error로 기록 | [FMS 2023 튜토리얼](https://computeexpresslink.org/wp-content/uploads/2023/12/CXL_FMS-2023-Tutorial_FINAL.pdf) 66쪽 |
+| Data Poisoning | 손상된 줄을 정상 data로 쓰는 것 | 손상됐거나 의심되는 data에 표시 | RAS 백서 5.6절 |
+| Viral | 손상된 data가 영구 저장소까지 퍼지는 것 | CXL.cache·CXL.mem만. 모든 장치가 지원하고, 켤지는 시스템 정책 | RAS 백서 5.5절 |
+| CXL Isolation | 예고 없이 빠진 장치를 기다리는 것 | root port 지원과 소프트웨어 변경이 필요 | FMS 2023 튜토리얼 60쪽 |
+
+대부분의 오류는 poison으로 충분합니다. Viral은 virtual hierarchy 전체가 reset을 거치므로, 플랫폼의 장치가 poison을 모두 올바르게 다룬다고 보장할 수 없을 때 켭니다(RAS 백서 5.5절).
 
 QEMU 게스트에서 `cxl-inject-uncorrectable-errors`로 CXL.mem 데이터 ECC 오류를 넣었을 때, 기본 AER mask 상태에서는 장치 status는 설정되지만 host AER 경로로 전달되지 않았고, internal error mask를 `setpci`로 푼 뒤에는 `frozen state error detected, disable CXL.mem` → link reset → `restart CXL.mem after slot reset` → `device recovery successful` 순서로 복구됐습니다. 이 경우에는 사용 중인 DAX/System RAM region이 없었으므로 callback·reset·driver 재등록 성공을 실제 메모리 data 보존과 구분합니다. 소스 경로와 로그는 [Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver)의 `cxl_error_detected()` 절에 있습니다.
 
@@ -102,72 +103,64 @@ cxl list -m mem0 -L -u
 
 이번 guest에서는 Injected DPA `0x2000`을 지운 뒤 Internal `0x1000`/128 B가 남았고, `0x1000`을 지우자 `0x1040`/64 B만 남았습니다. 마지막 `0x1040` 삭제 뒤 목록이 비었습니다. 잘못 정렬된 `0x2001`과 장치 용량 밖 `0x10000000`의 debugfs 주입은 각각 `EINVAL`로 거절됐습니다. 이 검증은 사용 중인 region이 없는 전용 guest에서 수행했습니다.
 
-### Late Poison
+### Poison이 있는데 event가 없을 수 있다
 
-Late Poison은 *링크 계층*의 기능입니다(§4.3.6.3). 데이터 메시지의 헤더를 이미 보낸 뒤에 오류를 알게 되면, Poison 하위 타입의 Error Control 메시지로 *아직 보내는 중인 데이터 메시지*에 poison을 표시합니다. 최대 8개의 활성 메시지 중 하나를 offset으로 지정합니다. 수신 측이 데이터를 다 받기 전에 전달하는 구현이면, 이미 넘어간 데이터는 보장 밖이고 표시 이후의 데이터에만 poison이 적용됩니다.
+RAS 백서 5.6절은 poison을 *처음 발견했을 때나 소비할 때만* 기록하고, 전달할 때는 기록하지 않는다고 설명합니다. 이미 poison으로 표시된 줄을 읽으면 장치는 data와 함께 poison 표시를 보내지만 event를 새로 남기지는 않습니다. host가 poison이 붙은 data를 write한 경우에도 원인이 장치에 있지 않으므로 media·DRAM event가 생기지 않고, 장치가 poison list를 지원하면 목록에만 올라갑니다(5.6.1.1절). 줄의 일부만 새로 쓰는 partial write로는 poison이 지워지지 않습니다. 장치는 그 write가 깨진 비트를 고쳤는지 알 수 없어 줄 전체를 poison으로 남겨 둡니다(같은 절). 그래서 event log가 조용해도 poison list를 따로 확인합니다.
 
 ## CVME — Corrected Volatile Memory Error
 
-*CVME*는 *휘발성 메모리에서 정정된 오류*입니다(spec Table 1-1 용어). 3.1에는 *Advanced Programmable CVME Threshold* 기능이 있어, 카운터가 임계값을 넘으면 디바이스가 이벤트 레코드를 만듭니다.
+*CVME*는 *휘발성 메모리에서 정정된 오류*입니다. RAS 백서 3.2절에 따르면 3.1 전에는 Set Alert Configuration 명령으로 HDM 전체에 임계값 하나만 둘 수 있었습니다. 3.1은 선택 기능으로 *Advanced Programmable CVME Threshold*를 더했습니다. 카운터가 임계값을 넘으면 디바이스가 이벤트 레코드를 만들며, 심각도를 Informational·Warning·Failure로 나눠 임계값을 둘 수 있습니다.
 
 | 카운터 단위 (3.1) | 내용 |
 |------|------|
-| Full HDM Range | 디바이스 HDM 전체에 카운터 하나. 모든 메모리 디바이스가 지원(Set Alert Configuration) |
-| Per Memory Media FRU | 지원 flag가 있는 경우 DIMM 등 memory media FRU마다 카운터 |
-| Per Rank | 지원 flag가 있는 경우 rank마다 카운터 |
+| Full HDM Range | 디바이스 HDM 전체에 카운터 하나 |
+| Per Memory Media FRU | DIMM 등 memory media FRU(field replaceable unit)마다 카운터. 장치가 FRU로 나뉜 경우에만 |
+| Per Rank | rank마다 카운터 |
+
+단위를 나누면 어느 DIMM에서 오류가 느는지 바로 보입니다. 다만 DIMM이나 rank마다 *서로 다른* 임계값을 둘 수는 없습니다. 이 기능을 켜면 Set Alert Configuration으로 정한 임계값과 장치에 미리 들어 있던 임계값은 자동으로 꺼집니다. 기존 경고에 기대던 감시 도구가 있다면 새 임계값도 함께 설정합니다.
 
 [CXL 4.0 백서](https://computeexpresslink.org/wp-content/uploads/2025/11/CXL_4.0-White-Paper_FINAL.pdf)는 4.0의 메모리 RAS 개선으로 고급 CVME 보고, patrol scrub 주기의 세분화된 오류 검출과 event 생성을 꼽습니다. PPR 쪽 변화는 [Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features)에서 다뤘습니다.
 
 ndctl v81 `cxl-list` 문서의 `--health` 예에는 `ext_corrected_volatile`(예: `"warning"`)과 `volatile_errors` 같은 health 필드가 있습니다.
 
-## Performance Considerations (spec §13)
+## Performance Considerations
 
-spec 13장은 성능 속성과 권고 지연 목표를 둡니다. 3.1 Table 13-1은 x16 링크의 "Total Bandwidth per link"를 적는데, 값은 `64 GT/s × 16 ÷ 8 = 128 GB/s`처럼 한 방향 raw rate의 산술값과 같습니다.
+성능을 볼 때는 링크가 낼 수 있는 대역폭과 장치가 지켜야 할 지연 목표를 나눠 봅니다. x16 링크의 한 방향 raw 대역폭은 `64 GT/s × 16 ÷ 8 = 128 GB/s`처럼 계산합니다. 소개 논문 6.3절도 32 GT/s에 64 GB/s, 64 GT/s에 128 GB/s를 씁니다.
 
-| 링크 | Total Bandwidth per link (Table 13-1) |
-|------|------|
-| 16 GT/s | 32 GB/s |
-| 32 GT/s | 64 GB/s |
-| 64 GT/s | 128 GB/s |
+실제로 data가 쓰는 몫은 이보다 작습니다. 같은 절의 계산을 32 GT/s·68B flit에 적용하면 다음과 같습니다.
 
-실제 대역폭은 프로토콜과 payload 크기에 달려 있고, spec의 표 각주는 CXL.cache·CXL.mem에서 60~90% 효율을 예상합니다. 이 범위는 프로토콜 효율에 관한 예상이며 측정 결과나 제품의 최소 보장치가 아닙니다.
-
-권고 지연 목표(Table 13-2). 아무 일도 없는 시스템에서 컴포넌트 핀 기준으로 잰 평균이고, x16·64 GT/s·IDE 끔이 전제입니다.
-
-주소는 무작위로 분산하며, 한 요청의 응답을 받은 다음 요청을 보냅니다. 따라서 CPU의 load-to-use 지연, 부하가 있을 때의 p99, switch를 포함한 전체 왕복 지연을 이 수치와 직접 비교하면 안 됩니다.
-
-| 컴포넌트 | 받는 메시지 → 보내는 메시지 | 목표 |
+| 단계 | 계산 | 결과 |
 |------|------|------|
-| Type 1·2 (CXL.cache) | H2D Snoop (miss) → D2H Snoop Response | 90~150 ns |
-| Type 1·2 (CXL.cache) | H2D WritePull → D2H Data | 65 ns |
-| Type 3 DDR (CXL.mem) | M2S MemRd → S2M DRS MemData | 80 ns |
-| Type 3 DDR (CXL.mem) | M2S MemWr → S2M NDR Cmp | 40 ns |
-| Host | S2M BISnp → M2S BIRsp | 90 ns |
+| raw 대역폭 | 32 GT/s × 16 ÷ 8 | 64 GB/s |
+| 링크 효율(sync header 끔) | × 0.939 | 60.1 GB/s |
+| 100% read에서 header slot을 뺀 몫 | × 8/9 | 53.4 GB/s |
 
-Type 3 목표는 DDR DIMM에 견줄 만한 단순·소형·저전력 DRAM 디바이스를 상정한 값입니다. WritePull은 보낼 데이터가 이미 출력 버퍼에 준비된 조건이며, Host BISnp 목표는 host가 해당 cache line을 캐시에 갖고 있지 않은 단순한 경우입니다. 느린 미디어나 pooled·multi-port 디바이스에 같은 목표를 강제할 수는 없습니다. 실제 디바이스의 측정값은 [Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)의 MICRO 2023 결과와, direct·switch·pool의 공개 측정값을 모은 [Embedded Performance Engineering 3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)를 보세요.
+논문은 마지막 값을 53.5 GB/s로 적습니다. 256B flit에서는 링크 효율이 15/16입니다. 이 값은 프로토콜 효율에서 나온 상한이며 제품의 최소 보장치가 아닙니다.
 
-spec은 이와 함께 디바이스가 CDAT로 지연·대역폭을 보고하고, *QoS Telemetry*(§3.3.4)로 host가 요청 속도를 조절할 수 있다고 설명합니다.
+지연은 논문 6.1절이 CXL의 목표값을 인용합니다. DRAM·HBM을 대상으로 한 CXL.mem 접근은 80 ns, snoop 응답은 50 ns입니다. 논문이 근거로 든 자료는 2020~2022년에 나온 CXL 2.0·3.0 것이므로, 3.1 이후에도 같은 목표라고 볼 수는 없습니다. 둘 다 pin-to-pin, 곧 요청이 장치 핀에 들어가서 응답이 나올 때까지의 시간입니다. CPU의 load-to-use 지연, 부하가 있을 때의 p99, switch를 포함한 전체 왕복 지연을 이 수치와 직접 비교하면 안 됩니다. 컨소시엄도 [CXL 4.0 웨비나 Q&A](https://computeexpresslink.org/blog/introducing-the-cxl-4-0-specification-webinar-qa-recap-4386/)의 Q4에서 실제 성능은 설계·구성·traffic에 달려 있다고 답합니다. 실제 디바이스의 측정값은 [Ch 8](/blog/embedded/hardware/cxl/chapter08-cxl-mem)의 MICRO 2023 결과와, direct·switch·pool의 공개 측정값을 모은 [Embedded Performance Engineering 3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)를 보세요.
+
+운용 중에 쓰는 정보는 두 가지입니다. 디바이스는 CDAT로 자기 지연·대역폭을 보고하고(소개 논문 4.3절), CXL.mem 응답의 DevLoad 필드로 현재 부하를 알립니다. host는 DevLoad를 보고 요청 속도를 조절합니다(4.1절).
 
 ## CHMU — Hot-Page Monitoring Unit (CXL 3.2)
 
-CXL 3.2 발표문은 *메모리 tiering을 위한 CXL Hot-Page Monitoring Unit(CHMU)*을 새 기능으로 꼽습니다.
+CXL 3.2 발표문은 *메모리 tiering을 위한 CXL Hot-Page Monitoring Unit(CHMU)*을 새 기능으로 꼽습니다. [컨소시엄의 3.x 웨비나 자료](https://computeexpresslink.org/wp-content/uploads/2025/02/CXL_Q1-2025-Webinar-Presentation_FINAL.pdf) 16·17쪽에 따르면 CHMU는 메모리 장치 안에서 DPA 단위로 접근을 세고, 정해진 기간 동안 임계값을 넘긴 단위를 hotlist로 소프트웨어에 알립니다. CPU cache에서 끝난 접근은 세지 않으므로 실제로 장치까지 온 접근만 보입니다.
 
-3.2 규격 본문은 열람하지 않았으므로 CHMU의 레지스터 구조는 다루지 않습니다. 이 시리즈의 환경에서는 CHMU를 구성하거나 사용하지 않았습니다. 고정한 Linux v6.12 `drivers/cxl/`에서 `chmu`를 대소문자 구분 없이 검색하면 0건이고, 이번 QEMU Type3의 QOM property에도 CHMU 이름의 항목은 없습니다. 이 이름 검색을 모든 kernel·vendor 구현의 기능 지원 여부로 일반화하지 않습니다. 티어별 배치의 배경은 [HBM Ch 8](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage)을 참고하세요.
+레지스터 구조는 이 글에서 다루지 않습니다. 이 시리즈의 환경에서는 CHMU를 구성하거나 사용하지 않았습니다. 고정한 Linux v6.12 `drivers/cxl/`에서 `chmu`를 대소문자 구분 없이 검색하면 0건이고, 이번 QEMU Type3의 QOM property에도 CHMU 이름의 항목은 없습니다. 이 이름 검색을 모든 kernel·vendor 구현의 기능 지원 여부로 일반화하지 않습니다. 티어별 배치의 배경은 [HBM Ch 8](/blog/embedded/hardware/hbm/chapter08-npu-gpu-usage)을 참고하세요.
 
-## Compliance Testing (spec §14)
+## Compliance Testing
 
-spec 14장의 시험 영역(3.1):
+컨소시엄은 회원사 장치를 모아 시험하는 행사를 엽니다. [Compliance 프로그램 소개 글](https://computeexpresslink.org/blog/developing-a-robust-cxl-compliance-program-3614/)(2025년 3월)은 행사가 네 단계로 이어진다고 설명합니다.
 
-| 절 | 영역 |
-|------|------|
-| §14.3 | CXL.io·CXL.cache 애플리케이션·트랜잭션 계층 |
-| §14.4 | Link Layer |
-| §14.5 | ARB/MUX |
-| §14.6 | Physical Layer |
-| §14.7 | Switch |
-| §14.8 | Configuration Register |
+| 단계 | 확인하는 것 | 방법 |
+|------|------|------|
+| 1 | 전기 특성 | 신호가 제대로 전달되는지 보는 시험 |
+| 2 | 프로토콜 준수 | exerciser·analyzer로 지정된 시험을 실행 |
+| 3 | 기능 | 통제된 환경에서 전용 시험 소프트웨어를 실행 |
+| 4 | 상호운용성 | 행사에 온 다른 회사 장치와 연결 |
 
-시험용 DOE 객체 타입으로 *Compliance*(type 0)가 있습니다([Ch 6](/blog/embedded/hardware/cxl/chapter06-cxl-io)). 이 시리즈의 환경에서는 compliance 시험을 돌리지 않았습니다. QEMU 11.1.3 Type 3 endpoint의 DOE가 처리하는 프로토콜은 Table Access(CDAT) 하나뿐이고(`hw/mem/cxl_type3.c:864-865`), 3.1 Table 8-3은 SLD에 Compliance DOE를 선택으로 둡니다.
+모두 통과한 장치는 심사를 거쳐 CXL Integrators List에 오를 수 있습니다. CXL 2.0 장치의 공식 시험은 2024년 12월에 시작됐습니다. 제품을 고를 때 이 목록에서 어느 버전으로 통과했는지 확인할 수 있습니다.
+
+시험용 DOE 객체로 *Compliance*가 있습니다([Ch 6](/blog/embedded/hardware/cxl/chapter06-cxl-io)). 이 시리즈의 환경에서는 compliance 시험을 돌리지 않았습니다. QEMU 11.1.3 Type 3 endpoint의 DOE가 처리하는 프로토콜은 Table Access(CDAT) 하나뿐이고(`hw/mem/cxl_type3.c:864-865`), 이 모델로는 compliance 시험을 흉내 낼 수 없습니다.
 
 ## 실 운용 — ndctl 명령
 
@@ -197,7 +190,7 @@ cxl monitor
 | QEMU가 잘못된 FMW 크기로 시작 실패 | 모델의 속성·정렬·topology 입력 | 실제 장치의 media 오류 |
 | memdev는 있지만 commit이 실패 | sysfs 반환·kernel log·cache 무효화·decoder 구성 단계 | 즉시 불량 DRAM이나 link 장애로 확정 |
 | event·poison 기록 발생 | 실제 record의 source·주소·범위·수명과 영향받는 사용자 | 로그 삭제나 reset만으로 data 복구 완료 |
-| 지연·대역폭 저하 | 측정 경계·배치·traffic·queue·link와 media | 규격의 권고 목표를 제품의 보장값으로 적용 |
+| 지연·대역폭 저하 | 측정 경계·배치·traffic·queue·link와 media | 공개된 지연 목표를 제품의 보장값으로 적용 |
 
 구성 오류를 고쳐 region이 생겼다는 사실과, 손상된 메모리에서 애플리케이션 data를 복구했다는 사실은 별도로 검증합니다. 이 구분을 유지해야 일반적인 설정 실패를 RAS 복구 실적으로 세지 않을 수 있습니다.
 
@@ -215,10 +208,6 @@ QEMU 게스트의 `-H`처럼 필드가 아예 없는 경우를 오류 0개로 �
 
 ## 자주 하는 실수
 
-### "Late Poison은 지연 통보 모드"
-
-*아닙니다*. 링크 계층에서, 헤더를 이미 보낸 데이터 메시지에 나중에 poison을 붙이는 메커니즘입니다(§4.3.6.3). 3.1 spec에 이미 있습니다.
-
 ### "CVME는 CXL Virtual Memory Errors"
 
 *Corrected Volatile Memory Error*입니다.
@@ -227,17 +216,17 @@ QEMU 게스트의 `-H`처럼 필드가 아예 없는 경우를 오류 0개로 �
 
 ndctl에 `cxl health` 명령은 없습니다. `cxl list -H`입니다.
 
-### "spec 지연 목표 = 실제 디바이스 지연"
+### "지연 목표 80 ns = 실제 디바이스 지연"
 
-Table 13-2는 *권고 목표*이고, 측정 조건(idle, 핀 기준, IDE 끔)이 붙어 있습니다. 실 디바이스는 측정으로 확인합니다.
+80 ns는 CXL 2.0·3.0 시기 자료에 나온, 장치 핀 기준의 *목표값*입니다. CPU 쪽 처리와 링크 왕복은 들어 있지 않습니다. 실 디바이스는 측정으로 확인합니다.
 
 ## 정리
 
-- CXL 3.1 Table 12-1은 cache·mem의 Viral 필수, Isolation 선택 등 RAS 요구를 정합니다.
+- 대부분의 오류는 poison으로 가두고, Viral은 모든 장치가 지원하되 시스템 정책으로 켭니다. Isolation에는 root port 지원이 필요합니다.
 - 이벤트는 Informational·Warning·Failure·Fatal log에 쌓이고, Linux는 trace event로 내보냅니다.
-- *Poison List*는 64 B 단위, source 다섯 종. *Late Poison*은 링크 계층 기능.
+- *Poison List*는 64 B 단위, source 다섯 종. 이미 표시된 poison을 읽을 때는 event가 새로 남지 않음.
 - *CVME*(Corrected Volatile Memory Error) 임계값은 3.1에서 HDM 전체·FRU·rank 단위.
-- spec §13: x16 64 GT/s 128 GB/s, 효율 60~90%, Type 3 MemRd 80 ns 등 권고 목표.
+- x16 64 GT/s의 raw 대역폭은 한 방향 128 GB/s, CXL.mem 접근의 pin-to-pin 목표 80 ns는 CXL 2.0·3.0 시기의 값.
 - *CHMU*(3.2)는 hot page 측정용이며, 실제 tiering에는 디바이스·OS·정책의 연동을 확인해야 합니다.
 - 운용 명령은 `cxl list -H`·`cxl list -L`·`cxl monitor`.
 
@@ -251,7 +240,7 @@ Table 13-2는 *권고 목표*이고, 측정 조건(idle, 핀 기준, IDE 끔)이
 | 프로토콜 | 6-10 | CXL.io·CXL.cache·CXL.mem·Flit·ARB/MUX |
 | 구현·운용 | 11-15 | Linux 드라이버·QEMU·Switch·Security·RAS/Performance |
 
-*공개 자료 (CXL Consortium spec·발표문·백서·공식 Q&A, Linux GPL 소스, QEMU GPL 소스, 측정 논문)*와 QEMU 게스트 실행 결과를 1차 자료로 사용했습니다.
+*공개 자료 (CXL Consortium 발표문·백서·웨비나·공식 Q&A, 논문, Linux GPL 소스, QEMU GPL 소스, 측정 논문)*와 QEMU 게스트 실행 결과를 1차 자료로 사용했습니다.
 
 다음 단계의 *CXL 깊이 학습*은 *기존 다른 시리즈*에 *분산 추가*된 챕터들이 받습니다:
 
@@ -272,7 +261,6 @@ Table 13-2는 *권고 목표*이고, 측정 조건(idle, 핀 기준, IDE 끔)이
 
 ## 시리즈 자료 출처 안내
 
-이 글은 위 CXL 3.1 spec(§4.3.6.3, §8.2.9.9.11.3, §12~14), CXL 4.0 백서, CXL 3.2 발표문, ndctl v81 문서, Linux v6.12 [`cxlmem.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/cxlmem.h)·위 `trace.h`를 대조했습니다. CHMU의 발표 출처는 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내), 실제 디바이스 논문의 조건은 Ch 8을 참고하세요. 최초 RAS 출력은 QEMU 11.1.3 게스트의 service journal·`cxl list -L`·dmesg에서 얻었으며, 이번 재검증의 event JSON은 명시적 monitor 파일 로그로 수집했습니다.
+이 글은 CXL 3.1 RAS 백서, CXL 소개 논문, FMS 2023 튜토리얼, 컨소시엄의 3.x 웨비나 자료와 Compliance 소개 글, CXL 4.0 백서와 공식 Q&A, CXL 3.2 발표문, ndctl v81 문서, Linux v6.12 [`cxlmem.h`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/drivers/cxl/cxlmem.h)·위 `trace.h`를 대조했습니다. CHMU의 발표 출처는 [Ch 1](/blog/embedded/hardware/cxl/chapter01-cxl-position#시리즈-자료-출처-안내), 실제 디바이스 논문의 조건은 Ch 8을 참고하세요. 최초 RAS 출력은 QEMU 11.1.3 게스트의 service journal·`cxl list -L`·dmesg에서 얻었으며, 이번 재검증의 event JSON은 명시적 monitor 파일 로그로 수집했습니다.
 
 > CXL® and Compute Express Link® are trademarks of the Compute Express Link Consortium, Inc.
-> spec 인용은 Compute Express Link Consortium, Inc.의 저작권을 따릅니다.
