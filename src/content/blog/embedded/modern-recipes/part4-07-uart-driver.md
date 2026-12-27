@@ -321,4 +321,4 @@ DMA 판은 같은 헤더로 `-Wall` 경고 없이 컴파일되는 것까지만 �
 - [1-04: UART 하드웨어 동작](/blog/embedded/modern-recipes/part1-04-uart-hardware)
 - [4-08: SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver)
 - [4-10: DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics)
-- [10-05: UART이 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing)
+- [10-05: UART가 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing)

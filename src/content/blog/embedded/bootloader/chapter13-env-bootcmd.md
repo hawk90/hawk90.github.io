@@ -388,6 +388,6 @@ load ${devtype} ${devnum}:${distro_bootpart} ${kernel_addr_r} ${prefix}Image && 
 - [10장: 스토리지 부트](/blog/embedded/bootloader/chapter10-storage-boot) — `load`로 kernel과 DTB를 읽고 주소를 정하는 방법
 - [17장: A/B 업데이트](/blog/embedded/bootloader/chapter17-ab-update) — 저장된 환경에 슬롯 상태를 두고 되돌아가는 방법
 - [20장: RAUC와 SWUpdate](/blog/embedded/bootloader/chapter20-rauc-swupdate) — Linux에서 같은 환경을 읽고 쓰는 `fw_printenv` 설정
-- [Modern Embedded Recipes 7-02: U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) — TFTP 부팅과 boot count를 따라 하는 명령
+- [Modern Embedded Recipes 7-02: U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) — TFTP로 새 커널을 켜고, 받기에 실패했을 때를 대비하는 명령
 - [U-Boot v2024.04 `doc/usage/environment.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/usage/environment.rst) — `.env` 파일 문법과 변수 목록
 - [U-Boot v2024.04 `env/common.c`](https://github.com/u-boot/u-boot/blob/v2024.04/env/common.c), [`env/env.c`](https://github.com/u-boot/u-boot/blob/v2024.04/env/env.c), [`env/flags.c`](https://github.com/u-boot/u-boot/blob/v2024.04/env/flags.c) — 저장된 환경을 읽고 거르는 코드
