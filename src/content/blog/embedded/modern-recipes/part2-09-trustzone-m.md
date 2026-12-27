@@ -169,7 +169,7 @@ int main(void) {
 
 ### 빌드와 실행
 
-`puts_`·`puthex`와 startup·semihosting 하네스는 [2-03](/blog/embedded/modern-recipes/part2-03-arm-registers)의 "QEMU에서 직접 돌려 보기"와 같고, vector table 7번 자리에 `SecureFault_Handler`를 넣었습니다. `.gnu.sgstubs`의 주소는 `--section-start`로 고정했습니다. linker script에서 `> S_NSC`로만 배치했을 때 GNU ld 2.47은 "no address assigned to the veneers output section .gnu.sgstubs"로 링크를 멈췄습니다.
+`puts_`와 semihosting은 [2-03](/blog/embedded/modern-recipes/part2-03-arm-registers)의 "QEMU에서 직접 돌려 보기"와 같고, `puthex`는 이름과 32-bit 값을 16진수로 이어 `puts_`로 찍는 보조 함수입니다. startup은 vector table과 RAM 초기화만 하며, vector table 7번 자리에 `SecureFault_Handler`를 넣었습니다. `.gnu.sgstubs`의 주소는 `--section-start`로 고정했습니다. linker script에서 `> S_NSC`로만 배치했을 때 GNU ld 2.47은 "no address assigned to the veneers output section .gnu.sgstubs"로 링크를 멈췄습니다.
 
 ```bash
 F="-mcpu=cortex-m33 -mthumb -mfloat-abi=soft -ffreestanding -O1 -g -I. -ICMSIS_5/CMSIS/Core/Include -nostdlib"
