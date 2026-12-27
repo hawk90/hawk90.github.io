@@ -7,60 +7,34 @@
 
 \begin{document}
 \begin{tikzpicture}[blog,
-  cpu/.style={rectangle, rounded corners=3pt, draw=absbord, line width=0.6pt, minimum width=30mm, minimum height=16mm, inner sep=4pt, fill=absfill, font=\sffamily\bfseries\footnotesize, align=center},
-  cpumem/.style={rectangle, draw=absbord, line width=0.4pt, fill=absfill!60, minimum width=22mm, minimum height=7mm, inner sep=2pt, font=\sffamily\footnotesize, align=center},
-  devbox/.style={rectangle, rounded corners=3pt, draw=impbord, line width=0.5pt, minimum width=36mm, minimum height=22mm, inner sep=4pt, fill=impfill, font=\sffamily\footnotesize, align=center},
-  devacc/.style={rectangle, draw=impbord, line width=0.4pt, fill=impfill!60, minimum width=26mm, minimum height=6mm, inner sep=1pt, font=\sffamily\bfseries\scriptsize},
-  devcache/.style={rectangle, draw=clibord, line width=0.4pt, fill=clifill, minimum width=26mm, minimum height=5mm, inner sep=1pt, font=\sffamily\scriptsize},
-  devmem/.style={rectangle, draw=hibord, line width=0.4pt, fill=hifill, minimum width=26mm, minimum height=6mm, inner sep=1pt, font=\sffamily\scriptsize},
-  cxllbl/.style={font=\sffamily\bfseries\scriptsize, text=focusc, align=center, fill=white, inner sep=1pt}
+  who/.style={draw=absbord, fill=absfill, rounded corners=2pt, minimum width=20mm, minimum height=9mm, font=\sffamily\footnotesize, align=center},
+  dev/.style={draw=impbord, fill=impfill, rounded corners=2pt, minimum width=20mm, minimum height=9mm, font=\sffamily\footnotesize, align=center},
+  mem/.style={draw=hibord, fill=hifill, minimum width=20mm, minimum height=9mm, font=\sffamily\footnotesize, align=center},
+  cac/.style={draw=clibord, fill=clifill, minimum width=20mm, minimum height=9mm, font=\sffamily\footnotesize, align=center},
+  head/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west},
+  lab/.style={font=\sffamily\footnotesize, text=mutec},
+  go/.style={-{Stealth}, draw=conbord, line width=0.8pt}
 ]
+\node[lab] at (1.2,1.1) {서버};
+\node[lab] at (8.6,1.1) {카드};
+\draw[draw=mutec, dashed] (4.9,1.2) -- (4.9,-6.6);
 
-% Title
-\node[font=\sffamily\bfseries\small, text=inkc] at (0, 5.8) {CXL Type 1 / 2 / 3 — 세 종류의 디바이스};
+\node[head] at (-0.1,0.4) {CXL.io};
+\node[mem] (m1) at (1.2,-0.6) {서버 DRAM};
+\node[mem] (d1) at (8.6,-0.6) {복사본};
+\draw[go] (m1) -- (d1);
+\node[lab, fill=white] at (4.9,-0.6) {덩어리째 복사};
 
-% --- Top: shared CPU ---
-\node[cpu] (cpu) at (0, 4.2) {Host CPU};
-\node[cpumem] at (0, 3) {Host DRAM};
+\node[head] at (-0.1,-2.2) {CXL.cache};
+\node[mem] (m2) at (1.2,-3.2) {서버 DRAM};
+\node[cac] (d2) at (8.6,-3.2) {카드 캐시};
+\draw[go, {Stealth}-{Stealth}] (m2) -- (d2);
+\node[lab, fill=white] at (4.9,-3.2) {64 B 라인씩};
 
-% --- Type 1 ---
-\node[font=\sffamily\bfseries\small, text=inkc] at (-5.5, 1.4) {Type 1};
-\node[font=\sffamily\tiny, text=mutec] at (-5.5, 1.0) {CXL.io + CXL.cache};
-\node[devbox, minimum height=20mm] (t1) at (-5.5, -0.5) {};
-\node[devacc] at (-5.5, 0.3) {NIC / Accel};
-\node[devcache] at (-5.5, -0.5) {Device Cache};
-\node[font=\sffamily\tiny, text=mutec] at (-5.5, -1.3) {(device memory optional)};
-
-\draw[arr, draw=focusc, line width=0.6pt] (cpu.south west) .. controls (-2.5, 2.8) and (-5.5, 2) .. (t1.north);
-\node[cxllbl] at (-3.5, 2.2) {CXL.cache};
-
-% --- Type 2 ---
-\node[font=\sffamily\bfseries\small, text=inkc] at (0, 1.4) {Type 2};
-\node[font=\sffamily\tiny, text=mutec] at (0, 1.0) {.io + .cache + .mem};
-\node[devbox, minimum height=24mm] (t2) at (0, -0.6) {};
-\node[devacc] at (0, 0.5) {GPU / FPGA};
-\node[devcache] at (0, -0.4) {Device Cache};
-\node[devmem] at (0, -1.3) {HBM / Local};
-
-\draw[arr, draw=focusc, line width=0.6pt] (cpu.south) -- (t2.north);
-\node[cxllbl] at (0.9, 2.2) {.cache+.mem};
-
-% --- Type 3 ---
-\node[font=\sffamily\bfseries\small, text=inkc] at (5.5, 1.4) {Type 3};
-\node[font=\sffamily\tiny, text=mutec] at (5.5, 1.0) {CXL.io + CXL.mem};
-\node[devbox, minimum height=20mm] (t3) at (5.5, -0.5) {};
-\node[font=\sffamily\bfseries\scriptsize] at (5.5, 0.3) {Memory Expander};
-\node[devmem] at (5.5, -0.5) {DRAM Module};
-\node[devmem] at (5.5, -1.3) {DRAM Module};
-
-\draw[arr, draw=focusc, line width=0.6pt] (cpu.south east) .. controls (2.5, 2.8) and (5.5, 2) .. (t3.north);
-\node[cxllbl] at (3.5, 2.2) {CXL.mem};
-
-% --- Bottom comparison ---
-\node[font=\sffamily\scriptsize, text=mutec, align=left, anchor=north west, text width=130mm] at (-6.5, -2.5) {%
-\textbf{Type 1}: device with cache — host memory를 coherent하게 cache (§2.1)\\[1pt]
-\textbf{Type 2}: cache + HDM-D/HDM-DB device memory (§2.2)\\[1pt]
-\textbf{Type 3}: HDM-H memory expander, CXL.cache 요청 없음 (§2.3)};
-
+\node[head] at (-0.1,-4.8) {CXL.mem};
+\node[who] (m3) at (1.2,-5.8) {CPU};
+\node[mem] (d3) at (8.6,-5.8) {카드 DRAM};
+\draw[go, {Stealth}-{Stealth}] (m3) -- (d3);
+\node[lab, fill=white] at (4.9,-5.8) {CPU가 읽고 쓰기};
 \end{tikzpicture}
 \end{document}
