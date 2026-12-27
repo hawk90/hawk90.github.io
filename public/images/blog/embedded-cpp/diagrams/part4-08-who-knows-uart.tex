@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  app/.style={rounded corners=2pt, draw=absbord, fill=absfill, minimum width=27mm, minimum height=9mm, line width=.65pt, text=inkc},
+  hw/.style={app, draw=hibord, fill=hifill},
+  mk/.style={app, draw=impbord, fill=impfill},
+  hid/.style={draw=focusc, dashed, line width=.9pt, -{Stealth[length=2.4mm]}},
+  dir/.style={draw=edgec, line width=.7pt, -{Stealth[length=2.4mm]}},
+  hd/.style={font=\sffamily\small, text=inkc},
+  lb/.style={font=\sffamily\footnotesize, text=inkc}]
+\node[hd] at (1.6,1.2) {\texttt{Console::instance()}를 부를 때};
+\node[app] (t1) at (0,0) {\texttt{Thermostat}};
+\node[app] (g1) at (3.2,0) {\texttt{Gateway}};
+\node[hw] (u1) at (1.6,-3.4) {\texttt{Console}};
+\draw[hid] (t1.south) -- (u1.north west);
+\draw[hid] (g1.south) -- (u1.north east);
+\node[lb, text=focusc] at (1.6,-1.25) {본문 안에 숨은 의존};
+\node[hd] at (10.4,1.2) {\texttt{main()}이 만들어 넘길 때};
+\node[app] (t2) at (8.8,0) {\texttt{Thermostat}};
+\node[app] (g2) at (12,0) {\texttt{Gateway}};
+\node[mk] (m) at (10.4,-1.7) {\texttt{main()}};
+\node[hw] (u2) at (8.8,-3.4) {\texttt{usart2}};
+\node[hw] (u3) at (12,-3.4) {\texttt{usart3}};
+\draw[dir] (m.north west) -- (t2.south);
+\draw[dir] (m.north east) -- (g2.south);
+\draw[dir] (m.south west) -- (u2.north);
+\draw[dir] (m.south east) -- (u3.north);
+\end{tikzpicture}
+\end{document}
