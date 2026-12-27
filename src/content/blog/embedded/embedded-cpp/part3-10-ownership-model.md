@@ -367,7 +367,7 @@ ownership.cpp:45:14: error: object of type 'Logger' cannot be assigned because i
 
 함수가 새로 만든 것을 줄 때는 값이나 `MessagePtr`을 반환합니다(F.26). `take_message()`가 그 모양이고, 반환한 임시 객체는 받는 변수 자리에 바로 만들어지므로 이동도 일어나지 않습니다. `MessagePtr`을 매개변수로 받는 것은 소유권을 다룰 때뿐입니다. 읽기만 하는 함수가 `const MessagePtr&`을 받으면, 스택에 만든 `Message`를 넘길 수 없게 될 뿐 얻는 것이 없습니다.
 
-여러 태스크가 같은 메시지를 쓰고 누가 마지막인지 실행 전에 알 수 없다면 소유자가 한 명이라는 전제가 깨집니다. 먼저 받는 쪽마다 하나씩 복사해 주는 방법을 보고, 그럴 수 없을 때 `std::shared_ptr`을 검토합니다. 카운터를 둘 메모리, 마지막에 놓는 태스크에서 도는 소멸자, 서로 가리켜 영원히 풀리지 않는 순환은 [Part 3-09](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice#shared_ptrt--공유-소유)에 있습니다.
+여러 태스크가 같은 메시지를 쓰고 누가 마지막인지 실행 전에 알 수 없다면 소유자가 한 명이라는 전제가 깨집니다. 먼저 받는 쪽마다 하나씩 복사해 주는 방법을 보고, 그럴 수 없을 때 `std::shared_ptr`을 검토합니다. 카운터를 둘 메모리, 마지막에 놓는 태스크에서 도는 소멸자, 서로 가리켜 영원히 풀리지 않는 순환은 [Part 3-09](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice#전송과-기록이-서로-기다리지-않을-때)에 있습니다.
 
 ### 오래 빌리는 멤버
 
