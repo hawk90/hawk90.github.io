@@ -2,7 +2,7 @@
 title: "MPMC Queue 구현 — Bounded Ring·Sequence·CAS"
 slug: "embedded/modern-recipes/part9-10-mpmc-queue"
 date: 2026-04-18T09:09:00
-description: "MPMC와 SPSC 차이, Vyukov bounded 큐 구현과 exactly-once 검사, mutex·moodycamel과의 처리량 비교, bounded와 unbounded를 정리합니다."
+description: "작업 스레드 풀의 큐로 mutex 큐와 lock 없는 큐 중 무엇을 쓸지 정하고, Vyukov 큐가 칸마다 순번을 두는 까닭과 생산자가 멈추면 뒤의 작업까지 못 꺼내는 순간을 실행으로 확인합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 110
 tags: [recipes, concurrency, queue, mpmc]
@@ -11,37 +11,126 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"MPMC 큐는 slot마다 '지금 누구 차례인가'를 적어 두는 자료구조입니다."** SPSC는 head/tail 두 index로 충분하지만, 여기서 다루는 Vyukov bounded MPMC는 slot마다 sequence 번호를 둡니다. 모든 MPMC 설계가 같은 구조를 쓰는 것은 아닙니다. 이 글은 Vyukov의 bounded MPMC queue를 구현해 모든 값이 정확히 한 번 나오는지 확인하고, mutex 큐·moodycamel 큐와 처리량을 직접 비교합니다.
+> **작업 스레드 풀의 큐는 용량이 정해진 mutex 큐로 시작합니다.** 할 일이 없을 때 스레드를 재우는 일까지 함께 해결되기 때문입니다. mutex가 문제라는 것을 측정으로 확인했을 때 칸마다 순번을 둔 큐를 검토합니다. 그 큐도 넣던 스레드가 멈추면 뒤의 작업을 꺼내지 못합니다.
 
 ## 어떤 상황에서 쓰나
 
-Worker pool, packet pipeline, 로그 수집처럼 여러 스레드가 넣고 여러 스레드가 꺼내는 곳입니다. 은행 번호표에 비유하면, 손님(생산자)과 창구(소비자)가 모두 여럿이라 번호표 기계 하나와 전광판 하나로는 모자라고, 창구마다 "몇 번 손님 차례인지"를 따로 표시해야 합니다. 그 표시가 slot의 sequence 번호입니다.
+게이트웨이에서 수신 스레드 네 개가 패킷을 작업으로 만들고, 작업 스레드 네 개가 처리한다고 합시다. 어느 수신 스레드가 만든 작업이든 노는 작업 스레드가 가져가면 되므로 큐 하나를 함께 씁니다. 넣는 쪽인 생산자와 꺼내는 쪽인 소비자가 모두 여럿인 이런 큐를 MPMC(Multi-Producer Multi-Consumer) 큐라고 합니다.
 
-아래 측정에서 이 Mac의 4P/4C 조건으로는 `std::mutex` + `std::queue`가 Vyukov 큐와 moodycamel 큐보다 빨랐습니다. 아래 Vyukov bounded 큐는 mutex를 쓰지 않지만 엄밀한 의미의 lock-free는 아닙니다. 예약한 스레드가 멈췄을 때의 진행 보장과 처리량을 각각 확인해야 합니다.
+구현은 여러 가지입니다. mutex로 감싼 큐, 직접 만든 lock 없는 큐, 라이브러리가 있습니다. 이 글은 두 질문에 답합니다. **작업 스레드 풀에는 무엇을 쓰나? 그리고 lock 없는 큐는 왜 칸마다 순번이 필요한가?** 두 번째 답을 알면 lock 없는 큐가 무엇을 해결하고 무엇을 해결하지 못하는지 보여서 첫 번째 답이 쉬워집니다.
 
-## 핵심 개념
+생산자와 소비자가 하나씩이면 이 글의 큐는 필요 없습니다. [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 ring이 더 단순합니다.
 
-| 구성 | 필요한 것 |
-|---|---|
-| SPSC | head와 tail, 각자 한 스레드만 씀 ([9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)) |
-| MPMC (bounded, Vyukov) | slot마다 sequence 번호, enqueue·dequeue 위치를 CAS로 예약 |
+## 먼저 mutex 큐로 만들기
 
-Vyukov는 이 큐를 "MPMC, array-based, fails on overflow ... blocking producers and consumers queue"로 분류하고, "not lockfree in the official meaning, just implemented by means of atomic RMW operations w/o mutexes", 연산마다 CAS 한 번이라고 적습니다([1024cores, Bounded MPMC queue, 2022-11-27 보관본](https://web.archive.org/web/20221127075938/https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue)). 생산자가 위치를 예약하고 데이터를 다 쓰기 전에 멈추면, 그 slot을 기다리는 소비자도 진행하지 못하기 때문입니다.
+작업 스레드 풀의 큐가 할 일은 값을 옮기는 것만이 아닙니다. 할 일이 없으면 작업 스레드를 재우고, 가득 차면 수신 스레드를 기다리게 하고, 프로그램을 끝낼 때 자고 있는 스레드를 모두 깨워야 합니다. mutex와 조건 변수(condition variable)를 쓰면 셋을 한곳에서 처리합니다.
 
-라이브러리로는 다음이 있습니다.
+```cpp
+#pragma once
+// work_queue.h — bounded queue for a worker pool: sleeps when full or empty
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <utility>
 
-| 큐 | 설명 | 근거 |
-|-------|------|------|
-| `boost::lockfree::queue` | lock-free MPMC 큐, Michael·Scott의 *Simple, Fast, and Practical Non-Blocking and Blocking Concurrent Queue Algorithms* 기반. `fixed_sized`·`capacity`로 고정 크기 설정 가능 | Boost 1.86 문서, Boost.Lockfree 개요·Rationale |
-| `moodycamel::ConcurrentQueue` | MPMC 큐. README가 "not linearizable"이라고 밝힘. 한 생산자가 넣은 순서는 지키지만 생산자 사이의 전체 순서는 보장하지 않음 | concurrentqueue v1.0.4 README 48–52, 74–80행 |
+template <typename T>
+class work_queue {
+public:
+    explicit work_queue(std::size_t capacity) : capacity_(capacity) {}
 
-기존 성능 표에는 Boost를 포함하지 않았고, moodycamel은 아래에서 측정했습니다. 보강 검증의 Boost 실행·도구 버전과 sanitizer 관찰은 별도 작업 기록에 남깁니다.
+    // Waits while the queue is full. Returns false once the queue is closed.
+    bool push(T value)
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        not_full_.wait(lock, [&] { return closed_ || items_.size() < capacity_; });
+        if (closed_) return false;
+        items_.push_back(std::move(value));
+        lock.unlock();
+        not_empty_.notify_one();
+        return true;
+    }
 
-## 코드 / 실제 사용 예
+    // Waits while the queue is empty. Empty result: closed and fully drained.
+    std::optional<T> pop()
+    {
+        std::unique_lock<std::mutex> lock(mutex_);
+        not_empty_.wait(lock, [&] { return closed_ || !items_.empty(); });
+        if (items_.empty()) return std::nullopt;
+        std::optional<T> value(std::move(items_.front()));
+        items_.pop_front();
+        lock.unlock();
+        not_full_.notify_one();
+        return value;
+    }
 
-### Vyukov bounded MPMC
+    void close()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            closed_ = true;
+        }
+        not_empty_.notify_all();
+        not_full_.notify_all();
+    }
 
-1024cores 원문의 구조를 C++17로 옮기되 signed 차이 계산은 unsigned modular 차이로 바꿨습니다. 원문의 `intptr_t`끼리 빼는 식은 경계에서 signed overflow가 가능합니다. Capacity와 비교하는 ticket의 간격이 카운터 공간의 절반 미만이라는 계약을 유지하며, 한 연산이 멈춘 동안 카운터가 임의 횟수 wrap해도 안전하다는 뜻은 아닙니다. `pos + N`으로 slot을 다음 바퀴에 넘기는 구조는 같습니다. 원문은 64바이트 패딩을 쓰지만, 이 글의 측정 기계(M2)에서 macOS가 보고한 line 크기가 128이고 [9-09](/blog/embedded/modern-recipes/part9-09-false-sharing) 측정에서 128 B 배치가 유리했으므로 `alignas(128)`로 바꿨습니다.
+private:
+    std::mutex mutex_;
+    std::condition_variable not_empty_, not_full_;
+    std::deque<T> items_;
+    const std::size_t capacity_;
+    bool closed_ = false;
+};
+```
+
+조건 변수의 `wait()`에는 기다릴 조건을 함께 넘깁니다. `wait()`는 자는 동안 lock을 풀고, 깨어나면 다시 얻습니다. 그래서 그 사이에 다른 스레드가 값을 넣거나 꺼낼 수 있습니다. 깨어났을 때 다른 스레드가 먼저 가져갔을 수도 있으므로, 조건이 참인지 다시 확인하고 아니면 다시 잠듭니다. `notify_one()`은 lock을 푼 뒤에 부릅니다. 깨어난 스레드가 아직 잡힌 lock을 다시 기다리지 않게 하려는 것입니다.
+
+작업 스레드는 `pop()`이 빈 값을 줄 때까지 돌면 됩니다. `close()` 뒤에도 큐에 이미 들어간 작업은 모두 꺼내고 나서 끝납니다. 큐가 가득 차 `push()` 안에서 기다리던 작업은 다릅니다. `push()`가 `false`를 돌려주고 그 작업은 큐에 들어가지 않습니다. 버리면 안 되는 작업이라면 수신 스레드를 먼저 끝낸 뒤 `close()`를 부르거나, `false`를 받은 쪽에서 직접 처리합니다.
+
+```cpp
+void worker(work_queue<job> &queue)
+{
+    while (std::optional<job> item = queue.pop())
+        handle(*item);
+}
+```
+
+용량은 반드시 정합니다. 처리보다 수신이 빠른 동안 큐가 계속 커지면 메모리가 떨어질 때까지 문제가 드러나지 않습니다. 용량이 있으면 `push()`가 기다리므로 수신 쪽에서 바로 보입니다. 기다릴 수 없는 수신 스레드라면 기다리는 대신 실패를 돌려주는 함수를 추가하고, 버린 개수를 셉니다.
+
+### mutex가 문제가 되는 때
+
+lock을 쥔 시간은 값 하나를 옮기는 동안뿐이라, 작업 하나를 처리하는 시간이 길면 큐는 눈에 띄지 않습니다. 작업이 아주 짧고 스레드가 많으면 lock을 기다리는 시간이 커집니다. 이때도 큐를 바꾸기 전에 **작업을 여러 개씩 묶어** 넣고 꺼내는 방법을 먼저 봅니다. 32개를 한 번에 옮기면 lock을 잡는 횟수가 32분의 1이 됩니다. 꺼내는 쪽이라면 lock을 한 번 얻은 채 `items_`에서 최대 32개를 `std::vector`로 옮기고, 자리가 여러 개 났으므로 `not_full_.notify_all()`을 부릅니다.
+
+실시간 스레드가 이 큐를 쓴다면 다른 문제가 있습니다. 낮은 우선순위 스레드가 lock을 쥔 채 밀려나면 높은 우선순위 스레드도 기다립니다. `std::mutex`에는 우선순위 상속을 켜는 표준 방법이 없습니다. [6-10](/blog/embedded/modern-recipes/part6-10-priority-inversion)의 `PTHREAD_PRIO_INHERIT`를 켠 pthread mutex로 바꿉니다. `std::condition_variable`은 `std::mutex`와만 쓸 수 있으므로 조건 변수도 `pthread_cond_t`로 함께 바꿉니다.
+
+## lock 없는 큐에는 왜 순번이 필요한가
+
+lock을 없애고 위치만 atomic으로 바꾸면 될 것 같습니다. 생산자마다 `fetch_add`로 다른 위치를 받아 가는 방법입니다.
+
+```cpp
+// Bad: a ticket says where to write, not whether the slot is free
+std::size_t pos = head.fetch_add(1);
+buffer[pos % N] = value;
+```
+
+생산자끼리 같은 번호를 받지는 않습니다. 그러나 두 가지를 알 수 없습니다. 이 칸에 한 바퀴 전의 값이 아직 남아 있는지, 그리고 소비자가 볼 때 이 칸에 값을 **다 썼는지**입니다. 번호를 받은 순간과 다 쓴 순간 사이에 틈이 있어서 `head`만 보고는 알 수 없습니다.
+
+Dmitry Vyukov의 큐는 이 두 가지를 칸마다 적어 둡니다. 칸마다 순번(sequence)이 하나씩 있고, 위치 `pos`의 칸은 다음 순서로 바뀝니다.
+
+| 칸의 순번 | 뜻 | 다음에 할 일 |
+|---|---|---|
+| `pos` | 비어 있음 | 생산자가 예약하고 값을 쓴 뒤 `pos + 1`로 바꿈 |
+| `pos + 1` | 값이 있음 | 소비자가 예약하고 값을 읽은 뒤 `pos + N`으로 바꿈 |
+| `pos + N` | 다음 바퀴에서 비어 있음 | 위치 `pos + N`의 생산자가 씀 |
+
+칸이 네 개인 큐로 따라가 봅니다. 아래 그림의 2단계에서 생산자 A는 칸 0을 예약하고 값을 쓰는 도중에 멈춥니다. 3단계에서 생산자 B는 칸 1에 작업을 넣는 데 성공합니다. 이때 소비자는 칸 0의 순번이 1이 되기를 기다리므로, 작업 1이 있는데도 꺼내지 못합니다.
+
+![칸 네 개의 순번이 바뀌는 다섯 단계. A가 칸 0을 예약하고 멈춘 사이 B가 칸 1에 작업 1을 넣으면, 칸 0의 순번이 아직 0이라 꺼내기는 false를 돌려준다. A가 다 쓰면 순번이 1이 되어 작업 0과 1이 차례로 나온다.](/images/blog/modern-recipes/diagrams/part9-10-slot-sequence.svg)
+
+### 구현
+
+다음 코드는 Vyukov의 구조를 C++17로 옮긴 것입니다. 볼 곳은 두 함수의 대칭입니다. 둘 다 칸의 순번을 읽고, 차례가 맞으면 CAS(compare-and-swap)로 위치를 예약하고, 값을 옮긴 뒤 순번을 바꿉니다. CAS는 값이 예상과 같을 때만 바꾸는 명령이며, 실패했을 때의 처리는 [9-05](/blog/embedded/modern-recipes/part9-05-cas-patterns)에서 다룹니다.
 
 ```cpp
 #pragma once
@@ -117,275 +206,202 @@ public:
 };
 ```
 
-예약 후 payload 대입이 예외를 던지면 sequence를 공개/반환하지 못해 구멍이 남습니다. 그래서 이 예는 `T`의 copy assignment를 noexcept로 제한합니다. 생성·초기화·파괴는 모든 사용자가 멈춘 상태에서만 수행합니다. 반환용 참조는 쓰기 가능한 별도 객체를 가리켜야 하며 buffer와 alias하지 않아야 합니다. Pointer를 넣는 경우 대상 객체의 소유권과 회수는 별도 계약입니다. 기본 `base=0`이며 다른 base는 N의 배수여야 합니다. Wrap 검증에서만 끝에 가까운 aligned base를 사용합니다.
+값을 쓴 뒤의 `release`와 값을 읽기 전의 `acquire`가 짝입니다. 소비자가 새 순번을 보았다면 그 전에 쓴 값도 보입니다. 반대 방향도 같습니다. 소비자가 값을 다 읽은 뒤 `pos + N`을 `release`로 적고, 다음 바퀴의 생산자가 그것을 `acquire`로 읽습니다. 그래서 생산자는 아직 읽는 중인 값을 덮어쓰지 않습니다. 위치를 예약하는 CAS는 누가 이 칸을 쓸지만 정하므로 `relaxed`로 충분합니다.
 
-Slot의 sequence 번호가 상태를 나타냅니다.
+`delta`는 부호 없는 뺄셈입니다. 순번이 위치보다 뒤처져 있으면 결과가 아주 큰 수가 되므로 `SIZE_MAX / 2`보다 큰지로 구분합니다. 원문은 부호 있는 정수로 바꿔 뺍니다. 32비트 MCU처럼 위치가 실제로 한 바퀴 돌 수 있는 곳에서는 그 뺄셈이 넘칠 수 있고, C++에서 부호 있는 정수의 넘침은 정의되지 않은 동작입니다.
 
-- `seq == pos`: 위치 `pos`의 생산자가 쓸 수 있습니다. 생산자가 `enq_pos_`를 CAS로 하나 올려 자리를 잡고, 데이터를 쓴 뒤 `seq = pos + 1`로 공개합니다.
-- `seq == pos + 1`: 위치 `pos`의 소비자가 읽을 수 있습니다. 소비자가 `deq_pos_`를 CAS로 잡고, 읽은 뒤 `seq = pos + N`으로 다음 바퀴의 생산자에게 넘깁니다.
-- `delta > SIZE_MAX / 2`이면 반 범위 계약 아래 뒤처진 sequence로 분류해 실패를 반환합니다. 그 밖의 양수 차이는 위치를 다시 읽습니다. `try_dequeue`의 false는 다음 ticket이 준비되지 않았다는 뜻이며, 다른 producer가 뒤의 slot을 공개했어도 앞의 예약이 끝나지 않았으면 false일 수 있습니다. 이를 선형화 가능한 전역 empty/full 판정으로 일반화하지 않습니다.
+값의 복사가 예외를 던지면 예약한 칸의 순번을 아무도 바꾸지 않아 큐가 영영 막힙니다. 그래서 복사가 예외를 던지지 않는 타입만 받습니다. 큰 구조체는 값 대신 미리 만들어 둔 버퍼의 번호를 넣습니다. 복사하는 시간만큼 칸이 "쓰는 중"으로 남기 때문입니다. `alignas(128)`은 위치 두 개가 같은 cache line에 놓이지 않게 하며, 값은 대상 칩에 맞춥니다([9-09](/blog/embedded/modern-recipes/part9-09-false-sharing)).
 
-### 시험: 모든 값이 정확히 한 번 나오는가
+## 넣던 스레드가 멈추면
 
-합계와 개수만으로 exactly-once를 증명할 수 없습니다. 예를 들어 1,2,3,4 대신 1,1,4,4가 나와도 합계와 개수는 같습니다. 아래 `verify` 모드는 범위를 검사하고 값별 atomic 출현 횟수가 모두 1인지 확인합니다. 이 검사가 추가하는 메모리 접근과 경합 때문에 처리량 비교용 `bench` 모드와 구분합니다. `bench`에서는 count/sum 일치만 검사하므로 exactly-once 결과라고 부르지 않습니다.
-
-생산자 P개가 각자 다른 값을 넣고, 소비자는 local sum/count를 모읍니다. 모든 producer가 끝났음을 acquire로 확인한 뒤 drain하며, 최종 검사는 모든 thread를 join한 뒤 수행합니다. Loop를 돌며 기다리는 호출자는 별도의 시간 상한을 갖지 않습니다.
+그림의 3단계는 우연히 만들기 어렵습니다. 예약과 공개 사이는 명령 몇 개뿐이라서입니다. 대신 값을 복사하는 함수에서 일부러 멈추면 큐를 고치지 않고도 재현할 수 있습니다. 아래 `job`은 번호가 0일 때만 복사 도중에 기다립니다.
 
 ```cpp
-// qbench.cpp — verify with per-value counts; benchmark only when requested
+// stall.cpp — a producer stops between reserving slot 0 and publishing it
 #include "mpmc.h"
-#include "spsc.h"
-#ifndef OMIT_MOODYCAMEL
-#include "concurrentqueue.h"
-#endif
-#include <chrono>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <mutex>
-#include <queue>
+#include <thread>
+
+std::atomic<bool> copying{false}, resume{false};
+
+struct job {
+    int id = -1;
+    job() = default;
+    explicit job(int n) : id(n) {}
+    job(const job &) = default;
+    job &operator=(const job &other) noexcept
+    {
+        if (other.id == 0 && !resume.load()) {          // job 0 stalls while being copied in
+            copying.store(true);
+            while (!resume.load()) std::this_thread::yield();
+        }
+        id = other.id;
+        return *this;
+    }
+};
+
+int main()
+{
+    static mpmc_queue<job, 4> queue;
+    job out;
+
+    std::thread a([] { queue.try_enqueue(job(0)); });
+    while (!copying.load()) std::this_thread::yield();  // A owns slot 0, not published yet
+
+    const bool put = queue.try_enqueue(job(1));         // B fills slot 1
+    const bool got = queue.try_dequeue(out);
+    std::printf("A stalled: enqueue(1)=%s, dequeue=%s\n", put ? "true" : "false", got ? "true" : "false");
+
+    resume.store(true);
+    a.join();
+    while (queue.try_dequeue(out)) std::printf("A resumed: dequeued job %d\n", out.id);
+}
+```
+
+아래 출력과 뒤의 검사는 Apple M2 Pro, macOS 27.2.1, Apple clang 21에서 실행한 것입니다.
+
+```text
+$ clang++ -std=c++17 -O2 stall.cpp -o stall && ./stall
+A stalled: enqueue(1)=true, dequeue=false
+A resumed: dequeued job 0
+A resumed: dequeued job 1
+```
+
+A가 멈춘 동안 B는 넣는 데 성공했고, 소비자는 실패했습니다. 따라서 `try_dequeue()`의 `false`는 "큐가 비었다"가 아니라 **"다음 차례의 칸이 아직 준비되지 않았다"**입니다. `false`를 보고 일이 모두 끝났다고 판단해 스레드를 끝내면 작업이 남습니다. 끝내는 조건은 생산자가 모두 끝났다는 신호와 함께 확인합니다.
+
+같은 상황을 mutex 큐와 비교하면 다음과 같습니다.
+
+| 멈춘 스레드 | mutex 큐 | Vyukov 큐 |
+|---|---|---|
+| 넣는 도중의 생산자 | 넣기와 꺼내기가 모두 기다림 | 다른 생산자는 가득 찰 때까지 넣음. 소비자는 그 칸에서 막힘 |
+| 꺼내는 도중의 소비자 | 넣기와 꺼내기가 모두 기다림 | 다른 소비자는 계속 꺼냄. 생산자는 한 바퀴 돌아 그 칸에서 막힘 |
+
+그래서 원저자도 이 큐를 공식적인 의미의 lock-free는 아니라고 적습니다. mutex를 쓰지 않는다는 것과 한 스레드가 멈춰도 나머지가 진행한다는 것은 다른 성질입니다.
+
+실시간 우선순위를 쓰면 이 차이가 멈춤으로 나타날 수 있습니다. 코어 하나에서 낮은 우선순위 생산자가 칸을 예약하고 밀려난 뒤, 높은 우선순위 소비자가 `try_dequeue()`를 쉬지 않고 반복한다고 합시다. 소비자가 코어를 내주지 않으므로 생산자는 칸을 완성하지 못합니다. mutex라면 기다리는 스레드가 잠들고, 우선순위 상속으로 lock을 쥔 스레드를 올릴 수도 있습니다. 이 큐에서는 운영체제가 누구를 기다리는지 모르므로 그런 도움을 받지 못합니다.
+
+## 모든 값이 정확히 한 번 나오는지 확인하기
+
+큐를 바꾸거나 고쳤다면 값이 사라지거나 두 번 나오지 않는지 확인합니다. 개수와 합계만 맞춰 보는 검사는 부족합니다. 1, 2, 3, 4 대신 1, 1, 4, 4가 나와도 개수와 합계가 같습니다. 아래 검사는 값마다 나온 횟수를 셉니다.
+
+위치가 `size_t`의 끝을 넘어 0으로 돌아가는 순간도 지나가게 합니다. 처음부터 그만큼 돌릴 수는 없으므로 시작 위치를 끝에서 4,096 앞으로 둡니다.
+
+```cpp
+// verify.cpp — four producers, four consumers: does every value come out exactly once?
+#include "mpmc.h"
+#include "work_queue.h"
+#include <cstdio>
 #include <thread>
 #include <vector>
 
-struct mutex_queue {
-    std::mutex m; std::queue<unsigned long> q;
-    bool try_enqueue(unsigned long v) { std::lock_guard<std::mutex> g(m); q.push(v); return true; }
-    bool try_dequeue(unsigned long &v) { std::lock_guard<std::mutex> g(m); if (q.empty()) return false; v = q.front(); q.pop(); return true; }
-};
+constexpr int PRODUCERS = 4, CONSUMERS = 4;
+constexpr int PER_PRODUCER = 100000, TOTAL = PRODUCERS * PER_PRODUCER;
 
-template <class Q>
-bool run(const char *name, Q &q, int P, int C, unsigned long per_producer, bool verify)
+template <class Put, class Take, class Finish>
+void run(const char *name, Put put, Take take, Finish finish)
 {
-    std::atomic<int> producers_done{0};
-    std::atomic<unsigned long> got{0}, sum{0}, invalid{0};
-    const unsigned long total = per_producer * P;
-    std::vector<std::atomic<unsigned>> seen(verify ? total : 0);
-    for (auto &s : seen) s.store(0, std::memory_order_relaxed);
-    std::vector<std::thread> t;
-    auto t0 = std::chrono::steady_clock::now();
-    for (int p = 0; p < P; p++)
-        t.emplace_back([&, p] {
-            for (unsigned long i = 0; i < per_producer; i++) {
-                unsigned long v = p * per_producer + i + 1;
-                while (!q.try_enqueue(v)) {}
-            }
-            producers_done.fetch_add(1, std::memory_order_release);
+    std::vector<std::atomic<int>> seen(TOTAL);
+    for (auto &count : seen) count.store(0);
+    std::vector<std::thread> producers, consumers;
+    for (int p = 0; p < PRODUCERS; p++)
+        producers.emplace_back([&, p] {
+            for (int i = 0; i < PER_PRODUCER; i++) put(p * PER_PRODUCER + i);
         });
-    for (int c = 0; c < C; c++)
-        t.emplace_back([&] {
-            unsigned long v, s = 0, n = 0;
-            auto record = [&](unsigned long value) {
-                s += value; n++;
-                if (verify) {
-                    if (value < 1 || value > total) invalid.fetch_add(1);
-                    else seen[value - 1].fetch_add(1, std::memory_order_relaxed);
-                }
-            };
+    for (int c = 0; c < CONSUMERS; c++)
+        consumers.emplace_back([&] {
+            for (int value; take(value);) seen.at(value).fetch_add(1);
+        });
+    for (auto &t : producers) t.join();
+    finish();
+    for (auto &t : consumers) t.join();
+
+    int lost = 0, repeated = 0;
+    for (auto &count : seen) { lost += count.load() == 0; repeated += count.load() > 1; }
+    std::printf("%-10s %d values: lost %d, repeated %d\n", name, TOTAL, lost, repeated);
+}
+
+int main()
+{
+    work_queue<int> locked(1024);
+    run("work_queue", [&](int v) { locked.push(v); },
+        [&](int &v) { auto item = locked.pop(); if (item) v = *item; return item.has_value(); },
+        [&] { locked.close(); });
+
+    // start 4096 tickets before size_t wraps around, so the run crosses zero
+    static mpmc_queue<int, 1024> slots(SIZE_MAX - 4095);
+    std::atomic<bool> done{false};
+    run("mpmc_queue", [&](int v) { while (!slots.try_enqueue(v)) std::this_thread::yield(); },
+        [&](int &v) {
             for (;;) {
-                if (q.try_dequeue(v)) { record(v); continue; }
-                if (producers_done.load(std::memory_order_acquire) == P) {
-                    while (q.try_dequeue(v)) record(v);
-                    break;
-                }
+                const bool last = done.load();          // read before trying
+                if (slots.try_dequeue(v)) return true;
+                if (last) return false;
+                std::this_thread::yield();
             }
-            sum += s; got += n;
-        });
-    for (auto &x : t) x.join();
-    std::chrono::duration<double> d = std::chrono::steady_clock::now() - t0;
-    const unsigned long expect = total * (total + 1) / 2;
-    bool ok = sum == expect && got == total && invalid == 0;
-    if (verify) for (auto &s : seen) if (s.load() != 1) ok = false;
-    std::printf("%-12s %dP/%dC %s %6.1f M items/s %s\n", name, P, C,
-                verify ? "verify" : "bench", total / d.count() / 1e6,
-                ok ? (verify ? "each value once" : "count/sum ok") : "CHECK FAILED");
-    return ok;
-}
-
-int main(int argc, char **argv)
-{
-    static_assert(sizeof(unsigned long) == 8, "this fixture requires LP64");
-    if (argc > 3) return 2;
-    char *end;
-    unsigned long n = argc > 1 ? std::strtoul(argv[1], &end, 10) : 2000000;
-    if (argc > 1 && (end == argv[1] || *end != '\0')) return 2;
-    if (n < 1 || n > 2000000) return 2;          // bounds sums, counts and validation storage
-    const char *mode = argc > 2 ? argv[2] : "verify";
-    if (std::strcmp(mode, "verify") && std::strcmp(mode, "bench")) return 2;
-    bool verify = !std::strcmp(mode, "verify"), ok = true;
-    { static spsc_queue<unsigned long, 1024> q; ok = run("spsc", q, 1, 1, n, verify) && ok; }
-    { static mpmc_queue<unsigned long, 1024> q; ok = run("vyukov", q, 1, 1, n, verify) && ok; }
-    { static mpmc_queue<unsigned long, 1024> q; ok = run("vyukov", q, 4, 4, n, verify) && ok; }
-#ifndef OMIT_MOODYCAMEL
-    { moodycamel::ConcurrentQueue<unsigned long> q(1024); ok = run("moodycamel", q, 4, 4, n, verify) && ok; }
-#endif
-    { mutex_queue q; ok = run("mutex+queue", q, 4, 4, n, verify) && ok; }
-    return !ok;
+        },
+        [&] { done.store(true); });
 }
 ```
-
-```cpp
-#pragma once
-// spsc.h — single-producer single-consumer ring for comparison
-#include <atomic>
-#include <cstddef>
-#include <type_traits>
-
-template <typename T, size_t N>
-struct spsc_queue {
-    static_assert(N >= 2 && (N & (N - 1)) == 0, "N must be a power of two");
-    static_assert(std::is_nothrow_copy_assignable_v<T>, "copy assignment must not throw");
-    alignas(128) std::atomic<size_t> head{0};
-    alignas(128) std::atomic<size_t> tail{0};
-    alignas(128) T buf[N];
-
-    bool try_enqueue(const T &v) {
-        size_t h = head.load(std::memory_order_relaxed);
-        size_t n = (h + 1) & (N - 1);
-        if (n == tail.load(std::memory_order_acquire)) return false;
-        buf[h] = v;
-        head.store(n, std::memory_order_release);
-        return true;
-    }
-    bool try_dequeue(T &v) {
-        size_t t = tail.load(std::memory_order_relaxed);
-        if (t == head.load(std::memory_order_acquire)) return false;
-        v = buf[t];
-        tail.store((t + 1) & (N - 1), std::memory_order_release);
-        return true;
-    }
-};
-```
-
-아래 성능과 TSan 출력은 수정 전 코드의 기존 기록입니다. 이번 verify·입력·wrap·예외 계약의 검증 결과와 구분하고, verify 모드의 처리량을 benchmark 수치로 사용하지 않습니다.
 
 ```text
-host: Apple M2 Pro (8P+4E), macOS 27.2.1, Apple clang 21.0.0; moodycamel concurrentqueue v1.0.4
-$ clang++ -std=c++17 -O2 qbench.cpp -o qbench && ./qbench   # 3 rounds, 2M items per producer
-spsc         1P/1C    21.7 M items/s  all items once
-vyukov       1P/1C    75.9 M items/s  all items once
-vyukov       4P/4C     5.4 M items/s  all items once
-moodycamel   4P/4C     6.2 M items/s  all items once
-mutex+queue  4P/4C    13.9 M items/s  all items once
-spsc         1P/1C    19.7 M items/s  all items once
-vyukov       1P/1C    63.1 M items/s  all items once
-vyukov       4P/4C     6.0 M items/s  all items once
-moodycamel   4P/4C     5.9 M items/s  all items once
-mutex+queue  4P/4C    14.5 M items/s  all items once
-spsc         1P/1C    18.5 M items/s  all items once
-vyukov       1P/1C    49.1 M items/s  all items once
-vyukov       4P/4C     6.5 M items/s  all items once
-moodycamel   4P/4C     5.6 M items/s  all items once
-mutex+queue  4P/4C    15.6 M items/s  all items once
-$ clang++ -std=c++17 -O1 -g -fsanitize=thread qbench.cpp -o qbench_tsan && ./qbench_tsan 20000 2>&1 | grep -E '^(spsc|vyukov|moodycamel|mutex)|SUMMARY' | sort | uniq -c
-   1 moodycamel   4P/4C     0.2 M items/s  all items once
-   1 mutex+queue  4P/4C     0.3 M items/s  all items once
-   1 spsc         1P/1C     1.8 M items/s  all items once
-   3 SUMMARY: ThreadSanitizer: data race concurrentqueue.h:2544 in bool moodycamel::ConcurrentQueue<unsigned long, moodycamel::ConcurrentQueueDefaultTraits>::ImplicitProducer::enqueue<(moodycamel::ConcurrentQueue<unsigned long, moodycamel::ConcurrentQueueDefaultTraits>::AllocationMode)1, unsigned long const&>(unsigned long const&)
-   1 vyukov       1P/1C     3.2 M items/s  all items once
-   1 vyukov       4P/4C     2.0 M items/s  all items once
+$ clang++ -std=c++17 -O2 verify.cpp -o verify && ./verify
+work_queue 400000 values: lost 0, repeated 0
+mpmc_queue 400000 values: lost 0, repeated 0
 ```
 
-기존 실행에서 합계와 개수는 맞았지만 그것만으로 값별 exactly-once를 확인한 것은 아닙니다. 위 로그의 `all items once`는 당시 checker가 붙인 부정확한 라벨입니다. 수정한 `verify`의 출현 횟수 검사와 구분합니다. TSan 판에서 기존 Vyukov 큐와 SPSC, mutex 큐 실행에서는 경고가 없었고, moodycamel은 `concurrentqueue.h` 2544행(slot에 원소를 placement-new하는 줄)에서 data race 경고가 세 번 나왔습니다. v1.0.4 원문에는 TSan의 lock-free 코드 false report 가능성과 일부 bulk 경로의 `no_sanitize("thread")`가 명시되어 있습니다. 내부 acquire/release fence도 사용합니다. 따라서 경고나 무경고만으로 라이브러리의 정당성을 판정하지 않습니다. 자체 큐의 sanitizer 검사와 라이브러리를 포함한 integration 결과를 따로 기록하고, 새 경고를 조용히 숨기거나 전체 검증 통과로 세지 않습니다([v1.0.4 헤더](https://github.com/cameron314/concurrentqueue/blob/v1.0.4/concurrentqueue.h)).
+`last`를 꺼내기 **전에** 읽는 순서가 중요합니다. 꺼내기에 실패한 뒤 `done`을 확인하면, 그 사이에 마지막 값이 들어오고 `done`이 참이 되어 값을 남긴 채 끝날 수 있습니다.
 
-### SPSC 비교
+이 검사를 `-fsanitize=thread`를 붙여 한 번 더 돌립니다. 두 큐 모두 경고가 없었습니다. 같은 도구로 값을 쓴 뒤의 `release`를 `relaxed`로 바꾼 큐를 돌리면 데이터 레이스 경고가 나옵니다. 경고가 없다고 모든 실행 순서가 안전하다는 증명은 아니지만, 이런 실수는 찾아 줍니다.
 
-위 `spsc.h`는 [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 ring과 같은 구조입니다. 생산자·소비자가 하나씩이면 CAS 없이 load/store만으로 됩니다. 다만 이 측정의 1P/1C에서는 SPSC(18.5~21.7 M items/s)가 Vyukov 큐(49.1~75.9)보다 느렸습니다. SPSC는 원소마다 상대의 index(공유 head/tail)를 읽어야 하지만, Vyukov 큐는 각자 slot의 sequence만 봅니다. Vyukov는 이 구조를 "Producers and consumers are separated from each other (as in the two-lock queue), i.e. do not touch the same data while queue is not empty"라고 설명합니다(위 1024cores 보관본). "SPSC가 항상 가장 빠르다"는 이 측정에서는 성립하지 않았습니다.
+## 라이브러리를 쓸 때 확인할 것
 
-### moodycamel::ConcurrentQueue
+직접 만든 큐를 유지하기 부담스러우면 라이브러리를 씁니다. 널리 쓰이는 `moodycamel::ConcurrentQueue` 1.0.4를 예로 들면, 이름이 같은 "큐"라도 약속이 다릅니다.
 
-```cpp
-#include "concurrentqueue.h"
+- **순서**: 생산자마다 따로 큐를 두고 소비자가 돌아가며 찾습니다. 한 생산자가 넣은 순서는 지켜지지만, 서로 다른 생산자가 넣은 값 사이의 순서는 보장하지 않습니다.
+- **용량**: `enqueue()`는 자리가 없으면 메모리를 더 할당합니다. `try_enqueue()`는 자리가 없으면 할당하지 않고 `false`를 돌려줍니다. 다만 스레드가 처음 넣을 때 그 스레드의 내부 큐를 만드느라 메모리를 할당할 수 있습니다. 실행 중 할당을 피하려면 생산자 수까지 고려해 용량을 미리 잡고, 생산자마다 `ProducerToken`을 시작할 때 만들어 `try_enqueue(token, item)`으로 넣습니다.
+- **기다리기**: `try_dequeue()`는 꺼낼 것을 찾지 못하면 바로 돌아옵니다. 스레드를 재우려면 함께 제공되는 `BlockingConcurrentQueue`의 `wait_dequeue()`를 씁니다. 기다리는 스레드가 있는 동안 큐를 없애면 안 되므로, 끝낼 때 깨울 방법을 정해 둡니다.
 
-moodycamel::ConcurrentQueue<int> q;
-q.enqueue(42);
-int v;
-q.try_dequeue(v);
+ThreadSanitizer로 프로그램 전체를 검사한다면 라이브러리 안에서 경고가 나올 수 있습니다. 이 라이브러리의 헤더는 lock 없는 코드에서 거짓 경고가 나올 수 있다고 적고 일부 함수를 검사에서 뺍니다. 그 경고를 자기 코드의 경고와 섞지 않도록 나눠서 봅니다. Boost.Lockfree를 포함한 API 사용법은 [ECPP 4-04](/blog/embedded/embedded-cpp/part4-04-lock-free-container)에 있습니다.
 
-int items[16];
-size_t n = q.try_dequeue_bulk(items, 16);   /* take up to 16 at once */
-```
+## 고르는 순서
 
-v1.0.4 헤더에서 `enqueue`(995행), `try_dequeue`(1125행), `try_dequeue_bulk`(1231행)를 확인했습니다. Unbounded가 기본이라 생산자가 계속 빠르면 메모리를 계속 씁니다. 위 측정의 4P/4C에서 5.6~6.2 M items/s였습니다. `qbench`는 `enqueue`가 아니라 `try_enqueue`를 부르는데, README(277행)는 "`try_enqueue`, unlike just plain `enqueue`, will never allocate memory"라고 적습니다. 이는 README의 element storage 계약입니다. Implicit producer의 최초 등록 등 보조 경로까지 포함한 전 과정의 무할당·시간 상한 증명은 아닙니다. 수정판은 1024 용량으로 미리 구성하지만 producer별 block 배분 때문에 strict bounded 큐와 동일한 capacity/full 의미도 아닙니다.
+생산자와 소비자의 수를 먼저 세고, 할 일이 없을 때 스레드가 자야 하는지를 봅니다. 대부분은 표의 앞쪽 네 줄에서 끝납니다.
 
-## 측정 / 성능 비교
+| 상황 | 선택 | 까닭 |
+|---|---|---|
+| 생산자 하나, 소비자 하나 | [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 ring | 다툴 상대가 없어 CAS도 순번도 필요 없음 |
+| 생산자 수가 고정되고 소비자 하나 | 생산자마다 ring 하나 | 소비자가 돌아가며 읽으면 됨 |
+| 작업 스레드 풀 | 용량이 있는 mutex 큐 | 재우기, 가득 참, 종료를 함께 처리 |
+| FreeRTOS 태스크 사이 | [FreeRTOS queue](/blog/embedded/modern-recipes/part6-06-queue-usage) | 태스크를 재우고 깨우는 일이 들어 있음 |
+| mutex 대기가 크다는 측정이 있고, 스레드가 쉬지 않고 돎 | Vyukov 큐나 라이브러리 | lock을 기다리며 잠드는 일을 없앰 |
 
-위 `qbench` 세 라운드의 범위입니다(Apple M2 Pro, macOS 27.2.1, Apple clang 21.0.0, `-O2`, 원소는 `unsigned long`, 큐 크기 1024).
+마지막 줄로 가기 전에 세 가지를 확인합니다.
 
-| 큐 | 1P/1C (M items/s) | 4P/4C (M items/s) |
-| --- | --- | --- |
-| SPSC ring | 18.5~21.7 | — |
-| Vyukov bounded MPMC | 49.1~75.9 | 5.4~6.5 |
-| moodycamel `ConcurrentQueue` | — | 5.6~6.2 |
-| `std::mutex` + `std::queue` | — | 13.9~15.6 |
+1. `perf`나 lock 통계로 큐의 lock을 기다리는 시간이 실제로 큰지 봅니다. 처리 시간이 대부분이면 바꿔도 달라지지 않습니다.
+2. 여러 개씩 묶어 넣고 꺼내 봅니다. 이것으로 충분하면 거기서 멈춥니다.
+3. 같은 작업, 같은 스레드 수, 같은 용량으로 두 큐를 비교합니다. 빈 작업만 옮기는 측정은 실제 부하와 다르고, 코어보다 스레드가 많을 때는 순위가 달라질 수 있습니다. 평균 처리량과 함께 가장 오래 걸린 시간도 봅니다. 이 글은 두 큐의 처리량을 비교하지 않았으므로, 어느 쪽이 빠른지는 여기서 답하지 않습니다.
 
-4P/4C에서는 mutex 큐가 Vyukov 큐와 moodycamel 큐의 두 배 넘게 빨랐습니다. 원소가 작고 enqueue·dequeue 사이에 하는 일이 없어 경합이 가장 심한 조건입니다. 원소를 처리하는 일이 긴 경우나 스레드 수가 코어 수보다 많아 lock을 쥔 스레드가 선점되는 경우는 이 글에서 재지 않았으므로, 그런 조건에서는 실제 작업을 넣고 다시 잽니다.
-
-## 자주 보는 함정
-
-> ⚠️ `fetch_add` 하나로 MPMC를 만듦
-
-```cpp
-size_t pos = head.fetch_add(1);
-buf[pos & mask] = v;    /* no way to know the slot was consumed, or for a consumer to know it is filled */
-```
-
-`fetch_add`는 카운터가 겹치지 않는 동안 서로 다른 ticket을 줄 뿐, modulo로 매핑한 buffer 칸의 독점권까지 주지 않습니다. Ring 한 바퀴 간격의 ticket은 같은 칸이어서 생산자끼리도 충돌할 수 있습니다. 문제는 그 칸이 *이전 바퀴의 값이 아직 읽히지 않은 칸*인지, 소비자 입장에서 *값이 다 쓰인 칸*인지 알 방법이 없다는 것입니다. Vyukov 큐의 sequence 번호가 바로 그 두 정보를 칸마다 담습니다.
-
-> ⚠️ Unbounded라고 capacity를 잊음
-
-```cpp
-moodycamel::ConcurrentQueue<Big> q;
-for (;;) q.enqueue(make_big());    /* grows until memory runs out */
-```
-
-생산자가 소비자보다 빠르면 메모리가 계속 늘어납니다. Bounded 큐는 `try_enqueue`가 `false`를 돌려주므로, 그때 버릴지·기다릴지·덮어쓸지를 정해 둡니다.
-
-> ⚠️ head와 tail을 같은 line에
-
-```cpp
-struct queue {
-    std::atomic<size_t> head;
-    std::atomic<size_t> tail;     /* same cache line */
-};
-```
-
-[9-09](/blog/embedded/modern-recipes/part9-09-false-sharing)의 측정처럼 간격은 대상 칩의 line 크기로 둡니다. M2에서는 64 B로도 부족했습니다.
-
-> ⚠️ SPSC 큐를 MPMC로 씀
-
-```cpp
-spsc_queue<unsigned long, 1024> q;
-std::thread p1([&] { q.try_enqueue(1); });   /* two producers on an SPSC queue */
-std::thread p2([&] { q.try_enqueue(2); });
-```
-
-SPSC의 `try_enqueue`는 `head`를 읽고 쓰는 사이에 다른 생산자가 끼어들지 않는다고 가정합니다. 생산자가 둘이면 같은 칸을 쓰고 한 값이 사라집니다. 타입 이름으로 구분해 섞어 쓰지 않습니다.
-
-> ⚠️ 큰 원소를 값으로 넣음
-
-```cpp
-mpmc_queue<huge_struct, 1024> q;    /* every enqueue/dequeue copies huge_struct */
-```
-
-큰 원소는 pool에서 할당한 포인터나 index만 큐에 넣습니다. FreeRTOS queue에서의 같은 판단은 [6-06](/blog/embedded/modern-recipes/part6-06-queue-usage)에 있습니다.
+lock 없는 큐로 바꿨다면 비었을 때 무엇을 할지도 정합니다. 계속 확인하면 할 일이 없어도 코어 하나를 다 씁니다. 세마포어나 조건 변수로 재우면 넣을 때마다 깨우는 비용이 다시 생깁니다. 이 비용까지 넣고도 이득이 남아야 바꿀 까닭이 있습니다.
 
 ## 정리
 
-- MPMC 큐는 slot마다 sequence 번호를 두어 "쓸 차례"와 "읽을 차례"를 칸 단위로 표시합니다.
-- 기존 count/sum 검사만으로 exactly-once를 입증할 수 없으므로 수정 verify는 범위·값별 횟수를 검사합니다. 자체 큐의 sanitizer와 라이브러리 integration을 구분합니다. 원저자는 이 큐를 엄밀한 의미의 lock-free가 아니라고 분류합니다.
-- 이 Mac의 4P/4C에서는 `std::mutex` + `std::queue`가 Vyukov 큐와 moodycamel보다 빨랐습니다. 처리량은 실제 작업으로 재야 합니다.
-- 1P/1C에서는 Vyukov 큐가 단순 SPSC ring보다 빨랐습니다.
-- moodycamel은 linearizable하지 않고, TSan이 내부에서 경고를 냈습니다.
-- Bounded 큐는 가득 찼을 때의 정책을, unbounded 큐는 메모리 상한을 정해 둡니다.
+- 작업 스레드 풀에는 용량이 있는 mutex 큐가 출발점입니다. 재우기와 종료까지 해결하고, 느리면 묶어서 옮기는 방법부터 씁니다.
+- 위치만 atomic으로 나눠 주면 칸이 비었는지, 값을 다 썼는지 알 수 없습니다. Vyukov 큐는 칸마다 순번을 두어 둘을 구분합니다.
+- 칸을 예약한 생산자가 멈추면 뒤의 작업이 있어도 꺼내기가 실패합니다. `false`를 "비었음"으로 읽고 끝내지 않습니다.
+- 큐를 고친 뒤에는 합계가 아니라 값마다 나온 횟수를 확인합니다.
 
-이 글로 Part 9 **Concurrency 응용**을 마칩니다.
+이 글로 Part 9 **Concurrency 응용**을 마칩니다. 다음 편은 [10-01: 임베디드 디버깅 마인드셋](/blog/embedded/modern-recipes/part10-01-debug-mindset)입니다. 이 글에서 멈춤을 일부러 만들어 가정을 확인한 것처럼, 증상에서 가설을 세우고 측정으로 가르는 방법을 다룹니다.
 
 ## 관련 항목
 
-- [9-01: Lock-Free Ring Buffer](/blog/embedded/modern-recipes/part9-01-lock-free-ring)
-- [9-05: CAS 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns)
-- [9-08: ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem)
-- [9-09: False Sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing)
-- [6-06: Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage)
-- [ECPP 4-04: Lock-Free Container](/blog/embedded/embedded-cpp/part4-04-lock-free-container)
-- [PE 4-07: Lock-Free](/blog/embedded/performance-engineering/part4-07-lock-free)
+- [9-01: Lock-Free Ring Buffer](/blog/embedded/modern-recipes/part9-01-lock-free-ring) — 생산자와 소비자가 하나씩일 때의 큐
+- [9-05: CAS 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns) — 위치를 예약하는 반복문이 실패를 다루는 방법
+- [9-09: False Sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing) — `alignas(128)`의 값을 정하는 방법
+- [6-06: Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) — FreeRTOS queue의 용량과 큰 메시지를 다루는 방법
+- [ECPP 4-04: Lock-Free Container](/blog/embedded/embedded-cpp/part4-04-lock-free-container) — Boost와 moodycamel의 API를 쓰는 예
+- [PE 4-07: Lock-Free](/blog/embedded/performance-engineering/part4-07-lock-free) — 스레드가 멈췄을 때 나머지가 진행하는지를 기준으로 한 분류
+
+## 1차 자료
+
+- [1024cores, Bounded MPMC queue (2022-11-27 보관본)](https://web.archive.org/web/20221127075938/https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue): 원래의 구조와 "not lockfree in the official meaning"이라는 분류입니다.
+- moodycamel ConcurrentQueue v1.0.4 [README](https://github.com/cameron314/concurrentqueue/blob/v1.0.4/README.md), [concurrentqueue.h](https://github.com/cameron314/concurrentqueue/blob/v1.0.4/concurrentqueue.h#L264): 순서와 할당의 약속, 기다리는 큐, ThreadSanitizer에 대한 설명입니다. 첫 `try_enqueue()`의 할당은 헤더의 [recycle_or_create_producer](https://github.com/cameron314/concurrentqueue/blob/v1.0.4/concurrentqueue.h#L3227)에서 확인할 수 있습니다.

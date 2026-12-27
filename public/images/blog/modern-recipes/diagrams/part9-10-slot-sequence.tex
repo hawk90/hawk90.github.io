@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ cell/.style={rounded corners=2pt,minimum width=2.5cm,minimum height=11mm,inner sep=2pt,align=center,line width=0.5pt,font=\sffamily\small},
+ emp/.style={cell,draw=nodebord,fill=nodefill}, rsv/.style={cell,draw=hibord,fill=hifill,dashed}, ful/.style={cell,draw=absbord,fill=absfill},
+ hd/.style={font=\sffamily\bfseries\small,text=inkc}, st/.style={font=\sffamily\small,text=inkc,anchor=east,align=right},
+ nt/.style={font=\sffamily\small,text=inkc,anchor=west,align=left}]
+\foreach \k in {0,1,2,3} \node[hd] at (\k*2.9,0) {칸 \k};
+\node[hd,anchor=west] at (10.5,0) {꺼내면};
+\node[st] at (-1.7,-1.1) {1. 비어 있음};
+\foreach \k in {0,1,2,3} \node[emp] at (\k*2.9,-1.1) {순번 \k\\[2pt]빈 칸};
+\node[nt] at (10.5,-1.1) {false};
+\node[st] at (-1.7,-2.7) {2. A가 칸 0을\\[2pt]예약하고 멈춤};
+\node[rsv] at (0,-2.7) {순번 0\\[2pt]쓰는 중};
+\foreach \k in {1,2,3} \node[emp] at (\k*2.9,-2.7) {순번 \k\\[2pt]빈 칸};
+\node[nt] at (10.5,-2.7) {false};
+\node[st] at (-1.7,-4.3) {3. B가 칸 1에\\[2pt]넣음};
+\node[rsv] at (0,-4.3) {순번 0\\[2pt]쓰는 중};
+\node[ful] at (2.9,-4.3) {순번 2\\[2pt]작업 1};
+\foreach \k in {2,3} \node[emp] at (\k*2.9,-4.3) {순번 \k\\[2pt]빈 칸};
+\node[nt,text=warnbord] at (10.5,-4.3) {false\\[2pt](작업 1이 있는데도)};
+\node[st] at (-1.7,-5.9) {4. A가 다 씀};
+\node[ful] at (0,-5.9) {순번 1\\[2pt]작업 0};
+\node[ful] at (2.9,-5.9) {순번 2\\[2pt]작업 1};
+\foreach \k in {2,3} \node[emp] at (\k*2.9,-5.9) {순번 \k\\[2pt]빈 칸};
+\node[nt] at (10.5,-5.9) {작업 0};
+\node[st] at (-1.7,-7.5) {5. 작업 0을\\[2pt]꺼낸 뒤};
+\node[emp] at (0,-7.5) {순번 4\\[2pt]다음 바퀴의 빈 칸};
+\node[ful] at (2.9,-7.5) {순번 2\\[2pt]작업 1};
+\foreach \k in {2,3} \node[emp] at (\k*2.9,-7.5) {순번 \k\\[2pt]빈 칸};
+\node[nt] at (10.5,-7.5) {작업 1};
+\end{tikzpicture}
+\end{document}
