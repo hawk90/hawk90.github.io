@@ -1,0 +1,44 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=white, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=2.3cm, minimum height=1.4cm, inner sep=3pt},
+  ext/.style={box, draw=clibord, fill=clifill},
+  flow/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}, draw=edgec, line width=0.8pt},
+  one/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.8pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, inner sep=1.5pt, align=center},
+  num/.style={circle, draw=hibord, fill=hifill, line width=0.6pt, text=inkc, font=\sffamily\footnotesize\bfseries, inner sep=2pt}
+]
+\node[box] (ip) at (0,0) {lwIP\\[2pt]ARP·IP·UDP};
+\node[box] (ram) at (3.6,0) {RAM\\[2pt]프레임 버퍼};
+\node[box] (mac) at (7.2,0) {MAC + DMA\\[2pt]프레임 송수신};
+\node[ext] (phy) at (12.6,0) {PHY\\[2pt]LAN8742};
+\node[ext] (rj) at (16.6,0) {트랜스·RJ45};
+\node[ext] (sw) at (20.4,0) {스위치\\[2pt]PC};
+\draw[flow] (ip) -- (ram);
+\draw[flow] (ram) -- (mac);
+\draw[flow] ([yshift=3mm]mac.east) -- node[lab, above=1pt] {RMII 데이터} ([yshift=3mm]phy.west);
+\draw[flow] ([yshift=-3mm]mac.east) -- node[lab, below=1pt] {MDC·MDIO 관리} ([yshift=-3mm]phy.west);
+\draw[flow] (phy) -- (rj);
+\draw[flow] (rj) -- (sw);
+\node[ext, minimum height=0.9cm] (clk) at (9.9,-2.7) {50 MHz 클록};
+\draw[one] (clk.west) -| node[lab, pos=0.25, below=1pt] {REF\_CLK} (mac.south);
+\draw[one] (clk.east) -| (phy.south);
+\begin{scope}[on background layer]
+\node[draw=absbord, fill=absfill!55, rounded corners=3pt, line width=0.5pt, inner sep=9pt, fit=(ip)(ram)(mac)] (mcu) {};
+\end{scope}
+\node[font=\sffamily\small\bfseries, text=inkc, anchor=south west] at (mcu.north west) {STM32F407};
+\node[num] at (9.9,-1.9) {1};
+\node[num] at (9.9,-1.05) {2};
+\node[num] at (14.6,0.5) {3};
+\node[num] at (9.9,1.05) {4};
+\node[num] at (5.4,0.5) {5};
+\node[num] at (1.8,0.5) {6};
+\end{tikzpicture}
+\end{document}
