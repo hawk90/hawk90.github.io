@@ -2,7 +2,7 @@
 title: "임베디드 Templates 기초 — 타입 안전과 코드 재사용 분석"
 slug: "embedded/embedded-cpp/part2-06-templates-basics"
 date: 2026-04-29T09:14:00
-description: "함수 템플릿과 클래스 템플릿 — 컴파일 타임 다형성으로 type-safe + zero-cost generic 코드."
+description: "UART용 링 버퍼를 복사해 크기만 100으로 바꿨더니 세 개밖에 들어가지 않습니다. 원본 하나가 타입과 크기를 인자로 받는 템플릿으로 바꾸고 잃어버린 조건을 static_assert로 적습니다. 함수 템플릿·헤더 배치·오류 읽는 법·코드 크기까지 이어서 봅니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 14
 tags: [cpp, embedded, templates, generic, type-safe, instantiation]
@@ -12,450 +12,393 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Template은 컴파일 타임 다형성."** — 코드 한 번 작성으로 여러 타입에 적용하면서 템플릿 자체의 런타임 dispatch를 요구하지 않습니다.
+> **템플릿은 타입이나 크기만 다른 코드를 컴파일러가 대신 복사하게 하는 문법입니다.** 손으로 복사할 때와 달리 원본이 하나라서, 고칠 곳도 지켜야 할 조건을 적을 곳도 한 군데입니다. 실행 중에 드는 비용은 손으로 복사한 것과 같고, 플래시도 똑같이 복사한 만큼 듭니다.
 
 ## 어떤 문제를 푸는가
 
-같은 알고리즘을 여러 타입에 적용하고 싶을 때 세 가지 선택지가 있습니다.
+UART 수신에 쓰던 링 버퍼가 있습니다. 256바이트를 담고 잘 동작합니다. 로그를 모아 둘 버퍼도 필요해서 파일을 복사한 뒤 원소의 타입과 크기만 바꿨습니다.
 
-1. **매크로** — 타입 안전이 없고 디버깅이 어렵습니다.
-2. **`void*` + 함수 포인터** — 타입 캐스팅과 간접 호출 비용이 듭니다.
-3. **C++ 템플릿** — 타입 안전하며 타입별로 코드를 생성하며 일반 함수와 같은 직접 호출·인라인 기회를 제공합니다. 처리하는 알고리즘 자체의 비용은 남습니다.
+```cpp title="copied.cpp"
+#include <cstdint>
+#include <cstdio>
 
-```c
-// 매크로 — 위험
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
-int x = MAX(1, 2);
-float y = MAX(1.5f, 2.5f);
-// MAX(i++, j++) — 비교 후 선택된 인자 하나가 다시 증가 (부작용 중복)
-```
+#define LOG_SIZE 100                              // the UART copy of this file says 256
+struct LogEntry { std::uint32_t time_ms; std::uint8_t code; };
+static LogEntry buffer[LOG_SIZE];
+static unsigned head, tail;
 
-```c
-// void* — 런타임 cost
-int (*compare)(const void*, const void*);
-void qsort(void* base, size_t n, size_t size, int (*cmp)(const void*, const void*));
-// 매 호출이 간접 호출 + 비교 함수 호출 비용
-```
-
-```cpp
-// 템플릿 — 안전 + 빠름
-template<typename T>
-T max(T a, T b) {
-    return (a > b) ? a : b;
+bool log_push(LogEntry entry) {
+    const unsigned next = (head + 1) & (LOG_SIZE - 1);
+    if (next == tail) return false;               // full
+    buffer[head] = entry;
+    head = next;
+    return true;
 }
-
-int x = max(1, 2);          // T = int
-float y = max(1.5f, 2.5f);  // T = float
+int main() {
+    int stored = 0;
+    while (log_push({0, 1})) ++stored;
+    std::printf("stored %d of %d\n", stored, LOG_SIZE);
+}
 ```
 
-C++ 템플릿은 컴파일러가 타입별 코드를 생성합니다. 각 인스턴스가 전용 함수가 되며 간접 호출은 없습니다.
+```text
+$ g++-16 -std=c++17 -Wall -Wextra copied.cpp -o copied && ./copied
+stored 3 of 100
+```
+
+100개짜리 버퍼에 세 개만 들어갑니다. 범인은 `& (LOG_SIZE - 1)`입니다. 이 식은 크기가 2의 거듭제곱일 때만 "끝에 닿으면 처음으로"라는 뜻이 됩니다. 256이면 마스크가 255(`1111 1111`)라 모든 비트가 살지만, 100이면 99(`0110 0011`)라 가운데 비트가 지워집니다. 네 번째로 넣을 때 다음 위치가 `4 & 99`, 곧 0이 되어 버퍼가 찼다고 판단합니다.
+
+원본에는 "2의 거듭제곱이어야 한다"는 조건이 있었지만 코드에 적혀 있지 않았습니다. 복사할 때 따라오지 않은 것입니다. 이 실수만 막으려면 복사한 파일에 `static_assert` 한 줄을 적어도 됩니다. 그래도 복사본이 셋이면 고칠 곳은 셋입니다. 하나로 합치자니 C에서 쓰는 방법에는 저마다 빈틈이 있습니다.
+
+| 방법 | 빈틈 |
+| --- | --- |
+| 함수를 통째로 만드는 매크로 | 만들어진 코드가 모두 매크로를 쓴 한 줄에 놓여, 디버거로 따라가기 어려움 |
+| `void*`와 원소 크기를 넘김 | 다른 타입의 주소를 넘겨도 컴파일됨 |
+| 파일을 복사 | 고칠 때 모든 복사본을 찾아야 함 |
+
+`MAX(a, b)`처럼 식을 만드는 매크로에는 다른 함정이 있습니다. `MAX(i++, 3)`은 `i++`을 두 번 계산할 수 있습니다.
+
+C++의 템플릿은 셋째 방법을 컴파일러에게 시킵니다. 원본은 하나만 두고, 지켜야 할 조건도 거기에 한 번 적습니다.
 
 ## 함수 템플릿
 
-가장 단순한 형태입니다.
+작은 것부터 봅니다. 값을 범위 안으로 자르는 함수입니다.
 
 ```cpp
-template<typename T>
-T add(T a, T b) {
-    return a + b;
+template <typename T>
+T limit(T value, T low, T high) {
+    if (value < low) return low;
+    if (value > high) return high;
+    return value;
 }
 
-int a = add(1, 2);          // T deduced as int
-float b = add(1.5f, 2.5f);  // T deduced as float
-double c = add<double>(1.0, 2);   // 명시: T = double, 2가 double로 변환
+limit(1.5f, 0.0f, 1.0f);                          // T is float
 ```
 
-`typename T`는 템플릿 매개변수입니다. 컴파일러가 호출 시 T를 결정하고 해당 타입용 함수 본문을 생성합니다.
+`template <typename T>`는 "`T` 자리에 들어갈 타입은 나중에 정한다"는 뜻입니다. 이 코드만으로는 기계어가 만들어지지 않습니다. `limit(1.5f, 0.0f, 1.0f)`처럼 부르면 컴파일러가 인자를 보고 `T`를 `float`으로 정하고, `T`를 모두 `float`으로 바꾼 함수를 만듭니다. 이 일을 **인스턴스화(instantiation)**, 만들어진 함수 하나를 인스턴스라고 합니다.
 
-### 어셈블리 결과
-
-`add<int>`와 `add<float>`를 명시적으로 인스턴스화(`template int add<int>(int, int);`)하고 arm-none-eabi-g++ 16.2.0 `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -Os`로 컴파일한 결과입니다.
+인스턴스는 그 타입으로 직접 쓴 함수와 같습니다. 두 값을 더하는 `add<T>`를 `int`와 `float`으로 만들어 Cortex-M4용 명령을 보면 각각 한 줄과 복귀 명령뿐입니다.
 
 ```text
-00000000 <int add<int>(int, int)>:
-   0:	add	r0, r1
-   2:	bx	lr
-
-00000000 <float add<float>(float, float)>:
-   0:	vadd.f32	s0, s0, s1
-   4:	bx	lr
+<int add<int>(int, int)>:            <float add<float>(float, float)>:
+    add   r0, r1                         vadd.f32  s0, s0, s1
+    bx    lr                             bx        lr
 ```
 
-두 인스턴스는 각자의 섹션(`.text._Z3addIiET_S0_S0_` 등)에 따로 생기고, 같은 소스가 타입에 맞는 명령 하나가 됐습니다. float 쪽이 FPU 명령인 것은 hard-float 옵션 덕분이며, soft-float였다면 `__aeabi_fadd` 호출이 됩니다([ARM 특화 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags#arm-특화-플래그)).
+이 글의 Cortex-M4 결과는 Arm GNU Toolchain 14.2.Rel1에서 `-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -std=c++17 -Os -fno-exceptions -fno-rtti`로 나온 것입니다.
 
-## 클래스 템플릿
+### 인자마다 타입이 다르면 멈춥니다
 
-가장 흔한 패턴은 컨테이너입니다.
+ADC 값을 PWM 범위로 자르려고 부르면 처음 보는 오류가 나옵니다.
 
 ```cpp
-template<typename T, size_t N>
-class FixedVector {
-    static_assert(N > 0, "capacity must be positive");
-    T data_[N];
-    size_t size_ = 0;
-
-public:
-    bool push_back(const T& value) {
-        if (size_ >= N) return false;
-        data_[size_] = value;
-        ++size_;
-        return true;
-    }
-
-    T& operator[](size_t i) { return data_[i]; }
-    size_t size() const { return size_; }
-};
-
-FixedVector<int, 16> a;
-FixedVector<float, 32> b;
-FixedVector<Order, 8> c;
+std::uint16_t duty(std::uint16_t adc) { return limit(adc, 100, 4000); }
 ```
 
-이 간단한 `FixedVector`는 저장소의 N개 원소를 처음부터 모두 생성합니다. 따라서 T는 기본 생성·복사 대입이 가능해야 하며, `push_back`은 새 객체 생성이 아니라 기존 원소 대입입니다. `operator[]`의 유효 범위는 `i < size()`이며 검사하지 않습니다. 대입이 예외를 던지면 size는 증가하지 않지만 해당 원소의 상태 보장은 T에 달립니다.
-
-각 인스턴스가 별개의 타입이 됩니다. `a.push_back(1)`은 int용 함수, `b.push_back(1.5f)`는 float용 함수입니다.
-
-### Non-type template parameter
-
-`size_t N`은 타입이 아닌 값으로 들어가는 컴파일 타임 상수입니다.
-
-```cpp
-FixedVector<int, 16> a;
-FixedVector<int, 32> b;
-// a와 b는 *다른 타입* — 함께 못 섞음
+```text
+clamp.cpp:14:17: error: no matching function for call to 'limit(uint16_t&, int, int)'
+clamp.cpp:14:17: note:   deduced conflicting types for parameter 'T' ('short unsigned int' and 'int')
 ```
 
-크기가 타입의 일부가 되어 컴파일 타임에 확정됩니다. 런타임에 크기를 바꿀 수는 없지만, 그래서 용량을 저장할 멤버도, 용량을 읽는 load도 필요 없습니다. `N`을 컴파일 타임에 알 수 있어 상수 전파·즉치값 사용이 가능합니다. 실제 명령 형태는 타깃과 최적화에 달립니다.
-
-## 임베디드 — Ring Buffer 템플릿
+`adc`를 보면 `T`는 `uint16_t`이고, `100`을 보면 `int`입니다. 보통 함수라면 `uint16_t`를 `int`로 바꿔 불렀겠지만, `T`를 알아내는 동안에는 이런 변환을 하지 않습니다. 어느 타입으로 계산할지 직접 적습니다.
 
 ```cpp
-template<typename T, size_t N>
+return limit<int>(adc, 100, 4000);
+```
+
+`limit<std::uint16_t>`도 컴파일되지만 음수가 들어올 수 있는 자리라면 위험합니다. `-5`를 넘기면 `65531`로 바뀐 뒤에 비교합니다. 이 함수는 C++17의 `std::clamp`와 같으므로 실제 코드에서는 표준 것을 쓰고, 거기서도 `std::clamp<int>(...)`처럼 적습니다. 다만 `std::clamp`는 값이 아니라 참조를 돌려줍니다. 여기서는 변환하면서 생긴 임시 값을 가리키므로 결과를 `const auto&`로 받지 말고 `int`에 복사합니다.
+
+## 클래스 템플릿으로 링 버퍼를 하나로 합칩니다
+
+이제 링 버퍼입니다. 바뀌는 것은 원소의 타입과 크기이니 둘 다 템플릿 인자로 받습니다. 크기처럼 타입이 아니라 **값**을 받는 인자는 비타입 템플릿 매개변수(non-type template parameter)라고 부릅니다. 컴파일할 때 정해진 상수만 넣을 수 있습니다.
+
+```cpp title="ring_buffer.h"
+#pragma once
+#include <cstddef>
+
+template <typename T, std::size_t N>
 class RingBuffer {
-    static_assert(N > 1 && (N & (N - 1)) == 0,
-                  "N must be power of 2");
-
-    T buffer_[N]{};
-    size_t head_ = 0;
-    size_t tail_ = 0;
-    static constexpr size_t kMask = N - 1;
-
+    static_assert(N > 1 && (N & (N - 1)) == 0, "N must be a power of two, 2 or more");
 public:
     bool push(const T& value) {
-        size_t next = (head_ + 1) & kMask;
-        if (next == tail_) return false;   // full
+        const std::size_t next = (head_ + 1) & kMask;
+        if (next == tail_) return false;          // full
         buffer_[head_] = value;
         head_ = next;
         return true;
     }
-
-    bool pop(T& out) {
-        if (tail_ == head_) return false;   // empty
-        out = buffer_[tail_];
+    bool pop(T& value) {
+        if (tail_ == head_) return false;         // empty
+        value = buffer_[tail_];
         tail_ = (tail_ + 1) & kMask;
         return true;
     }
-
-    size_t size() const {
-        return (head_ - tail_) & kMask;
-    }
+    static constexpr std::size_t capacity() { return N - 1; }
+private:
+    static constexpr std::size_t kMask = N - 1;
+    T buffer_[N]{};
+    std::size_t head_ = 0;
+    std::size_t tail_ = 0;
 };
-
-// 사용
-RingBuffer<uint8_t, 256> uart_rx;
-RingBuffer<LogEntry, 64> log_queue;
 ```
 
-`(head_ + 1) & kMask`로 modulo 없이 circular index를 계산합니다. N이 2의 거듭제곱이어야 하므로 `static_assert`로 강제합니다. 빈 칸 하나로 full과 empty를 구분하므로 실제 용량은 N-1입니다. 이 구현은 단일 실행 문맥용이며 ISR/태스크 간 동시 접근은 별도의 동기화와 메모리 순서가 필요합니다.
+복사할 때 잃어버린 조건을 `static_assert`로 적었습니다. 빌드를 멈추는 것은 이 줄이고, 템플릿은 이 줄이 모든 크기에 적용되게 합니다. 크기에 100을 적으면 이렇게 나옵니다.
 
-각 인스턴스(uart_rx, log_queue)는 별도 클래스가 됩니다. 멤버 함수 호출은 direct call이며 가상 함수가 없습니다.
+```text
+ring_buffer.h: In instantiation of 'class RingBuffer<LogEntry, 100>':
+ring_test.cpp:7:27:   required from here
+ring_buffer.h:6:42: error: static assertion failed: N must be a power of two, 2 or more
+```
+
+나머지는 원래 코드와 같습니다. 가득 찬 것과 빈 것을 구별하려고 한 칸을 비워 두므로 실제로 담는 개수는 `N - 1`입니다.
+
+![크기 4인 링 버퍼의 세 상태. 1, 2, 3을 넣으면 3번 칸을 비운 채 가득 찬다. 1을 꺼내면 tail이 1로 간다. 4를 3번 칸에 넣으면 head가 0으로 돌아가고, 0번 칸을 비운 채 다시 가득 찬다](/images/blog/embedded-cpp/diagrams/part2-06-ring-slots.svg)
+
+`head`는 다음에 넣을 자리이고 `tail`은 다음에 꺼낼 자리입니다. 둘이 같으면 빈 것이고, `head`의 다음이 `tail`이면 가득 찬 것입니다. 네 칸짜리로 만들면 이 경계를 몇 줄로 시험할 수 있습니다. 템플릿으로 만든 덕분에 펌웨어의 256칸짜리와 같은 코드를 작은 크기로 시험하는 것입니다.
+
+```cpp title="ring_test.cpp"
+#include <cassert>
+#include <cstdint>
+#include "ring_buffer.h"
+
+struct LogEntry { std::uint32_t time_ms; std::uint8_t code; };
+#ifdef BAD_SIZE
+RingBuffer<LogEntry, 100> logs;
+#endif
+
+int main() {
+    RingBuffer<std::uint8_t, 4> rx;
+    std::uint8_t byte = 0;
+    assert(!rx.pop(byte));                                  // empty
+    assert(rx.push(1) && rx.push(2) && rx.push(3));
+    assert(!rx.push(4));                                    // full: one slot stays free
+    assert(rx.pop(byte) && byte == 1);
+    assert(rx.push(4));                                     // wraps around
+    for (int expected = 2; expected <= 4; ++expected) assert(rx.pop(byte) && byte == expected);
+    assert(!rx.pop(byte));
+
+    RingBuffer<LogEntry, 64> logs;
+    int stored = 0;
+    while (logs.push({0, 1})) ++stored;
+    assert(stored == 63 && logs.capacity() == 63);
+}
+```
+
+이 버퍼는 한 흐름에서만 쓸 수 있습니다. 인터럽트가 넣고 메인 루프가 꺼낸다면 `head_`와 `tail_`을 다르게 다뤄야 합니다. [Part 4-04](/blog/embedded/embedded-cpp/part4-04-lock-free-container#spsc-ring-buffer--가장-기본)에서 바꿉니다. `T`에도 조건이 있습니다. 칸을 모두 미리 만들어 두므로 기본 생성과 복사 대입이 되는 타입이어야 합니다.
+
+### 크기가 다르면 다른 타입입니다
+
+`RingBuffer<std::uint8_t, 64>`와 `RingBuffer<std::uint8_t, 256>`은 이름만 비슷할 뿐 서로 상관없는 클래스입니다. 64칸짜리를 받는 함수에 256칸짜리를 넘길 수 없습니다. 크기를 멤버에 저장하지 않아도 되고 마스크가 상수가 되는 대신 치르는 값입니다.
+
+크기와 상관없이 받고 싶다면 함수도 템플릿으로 만들거나(`template <std::size_t N> void drain(RingBuffer<std::uint8_t, N>&)`), 필요한 바이트만 포인터와 개수로 넘깁니다.
+
+플래시도 따로 듭니다. `push()`와 `pop()`의 크기를 더해 보았습니다.
+
+| 인스턴스 | `push()` + `pop()` |
+| --- | ---: |
+| `RingBuffer<std::uint8_t, 64>` | 60 B |
+| `RingBuffer<std::uint8_t, 256>` | 66 B |
+| `RingBuffer<LogEntry, 64>` | 92 B |
+
+파일을 세 번 복사했을 때와 같은 양입니다. 함수가 이만큼 작으면 신경 쓸 일이 아닙니다. 수백 바이트짜리 함수를 여러 타입으로 부를 때는 [Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost)의 방법으로 공통 부분을 떼어 냅니다.
+
+## 템플릿은 헤더에 둡니다
+
+보통 함수처럼 선언은 `send.h`에, 정의는 `send.cpp`에 두면 컴파일은 되고 링크에서 멈춥니다.
+
+```cpp
+// send.h
+template <typename T> void send(T value);
+
+// send.cpp
+#include "send.h"
+template <typename T> void send(T) {}
+
+// main.cpp
+#include "send.h"
+int main() { send(1); }
+```
+
+```text
+main.cpp:(.text.startup+0x4): undefined reference to `void send<int>(int)'
+```
+
+컴파일러는 `.cpp` 파일을 하나씩 따로 봅니다. `main.cpp`를 볼 때는 `send<int>`가 필요한 것을 알지만 본문이 없고, `send.cpp`를 볼 때는 본문이 있지만 `int`로 부른다는 것을 모릅니다. 그래서 아무도 `send<int>`를 만들지 않습니다.
+
+정의까지 헤더에 두면 됩니다. 여러 파일이 같은 인스턴스를 만들어도 링커가 하나만 남깁니다. 쓸 타입이 몇 개로 정해져 있다면 정의를 `.cpp`에 두고 `template void send<int>(int);`처럼 만들 것을 직접 적을 수도 있습니다. 이것을 명시적 인스턴스화(explicit instantiation)라고 합니다.
 
 ## 임베디드 — GPIO 추상화
 
-```cpp
-template<uintptr_t Port, uint8_t Pin>
-class Gpio {
-    static_assert(Pin < 16, "STM32-style GPIO pin must be below 16");
-public:
-    static void set() {
-        *reinterpret_cast<volatile uint32_t*>(Port + 0x18) = 1u << Pin;
-    }
-    static void clear() {
-        *reinterpret_cast<volatile uint32_t*>(Port + 0x18) = 1u << (Pin + 16);
-    }
-    static bool read() {
-        return (*reinterpret_cast<volatile uint32_t*>(Port + 0x10) >> Pin) & 1;
-    }
+값을 받는 인자에는 레지스터 주소도 넣을 수 있습니다. STM32F4의 GPIOA(`0x40020000`) 5번 핀을 켜는 예이고, 보드에서 돌리지는 않고 컴파일한 명령만 봅니다.
+
+```cpp title="gpio.cpp"
+#include <cstdint>
+template <std::uintptr_t Port, unsigned Pin>
+struct Gpio {
+    static_assert(Pin < 16, "pin must be 0..15");
+    static void set() { *reinterpret_cast<volatile std::uint32_t*>(Port + 0x18) = 1u << Pin; }   // BSRR
 };
-
-using LedRed   = Gpio<0x40020000, 5>;
-using LedGreen = Gpio<0x40020000, 6>;
-using Button   = Gpio<0x40020400, 13>;
-
-LedRed::set();
-LedGreen::set();
-if (Button::read()) { /* */ }
+using Led = Gpio<0x40020000, 5>;
+void on() { Led::set(); }
+#define LED_ON() (*(volatile std::uint32_t*)0x40020018u = 1u << 5)
+void on_macro() { LED_ON(); }
 ```
 
-이 스케치는 STM32F4식 BSRR/IDR 오프셋을 가정합니다. 보드에서는 실행하지 않았습니다. `LedRed::set()`을 명시적으로 인스턴스화해 위와 같은 옵션으로 컴파일한 결과입니다.
+`on()`과 `on_macro()`는 같은 명령이 됩니다.
 
 ```text
-00000000 <Gpio<1073872896u, (unsigned char)5>::set()>:
-   0:	ldr	r3, [pc, #4]	@ (8 <...+0x8>)
-   2:	movs	r2, #32
-   4:	str	r2, [r3, #24]
-   6:	bx	lr
-   8:	.word	0x40020000
+    ldr   r3, [pc, #4]      @ 0x40020000
+    movs  r2, #32           @ 1 << 5
+    str   r2, [r3, #24]     @ BSRR
+    bx    lr
 ```
 
-포트 주소 `0x40020000`을 literal pool에서 읽고, `Port + 0x18`의 `0x18`(24)은 `str`의 오프셋으로, `1u << 5`는 즉치값 32로 접혔습니다. 같은 동작의 C 매크로 `#define LED_RED_SET() (*(volatile uint32_t*)0x40020018u = 1u << 5)`가 만드는 store와 같은 형태입니다.
+포트와 핀이 타입에 들어 있으니 객체도, 저장할 멤버도 없습니다. 매크로와 다른 점은 둘입니다. 핀 번호에 16을 적으면 `Led::set()`을 부르는 곳에서 빌드가 멈춥니다. `using` 줄만으로는 클래스를 만들지 않으므로 아직 멈추지 않습니다. 그리고 `Led`를 다른 템플릿에 타입으로 넘길 수 있습니다. 입력과 출력을 나누고 보드마다 핀을 바꾸는 방법은 [Part 5-02](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction)에서 만듭니다.
 
-`LedRed`와 `Button`은 서로 다른 타입입니다. 이 차이는 핀을 타입으로 받는 함수(`template<class Pin> void blink();`)나 핀 타입을 멤버로 갖는 드라이버에서 쓸모가 있습니다. 정적 함수를 직접 부르는 위 코드에서는 타입이 달라도 막을 실수가 없으며, 직접적인 보호는 핀 범위 `static_assert`입니다.
+## 인자의 개수도 정하지 않을 수 있습니다
 
-## 템플릿 specialization
+`printf`는 형식 문자와 값이 맞지 않아도 컴파일됩니다. `printf("%d", 1.5f)`는 미정의 동작이고, 경고를 끄면 아무 말이 없습니다. 형식 문자 대신 타입을 보고 고르게 하면 이런 짝 맞추기가 사라집니다.
 
-특정 타입에 다른 구현을 제공하는 방식입니다.
+```cpp title="log.cpp"
+#include <cstdint>
+#include <cstdio>
 
-```cpp
-template<typename T>
-struct Serializer {
-    static_assert(sizeof(T) == 0, "write a Serializer<T> specialization for this type");
-};
+void put(const char* text) { std::printf("%s", text); }       // a UART driver on the board
+void put(int value) {
+    char text[12];
+    std::snprintf(text, sizeof text, "%d", value);
+    put(text);
+}
+void put(bool value) { put(value ? "true" : "false"); }
 
-// uint16_t: big-endian
-template<>
-struct Serializer<uint16_t> {
-    static size_t serialize(uint16_t value, uint8_t* buf) {
-        buf[0] = (value >> 8) & 0xFF;
-        buf[1] = value & 0xFF;
-        return 2;
-    }
-};
-
-// uint32_t: big-endian
-template<>
-struct Serializer<uint32_t> {
-    static size_t serialize(uint32_t value, uint8_t* buf) {
-        buf[0] = (value >> 24) & 0xFF;
-        buf[1] = (value >> 16) & 0xFF;
-        buf[2] = (value >> 8) & 0xFF;
-        buf[3] = value & 0xFF;
-        return 4;
-    }
-};
-
-// float: the same big-endian order, through its 32 bits
-template<>
-struct Serializer<float> {
-    static size_t serialize(float value, uint8_t* buf) {
-        static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-        uint32_t bits;
-        std::memcpy(&bits, &value, sizeof bits);
-        return Serializer<uint32_t>::serialize(bits, buf);
-    }
-};
-```
-
-호출자는 동일한 syntax를 쓰고, 컴파일러가 타입별 specialization을 선택합니다. `<limits>`, `<cstring>`, `<cstdint>`, `<cstddef>`가 필요합니다. 특수화가 없는 타입은 컴파일이 멈춥니다. 메모리를 그대로 복사하면 패딩과 주소까지 나가므로, 구조체는 필드별로 적습니다. 복사가 왜 위험한지는 [Part 2-09](/blog/embedded/embedded-cpp/part2-09-type-traits)에서 바이트로 확인합니다.
-
-```cpp
-Serializer<uint16_t>::serialize(0x1234, buf);   // 12 34
-Serializer<float>::serialize(1.5f, buf);        // 3f c0 00 00
-```
-
-## 템플릿과 `auto` (C++14+)
-
-C++14부터 템플릿 함수의 반환 타입을 `auto`로 둘 수 있습니다.
-
-```cpp
-template<typename T, typename U>
-auto add(T a, U b) {
-    return a + b;
+template <typename... Args>
+void log(const Args&... args) {
+    (put(args), ...);                             // put(first), put(second), ...
+    put("\n");
 }
 
-auto x = add(1, 2.5);   // double
-```
-
-C++14부터 generic lambda의 `auto` 매개변수가 가능합니다.
-
-```cpp
-auto add = [](auto a, auto b) { return a + b; };
-auto x = add(1, 2.5);
-```
-
-C++20부터는 함수 자체에도 `auto` 매개변수를 쓸 수 있습니다(abbreviated function template).
-
-```cpp
-auto add(auto a, auto b) { return a + b; }
-// 동등: template<typename T, typename U> auto add(T a, U b) { return a + b; }
-```
-
-## Variadic templates — 가변 인자
-
-C의 `printf`는 타입 안전성이 없고 `va_list` 사용이 위험합니다.
-
-```c
-printf("value: %d", 1.5f);   // %d인데 float — undefined behavior
-```
-
-C++의 variadic template은 타입 안전한 가변 인자를 제공합니다.
-
-```cpp
-#include <iostream>
-template<typename T> void print_one(const T& value) { std::cout << value; }
-template<typename... Args>
-void print_each(const Args&... args) { (print_one(args), ...); }
-template<typename... Args>
-void log(const char* prefix, const Args&... args) {
-    print_one(prefix);
-    print_each(args...);
-}
-// log("hello ", 1, 2.5f, "world");
-```
-
-정의 순서를 지켜 이름 조회가 가능하게 했습니다. 이 예제의 prefix는 printf 포맷 문자열로 해석하지 않습니다.
-
-`std::format`(C++20)은 type-safe printf 역할을 합니다. [cppreference의 C++20 지원 표](https://en.cppreference.com/w/cpp/compiler_support/20)에 따르면 libstdc++에는 GCC 13부터 들어왔습니다. fmt 라이브러리는 header-only 구성과 컴파일된 라이브러리 구성을 모두 제공합니다. 이 글에서는 두 라이브러리의 코드 크기를 재지 않았습니다.
-
-## 임베디드 — Type-safe Print
-
-```cpp
-template<typename T>
-void uart_print(T value);
-
-// specialization
-template<> void uart_print<int>(int v) {
-    char buf[12];
-    int len = snprintf(buf, sizeof(buf), "%d", v);
-    if (len < 0 || static_cast<size_t>(len) >= sizeof(buf)) return;
-    uart_send(buf, len);
-}
-
-template<> void uart_print<float>(float v) {
-    char buf[16];
-    int len = snprintf(buf, sizeof(buf), "%g", static_cast<double>(v));
-    if (len < 0 || static_cast<size_t>(len) >= sizeof(buf)) return;
-    uart_send(buf, len);
-}
-
-template<> void uart_print<const char*>(const char* s) {
-    uart_send(s, strlen(s));
-}
-
-// fold expression으로 여러 인자
-template<typename... Args>
-void uart_log(Args&&... args) {
-    (uart_print(args), ...);   // C++17 fold expression
-}
-
-uart_log("counter: ", 42, " freq: ", 168.0f, " MHz\n");
-```
-
-`%d`, `%f` 같은 포맷 매칭 오류가 일어날 수 없습니다. 비교를 위해 C의 `printf("value: %d", 1.5f)`를 `-Wall`로 컴파일하면 컴파일러는 경고만 냅니다. g++-16은 `warning: format '%d' expects argument of type 'int', but argument 2 has type 'double' [-Wformat=]`(가변 인자에서 float이 double로 승격되므로 double로 표시), Clang 23.1.5는 `warning: format specifies type 'int' but the argument has type 'float' [-Wformat]`였습니다.
-
-특수화가 없는 타입을 넘기면 어떻게 될까요. `uart_print`의 기본 템플릿은 선언만 있으므로 `uart_log(1.5)`는 컴파일은 되고 링크에서 `uart_print<double>(double)` 미정의 심볼로 멈춥니다(아래 함정 1과 같은 메커니즘). 컴파일 단계에서 막으려면 기본 템플릿을 `= delete`로 선언합니다.
-
-이 UART 변환 스케치에는 `<cstdio>`, `<cstring>`와 보드별 `uart_send` 구현이 필요합니다. `%g`는 newlib-nano에서 `-u _printf_float` 없이 링크하면 부동소수점 변환 코드가 빠지고, newlib README는 이 경우를 미정의 동작이 될 수 있다고 적습니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements)). 잘린 변환 결과는 전송하지 않도록 `snprintf` 반환값을 검사합니다.
-
-## 자주 보는 함정과 안티패턴
-
-### 1. 템플릿이 header에 없음
-템플릿 정의는 header에 있어야 인스턴스화가 가능합니다. `.cpp`에만 있으면 link error가 발생합니다.
-
-```cpp
-// foo.h
-template<typename T>
-void func(T x);   // 선언만
-
-// foo.cpp
-template<typename T>
-void func(T x) { /* */ }   // 정의 — 다른 TU에서 인스턴스 불가
-```
-
-`func(1)`을 부르는 `main.cpp`와 정의만 있는 `foo.cpp`를 함께 링크하면 g++-16(macOS ld)은 `Undefined symbols for architecture arm64: "void func<int>(int)"`로 멈춥니다. `foo.cpp`에서는 아무도 `func<int>`를 쓰지 않아 인스턴스가 만들어지지 않았기 때문입니다. 정의를 header로 옮기거나 `foo.cpp`에 `template void func<int>(int);` 같은 explicit instantiation을 둡니다.
-
-### 2. 과도한 인스턴스화로 인한 code bloat
-같은 함수를 여러 타입으로 인스턴스화하면 인스턴스마다 코드가 생깁니다. [Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis#워크플로-3--템플릿-bloat-추적)의 `process<T>`는 세 인스턴스가 28·28·74바이트였습니다. 공통 부분을 분리하는 방법은 [Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost)에서 다룹니다.
-
-### 3. type-safe하지 않은 인자
-```cpp
-template<typename T>
-void process(T* data, size_t n);
-
-int* arr = ...;
-process(arr, 100);   // 100 맞나? 컴파일러 모름
-```
-대안으로 C++20의 `std::span<T>`를 씁니다.
-
-### 4. template error message 폭증
-`std::list<int>`에 `std::sort`를 부르는 한 줄짜리 실수를 컴파일하면, g++-16은 34줄, Clang 23.1.5는 114줄을 출력했습니다. g++-16의 첫 `error:`는 사용자 코드가 아니라 `bits/stl_algo.h:1914`의 `no match for 'operator-' (operand types are 'std::_List_iterator<int>' ...)`를 가리킵니다. 같은 실수를 C++20의 `std::ranges::sort(l)`로 쓰면 출력은 g++-16 기준 51줄로 오히려 길지만(Clang 23.1.5는 22줄), 첫 오류가 사용자 코드 줄을 가리키고 `required for the satisfaction of 'random_access_range<_Range>'`처럼 어느 concept을 못 맞췄는지 적습니다([Part 2-10](/blog/embedded/embedded-cpp/part2-10-concepts)).
-
-### 5. forward declaration만으로는 인스턴스화 불가
-```cpp
-template<typename T> class Foo;   // 선언만
-Foo<int> x;   // ERROR — 인스턴스 불가
-```
-g++-16은 `error: aggregate 'Foo<int> x' has incomplete type and cannot be defined`, Clang 23.1.5는 `error: implicit instantiation of undefined template 'Foo<int>'`를 냅니다. 정의를 보이게 하거나, 포인터/레퍼런스 형태로만 사용합니다.
-
-### 6. 멤버 함수 override가 template
-멤버 함수 템플릿은 virtual일 수 없습니다([temp.mem]/3). `template <class T> virtual void f(T);`에 g++-16은 `error: templates may not be 'virtual'`, Clang 23.1.5는 `error: 'virtual' cannot be specified on member function templates`를 냅니다. 타입마다 vtable 슬롯이 하나씩 필요한데 인스턴스 수를 링크 전에 알 수 없기 때문입니다. type erasure나 visitor로 우회합니다.
-
-## 작은 예제 — ring buffer의 실제 용량
-
-```cpp title="ring-check.cpp"
-#include <array>
-#include <cassert>
-#include <cstddef>
-template<class T, std::size_t N> struct Ring {
-    static_assert(N > 1 && (N & (N-1)) == 0, "N must be power of two and above one");
-    std::array<T,N> a{};
-    std::size_t head=0, tail=0;
-    bool push(T v) {
-        auto next=(head+1)&(N-1);
-        if (next==tail) return false;
-        a[head]=v; head=next; return true;
-    }
-    bool pop(T& v) {
-        if (head==tail) return false;
-        v=a[tail]; tail=(tail+1)&(N-1); return true;
-    }
-};
-#ifdef BAD_CAPACITY
-Ring<int,3> invalid;
-#endif
 int main() {
-    Ring<int,4> q; int v=0;
-    assert(!q.pop(v));
-    assert(q.push(1) && q.push(2) && q.push(3));
-    assert(!q.push(4));
-    assert(q.pop(v) && v==1);
-    assert(q.push(4));
-    for (int expected=2; expected<=4; ++expected)
-        assert(q.pop(v) && v==expected);
-    assert(!q.pop(v));
+    const std::uint8_t channel = 3;
+    log("channel ", channel, ": ", -40, " mV, valid ", true);
+#ifdef FLOAT
+    log("volts ", 1.5f);
+#endif
+#ifdef UNSIGNED
+    log("ticks ", std::uint32_t{7});
+#endif
 }
 ```
 
-Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++17 -Wall -Wextra -pedantic-errors ring-check.cpp -o ring-check && ./ring-check`가 exit 0으로 empty/full·wraparound·FIFO 순서를 통과했습니다. `-DBAD_CAPACITY`는 `error: static assertion failed due to requirement '(3UL & (3UL - 1)) == 0': N must be power of two and above one`으로 거부됩니다.
+```text
+$ g++-16 -std=c++17 -Wall -Wextra log.cpp -o log && ./log
+channel 3: -40 mV, valid true
+```
 
-[C++20 N4861 템플릿 인스턴스화 규칙](https://timsong-cpp.github.io/cppwp/n4861/temp.inst)을 참고합니다. 템플릿이라는 이유만으로 코드 크기나 실행 속도의 우열이 정해지지는 않습니다.
+`typename... Args`는 타입을 몇 개든 받는다는 뜻입니다. `(put(args), ...)`는 C++17의 fold expression으로, 인자마다 `put()`을 왼쪽부터 차례로 부르는 코드로 펼쳐집니다. 타입마다 다른 일은 템플릿이 아니라 **보통 함수 오버로드**인 `put()`이 합니다.
+
+준비하지 않은 타입을 넘기면 어떻게 될까요. `-DUNSIGNED`를 주고 Arm 툴체인으로 컴파일해 `uint32_t`를 넘겼습니다. PC에서는 `long unsigned int` 자리에 `unsigned int`가 나옵니다.
+
+```text
+log.cpp:25:8:   required from here
+log.cpp:14:9: error: call of overloaded 'put(const long unsigned int&)' is ambiguous
+```
+
+`int`로도 `bool`로도 바꿀 수 있어서 고르지 못했습니다. `-DFLOAT`로 `1.5f`를 넘겨도 같은 이유로 멈춥니다. 멈춰 준 것은 운이 좋았기 때문입니다. `put(bool)`이 없었다면 남은 `put(int)`가 둘 다 받아서, `1.5f`는 `1`로 찍힙니다. 변환을 아예 막으려면 나머지를 받는 템플릿을 지워 둡니다.
+
+```cpp
+template <typename T> void put(T) = delete;       // only the overloads above are allowed
+```
+
+이 줄은 `put(bool)`과 `log()` 사이에 둡니다. `log()` 뒤에 두면 `log()`가 보지 못합니다. 맨 위에 두면 `put(int)` 안의 `put(text)`까지 막힙니다. `text`는 `char` 배열이라, `const char*`를 받는 함수보다 `T`가 `char*`인 이 템플릿이 더 잘 맞기 때문입니다. 이제 `uint8_t`인 `channel`도 `int(channel)`로 바꿔 넘겨야 합니다.
+
+C++20의 `std::format`은 같은 일을 하는 표준 함수입니다. `std::format("{:d}", 1.5f)`처럼 형식과 값이 맞지 않으면 컴파일이 멈춥니다. 펌웨어에는 큽니다. 앞의 플래그에서 표준만 C++20으로 바꾸고 `--gc-sections`로 링크했을 때, `1.5`와 `7`을 찍는 프로그램의 `text`가 `std::printf`로는 32,744바이트, `std::format`으로는 551,232바이트였습니다.
+
+`float`을 `snprintf`의 `%f`로 찍는 오버로드를 더한다면 라이브러리 설정을 먼저 확인합니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements)).
+
+## 타입마다 다른 값이 필요하면 특수화합니다
+
+통신 메시지마다 번호를 붙인다고 합시다. 어떤 타입에는 어떤 값, 하는 식으로 짝을 적어 두려면 클래스 템플릿을 특수화(specialization)합니다. 특정 타입일 때 쓸 정의를 따로 적는 것입니다.
+
+```cpp title="ids.cpp"
+#include <cstdint>
+struct Sample { std::int16_t value; };
+struct Alarm { std::uint8_t code; };
+struct Debug { int line; };
+
+template <typename T> struct MessageId;                      // no definition: unknown types stop here
+template <> struct MessageId<Sample> { static constexpr std::uint8_t value = 1; };
+template <> struct MessageId<Alarm>  { static constexpr std::uint8_t value = 2; };
+
+void send_header(std::uint8_t id);
+template <typename T> void send(const T&) { send_header(MessageId<T>::value); }
+
+void report() {
+    send(Alarm{7});
+#ifdef UNKNOWN
+    send(Debug{12});
+#endif
+}
+```
+
+`MessageId`의 원래 템플릿은 선언만 있습니다. 번호를 정하지 않은 `Debug`를 보내면(`-DUNKNOWN`) 멈춥니다.
+
+```text
+ids.cpp:16:9:   required from here
+ids.cpp:11:71: error: incomplete type 'MessageId<Debug>' used in nested name specifier
+```
+
+함수 템플릿도 특수화할 수 있지만 권하지 않습니다. 함수는 앞의 `put()`처럼 오버로드하면 되고, 특수화는 타입이 정확히 같을 때만 골라지기 때문입니다. `const char*`용으로 특수화한 함수에 `char` 배열을 넘기면 `T`가 `char*`로 정해져 그 특수화를 지나칩니다. 정수인지 실수인지처럼 **타입의 성질**에 따라 가르는 방법과, 값을 약속한 순서의 바이트로 만들어 보내는 방법은 [Part 2-09](/blog/embedded/embedded-cpp/part2-09-type-traits#약속한-바이트를-만드는-sendn)에서 다룹니다.
+
+## 오류 메시지는 내 줄부터 찾습니다
+
+템플릿 오류는 길고, 첫 줄이 내 코드가 아닐 때가 많습니다. `std::list`를 `std::sort`로 정렬하면 28줄이 나오는데, `error:`는 표준 라이브러리 안을 가리킵니다.
+
+```text
+sortlist.cpp:7:14:   required from here
+.../bits/stl_algo.h:1906:50: error: no match for 'operator-' (operand types are 'std::_List_iterator<int>' and 'std::_List_iterator<int>')
+```
+
+다음 순서로 읽습니다.
+
+1. **`required from here`** 앞의 줄 번호로 갑니다. 내가 쓴 줄은 여기입니다. Clang은 `requested here`라고 적습니다.
+2. **`In instantiation of … [with T = …]`** 에서 `T`가 무엇으로 정해졌는지 봅니다. 생각한 타입이 아닐 때가 많습니다.
+3. **`error:`** 에서 그 타입으로 무엇을 못 했는지 봅니다. 위에서는 두 반복자의 뺄셈입니다. `std::list`는 원소가 이어져 있지 않아 거리를 뺄셈으로 구하지 못하고, 그래서 `std::sort`를 쓸 수 없습니다. `samples.sort()`를 부릅니다.
+
+내가 만드는 템플릿이라면 `RingBuffer`처럼 조건을 `static_assert`로 적어 두는 것이 읽는 사람을 가장 많이 돕습니다. C++20이라면 받을 타입의 조건을 [concept](/blog/embedded/embedded-cpp/part2-10-concepts)으로 적을 수 있습니다. 조건이 붙은 함수는 부른 줄에서 걸립니다. 같은 실수를 `std::ranges::sort(samples)`로 쓰면 출력은 29줄로 비슷하지만, 첫 `error:`가 내 파일의 `sortlist.cpp:5:22`를 가리킵니다.
+
+## 언제 템플릿으로 만들까
+
+| 상황 | 선택 |
+| --- | --- |
+| 타입이나 크기만 다른 자료 구조가 둘 이상 | 클래스 템플릿, 조건은 `static_assert` |
+| 타입마다 하는 일이 다름 | 함수 오버로드 |
+| 타입마다 정해진 값이 다름 | 클래스 템플릿의 특수화 |
+| 길이만 다른 배열을 받음 | 템플릿 없이 포인터와 개수, C++20이면 `std::span` |
+| 실행 중에 구현이 바뀜 | 가상 함수. 템플릿은 컴파일할 때 정해짐 |
+| 쓰는 타입이 하나뿐 | 템플릿으로 만들지 않음. 둘째가 필요할 때 바꿈 |
+
+가상 함수와 템플릿을 한 함수에 함께 쓸 수는 없습니다. `template <class T> virtual void f(T);`는 `templates may not be 'virtual'`로 멈춥니다. 가상 함수 표에는 칸이 정해져 있어야 하는데, 몇 가지 타입으로 부를지 미리 알 수 없기 때문입니다.
+
+C++14부터는 `[](auto value) { … }`처럼 람다의 매개변수에, C++20부터는 보통 함수의 매개변수에도 `auto`를 적을 수 있습니다. 템플릿을 줄여 쓴 것이라 부른 타입마다 인스턴스가 생기는 것은 같습니다. 다만 `auto`는 매개변수마다 따로 타입이 정해집니다. `limit(auto value, auto low, auto high)`로 적으면 세 타입이 달라도 앞에서 본 오류 없이 컴파일되므로, 같은 타입이어야 한다면 `template <typename T>`로 적습니다.
 
 ## 정리
 
-- 템플릿은 컴파일 타임 다형성으로, 타입별 전용 코드를 생성합니다.
-- 함수, 클래스, non-type 매개변수를 모두 지원합니다.
-- 임베디드에서는 RingBuffer, GPIO 추상화, type-safe print에 활용합니다.
-- 이 글의 `add<T>`와 `Gpio::set()`은 Cortex-M4에서 각각 명령 두 개와 store 하나로 내려갔고 가상 dispatch가 없습니다.
-- 비용은 컴파일 시간과 인스턴스별 코드 크기에서 발생하며 적절히 관리해야 합니다 ([Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost)).
+- 복사해서 타입이나 크기만 바꾸고 있다면 템플릿으로 만들 때입니다. 원본이 기대던 조건을 `static_assert`로 함께 옮깁니다.
+- 부른 타입과 크기마다 함수가 따로 생깁니다. 실행 비용은 직접 쓴 것과 같고 플래시는 그만큼 듭니다.
+- 정의는 헤더에 둡니다. `undefined reference`에 `<int>` 같은 타입이 보이면 정의가 `.cpp`에 있는지 확인합니다.
+- 오류는 `required from here`가 가리키는 내 줄부터 읽습니다.
+
+## 참고 자료
+
+- C++17 표준 초안 N4659: [\[temp.inst\]](https://timsong-cpp.github.io/cppwp/n4659/temp.inst) — 인스턴스가 만들어지는 때, [\[temp.deduct.call\]](https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.call) — 인자에서 `T`를 알아내는 규칙, [\[temp.mem\]](https://timsong-cpp.github.io/cppwp/n4659/temp.mem) — 멤버 템플릿은 가상 함수가 될 수 없음, [\[expr.prim.fold\]](https://timsong-cpp.github.io/cppwp/n4659/expr.prim.fold)
+- [STMicroelectronics RM0090](https://www.st.com/resource/en/reference_manual/rm0090-stm32f407-advanced-armbased-32bit-mcus-stmicroelectronics.pdf) — GPIO의 `BSRR` 오프셋
 
 ## 관련 항목
 
-- [Part 2-07: Templates 비용 분석](/blog/embedded/embedded-cpp/part2-07-templates-cost) — code bloat 추적
-- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP
-- [Part 2-09: Type Traits 활용](/blog/embedded/embedded-cpp/part2-09-type-traits) — SFINAE
-- [Part 2-10: Concepts (C++20)](/blog/embedded/embedded-cpp/part2-10-concepts) — template 제약
-- [Part 5-02: GPIO 추상화](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) — 템플릿 GPIO
+- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — 기반 클래스를 템플릿으로 만들어 가상 함수 없이 구현을 나누는 방법
+- [Part 2-09: Type Traits](/blog/embedded/embedded-cpp/part2-09-type-traits) — 받은 타입의 성질을 묻고 막는 방법
+- [Part 2-10: C++20 Concepts](/blog/embedded/embedded-cpp/part2-10-concepts) — 받을 타입의 조건에 이름 붙이기
 
 ## 다음 글
 
-[Part 2-07: Templates 비용 분석](/blog/embedded/embedded-cpp/part2-07-templates-cost) — 같은 함수가 여러 타입에 쓰일 때 발생하는 코드 bloat를 추적하고 통제하는 방법을 다룹니다.
+[Part 2-07: Template 비용](/blog/embedded/embedded-cpp/part2-07-templates-cost) — 인스턴스가 늘어 플래시가 커질 때 무엇이 커졌는지 찾고 줄이는 방법을 봅니다.
