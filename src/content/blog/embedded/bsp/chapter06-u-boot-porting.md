@@ -77,6 +77,8 @@ ACME 카메라 보드의 베이스는 `imx8mp_evk`입니다. 실제로 복사해
 
 `make acme_cam_defconfig` 뒤 `.config`에는 `CONFIG_SYS_VENDOR="acme"`, `CONFIG_SYS_BOARD="cam"`, `CONFIG_SYS_CONFIG_NAME="acme_cam"`이 들어갑니다.
 
+이 복사본은 이름만 바뀌었고 하드웨어 값은 아직 EVK의 것입니다. 아래의 빌드 결과도 이 상태에서 나왔습니다. 실제 `acme/cam`은 콘솔이 UART3, 이더넷이 EQOS 하나, DRAM이 2 GB이므로 부팅하기 전에 `acme-cam.dts`를 [Ch 3](/blog/embedded/bsp/chapter03-device-tree-design)의 예제처럼 고칩니다. `acme_cam.h`에서도 `PHYS_SDRAM_SIZE`를 `0x80000000`으로 바꾸고 `PHYS_SDRAM_2`와 `PHYS_SDRAM_2_SIZE`를 지웁니다. 남겨 두면 U-Boot는 없는 DRAM까지 있다고 봅니다.
+
 `-u-boot.dtsi`를 빼먹은 첫 빌드는 SPL과 U-Boot 바이너리까지 만든 뒤 마지막 패키징에서 멈췄습니다.
 
 ```text

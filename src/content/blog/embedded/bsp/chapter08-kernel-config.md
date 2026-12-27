@@ -190,7 +190,7 @@ config ACME_CAM_LED
 디바이스 트리는 커널과 함께 빌드합니다. 새 보드의 DTS를 `arch/arm64/boot/dts/freescale/`에 두고, 같은 폴더의 `Makefile`에 한 줄을 더합니다. 이 줄이 없으면 `make dtbs`가 파일을 건너뜁니다.
 
 ```make
-dtb-$(CONFIG_ARCH_MXC) += imx8mp-acme-cam.dtb
+dtb-$(CONFIG_ARCH_MXC) += acme-cam.dtb
 ```
 
 그다음 커널, 모듈, DTB를 빌드하고 모듈을 root 파일시스템에 설치합니다. PC에서 빌드하므로 대상과 컴파일러를 지정합니다.

@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 [Ch 6](/blog/embedded/bsp/chapter06-u-boot-porting)에서 i.MX 8M Plus EVK를 복사해 `acme/cam` 보드를 만들었습니다. 마지막에 남은 경고 가운데 하나가 `bl31.bin`이 없다는 것이었습니다. 이 파일은 TF-A(Trusted Firmware-A)를 빌드하면 나옵니다. EVK용 빌드 명령은 한 줄이고 몇 초면 끝납니다.
 
-그런데 새 보드는 EVK와 두 가지가 다르다고 해 봅시다.
+그런데 새 보드에는 BL31에 영향을 주는 차이가 두 가지 있다고 해 봅시다.
 
 - 디버그 콘솔이 UART2가 아니라 UART3에 연결됐습니다. UART2는 SoC 안의 작은 코어인 Cortex-M7이 씁니다.
 - 지금은 secure OS가 없지만, 나중에 키를 보관하려고 OP-TEE를 넣을 계획입니다.
@@ -175,12 +175,14 @@ $$
 
 `0x180000000`은 EVK의 DRAM 6 GB입니다. 계산한 주소는 4 GB를 넘습니다. TF-A를 여기에 맞추는 방법은 쓸 수 없습니다. 이 포트가 다루는 주소 공간이 [4 GB까지](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/plat/imx/imx8m/imx8mp/include/platform_def.h#L76-L77)입니다. `BL32_BASE=0x1BE000000`을 주어도 빌드는 오류 없이 끝나므로, 빌드 성공을 근거로 삼으면 안 됩니다. OP-TEE를 TF-A에 맞춥니다.
 
+`acme/cam`의 DRAM은 2 GB(`0x80000000`)입니다. 같은 식으로 계산하면 `0xBE000000`입니다. 4 GB 안이지만 TF-A의 `0x56000000`과는 여전히 다릅니다. 이 보드에서도 OP-TEE의 시작 주소를 직접 적습니다. `0x56000000`은 두 보드의 DRAM 범위에 모두 들어 있어 그대로 쓸 수 있습니다.
+
 ```bash
 make PLATFORM=imx-mx8mpevk CFG_TZDRAM_START=0x56000000 \
-     CFG_DDR_SIZE=0x100000000 CFG_UART_BASE=UART3_BASE
+     CFG_DDR_SIZE=0x80000000 CFG_UART_BASE=UART3_BASE
 ```
 
-`CFG_DDR_SIZE`는 새 보드의 DRAM 크기입니다. 예에서는 4 GB로 적었습니다. 콘솔도 여기서 한 번 더 정합니다. EVK 설정의 기본값이 UART2라서, BL31만 UART3으로 바꾸면 OP-TEE의 로그가 보이지 않습니다. 이 글에서는 OP-TEE를 빌드하지 않았습니다. 위 변수의 이름과 기본값은 `conf.mk`에서 읽은 것입니다.
+`CFG_DDR_SIZE`에는 EVK의 6 GB 대신 이 보드의 2 GB를 적습니다. 콘솔도 여기서 한 번 더 정합니다. EVK 설정의 기본값이 UART2라서, BL31만 UART3으로 바꾸면 OP-TEE의 로그가 보이지 않습니다. 이 글에서는 OP-TEE를 빌드하지 않았습니다. 위 변수의 이름과 기본값은 `conf.mk`에서 읽은 것입니다.
 
 ### 주소를 적었다고 보호되는 것은 아닙니다
 
@@ -188,7 +190,7 @@ make PLATFORM=imx-mx8mpevk CFG_TZDRAM_START=0x56000000 \
 
 Linux가 그 자리를 쓰지 않게 하는 일은 U-Boot가 맡습니다. BL31은 `SPD=opteed`일 때 OP-TEE의 시작 주소와 크기를 U-Boot에 넘깁니다. U-Boot는 그만큼 DRAM에서 빼고, Linux를 부팅할 때 device tree에 [`optee` 노드와 예약 메모리](https://github.com/u-boot/u-boot/blob/v2024.04/arch/arm/mach-imx/imx8m/soc.c#L1322-L1396)를 추가합니다. 그래서 이 U-Boot로 부팅한다면 Linux DTS에 `/firmware/optee`를 손으로 적지 않습니다. 같은 이름의 노드가 이미 있으면 추가가 실패하고, U-Boot는 `ERROR: system-specific fdt fixup failed`를 찍고 부팅을 멈춥니다.
 
-값이 전달됐는지는 U-Boot의 `bdinfo`로 봅니다. 첫 DRAM bank의 크기가 `0x16000000`이고 다음 bank가 `0x58000000`에서 시작하면 `0x56000000`부터 32 MB가 빠진 것입니다.
+값이 전달됐는지는 U-Boot의 `bdinfo`로 봅니다. 첫 DRAM bank의 크기가 `0x16000000`이고 다음 bank가 `0x58000000`에서 시작하면 `0x56000000`부터 32 MB가 빠진 것입니다. DRAM이 2 GB면 두 번째 bank의 크기는 `0x68000000`으로 계산됩니다.
 
 UART나 I2C 같은 장치를 OP-TEE에만 주고 싶다면 device tree에서도 나눠 적습니다. `status`는 non-secure 쪽, `secure-status`는 secure 쪽의 값입니다. `secure-status`를 안 적으면 `status`를 따라가므로, OP-TEE 전용 장치는 `status = "disabled"; secure-status = "okay";`로 적습니다. 이 표시는 [device tree를 읽는 소프트웨어에 알리는 정보](https://github.com/torvalds/linux/blob/v6.12/Documentation/devicetree/bindings/arm/secure.txt)이고, 하드웨어의 접근 권한은 앞에서 본 RDC 같은 장치로 따로 막습니다.
 

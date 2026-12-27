@@ -419,7 +419,7 @@ make ARCH=arm64 dtbs_check
 
 ## 작은 예시 — 우리 보드의 *완성도 있는* dts skeleton
 
-i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 노드는 EVK(`imx8mp-evk.dts:451-457`)의 PCA9450C를 따랐고, `/* ... */` 자리는 회로도에 맞춰 채울 곳입니다. 이대로도 `dtc`로 컴파일되지만 핀 그룹이 비어 있어 핀 설정은 DTB에 들어가지 않습니다.
+i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 노드는 EVK(`imx8mp-evk.dts:451-457`)의 PCA9450C를, 이더넷은 EVK의 EQOS 포트(`:294-318`)와 핀 그룹(`:816-834`)을 따랐고, `/* ... */` 자리는 회로도에 맞춰 채울 곳입니다. 이대로도 `dtc`로 컴파일되지만, 비워 둔 핀 그룹의 설정은 DTB에 들어가지 않습니다.
 
 ```text
 /dts-v1/;
@@ -445,7 +445,7 @@ i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 
         regulator-name = "usb1_vbus";
         regulator-min-microvolt = <5000000>;
         regulator-max-microvolt = <5000000>;
-        gpio = <&gpio4 22 GPIO_ACTIVE_HIGH>;
+        gpio = <&gpio1 14 GPIO_ACTIVE_HIGH>;
         enable-active-high;
     };
 };
@@ -479,23 +479,26 @@ i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 
     status = "okay";
 };
 
-&fec {
+&eqos {
     pinctrl-names = "default";
-    pinctrl-0 = <&pinctrl_fec>;
+    pinctrl-0 = <&pinctrl_eqos>;
     phy-mode = "rgmii-id";
     phy-handle = <&ethphy0>;
     status = "okay";
 
     mdio {
+        compatible = "snps,dwmac-mdio";
         #address-cells = <1>;
         #size-cells = <0>;
 
         ethphy0: ethernet-phy@1 {
             compatible = "ethernet-phy-ieee802.3-c22";
             reg = <1>;
-            reset-gpios = <&gpio1 9 GPIO_ACTIVE_LOW>;
+            eee-broken-1000t;
+            reset-gpios = <&gpio4 22 GPIO_ACTIVE_LOW>;
             reset-assert-us = <10000>;
             reset-deassert-us = <80000>;
+            realtek,clkout-disable;
         };
     };
 };
@@ -504,11 +507,31 @@ i.MX 8M Plus 기반 가상 ACME 카메라 보드의 *DTS 골격*입니다. PMIC 
     pinctrl_uart3: uart3grp { /* ... */ };
     pinctrl_i2c1:  i2c1grp  { /* ... */ };
     pinctrl_usdhc3: usdhc3grp { /* ... */ };
-    pinctrl_fec:   fecgrp   { /* ... */ };
+    pinctrl_eqos: eqosgrp {
+        fsl,pins = <
+            MX8MP_IOMUXC_ENET_MDC__ENET_QOS_MDC                        0x2
+            MX8MP_IOMUXC_ENET_MDIO__ENET_QOS_MDIO                      0x2
+            MX8MP_IOMUXC_ENET_RD0__ENET_QOS_RGMII_RD0                  0x90
+            MX8MP_IOMUXC_ENET_RD1__ENET_QOS_RGMII_RD1                  0x90
+            MX8MP_IOMUXC_ENET_RD2__ENET_QOS_RGMII_RD2                  0x90
+            MX8MP_IOMUXC_ENET_RD3__ENET_QOS_RGMII_RD3                  0x90
+            MX8MP_IOMUXC_ENET_RXC__CCM_ENET_QOS_CLOCK_GENERATE_RX_CLK  0x90
+            MX8MP_IOMUXC_ENET_RX_CTL__ENET_QOS_RGMII_RX_CTL            0x90
+            MX8MP_IOMUXC_ENET_TD0__ENET_QOS_RGMII_TD0                  0x16
+            MX8MP_IOMUXC_ENET_TD1__ENET_QOS_RGMII_TD1                  0x16
+            MX8MP_IOMUXC_ENET_TD2__ENET_QOS_RGMII_TD2                  0x16
+            MX8MP_IOMUXC_ENET_TD3__ENET_QOS_RGMII_TD3                  0x16
+            MX8MP_IOMUXC_ENET_TX_CTL__ENET_QOS_RGMII_TX_CTL            0x16
+            MX8MP_IOMUXC_ENET_TXC__CCM_ENET_QOS_CLOCK_GENERATE_TX_CLK  0x16
+            MX8MP_IOMUXC_SAI2_RXC__GPIO4_IO22                          0x10
+        >;
+    };
 };
 ```
 
 fixed regulator의 `gpio` 속성 이름은 v6.12 `regulator/fixed-regulator.yaml:59`에 있고, PHY의 `reset-assert-us`·`reset-deassert-us`는 `net/ethernet-phy.yaml:187,192`에 있습니다. `chosen`의 `stdout-path = &uart3`은 커널 console 경로를 지정합니다. EVK는 같은 자리에 `&uart2`를 적습니다.
+
+이더넷의 `mdio` 노드에는 `compatible = "snps,dwmac-mdio"`가 필요합니다. EQOS 드라이버는 노드 이름이 아니라 이 문자열로 MDIO 버스를 찾습니다(`stmmac_platform.c:309-332`). `realtek,clkout-disable`과 `eee-broken-1000t`는 EVK의 PHY에 맞춘 속성이므로, PHY가 다르면 그 부품의 바인딩을 보고 다시 정합니다. EVK에는 송수신 큐를 나누는 설정도 있지만 골격에서는 뺐습니다.
 
 ## 정리
 
