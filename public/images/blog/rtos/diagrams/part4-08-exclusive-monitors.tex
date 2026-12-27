@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, anchor=west, text=inkc},
+  box/.style={rectangle, rounded corners=2pt, line width=0.5pt, align=center,
+    minimum height=11mm, text width=30mm, inner sep=3pt, font=\sffamily\footnotesize},
+  mon/.style={box, draw=clibord, fill=clifill},
+  mem/.style={box, draw=nodebord, fill=nodefill, text width=68mm},
+  go/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.6pt},
+  res/.style={font=\sffamily\bfseries\footnotesize}
+]
+% left: local monitors only
+\node[hdr] at (-1.8, 5.2) {EXTEXCLALL = 0, MPU 없음};
+\node[box, draw=absbord, fill=absfill] (a0) at (0, 4.1) {core 0\\[2pt]STREX 1};
+\node[box, draw=absbord, fill=absfill] (a1) at (4, 4.1) {core 1\\[2pt]STREX 1};
+\node[mon] (l0) at (0, 2.4) {core 0의 감시 장치\\[2pt]core 1을 모름};
+\node[mon] (l1) at (4, 2.4) {core 1의 감시 장치\\[2pt]core 0을 모름};
+\node[mem] (m) at (2, 0.6) {lock = 1};
+\draw[go] (a0) -- (l0);  \draw[go] (a1) -- (l1);
+\draw[go] (l0.south) -- (l0.south |- m.north);
+\draw[go] (l1.south) -- (l1.south |- m.north);
+\node[res, text=warnbord] at (2, -0.6) {둘 다 0(성공)을 받고 함께 들어감};
+% right: shared monitor
+\begin{scope}[xshift=9.4cm]
+\node[hdr] at (-1.8, 5.2) {EXTEXCLALL = 1};
+\node[box, draw=absbord, fill=absfill] (b0) at (0, 4.1) {core 0\\[2pt]STREX 1};
+\node[box, draw=absbord, fill=absfill] (b1) at (4, 4.1) {core 1\\[2pt]STREX 1};
+\node[mon, text width=68mm] (g) at (2, 2.4) {메모리 쪽의 공용 감시 장치\\[2pt]두 core의 쓰기를 모두 봄};
+\node[mem] (n) at (2, 0.6) {lock = 1};
+\draw[go] (b0) -- (b0.south |- g.north);
+\draw[go, draw=warnbord, dashed] (b1) -- (b1.south |- g.north);
+\draw[go] (g) -- (n);
+\node[res, text=okbord] at (2, -0.6) {core 0만 0(성공), core 1은 1(실패)};
+\end{scope}
+\end{tikzpicture}
+\end{document}

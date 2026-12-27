@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, anchor=west, text=inkc},
+  box/.style={rectangle, rounded corners=2pt, line width=0.5pt, align=center,
+    minimum height=10mm, text width=23mm, inner sep=2pt, font=\sffamily\footnotesize},
+  own/.style={box, draw=okbord, fill=okfill},
+  wai/.style={box, draw=absbord, fill=absfill},
+  dat/.style={box, draw=nodebord, fill=nodefill},
+  hot/.style={box, draw=hibord, fill=hifill},
+  see/.style={-{Stealth[length=2mm]}, draw=edgec, dashed, line width=0.6pt},
+  lnk/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.6pt}
+]
+\node[hdr] at (-1.3, 4.0) {ticket lock: 모두 serving을 봄};
+\node[own] (a) at (0, 3) {A 사용 중\\[2pt]번호 7};
+\node[wai] (b) at (3, 3) {B 대기\\[2pt]번호 8};
+\node[wai] (c) at (6, 3) {C 대기\\[2pt]번호 9};
+\node[hot] (s) at (3, 0.9) {serving\\[2pt]7에서 8로};
+\draw[see] (b) -- (s); \draw[see] (c.south) |- (s.east);
+\draw[lnk] (a.south) |- (s.west);
+\begin{scope}[xshift=10cm]
+\node[hdr] at (-1.3, 4.0) {MCS lock: 각자 자기 node를 봄};
+\node[own] (d) at (0, 3) {A 사용 중};
+\node[wai] (e) at (3, 3) {B 대기};
+\node[wai] (f) at (6, 3) {C 대기};
+\node[dat] (nd) at (0, 0.9) {A의 node};
+\node[hot] (ne) at (3, 0.9) {B의 waiting\\[2pt]1에서 0으로};
+\node[dat] (nf) at (6, 0.9) {C의 waiting\\[2pt]1 그대로};
+\draw[see] (e) -- (ne); \draw[see] (f) -- (nf); \draw[draw=mutec] (d) -- (nd);
+\draw[lnk] (nd) -- (ne);
+\draw[lnk] (ne) -- (nf);
+\node[dat, minimum height=7mm] (t) at (6, -0.6) {tail};
+\draw[lnk] (t) -- (nf);
+\end{scope}
+\end{tikzpicture}
+\end{document}
