@@ -12,7 +12,7 @@
   seg/.style={rectangle, draw, line width=0.4pt, minimum height=10mm, anchor=west, inner sep=2pt, font=\sffamily\footnotesize, align=center}
 ]
 
-\node[font=\sffamily\bfseries\large, text=inkc] at (6.0,4.6) {802.1Qbu · 802.3br --- express와 preemptible};
+\node[font=\sffamily\bfseries\large, text=inkc] at (6.0,4.6) {프레임 선점: express와 preemptible};
 
 % ---------- upper: structure ----------
 \node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (-1.6,3.6) {(a) 송신 경로};
@@ -34,17 +34,17 @@
 \draw[arr] (pmac.east) -- (pmac.east -| mm.west);
 \draw[arr] (mm.east) -- (phy.west);
 
-\node[caption, anchor=north] at (2.2,0.0) {TC마다 E/P 지정 (802.1Q-2018 6.7.2)};
+\node[caption, anchor=north] at (2.2,0.0) {traffic class(TC)마다 둘 중 하나로 지정};
 
 % ---------- lower: timeline ----------
-\node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (-1.6,-0.8) {(b) 링크 위의 개념 timeline};
+\node[font=\sffamily\bfseries\small, text=inkc, anchor=west] at (-1.6,-0.8) {(b) 링크에 나가는 순서};
 
 \node[seg, draw=absbord, fill=absfill, minimum width=36mm] (f1) at (0,-2.6)
-  {preemptible 프레임\\[2pt]non-final fragment};
+  {preemptible 프레임\\[2pt]먼저 나간 조각};
 \node[seg, draw=hibord, fill=hifill, minimum width=30mm] (ex) at (3.9,-2.6)
   {express 프레임};
 \node[seg, draw=absbord, fill=absfill, minimum width=40mm] (f2) at (7.2,-2.6)
-  {preemptible 프레임\\[2pt]남은 fragment};
+  {preemptible 프레임\\[2pt]남은 조각};
 
 % express arrival marker
 \draw[arr, draw=hibord, line width=0.7pt] (2.2,-1.6) -- (2.2,-2.05);
@@ -53,14 +53,12 @@
 % residual blocking brace-like marker
 \draw[draw=focusc, line width=0.6pt, |-|] (2.2,-3.45) -- (3.9,-3.45);
 \node[font=\sffamily\footnotesize, text=focusc, anchor=north, align=center] at (3.05,-3.6)
-  {잔여 blocking\\[2pt]속도·fragment 조건·구현에 따름};
+  {끊길 때까지 기다림\\[2pt]1 Gbit/s에서 최대 1.144 μs};
 
 % time axis
 \draw[arr, line width=0.5pt] (0,-4.9) -- (12.0,-4.9);
 \node[caption, anchor=west] at (12.1,-4.9) {시간};
 
-\node[caption, anchor=north, align=center] at (6.0,-5.2)
-  {fragment 크기와 지연 값은 링크 양 끝의 지원·설정과 링크 속도로 정해지므로 그림에 수치를 두지 않습니다};
 
 \end{tikzpicture}
 \end{document}

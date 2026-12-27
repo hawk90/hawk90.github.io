@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  head/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west}
+]
+% x: 1 us = 0.6 cm up to 12 us, then a break; the next cycle starts at x = 10.4.
+% Row 1: port 3, clock 5 us late. Row 2: port 4, clock correct. Each row starts at its planned time.
+\foreach \y/\l in {0/{포트 3 (시계 5 μs 늦음)}, -2.6/{포트 4 (시계 정상)}}
+  { \node[head] at (-5.2,\y+0.35) {\l};
+    \draw[draw=gridc] (-0.6,\y) -- (8.4,\y); \draw[draw=gridc] (9.6,\y) -- (14.0,\y);
+    \node[small, text=mutec] at (9.0,\y) {$\cdots$}; }
+\draw[fill=impfill, draw=impbord] (3.0,0) rectangle ++(3.0,0.7);
+\node[small] at (4.85,0.35) {열림 5 μs};
+\draw[fill=impfill, draw=impbord] (0,-2.6) rectangle ++(3.0,0.7);
+\node[small] at (1.5,-2.25) {열림 5 μs};
+\draw[fill=impfill, draw=impbord] (10.4,-2.6) rectangle ++(3.0,0.7);
+\node[small] at (12.25,-2.25) {다음 주기};
+\draw[fill=focusc, draw=focusc] (3.0,0) rectangle ++(0.52,0.7);
+\draw[fill=focusc, draw=focusc] (10.4,-2.6) rectangle ++(0.52,0.7);
+\draw[draw=focusc, line width=0.9pt, {Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (0,-0.25) -- (3.0,-0.25);
+\node[small, anchor=north, text=focusc] at (1.5,-0.32) {도착해서 5 μs 기다림};
+\draw[draw=focusc, dashed, line width=0.7pt] (3.52,0) -- (3.0,-1.9);
+\draw[draw=focusc, line width=0.9pt, {Stealth[length=1.8mm]}-{Stealth[length=1.8mm]}] (3.0,-2.85) -- (10.4,-2.85);
+\node[small, anchor=north, text=focusc] at (6.7,-2.92) {게이트가 막 닫혀 245 μs 기다림};
+\foreach \x/\t in {0/0,3.0/5,6.0/10,10.4/250}
+  { \draw[draw=mutec] (\x,-3.95) -- (\x,-4.1); \node[small, text=mutec, anchor=north] at (\x,-4.12) {\t}; }
+\draw[draw=mutec] (-0.6,-3.95) -- (8.4,-3.95); \draw[draw=mutec] (9.6,-3.95) -- (14.0,-3.95);
+\node[small, text=mutec, anchor=north] at (6.7,-4.7) {각 포트에서 명령이 도착하기로 한 시각부터 잰 시간 (μs)};
+\end{tikzpicture}
+\end{document}
