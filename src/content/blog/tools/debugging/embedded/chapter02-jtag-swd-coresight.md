@@ -408,7 +408,7 @@ Ch 3 — OpenOCD 깊이. Tcl 인터프리터, flash driver, target 정의 파일
 
 - [Ch 1: RSP 프로토콜](/blog/tools/debugging/embedded/chapter01-rsp-protocol) — 위쪽 계층
 - [Ch 3: OpenOCD 깊이](/blog/tools/debugging/embedded/chapter03-openocd)
-- [Performance Engineering: ARM DS·Lauterbach](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach) — ETM trace를 Streamline·TRACE32 프로파일링에 쓰는 법
+- [Performance Engineering: ARM DS·Lauterbach](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach) — ETM 기록으로 늦은 순간 직전에 실행한 코드를 찾는 법
 - [Arm Debug Interface Architecture Specification ADIv5.0 to ADIv5.2 (IHI 0031G)](https://documentation-service.arm.com/static/622222b2e6f58973271ebc21) — DAP 명세
 - [Cortex-M4 Technical Reference Manual (DDI 0439B)](https://documentation-service.arm.com/static/5f19da2a20b7cf4bc524d99a) — FPB·DWT·ROM table
 - [ARMv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/latest/) — 디버그 레지스터 정의
