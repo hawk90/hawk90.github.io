@@ -296,7 +296,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 10-06 | [부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure) | 멈춘 pc·Default_Handler·크리스털·빈 플래시 |
 | 10-07 | [인터럽트 누락/중복 진단](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) | pending·priority·level vs edge |
 | 10-08 | [메모리 오염 진단](/blog/embedded/modern-recipes/part10-08-memory-corruption) | canary·MPU guard·watchpoint·asan |
-| 10-09 | [타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) | Heisenbug·SWO·DWT·non-intrusive |
+| 10-09 | [타이밍/race 진단](/blog/embedded/modern-recipes/part10-09-timing-race-diag) | 명령마다 인터럽트 넣어 보기·기록 버퍼·확인할 시간 |
 | 10-10 | [통신 프로토콜 분석](/blog/embedded/modern-recipes/part10-10-protocol-analyzer) | logic analyzer·protocol decoder·SPI mode |
 | 10-11 | [로깅 시스템 설계](/blog/embedded/modern-recipes/part10-11-logging-system) | level·circular buffer·SWO·deferred |
 | 10-12 | [포스트모템 분석](/blog/embedded/modern-recipes/part10-12-postmortem-analysis) | core dump·MCU mini-dump·addr2line |
