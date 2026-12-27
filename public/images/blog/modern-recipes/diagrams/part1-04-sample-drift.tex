@@ -1,0 +1,48 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+% one bit = 1.2 cm; samples 8, 9, 10 sit at 7.5/16, 8.5/16 and 9.5/16 of a receiver bit
+\begin{tikzpicture}[blog,
+  bitb/.style={draw=absbord, fill=absfill, line width=0.5pt},
+  stopb/.style={draw=okbord, fill=okfill, line width=0.5pt},
+  nxt/.style={draw=nodebord, fill=neutfill, line width=0.5pt},
+  lbl/.style={anchor=east, text=inkc}
+]
+\def\w{1.2}
+\foreach \y/\e/\t in {0/0/{속도가 같을 때}, -2.6/0.05/{보내는 쪽이 5\% 빠를 때}} {
+  \begin{scope}[yshift=\y cm]
+  \pgfmathsetmacro{\b}{\w/(1+\e)}
+  \node[anchor=west, text=inkc, font=\sffamily\small\bfseries] at (0,1.2) {\t};
+  \node[lbl] at (-0.2,0.35) {선로};
+  \node[lbl] at (-0.2,-0.45) {읽는 자리};
+  \draw[bitb] (0,0) rectangle (\b,0.7);
+  \node at (\b/2,0.35) {start};
+  \foreach \i in {0,...,7} {
+    \draw[bitb] (\b*\i+\b,0) rectangle (\b*\i+2*\b,0.7);
+    \node at (\b*\i+1.5*\b,0.35) {D\i};
+  }
+  \draw[stopb] (9*\b,0) rectangle (10*\b,0.7);
+  \node at (9.5*\b,0.35) {stop};
+  \draw[nxt] (10*\b,0) rectangle (11*\b,0.7);
+  \node at (10.5*\b,0.35) {다음};
+  \foreach \i in {0,...,9} {
+    \foreach \s in {7.5,8.5,9.5} {
+      \pgfmathsetmacro{\x}{\w*(\i+\s/16)}
+      \pgfmathsetmacro{\bad}{\x > 10*\b ? 1 : 0}
+      \ifnum\bad=1
+        \draw[draw=focusc, line width=1.1pt] (\x,-0.25) -- (\x,-0.65);
+      \else
+        \draw[draw=inkc, line width=0.6pt] (\x,-0.25) -- (\x,-0.65);
+      \fi
+    }
+  }
+  \end{scope}
+}
+\node[anchor=west, text=focusc] at (6.9,-3.65) {마지막 표본이 stop 비트를 벗어남};
+\end{tikzpicture}
+\end{document}
