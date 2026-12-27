@@ -710,7 +710,7 @@ Boost 1.70 이상은 `BoostConfig.cmake`로 `Boost::filesystem` 같은 imported 
 
 ## 다음 장 예고
 
-[Ch 9: Modern Advanced](/blog/tools/build/cmake/chapter09-modern-advanced)에서는 이 베스트 프랙티스 위에 얹는 *고급 도구 모음*을 다룹니다 — `target_*` 패밀리 전체, `BUILD_INTERFACE` vs `INSTALL_INTERFACE`, `add_custom_command/target`, CMakePresets.json, `cmake -E`까지.
+[Ch 9: Modern Advanced](/blog/tools/build/cmake/chapter09-modern-advanced)에서는 코드를 생성하는 단계가 있는 프로젝트가 새 폴더에서만 가끔 깨지는 이유를 찾습니다. 그 과정에서 `add_custom_command`와 `add_custom_target`, `BUILD_INTERFACE`와 `INSTALL_INTERFACE`, 프리셋 나누기, `cmake -E`를 씁니다.
 
 ---
 
