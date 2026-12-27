@@ -13,7 +13,7 @@ writeFileSync(join(work,'math-check.c'),`#include <assert.h>
 int main(void){uint32_t reload=999;uint64_t ns;
 assert(systick_reload(168000000,1000,&reload)&&reload==167999);
 assert(systick_reload(16777216,1,&reload)&&reload==0xffffff);
-assert(systick_reload(1,1,&reload)&&reload==0);
+assert(systick_reload(2,1,&reload)&&reload==1);assert(!systick_reload(1,1,&reload));
 assert(!systick_reload(16777217,1,&reload));
 assert(!systick_reload(1000,0,&reload));assert(!systick_reload(999,1000,&reload));
 assert(!systick_reload(1001,1000,&reload));assert(!systick_reload(1000,1000,0));

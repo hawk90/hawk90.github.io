@@ -125,7 +125,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 2-05 | [ARM Cortex-M Context Switch](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context) | PendSV, 어셈블리 분석 |
 | 2-06 | [ARMv7-A Context Switch](/blog/embedded/rtos/practical-internals/part2-06-cortex-a-context) | AArch32 모드, SVC, banked register |
 | 2-07 | [RISC-V Context Switch](/blog/embedded/rtos/practical-internals/part2-07-riscv-context) | ECALL, mret, CSR |
-| 2-08 | [Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) | SysTick, 하드웨어 타이머 연동 |
+| 2-08 | [Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) | 사라지는 짧은 대기, tick 주기 정하기, SysTick 조건 |
 | 2-09 | [Tickless 모드 구현](/blog/embedded/rtos/practical-internals/part2-09-tickless) | 쉬는 동안 tick 멈추기·시간 보정 |
 | 2-10 | [Scheduler Latency 측정](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency) | 시작·종료 지점 정하기·GPIO·DWT·cyclictest |
 | 2-11 | [RTOS Tracing과 Observability](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability) | 이벤트 기록·잃은 개수·SystemView |
@@ -136,7 +136,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
-| 3-01 | [Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) | Interrupt disable, spin lock |
+| 3-01 | [Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) | 누구를 막는지로 고르기, BASEPRI, 막는 시간 |
 | 3-02 | [Semaphore 내부 구현](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) | 대기 큐, 카운터 관리 |
 | 3-03 | [Mutex 내부 구현](/blog/embedded/rtos/practical-internals/part3-03-mutex-impl) | Owner tracking, recursion |
 | 3-04 | [Priority Inversion 문제](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) | 원인, 사례, Mars Pathfinder |
