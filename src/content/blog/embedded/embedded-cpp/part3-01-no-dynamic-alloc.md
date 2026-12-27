@@ -477,7 +477,7 @@ struct Node {
 2. `who-allocates.sh`로 부르는 곳을 찾습니다. `follow`가 보이면 고친 뒤 다시 돌립니다.
 3. 각 자리에 최대 개수와 가득 찼을 때의 동작을 정하고, 그에 맞는 타입으로 바꿉니다.
 4. 금지라면 스크립트를, 초기화 한정이라면 문을 닫는 검사를 빌드와 시험에 넣습니다. PC의 할당 횟수만으로 보드를 판단하지 않습니다.
-5. 개수가 정해지지 않고 크기도 제각각이면 이 방법으로 풀리지 않습니다. [Modern Recipes 8-01](/blog/embedded/modern-recipes/part8-01-dynamic-memory#크기와-수명으로-전략-고르기)에서 할당 전략을 고릅니다.
+5. 개수가 정해지지 않고 크기도 제각각이면 이 방법으로 풀리지 않습니다. [Modern Recipes 8-01](/blog/embedded/modern-recipes/part8-01-dynamic-memory#4-크기와-수명으로-고릅니다)에서 할당 전략을 고릅니다.
 
 ## 1차 자료
 
