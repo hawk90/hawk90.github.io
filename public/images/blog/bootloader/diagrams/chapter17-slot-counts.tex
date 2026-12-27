@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Source: RAUC v1.14 contrib/uboot.sh logic, run on U-Boot v2024.04 common/cli_hush.c
+\begin{tikzpicture}[blog,
+  c/.style={cls, minimum width=22mm, text width=20mm, minimum height=13mm, font=\sffamily\footnotesize, inner sep=2pt},
+  bad/.style={c, draw=warnbord, fill=warnfill},
+  bup/.style={c, draw=hibord, fill=hifill},
+  aup/.style={c, draw=absbord, fill=absfill},
+  rst/.style={c, draw=neutbord, fill=neutfill},
+  row/.style={font=\sffamily\small, text=inkc, align=right, anchor=east, text width=40mm},
+  hd/.style={font=\sffamily\footnotesize, text=mutec}
+]
+\foreach \i in {1,...,7} \node[hd] at (\i*2.6, 1.5) {부팅 \i};
+
+\node[row] at (1.1, 0) {\textbf{B가 깨짐}\\[2pt]A는 성공을 기록};
+\node[bad] at (2.6,0)  {B 실패\\[2pt]A3 B2};
+\node[bad] at (5.2,0)  {B 실패\\[2pt]A3 B1};
+\node[bad] at (7.8,0)  {B 실패\\[2pt]A3 B0};
+\node[aup] at (10.4,0) {A 정상\\[2pt]A3 B0};
+\node[aup] at (13.0,0) {A 정상\\[2pt]A3 B0};
+\node[aup] at (15.6,0) {A 정상\\[2pt]A3 B0};
+\node[aup] at (18.2,0) {A 정상\\[2pt]A3 B0};
+
+\node[row] at (1.1,-2.2) {\textbf{B는 정상}\\[2pt]성공 기록이 없음};
+\node[bup] at (2.6,-2.2)  {B 정상\\[2pt]A3 B2};
+\node[bup] at (5.2,-2.2)  {B 정상\\[2pt]A3 B1};
+\node[bup] at (7.8,-2.2)  {B 정상\\[2pt]A3 B0};
+\node[aup] at (10.4,-2.2) {A 정상\\[2pt]A2 B0};
+\node[aup] at (13.0,-2.2) {A 정상\\[2pt]A1 B0};
+\node[aup] at (15.6,-2.2) {A 정상\\[2pt]A0 B0};
+\node[rst] at (18.2,-2.2) {되돌림\\[2pt]A3 B3};
+
+\node[row] at (1.1,-4.4) {\textbf{B는 정상}\\[2pt]B가 성공을 기록};
+\foreach \i in {1,...,7} \node[bup] at (\i*2.6,-4.4) {B 정상\\[2pt]A3 B3};
+\end{tikzpicture}
+\end{document}
