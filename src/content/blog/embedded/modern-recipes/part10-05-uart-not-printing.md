@@ -221,7 +221,7 @@ newlib-nano(`--specs=nano.specs`)를 쓰면 `%f`가 기본으로 동작하지 �
 
 ## SWO·ITM — UART 대신
 
-UART 핀이나 변환기가 의심스러우면 디버그 프로브의 SWO로 출력을 우회합니다. CMSIS의 `ITM_SendChar()`가 ITM stimulus port 0으로 한 글자를 보내고, 프로브가 SWO 핀으로 받습니다. 설정 방법은 [10-03](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug)의 TPIU 절에 있습니다.
+UART 핀이나 변환기가 의심스러우면 디버그 프로브의 SWO로 출력을 우회합니다. CMSIS의 `ITM_SendChar()`가 ITM stimulus port 0으로 한 글자를 보내고, 프로브가 SWO 핀으로 받습니다. 설정 방법은 [10-03의 "멈추지 않고 출력 보기"](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug#멈추지-않고-출력-보기)에 있습니다.
 
 ```c
 ITM_SendChar('H');

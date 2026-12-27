@@ -402,4 +402,5 @@ DDI 0403E.b B1.5.6의 exception entry 의사코드에서 `CONTROL.FPCA == '1'`�
 - [Part 2-04: Cortex-M 예외 처리](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions)
 - [Part 4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)
 - [Part 4-06: SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer)
+- [Part 10-07: 인터럽트 디버깅](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) — 인터럽트가 안 들어오거나, 두 번 들어오거나, 가끔 빠질 때
 - [Practical RTOS Internals 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos)
