@@ -385,7 +385,7 @@ PENDING_VERIFY인지 먼저 확인하는 흐름은 OTA 문서의 예제와 같�
 
 - [Ch 2: RISC-V 코어 — RV32IMC + PMP + 인터럽트 컨트롤러](/blog/embedded/riscv/esp32-c3-mastering/chapter02-riscv-core)
 - [Ch 4: GPIO·LEDC·MCPWM — 디지털 출력의 세 모드](/blog/embedded/riscv/esp32-c3-mastering/chapter04-gpio-ledc-pwm)
-- [Ch 12: RTC·저전력](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management) — RTC SRAM 활용 패턴
+- [Ch 12: 전력 관리 — Modem·Light·Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management) — RTC SRAM 활용 패턴
 - [Ch 11: 보안·Secure Boot](/blog/embedded/riscv/esp32-c3-mastering/chapter11-security) — flash encryption
 - [원문 — ESP-IDF Partition Tables](https://docs.espressif.com/projects/esp-idf/en/latest/esp32c3/api-guides/partition-tables.html)
 - [원문 — LittleFS Design](https://github.com/littlefs-project/littlefs/blob/master/DESIGN.md)

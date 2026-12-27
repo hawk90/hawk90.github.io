@@ -287,13 +287,13 @@ eFuse를 굽는 순간 되돌릴 수 없으므로, 전환 전에 같은 기기·
 
 ## 다음 편
 
-[Ch 12: 전력 관리 — Modem/Light/Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)는 이 시리즈의 마지막 장입니다. 데이터시트의 전류 표로 전력 예산을 세우고, deep sleep과 RTC 도메인, wake 소스를 정리합니다.
+[Ch 12: 전력 관리 — Modem·Light·Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)는 이 시리즈의 마지막 장입니다. 배터리로 도는 문 센서를 예로 sleep 모드를 고르고, 1년을 가는지 계산하고, 움직인 문을 놓치지 않는 코드를 만듭니다.
 
 ## 관련 항목
 
 - [Ch 9: ESP-IDF — 빌드 시스템과 컴포넌트 구조](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build) — 서명되는 binary들의 출처
 - [Ch 10: FreeRTOS on ESP32-C3](/blog/embedded/riscv/esp32-c3-mastering/chapter10-freertos)
-- [Ch 12: 전력 관리 — Modem/Light/Deep Sleep](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)
+- [Ch 12: 전력 관리 — Modem·Light·Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)
 - [Embedded Security 시리즈](/blog/embedded/embedded-security/chapter01-threat-model) — Secure Boot 일반 원리
 - [원문 — ESP-IDF Secure Boot V2](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/secure-boot-v2.html)
 - [원문 — ESP-IDF Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/flash-encryption.html)
