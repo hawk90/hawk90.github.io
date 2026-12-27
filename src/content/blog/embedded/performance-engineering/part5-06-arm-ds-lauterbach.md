@@ -2,7 +2,7 @@
 title: "ARM DS·Lauterbach 분석 — Hardware Trace 전문 도구"
 slug: "embedded/performance-engineering/part5-06-arm-ds-lauterbach"
 date: 2026-04-27T09:05:00
-description: "ARM Development Studio Streamline, Lauterbach TRACE32, ETM·PTM hardware trace."
+description: "가끔 40 µs씩 늦는 tick의 원인을 hardware trace로 잡으려 할 때, 칩과 보드가 trace를 내보낼 수 있는지 계산하고 TRACE32·Arm DS로 늦은 순간 직전을 남기는 방법입니다."
 series: "Embedded Performance Engineering"
 seriesOrder: 45
 tags: [arm-ds, lauterbach, trace32, etm, ptm, streamline]
@@ -11,163 +11,213 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"ARM DS와 Lauterbach TRACE32는 ETM·PTM이 내보내는 hardware trace를 받아 프로그램 흐름을 복원하는 도구입니다."** 다만 어떤 코어에 어떤 trace block이 붙는지, trace가 data까지 담는지는 코어 세대마다 다르고 벤더 문서에 표로 정리되어 있습니다.
+> **Hardware trace는 늦은 순간 바로 앞에 코어가 무엇을 실행했는지 보여 줍니다.** 장비를 빌리기 전에 칩에 어떤 trace 회로가 있는지, 보드에서 trace 핀을 몇 개 쓸 수 있는지부터 확인합니다. 드물게 생기는 문제라면 큰 버퍼보다 늦은 순간에 기록을 멈추는 코드가 먼저입니다.
 
 ## 어떤 문제를 푸는가
 
-Linux perf의 sampling은 일정 간격으로 PC를 찍는 방식이라 그 사이에 끝난 짧은 spike를 놓치고, ftrace의 function tracing은 계측 코드가 실행되면서 타이밍을 바꿉니다. Cortex-M 같은 RTOS·bare-metal 환경에는 perf 자체가 없습니다. 비유하면 sampling은 5초마다 찍는 CCTV 스냅샷이고, hardware trace는 모든 갈림길에서 어느 쪽으로 갔는지를 적어 두는 블랙박스입니다.
+1 ms마다 도는 tick ISR이 있습니다. 거의 늘 제때 시작하는데 한 시간에 한두 번 40 µs쯤 늦습니다. 늦었다는 사실은 타이머를 읽어 알아냈습니다. 이제 궁금한 것은 **그 40 µs 동안 코어가 무엇을 하고 있었는가**입니다.
 
-ETM(Embedded Trace Macrocell)과 PTM(Program Trace Macrocell)은 코어 옆에 붙은 하드웨어 블록입니다. 명령마다 주소를 내보내지 않고 분기 결과 같은 최소 정보만 압축해서 내보내고, 도구가 그 정보와 실제 binary의 disassembly를 합쳐 실행 경로를 다시 만듭니다. [Lauterbach "Training Arm CoreSight ETM Tracing"](https://www2.lauterbach.com/pdf/training_arm_etm.pdf)(Release 09.2024) 표의 "bits per instruction" 열이 이 압축률입니다. CoreSight ETMv3는 명령당 약 1.2 bit, PTM과 Cortex-A3x/A5x/A7x의 ETMv4는 약 0.3 bit입니다. 같은 문서는 이 값이 data trace·cycle count 없이 program flow만 낸 경우의 Arm 공표값이라고 밝힙니다.
+지금까지 본 도구로는 답하기 어렵습니다. Sampling([5-01](/blog/embedded/performance-engineering/part5-01-perf-basics))은 띄엄띄엄 찍으므로 한 시간에 한 번 있는 40 µs를 놓치기 쉽습니다. 의심 가는 곳마다 기록 코드를 넣으면 실행 시간이 바뀌고, 의심하지 않은 곳은 여전히 보이지 않습니다.
 
-수집 경로는 두 가지입니다. 같은 문서는 trace를 칩 안의 메모리(ETB·ETF·ETR)에 담는 "onchip trace"와, TPIU를 거쳐 최대 40개 핀의 parallel trace port(일부 Cortex-A·R은 HSSTP serial port)로 외부 장비에 내보내는 "offchip trace"를 구분합니다.
+ETM(Embedded Trace Macrocell)은 코어 옆에 붙은 회로입니다. 코어가 어느 분기로 갔는지를 압축해 내보냅니다. PC의 도구는 여기에 실행 파일을 맞춰 보고 실행한 명령의 순서를 되살립니다. 그래서 보드에서 돌린 것과 똑같은 실행 파일이 필요합니다. 이 기록을 받는 대표적인 도구가 Lauterbach의 TRACE32와 Arm의 Arm DS(Arm Development Studio)입니다. 둘 다 디버거 프로그램과 보드에 꽂는 장비를 함께 씁니다.
 
-> **메모** 이 글은 상용 도구·probe·실제 target을 실행하지 않았습니다. 아래 내용은 모두 본문에 링크한 Arm·Lauterbach 문서에서 확인한 것이고, 출력 예시는 싣지 않았습니다.
+이 글은 자동차용 MCU인 TI TMS570LC4357로 처음부터 끝까지 따라갑니다. 코어는 300 MHz Cortex-R5F입니다. 장비를 직접 써 보고 쓴 글은 아닙니다. 명령과 동작은 제조사 문서에서, 용량은 계산으로 구했습니다.
 
-## ARM Development Studio와 Streamline
+## 먼저 칩이 무엇을 내보내는지 봅니다
 
-ARM이 직접 제공하는 IDE는 ARM Development Studio(DS)이며, 그 안에 Streamline Performance Analyzer가 포함됩니다.
+ETM은 코어마다 버전이 다르고, 내보낼 수 있는 것도 다릅니다. [Lauterbach의 ETM 교육 문서](https://www2.lauterbach.com/pdf/training_arm_etm.pdf)(Release 09.2024)에 있는 표를 줄이면 다음과 같습니다. PTM(Program Trace Macrocell)은 데이터 기록을 뺀 실행 흐름 전용 회로입니다.
 
-![ARM Development Studio 구성](/images/blog/perf-eng/diagrams/part5-06-arm-ds-structure.svg)
+| 코어 | 회로 | 읽고 쓴 데이터 | cycle 수 | 명령당 bit |
+|---|---|---|---|---:|
+| Cortex-M3/M4/M23 | ETMv3 | DWT가 맡음 | 없음 | 약 1.20 |
+| Cortex-M7/M33 | ETMv4 | DWT가 맡음 | 있음 | 약 0.35 |
+| Cortex-R4/R5 | ETMv3 | 있음 | 있음 | 약 1.20 |
+| Cortex-R7/R8/R52 | ETMv4 | 있음 | 있음 | 약 0.40 |
+| Cortex-A9/A15/A17 | PTM | 없음 | 있음 | 약 0.30 |
+| Cortex-A3x/A5x/A7x | ETMv4 | 없음 | 있음 | 약 0.30 |
 
-Streamline이 데이터를 모으는 agent는 OS 유무에 따라 다릅니다. [Arm gator source](https://github.com/ARM-software/gator)는 Linux/Android용 `gatord`이고, bare-metal에는 **Barman**을 씁니다. [Arm Streamline Target Setup Guide for Bare-metal Applications](https://documentation-service.arm.com/static/5f4f6c97ca7b6a3399378218)(101815_0704_00_en, Version 7.4) 2.1절의 설명은 다음과 같습니다.
+마지막 열은 실행 흐름만 내보낼 때 Arm이 밝힌 값입니다. 데이터나 cycle 수를 함께 내보내면 늘어납니다. 실행 순서만 알면 되는 문제에는 모든 줄이 쓸 만하고, "이 변수를 누가 바꿨나"를 찾으려면 데이터 열을 봐야 합니다.
 
-- Barman은 Streamline의 생성 도구가 만들어 주는 `barman.c`·`barman.h` 두 파일이고, 펌웨어에 같이 빌드합니다.
-- 펌웨어가 런타임에 Barman을 초기화하고, 수집 루틴을 주기적으로 호출해야 합니다. 곧 Barman은 *소프트웨어 계측*입니다.
-- 수집 대상은 Cortex-A·R의 PMU counter, 샘플링한 PC, 사용자 정의 counter입니다.
-- 지원 아키텍처는 Armv7-A/R/M, Armv8-A(AArch32·AArch64), Armv8-R, Armv8-M입니다.
-- Arm은 보안 감사 없이 Barman을 출시 제품에 넣지 말라고 경고합니다.
+표의 DWT(Data Watchpoint and Trace)는 Cortex-M에 있는 별도의 디버그 회로이고 [다음 글](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)에서 다룹니다.
 
-2.2절은 저장 방식을 다섯 가지로 나눕니다. Linear RAM buffer는 버퍼가 차면 수집을 멈춰 데이터를 잃지 않고, Circular RAM buffer는 가장 오래된 데이터를 덮어씁니다. 나머지 셋은 STM·ITM·ETM 인터페이스로 내보낸 trace를 DSTREAM 같은 장비로 받은 뒤 host 디렉터리에 덤프해 Streamline으로 가져오는 방식입니다. 그러니 bare-metal에서 ETM만 켠다고 Linux `gatord` capture와 같은 결과가 나오지 않습니다. ETM 경로를 쓰더라도 Barman이 펌웨어에 들어가 있어야 합니다.
+표에 있는 코어라고 칩에 회로가 꼭 들어 있지는 않습니다. Cortex-M에서는 특히 그렇습니다. [Cortex-M 교육 문서](https://www2.lauterbach.com/pdf/training_cortexm_etm.pdf)(Release 02.2026)에 따르면 M3·M4·M7·M23·M33의 ETM은 칩 회사가 넣을지 말지 고르는 부품이고, M0와 M1에는 trace 기능이 없습니다. M0+에는 MTB(Micro Trace Buffer)만 넣을 수 있습니다. MTB는 칩 안의 RAM 일부에 실행 흐름을 적는 작은 회로입니다. 그 RAM은 프로그램도 함께 쓰므로 링커 스크립트에서 `.mtb` 같은 섹션으로 자리를 떼어 둡니다. 위치와 크기를 소프트웨어로 정하므로 개발이 끝나면 프로그램이 되돌려 쓸 수 있습니다.
 
-## DSTREAM·DSTREAM-PT Debug Probe
+그래서 코어 이름보다 칩의 데이터시트를 믿습니다. [TMS570LC4357 데이터시트](https://www.ti.com/lit/ds/symlink/tms570lc4357.pdf)(SPNS195C) 6.22절에는 세 가지가 나옵니다.
 
-JTAG/SWD는 코어를 멈추고 레지스터를 읽는 debug control 경로이고, ETM/PTM trace는 TPIU를 통한 별도의 trace output 경로입니다. probe는 두 경로를 한 상자에 담습니다. [Arm DSTREAM-PT 제품 페이지](https://www.arm.com/products/development-tools/debug-probes/dstream-pt)가 밝히는 사양은 다음과 같습니다.
+- ETM-R5가 있고 ETMv3을 따릅니다. 실행 흐름과 cycle 수를 모두 받을 수 있습니다.
+- 디버그 부품 목록에 ETB(Embedded Trace Buffer) 같은 칩 안의 trace 버퍼가 없습니다. **핀으로 내보내 외부 장비로 받아야 합니다.**
+- 내보내는 회로인 TPIU(Trace Port Interface Unit)는 데이터 핀을 32개까지 씁니다.
 
-| 항목 | DSTREAM-PT 공개 사양 |
-|---|---|
-| Trace port | 32-bit parallel, 최대 19.2 Gbps |
-| On-probe trace store | 8 GB |
-| Debug clock | JTAG 최대 180 MHz, SWD 최대 125 MHz |
-| Host 연결 | Gigabit Ethernet 또는 USB 3.0 |
+## 보드에서 쓸 수 있는 핀으로 충분한지 계산합니다
 
-HSSTP serial trace는 이 제품이 아니라 별도 모델인 [DSTREAM-HT](https://www.arm.com/products/development-tools/debug-probes/dstream-ht)의 기능입니다. 8 GB store가 실제로 몇 초 분량인지는 trace 생성률로 정해지므로, 아래 "Trace buffer overflow" 절의 계산식을 씁니다.
+핀 32개가 칩에 있어도 보드에서 다 쓸 수 있다는 뜻은 아닙니다. 데이터시트의 핀 표를 보면 `ETMDATA[31:8]`은 외부 메모리 버스(EMIF)와 같은 핀을 씁니다. 외부 SDRAM을 단 보드라면 trace에 남는 것은 전용 핀 `ETMDATA[7:0]` 8개입니다.
 
-## Lauterbach TRACE32
+8개로 되는지는 곱셈으로 어림합니다.
 
-[TRACE32 Arm 지원 안내](https://www.lauterbach.com/supported-platforms/architectures/arm)는 debug·on-chip/off-chip trace·OS awareness를 구분합니다. 제품 구성은 다음과 같습니다.
+- **내보낼 수 있는 양**: trace 클록으로 칩 내부의 VCLK를 고르고 75 MHz로 둡니다. CPU 300 MHz, HCLK 150 MHz에서 데이터시트의 클록 규칙으로 고를 수 있는 가장 빠른 값입니다. 핀 하나가 초당 75 Mbit를 보내므로 8개면 0.6 Gbit/s, 32개면 2.4 Gbit/s입니다. 클록을 바깥에서 넣어 데이터시트 표 6-56의 한계까지 올려도 8개에 0.88 Gbit/s라 아래 결론은 같습니다.
+- **생기는 양**: 한 cycle에 명령 하나를 실행한다고 두면 `300 M × 1.2 bit = 0.36 Gbit/s`입니다. Cycle 수까지 받으면 교육 문서의 표현으로 최대 4배가 필요하므로 1.44 Gbit/s로 잡습니다.
 
-- **TRACE32 PowerView** — GUI
-- **TRACE32 PowerDebug** — debug probe (JTAG·SWD 연결)
-- **TRACE32 PowerTrace** — off-chip trace capture 장비. 지원 페이지는 trace buffer가 최대 8 GByte라고 적습니다.
-- **CombiProbe·µTrace** — debug와 trace를 한 장비에 묶은 소형 제품
+| 기록할 것 | 생기는 양 | 핀 8개 (0.6) | 핀 32개 (2.4) |
+|---|---:|---|---|
+| 실행 흐름 | 0.36 Gbit/s | 60% 사용 | 15% 사용 |
+| 실행 흐름 + cycle 수 | 최대 1.44 Gbit/s | **부족할 수 있음** | 60% 사용 |
 
-PRACTICE 스크립트(`.cmm`)로 설정을 자동화합니다. 아래 명령은 모두 Lauterbach ETM training 매뉴얼에 나오는 것입니다. `Trace.Mode Fifo`는 기본 모드로 trace memory가 차면 가장 오래된 기록을 덮어쓰고, `Trace.Mode Stack`은 memory가 차는 순간 기록을 멈춥니다. Cycle accurate mode는 core clock을 알려 줘야 시간으로 환산됩니다(매뉴얼의 Cortex-A9 예).
+모두 계산한 평균값입니다. 한 cycle에 명령을 1.5개 실행한다고 바꾸면 실행 흐름은 핀 8개의 90%, cycle 수까지 받으면 핀 32개의 90%를 씁니다. 평균이 들어맞아도 분기가 몰리면 순간적으로 넘칠 수 있으니, 받은 뒤에 넘쳤는지 꼭 확인합니다.
 
-```text
-ETM.TImeMode CycleAccurate    ; enable cycle accurate mode
-Trace.CLOCK 800.MHZ           ; inform TRACE32 about your core clock frequency
-Trace.Mode Fifo               ; default: newest overwrites oldest
-Trace.List                    ; display the trace listing
+**핀이 8개라고 시간을 모르는 것은 아닙니다.** TRACE32는 핀으로 들어온 기록을 저장할 때 장비의 시계로 시각을 찍습니다. 핀으로 받을 때의 기본값이고, 이 시각은 trace 핀을 더 쓰지 않습니다([ETM 설명서](https://www2.lauterbach.com/pdf/trace_arm_etm.pdf)의 `ETM.TImeMode`). 기록이 칩 안에서 밀렸다가 나오는 만큼 어긋날 수 있지만, 40 µs 동안 멈춘 곳을 찾는 데는 쓸 수 있습니다. Cycle 수는 명령 몇 개가 정확히 몇 cycle 걸렸는지 따질 때 필요합니다.
+
+그래서 SDRAM을 단 보드라면 핀 8개로 실행 흐름과 장비의 시각부터 봅니다. 정확한 cycle 수가 꼭 필요할 때만 SDRAM을 쓰지 않는 시험용 펌웨어나 trace 핀을 모두 뽑아 둔 개발 보드를 준비합니다.
+
+ETM 안에는 핀으로 나가기 전에 기록을 잠시 담는 작은 FIFO가 있습니다. 나가는 속도가 모자라면 이 FIFO가 넘치고 기록에 구멍이 생깁니다. 교육 문서는 이런 구멍을 도구가 대부분 메울 수 있지만, **구멍 안에서 일어난 예외는 되살릴 수 없다**고 적습니다. 인터럽트도 예외입니다. ISR이 왜 늦었는지 찾는 중이라면 가장 필요한 부분이 사라지는 셈입니다.
+
+데이터 기록도 끕니다. ETMv3은 FIFO가 넘칠 것 같을 때 데이터 기록을 버리도록 설정할 수 있는데, 버렸다는 표시를 남기지 않습니다. 이 문제에는 필요하지도 않습니다.
+
+## 늦은 순간에 기록을 멈춥니다
+
+한 시간을 통째로 담을 수 있을까요? Arm의 [DSTREAM-PT](https://www.arm.com/products/development-tools/debug-probes/dstream-pt)는 장비 안에 8 GB를 저장합니다. 위의 값으로 나누면 실행 흐름만 받아도 약 3분, cycle 수까지 받으면 44초입니다. 한 시간에는 어림도 없습니다.
+
+하지만 필요한 것은 한 시간이 아니라 늦은 40 µs입니다. 실행 흐름만이면 약 1.8 KB, cycle 수를 더해도 7.2 KB입니다. 오래된 기록을 계속 덮어쓰다가 **늦은 순간에 멈추면** 됩니다.
+
+![늦은 tick 하나의 시간표. 기한이 지났지만 코어는 인터럽트를 막은 구간을 실행하고, 40 µs 뒤에야 tick ISR이 시작됨. trace 버퍼에는 late_tick에서 멈추기 직전까지 실행한 순서가 남음](/images/blog/perf-eng/diagrams/part5-06-late-tick.svg)
+
+늦었는지는 펌웨어가 스스로 판단합니다. 이 칩의 타이머 RTI(Real-Time Interrupt)는 기한이 되면 `RTICOMP0`에 주기 `RTIUDCP0`을 더해 다음 기한을 만듭니다([TRM SPNU563A](https://www.ti.com/lit/ug/spnu563a/spnu563a.pdf) 17.2.2절). 따라서 방금 지난 기한은 `RTICOMP0 - RTIUDCP0`입니다. 지금 시각에서 이 값을 빼면 늦은 시간이 나옵니다.
+
+```c title="late-tick.c"
+#include <stdint.h>
+#include <stdbool.h>
+
+#define RTI(offset) (*(volatile uint32_t *)(0xFFFFFC00u + (offset)))
+#define RTIFRC0   RTI(0x10)          /* free running counter, 1 MHz here */
+#define RTICOMP0  RTI(0x50)          /* the next tick */
+#define RTIUDCP0  RTI(0x54)          /* added to RTICOMP0 on every match */
+
+#define LATE_LIMIT 20u               /* 20 us */
+
+volatile uint32_t late_by;
+uint32_t last_due;                   /* set to RTICOMP0 - RTIUDCP0 before starting */
+
+bool tick_is_late(uint32_t now, uint32_t due, uint32_t period)
+{
+    bool skipped = due - last_due != period;
+    last_due = due;
+    late_by = now - due;
+    return skipped || late_by > LATE_LIMIT;
+}
+
+__attribute__((noinline)) void late_tick(void)
+{
+    __asm__ volatile("nop");         /* the debugger stops here */
+}
+
+void tick_check(void)                /* first call in the 1 ms tick handler */
+{
+    uint32_t now = RTIFRC0;
+    uint32_t period = RTIUDCP0;
+    if (tick_is_late(now, RTICOMP0 - period, period))
+        late_tick();
+}
 ```
 
-매뉴얼은 녹화 중 clock이 바뀌는 경우를 별도 절로 다룹니다. DVFS가 켜진 target에서 `Trace.CLOCK` 하나만 주면 시간 환산이 틀립니다.
-
-## ETM과 PTM — 무엇을 trace하는가
-
-![ETM vs PTM — Hardware Trace Unit 비교](/images/blog/perf-eng/diagrams/part5-06-etm-ptm.svg)
-
-Lauterbach ETM training의 코어별 표를 옮기면 다음과 같습니다.
-
-| 코어 | Trace | Data address/value | Context ID | Cycle count | bit/명령 |
-|---|---|---|---|---|---|
-| Cortex-M3/M4/M23 | CoreSight ETMv3 | DWT로 | — | — | 약 1.20 |
-| Cortex-M7/M33 | ETMv4 | DWT로 | — | 있음 | 약 0.35 |
-| Cortex-R4/R5 | CoreSight ETMv3 | 있음 | 있음 | 있음 | 약 1.20 |
-| Cortex-R7/R8/R52 | ETMv4 | 있음 | 있음 | 있음 | 약 0.40 |
-| Cortex-A9/A15/A17 | PTM | 없음 | 있음 | 있음 | 약 0.30 |
-| Cortex-A3x/A5x/A7x | ETMv4 | 없음 | 있음 | 있음 | 약 0.30 |
-
-PTM은 같은 매뉴얼에서 "data trace를 전혀 제공하지 않는다"고 적혀 있고, Cortex-A9·A15·A17에서만 쓰입니다. PTM이 내보내는 것은 *waypoint*입니다. 간접 분기의 목적지와 조건 코드, 직접 분기의 조건 코드, 예외, 명령어 세트·보안 상태 변경, Context ID 변경, 실행 시작·정지가 그 목록입니다. 선택적으로 waypoint 사이 cycle count와 global timestamp를 붙일 수 있습니다. 직접 분기는 목적지를 binary에서 알 수 있으니 조건 결과만 보내면 되고, 그래서 도구가 반드시 같은 binary를 가지고 있어야 복원이 됩니다.
-
-Cortex-M 쪽은 trace block이 모두 *선택 사항*입니다. [Lauterbach "Training Cortex-M Tracing"](https://www2.lauterbach.com/pdf/training_cortexm_etm.pdf)(Release 02.2026) 표에 따르면 Cortex-M0와 M1은 "No trace options"이고, M0+는 MTB와 제한된 DWT가 선택 사항입니다. M3/M4는 ITM·DWT·ETMv3, M7은 ITM·DWT·ETMv4가 선택 사항입니다. M23은 ETMv3와 MTB가 상호 배타적이고, M33은 한 칩에 MTB와 ETM을 함께 넣을 수 있습니다. 같은 코어 이름이어도 칩 벤더가 어느 블록을 넣었는지는 그 칩의 reference manual이 정합니다.
-
-MTB(Micro Trace Buffer)는 [CoreSight MTB-M0+ TRM](https://documentation-service.arm.com/static/5e9065e1c8052b160876034f)(ARM DDI 0486B) 1.1절이 "ETM·PTM trace 솔루션과 경쟁하려는 것이 아닌" 단순한 실행 trace라고 소개합니다. 같은 문서 1.3절(Features)에 따르면 MTB SRAM 크기는 칩 구현 시점에 정해지고, 그 SRAM은 trace와 일반 저장에 같이 쓰이며, SRAM 안의 trace buffer 위치와 크기는 소프트웨어로 정합니다. Lauterbach Cortex-M training은 trace 영역의 위치와 크기를 소프트웨어로 정하므로 개발 빌드가 끝나면 그 RAM을 되돌려 쓸 수 있다고 설명합니다. 또 MTB 영역은 보통 linker script에서 별도 섹션(`.mtb`)으로 두고, TRACE32가 `Trace.TBADDRESS ADDRESS.OFFSET(sYmbol.SECADDRESS(.mtb))`로 그 주소를 찾게 합니다.
-
-## RTOS Awareness
-
-Lauterbach는 RTOS별 "OS Awareness Manual"을 따로 냅니다. 이 글에서 확인한 것은 [FreeRTOS](https://www2.lauterbach.com/pdf/rtos_freertos.pdf), [Zephyr](https://www2.lauterbach.com/pdf/rtos_zephyr.pdf), [ThreadX](https://www2.lauterbach.com/pdf/rtos_threadx.pdf), [QNX](https://www2.lauterbach.com/pdf/rtos_qnx.pdf), [OSEK/ORTI](https://www2.lauterbach.com/pdf/rtos_orti.pdf) 매뉴얼입니다(모두 Release 02.2026). FreeRTOS 매뉴얼은 지원 범위를 "FreeRTOS V4.x to V11.x"(Arm 포함), "SafeRTOS V5.x to V9.x"로 적습니다.
-
-여기서 중요한 함정은 *program flow trace만으로는 task 통계가 나오지 않는다*는 점입니다. FreeRTOS 매뉴얼의 "Task Runtime Statistics" 절은 이 기능이 task switch를 trace할 수 있을 때만 동작한다고 하고, 괄호로 "program flow trace is not sufficient"라고 못 박습니다. 필요한 것은 task 정보를 내보내는 on-chip trace(예: data trace) 또는 TRACE32의 소프트웨어 trace(FDX·LOGGER)로 보내는 계측입니다. Arm에서는 RTOS가 task switch 때 Context ID 레지스터를 갱신하면 `ETM.ContextID 32`로 그 값을 trace에 싣는 방법이 매뉴얼에 나옵니다. 조건이 갖춰지면 다음 명령으로 task별 시간을 봅니다.
+카운터는 1 µs마다 1씩 오른다고 두었습니다. RTICLK가 75 MHz라면 `RTICPUC0`에 74를 넣습니다. `skipped`는 한 주기 넘게 늦은 경우를 잡습니다. 이때는 기한이 이미 한 번 더 넘어가서 `late_by`만 보면 조금 늦은 것처럼 보입니다. 판단하는 함수만 PC에서 돌리면 다음과 같습니다.
 
 ```text
-Trace.List List.TASK DEFault   ; trace buffer and task switches
-Trace.STATistic.TASK           ; task runtime statistic
-Trace.Chart.TASK               ; task runtime timechart
+on time           late_by=2    stop=0
+40 us late        late_by=40   stop=1
+counter wraps     late_by=27   stop=1
+one tick skipped  late_by=3    stop=1
 ```
 
-같은 절은 녹화 시작 직후 어떤 task가 돌고 있었는지 모르는 구간을 "(unknown)"으로 계산한다고 적습니다. 또 FreeRTOS의 task *상태*(ready·blocked 등) 추적은 trace만으로 안 되고 AUTOSAR ARTI 기반 계측으로만 지원된다고 밝힙니다. 그러니 mutex 대기 시간 같은 상태 정보는 ETM에서 자동으로 나오지 않습니다.
+이 코드는 원인을 찾지 않습니다. 기록을 멈출 때만 정합니다. 그래서 의심 가는 곳마다 코드를 넣는 것과 달리 tick마다 짧은 비교 하나만 늘어납니다.
 
-## Code Coverage와 인증
+### TRACE32로 받습니다
 
-Trace 기반 coverage는 계측 코드 없이 "어느 명령이 실행됐는가"를 모읍니다. [Lauterbach "Application Note for Trace-Based Code Coverage"](https://www2.lauterbach.com/pdf/app_code_coverage.pdf)(Release 02.2026)는 이 방식의 전제를 두 가지로 적습니다. 코어가 program flow trace를 낼 수 있어야 하고, 측정은 object code 기준이라 source line은 object-source mapping으로 표시됩니다. 같은 문서는 그 mapping이 낮은 최적화에서 더 잘 맞아서 trace 기반 coverage를 "production code에서는 할 수 없다"고 명시합니다. 또 MC/DC·condition·decision coverage에는 개별 source line을 계측해야 할 수 있다고 적습니다. 곧 hardware trace가 있다고 MC/DC가 자동으로 나오지 않습니다.
+보드 연결과 trace 핀 설정이 끝났다면 나머지는 짧습니다. 이 방법은 코어를 멈춥니다. 모터처럼 제어가 끊기면 안 되는 장치가 연결돼 있으면 다음 절의 방법을 씁니다.
 
-ETM training은 coverage용 ETM 설정으로 `ETM.DataTrace off`를 권합니다. coverage에는 data 정보가 필요 없어서 trace port 대역을 아낄 수 있기 때문입니다. MMU로 프로세스를 나누는 OS에서는 같은 가상 주소가 프로세스마다 다른 함수이므로 Address Space ID까지 trace해야 한다고 덧붙입니다. Coverage 결과를 인증 증거로 쓸 때 필요한 tool qualification은 적용 표준이 정하는 일이고, 이 글에서는 표준 원문을 확인하지 않았으므로 다루지 않습니다.
+아래는 핀 32개를 쓰는 경우입니다. 핀이 8개면 cycle 수에 관한 두 줄(`ETM.TImeMode`와 `Trace.CLOCK`)과 마지막 줄의 `CLOCKS.BACK`을 뺍니다. 그러면 `TIme.BACK`은 장비가 찍은 시각의 차이가 됩니다.
 
-## 가격대와 라이센스
+```text
+ETM.DataTrace OFF                          ; program flow only
+ETM.TImeMode CycleAccurate                 ; record cycle counts too
+Trace.CLOCK 300.MHZ                        ; CPU clock, to turn cycles into time
+Trace.Mode Fifo                            ; keep overwriting the oldest records
+Break.Set late_tick                        ; stop the core here
+Go
 
-Arm과 Lauterbach는 이 글에서 확인한 공식 페이지에 가격을 공개하지 않습니다. 그래서 가격 비교는 하지 않고, 선택할 때 위 문서들로 대조할 항목만 정리합니다.
+; after the core has stopped
+Trace.FLOWPROCESS                          ; decode the whole recording first
+PRINT %Decimal Trace.FLOW.FIFOFULL()       ; gaps from ETM FIFO overflow
+PRINT %Decimal Trace.FLOW.ERRORS()         ; records that do not match the program
+Trace.List CLOCKS.BACK TIme.BACK DEFault   ; clocks and time next to each record
+```
 
-| 제품 | 대조할 항목 | 근거 문서 |
+`Trace.Mode Fifo`는 장비의 메모리를 돌려쓰는 방식을 말하고, 앞에서 본 ETM 안의 FIFO와는 다른 것입니다. 첫 기록부터 담고 가득 차면 끝내는 `Trace.Mode Stack`을 고르면 시작 직후만 남습니다. CPU 클록을 바꿔 가며 쓰는 펌웨어라면 `Trace.CLOCK` 하나로는 시간이 틀립니다. 이때는 `ETM.TImeMode CycleAccurate+ExternalTrack`을 씁니다.
+
+목록을 읽기 전에 두 숫자부터 봅니다. TRACE32는 보통 화면에 필요한 만큼만 기록을 가져와 풉니다. `Trace.FLOWPROCESS`로 전체를 먼저 풀어야 두 숫자가 기록 전체의 값이 됩니다. `FIFOFULL`이 0이 아니면 구멍이 있다는 뜻이므로 늦은 구간에 걸쳤는지 확인합니다. `ERRORS`가 0이 아니면 핀 신호나 실행 파일이 맞지 않는 것이므로 목록을 해석하지 말고 설정부터 고칩니다.
+
+### 코어를 멈출 수 없으면 기록만 멈춥니다
+
+모터가 도는 중에 breakpoint로 코어를 세우면 제어도 멈춥니다. 이때는 기록만 멈추게 합니다.
+
+```text
+Break.Set late_tick /Program /TraceTrigger
+```
+
+ETMv3에서는 ETM이 낸 신호가 TPIU까지 가도록 길을 따로 이어야 합니다. 이 길이 CTI(Cross Trigger Interface)입니다. 여기서 교육 문서의 예를 그대로 베끼면 안 됩니다. 문서의 표는 TPIU로 가는 출력을 3번으로 적지만, TMS570LC4357에서는 CTI3의 0번입니다(데이터시트 표 6-49). ETM 쪽은 CTI1의 6번 입력으로 문서와 같습니다. 번호가 틀리면 늦은 tick이 와도 기록이 계속 덮어써집니다. 시험을 시작하기 전에 늘 지나가는 함수에 걸어 보고 실제로 멈추는지 확인합니다.
+
+Arm DS에서는 `late_tick`에 Trace Trigger Point를 걸고 Trace view의 속성에서 Stop Trace Capture On Trigger를 켭니다. [사용자 설명서](https://documentation-service.arm.com/static/6269598e7e121f01fd22dcdd)(2022.0)에 따르면 이때 코어는 멈추지 않습니다. 이 도구도 칩에서 신호가 이어져 있어야 하고, Cortex-M에서는 이 기능을 쓸 수 없습니다.
+
+## 기한과 ISR 진입 사이를 읽습니다
+
+목록에서 tick ISR의 진입을 찾고 `late_by`만큼 거슬러 올라갑니다. `TIme.BACK`은 바로 앞 기록과의 시간 차이이므로 거꾸로 더해 가면 됩니다. 그 사이에 실행한 것이 원인의 후보입니다.
+
+| ISR 진입 앞에 보이는 것 | 뜻 | 고칠 곳 |
 |---|---|---|
-| Arm DS / DSTREAM-PT | trace port 폭, on-probe store, bare-metal이면 Barman 통합 | DSTREAM-PT 제품 페이지, Streamline bare-metal guide |
-| Lauterbach TRACE32 | 코어의 ETM 버전, onchip/offchip 경로, RTOS awareness 매뉴얼 유무 | ETM training, OS Awareness Manual |
+| `CPSID i` 같은 명령으로 인터럽트를 막은 구간이 `CPSIE i`로 끝나자마자 ISR이 시작됨 | 인터럽트를 막은 구간이 길었음 | 그 구간을 줄이거나 나눔 |
+| 다른 ISR이 끝나자마자 시작됨 | 그 ISR이 양보하지 않았음 | ISR을 짧게 하거나 우선순위와 중첩 설정을 바꿈 |
+| 명령은 몇 개뿐인데 `TIme.BACK`이 수십 µs임 | 느린 메모리나 주변장치의 응답을 기다렸음 | 그 주소를 쓰는 코드와 버스 사용 ([3-02](/blog/embedded/performance-engineering/part3-02-bus-contention)) |
+| 평범한 코드가 끊김 없이 이어짐 | 더 앞에서 인터럽트가 막혔거나, 코어 밖에서 늦었거나, 기한 계산이 틀림 | 기한보다 앞의 기록을 먼저 보고, 없으면 타이머와 인터럽트 컨트롤러 설정 |
+| FIFO가 넘쳤다는 표시 | 이 기록으로는 판단할 수 없음 | cycle 수를 끄거나 핀을 늘려 다시 받음 |
 
-## 시나리오 — 자동차 ECU의 ISR 지연 측정
+세 번째 줄은 핀 8개로도 보입니다. 그 안에서 어느 명령이 몇 cycle을 썼는지까지 알아야 하면 핀을 늘려 cycle 수를 받습니다.
 
-Cortex-R5 기반 ECU에서 CAN 수신 ISR의 지연을 본다고 해 봅시다. 위 표에서 Cortex-R5는 CoreSight ETMv3로 data trace·Context ID·cycle count를 모두 낼 수 있는 코어입니다. 순서는 다음과 같습니다.
+`CPSID`가 안 보인다고 인터럽트가 열려 있었다고 단정하지는 않습니다. 코어는 IRQ에 들어갈 때 스스로 IRQ를 막고, `MSR` 명령으로 CPSR(Current Program Status Register, 코어의 상태 레지스터)을 써서 막는 코드도 있습니다. 그래서 예외에 들어간 곳과 `MSR CPSR`도 함께 찾습니다.
 
-1. ETM에서 cycle accurate를 켜고 `Trace.CLOCK`에 실제 core clock을 줍니다. DVFS가 있으면 clock 변경을 같이 기록합니다.
-2. Program flow만으로 ISR 진입·탈출이 보이므로 data trace는 끕니다. ETMv3는 FIFO가 넘칠 것 같으면 data 정보를 *표시 없이* 버린다고 ETM training이 적고 있어서, data trace를 켜 두면 빠진 줄 모르는 구멍이 생깁니다.
-3. `Trace.Mode Stack`으로 ISR이 반복되는 처음 구간을 채우고, 넘침이 없었는지 확인합니다. FIFO가 넘치면 ETM은 "Trace restarted after FIFO overflow"를 기록하고 다음 명령의 전체 주소를 다시 보냅니다.
+Trace에 **인터럽트 신호가 도착한 때는 나오지 않습니다.** ETM은 코어가 실행한 것만 적기 때문입니다. 이 글에서는 타이머의 기한이 도착한 때를 대신했습니다. CAN 수신처럼 밖에서 오는 신호라면 핀을 오실로스코프로 함께 보거나 타이머의 capture 기능으로 시각을 남겨야 합니다.
 
-Entry/exit breakpoint로 코어를 멈추는 실험은 이 측정과 다릅니다. 멈추는 순간 타이밍이 바뀌기 때문입니다. 관찰한 최대값은 시험 조건에서의 표본 최대이지 WCET 증명이 아닙니다.
+원인을 고친 다음에는 `late_tick`에 걸리지 않는지 같은 조건으로 다시 돌립니다. 이렇게 얻은 최댓값은 시험하는 동안의 최댓값이고, 앞으로도 넘지 않는다는 증명은 아닙니다.
 
-## 자주 보는 함정과 안티패턴
+## 다른 질문에는 다른 기능을 씁니다
 
-> ⚠️ Trace port 핀이 출력되지 않은 보드
+이름이 비슷한 기능이 많아서 ETM만 있으면 다 될 것 같지만, 질문마다 필요한 것이 다릅니다.
 
-Off-chip parallel trace는 TPIU 핀이 커넥터까지 배선되어 있어야 합니다. 핀이 없어도 ETB·ETF·ETR 같은 on-chip buffer나 Cortex-M의 MTB로는 trace를 받을 수 있습니다. 담을 수 있는 길이는 그 칩이 구현한 buffer 크기가 정하므로 칩 reference manual에서 크기부터 봅니다.
+**어느 함수가 오래 걸리나, cache miss가 많은가.** Arm DS에 들어 있는 Streamline이 맞습니다. 운영체제가 없으면 Barman이라는 코드를 펌웨어에 넣고 주기적으로 불러야 합니다. 곧 sampling이라 드문 40 µs를 찾는 데는 맞지 않습니다. 저장 방식에 "ETM"도 있지만 실행 흐름을 보여 주는 기능이 아닙니다. Barman이 모은 값을 ETM의 데이터 기록으로 실어 나르는 것이고, 데이터 주소를 기록할 수 있는 ETM이 필요합니다([Streamline 설명서](https://documentation-service.arm.com/static/5f4f6c97ca7b6a3399378218) 7.4판 2.6절). Barman은 개발용입니다. Arm은 보안 검토 없이 출시 제품에 넣지 말라고 경고합니다.
 
-> ⚠️ Trace buffer overflow
+**RTOS 태스크마다 얼마나 썼나.** 실행 흐름만으로는 나오지 않습니다. [TRACE32의 FreeRTOS 설명서](https://www2.lauterbach.com/pdf/rtos_freertos.pdf)(Release 02.2026)는 태스크 전환을 따로 기록해야 한다고 적습니다. 데이터 기록으로 현재 태스크 변수를 받거나 펌웨어에 기록 코드를 넣는 방법이 있습니다. RTOS가 태스크를 바꿀 때 Context ID 레지스터도 고쳐 쓴다면 `ETM.ContextID 32`로 그 값을 받을 수 있습니다. 데이터를 기록하지 못하는 Cortex-A에서는 이 방법을 먼저 확인합니다. 준비되면 `Trace.STATistic.TASK`와 `Trace.Chart.TASK`로 봅니다. 태스크가 ready인지 blocked인지는 기록 코드를 넣어야만 나옵니다. 이런 기록기를 직접 만드는 방법은 [Practical RTOS Internals 2-11](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability)에 있습니다.
 
-필요한 capture 용량은 (명령 처리율) × (bit/명령) × (녹화 시간)으로 어림합니다. 예를 들어 1초에 10억 명령을 실행하는 코어가 PTM 공표값 0.3 bit/명령으로 trace를 내면 초당 0.3 Gbit, 곧 37.5 MB입니다. 이 경우 DSTREAM-PT의 8 GB store는 계산상 약 213초 분량입니다. 다만 0.3 bit는 data trace·cycle count를 끈 program flow 기준이라, cycle accurate를 켜면 이보다 빨리 찹니다. 긴 시나리오는 cycle accurate를 끄거나 TRACE32의 STREAM 모드로 host 디스크에 바로 흘립니다.
+**시험이 코드를 다 지나갔나(coverage).** 실행 흐름으로 어느 명령을 실행했는지 알 수 있습니다. 다만 소스 줄로 되돌리는 일은 최적화를 많이 할수록 어긋납니다. [Lauterbach의 coverage 문서](https://www2.lauterbach.com/pdf/app_code_coverage.pdf)(Release 02.2026)는 이 때문에 양산용 코드로는 잴 수 없다고 적고, 조건 하나하나를 따지는 MC/DC(Modified Condition/Decision Coverage)에는 기록 코드가 필요할 수 있다고 덧붙입니다.
 
-> ⚠️ Cortex-M0에서 ETM 기대
+## 장비를 빌리기 전에 확인할 것
 
-Cortex-M0와 M1에는 trace 옵션이 아예 없습니다. M0+는 MTB가 선택 사항이므로 칩 reference manual에서 MTB가 들어 있는지부터 봅니다.
+두 회사 모두 제품 페이지에 가격을 적지 않으므로 견적을 받아야 합니다. 그 전에 아래 순서로 보면 필요 없는 장비를 거를 수 있습니다.
 
-> ⚠️ PTM 코어에서 변수 값 추적 기대
+1. **칩에 ETM이나 PTM이 있는가.** 없으면 타이머와 GPIO로 좁힙니다. [다음 글](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)의 방법입니다.
+2. **칩 안에 trace 버퍼가 있는가.** 있으면 trace 핀이 없는 보드에서도 됩니다. 버퍼가 8 KB라면 위의 예에서 실행 흐름 약 180 µs입니다. 늦은 순간에 멈출 수 있으면 작은 버퍼로도 됩니다.
+3. **없다면 trace 핀이 커넥터까지 나와 있는가, 몇 개인가.** 생기는 양과 비교합니다. 병렬 핀 대신 고속 직렬(HSSTP)로 내보내는 칩은 장비도 다릅니다. Arm 제품에서는 [DSTREAM-HT](https://www.arm.com/products/development-tools/debug-probes/dstream-ht)입니다.
+4. **늦은 순간을 펌웨어가 알 수 있는가.** 알 수 없으면 버퍼가 아무리 커도 어디를 봐야 할지 모릅니다. 몇 분 이상 이어서 받아야 한다면 PC로 바로 흘려보내는 `Trace.Mode STREAM`이 있지만, 평균 양이 PC 연결 속도를 넘으면 쓸 수 없습니다.
 
-Cortex-A9·A15·A17의 PTM은 data address도 data value도 내보내지 않습니다. 변수 값 변화를 보려면 watchpoint나 소프트웨어 계측을 따로 써야 합니다.
-
-> ⚠️ Barman을 출시 펌웨어에 남겨 두기
-
-Streamline bare-metal guide는 Barman을 개발 환경 전용으로 규정하고, 보안 감사 없이 출시 제품에 넣지 말라고 경고합니다.
+TRACE32와 Arm DS 가운데 무엇을 쓸지는 그다음입니다. 이 글의 문제는 두 도구 모두 기능이 있습니다. 팀에 이미 있는 장비가 이 칩과 핀 수를 지원하는지부터 물어봅니다.
 
 ## 정리
 
-- ETM과 PTM은 분기 결과 같은 최소 정보만 내보내고, 도구가 binary와 합쳐 실행 경로를 복원합니다. Lauterbach 표 기준으로 ETMv3는 명령당 약 1.2 bit, PTM과 Cortex-A의 ETMv4는 약 0.3 bit입니다.
-- PTM(Cortex-A9/A15/A17)은 data trace가 없고, Cortex-M3/M4/M7/M33의 data trace는 DWT가 맡습니다.
-- Cortex-M0·M1에는 trace 옵션이 없고, M0+는 MTB가 선택 사항입니다.
-- Bare-metal Streamline은 Barman이라는 소프트웨어 agent를 펌웨어에 넣어야 하며, 출시 제품용이 아닙니다.
-- TRACE32의 task 통계는 program flow trace만으로 나오지 않고, Context ID나 data trace·소프트웨어 trace로 task switch를 기록해야 합니다.
-- Trace 기반 coverage는 object code 기준이고, production 최적화 빌드에는 쓸 수 없다고 Lauterbach 문서가 명시합니다.
+- 타이머는 얼마나 늦었는지를, trace는 그동안 무엇을 했는지를 알려 줍니다. 둘을 함께 써야 원인까지 갑니다.
+- 남는 핀의 수가 얼마나 자세히 받을지를 정합니다. 이 글의 칩에서는 8개로도 실행 순서와 장비가 찍은 시각을 받아 40 µs짜리 멈춤을 찾습니다. 32개면 정확한 cycle 수까지 받습니다.
+- 드문 문제는 기록을 길게 하는 대신 문제가 생긴 순간에 멈춥니다.
+- 목록을 읽기 전에 FIFO가 넘친 횟수와 오류 수를 봅니다. 구멍 안의 인터럽트는 되살릴 수 없습니다.
 
-다음 편은 **Bare-metal 프로파일링** — 더 작은 시스템의 GPIO와 DWT.
+ETM이 없거나 핀이 나오지 않은 보드도 많습니다. 다음 글에서는 그런 보드에서 GPIO와 코어 안의 카운터로 시간을 재는 방법을 다룹니다.
 
 ## 관련 항목
 
-- [5-05: Flamegraph 분석](/blog/embedded/performance-engineering/part5-05-flamegraph)
-- [5-07: Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)
-- [Practical RTOS Internals 2-11: Tracing·Observability](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability)
-- [Embedded Debugging: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — ETM이 붙어 있는 CoreSight 디버그 회로 구조
+- [5-07: Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling) — trace 장비 없이 재는 방법
+- [3-05: Interrupt Latency](/blog/embedded/performance-engineering/part3-05-interrupt-latency) — 인터럽트가 늦어지는 까닭과 최악의 경우 계산
+- [Embedded Debugging: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — ETM과 CTI가 붙어 있는 디버그 회로의 구조
