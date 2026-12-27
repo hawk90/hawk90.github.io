@@ -57,7 +57,7 @@ for sig, names in sorted(buckets.items(), key=lambda kv: -len(kv[1])):
 pre-silicon 테스트는 대부분 무작위 입력을 씁니다. 전송 길이, 요청 간격, 주소를 난수로 뽑아야 사람이 떠올리지 못한 조합을 만날 수 있기 때문입니다. 이 난수는 **seed**(난수 생성기의 시작값)로 결정됩니다. 같은 seed로 돌리면 같은 난수가 나오고, 같은 시나리오가 다시 펼쳐집니다. 그래서 모든 테스트는 시작할 때 seed를 로그에 남기고, 실행 인자로 seed를 지정할 수 있어야 합니다.
 
 ```python
-# CocoTB 테스트에서 seed를 기록하고 다시 지정할 수 있게 하는 패턴
+# cocotb 테스트에서 seed를 기록하고 다시 지정할 수 있게 하는 패턴
 import os, random, cocotb
 
 @cocotb.test()
@@ -71,7 +71,7 @@ async def dma_random_stress(dut):
         await run_dma(dut, length=length, gap_cycles=gap)
 ```
 
-Verilator 실행 파일은 `+verilator+seed+<n>` 같은 실행 인자로 시뮬레이터 쪽 난수를 고정할 수 있고, CocoTB도 실행 시작 때 자체 seed를 출력하고 환경 변수로 다시 지정할 수 있습니다. 변수 이름은 버전마다 조금 다르니 쓰는 버전의 문서를 확인합니다.
+Verilator 실행 파일은 `+verilator+seed+<n>` 같은 실행 인자로 시뮬레이터 쪽 난수를 고정할 수 있고, cocotb도 실행 시작 때 자체 seed를 출력하고 환경 변수로 다시 지정할 수 있습니다. 변수 이름은 버전마다 조금 다르니 쓰는 버전의 문서를 확인합니다.
 
 seed를 고정해도 결과가 달라진다면 어딘가에 **비결정성**이 숨어 있습니다. 자주 보이는 원인은 다음과 같습니다.
 
@@ -186,6 +186,6 @@ bisect는 하드웨어 검증만의 도구가 아닙니다. 리눅스 커널 커
 
 - [Ch 14: 모델과 RTL이 다를 때](/blog/tools/emulation/driver-cosim/chapter14-virtual-platform-hybrid) — scoreboard 불일치의 판정 순서
 - [Ch 16: Pre-silicon에서 Post-silicon으로](/blog/tools/emulation/driver-cosim/chapter16-pre-to-post-handoff)
-- [Ch 4: CocoTB](/blog/tools/emulation/driver-cosim/chapter04-cocotb) — Python 테스트벤치 기본
+- [Ch 4: cocotb](/blog/tools/emulation/driver-cosim/chapter04-cocotb) — Python 테스트벤치 기본
 - [Debugging: The 9 Indispensable Rules Ch 2: Make It Fail](/blog/tools/debugging/agans-9-rules/chapter02-make-it-fail) — 재현이 먼저라는 원칙
 - [Embedded Debugging Ch 19: HW냐 SW냐](/blog/tools/debugging/embedded/chapter19-hw-or-sw-triage) — 실리콘 단계의 책임 영역 판정

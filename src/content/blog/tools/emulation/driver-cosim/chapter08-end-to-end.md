@@ -10,7 +10,7 @@ draft: false
 topics: ["tools", "tools/emulation"]
 ---
 
-마지막 장입니다. 지금까지 다룬 Verilator·DPI-C·CocoTB·BFM·reference model을 *하나의 환경*으로 묶어 봅니다. NPU prototype을 검증한다고 가정한 통합 청사진을 그린 뒤, 그 축소판을 실제로 빌드해 pytest로 돌립니다. 축소판은 macOS 27.2.1(Apple M2 Pro)에서 Verilator 5.054, Apple clang 21.0.0, Python 3.13 venv의 pytest 9.2.0으로 실행했습니다.
+마지막 장입니다. 지금까지 다룬 Verilator·DPI-C·cocotb·BFM·reference model을 *하나의 환경*으로 묶어 봅니다. NPU prototype을 검증한다고 가정한 통합 청사진을 그린 뒤, 그 축소판을 실제로 빌드해 pytest로 돌립니다. 축소판은 macOS 27.2.1(Apple M2 Pro)에서 Verilator 5.054, Apple clang 21.0.0, Python 3.13 venv의 pytest 9.2.0으로 실행했습니다.
 
 ## 목표 시나리오
 
@@ -290,7 +290,7 @@ cosim의 근본 제약은 RTL이 cycle 단위로 계산된다는 점입니다. �
 | 1 | cosim, pre-silicon | 왜 |
 | 2 | DPI-C | SV↔C 다리 |
 | 3 | Verilator | open-source 도구 |
-| 4 | CocoTB | Python testbench |
+| 4 | cocotb | Python testbench |
 | 5 | SystemC TLM | 추상화 위 단계, VP |
 | 6 | BFM | protocol adapter |
 | 7 | UVM C reference | single source of truth |

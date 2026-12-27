@@ -133,7 +133,7 @@ covergroup cg_dma @(posedge clk iff start_cmd);
 endgroup
 ```
 
-covergroup 지원은 시뮬레이터마다 차이가 큽니다. Verilator는 covergroup 지원이 제한적이라, 오픈소스 흐름에서는 `cover property`로 개별 상황을 세거나 CocoTB 쪽 커버리지 라이브러리(cocotb-coverage 등)로 Python에서 같은 표를 만드는 방법도 씁니다.
+covergroup 지원은 시뮬레이터마다 차이가 큽니다. Verilator는 covergroup 지원이 제한적이라, 오픈소스 흐름에서는 `cover property`로 개별 상황을 세거나 cocotb 쪽 커버리지 라이브러리(cocotb-coverage 등)로 Python에서 같은 표를 만드는 방법도 씁니다.
 
 ## 커버리지 구멍이 실리콘 버그가 되는 패턴
 
