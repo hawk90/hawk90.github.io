@@ -2,7 +2,7 @@
 title: "Submission Queue·Completion Queue — NVMe·XDMA 비교"
 slug: "embedded/modern-recipes/part11-07-cq-sq"
 date: 2026-04-20T09:06:00
-description: "Submission/Completion Queue 패턴을 NVMe·io_uring으로 정리합니다. phase bit ring을 C로 흉내 내고, QEMU NVMe에서 queue depth별 doorbell 횟수와 io_uring 일괄 제출을 trace로 직접 셉니다."
+description: "장치에 명령을 여러 개 걸어 두는 SQ와 CQ를 C로 만듭니다. 동시에 걸 수 있는 명령 수를 정하는 법, doorbell을 묶을 때 생기는 멈춤, phase bit를 빠뜨렸을 때의 증상을 실행해 보고, Linux NVMe 드라이버와 io_uring, XDMA가 같은 문제를 어떻게 푸는지 비교합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 129
 tags: [recipes, cq, sq, nvme, xdma, io_uring]
@@ -11,147 +11,322 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"SQ·CQ는 producer-consumer ring 두 개와 doorbell로 host와 device를 비동기로 잇는 구조입니다."** host는 명령을 여러 개 쌓아 두고 doorbell 한 번으로 알리고, device는 끝난 순서대로 완료를 써 넣습니다.
+> **SQ와 CQ는 명령을 쌓는 링과 결과를 쌓는 링입니다. 걸어 둘 명령의 수는 링의 빈칸이 아니라 명령 번호로 셉니다.** 장치가 명령을 꺼내 가는 순간 SQ의 칸은 비지만, 그 명령은 아직 끝나지 않았기 때문입니다. 번호를 링의 칸 수보다 하나 적게 두면 두 링 모두 넘치지 않습니다.
 
 ## 어떤 상황에서 쓰나
 
-[앞 편의 mailbox](/blog/embedded/modern-recipes/part11-06-mailbox)는 명령 하나를 보내고 응답을 기다리는 구조라 한 번에 명령 하나만 떠 있습니다. 장치가 여러 명령을 동시에 처리할 수 있다면 이 구조가 병목이 됩니다. 식당으로 치면 mailbox는 주문 하나를 받고 음식이 나올 때까지 다음 손님을 받지 않는 카운터이고, SQ·CQ는 주문서를 꽂는 레일(SQ)과 완성된 음식을 올려 두는 선반(CQ)이 따로 있는 주방입니다.
+FPGA에 연산 엔진을 여러 개 넣고 드라이버를 만든다고 합시다. [앞 편의 mailbox](/blog/embedded/modern-recipes/part11-06-mailbox)는 명령 하나를 보내고 응답을 기다립니다. 엔진이 네 개여도 하나만 일합니다.
 
-NVMe가 이 모델의 대표입니다. Linux의 io_uring도 같은 모양의 ring 두 개를 user space와 커널 사이에 둡니다. 반면 Xilinx XDMA는 겉보기엔 비슷해도 다른 모델을 씁니다. 아래에서 소스로 비교합니다.
+그래서 명령을 여러 개 쌓아 두고 싶습니다. 식당으로 치면 주문서를 꽂는 레일과, 완성된 음식을 올려 두는 선반을 따로 두는 것입니다. 레일이 SQ(Submission Queue), 선반이 CQ(Completion Queue)입니다. NVMe SSD와 Linux의 io_uring이 이 구조를 씁니다.
+
+만들다 보면 이런 질문이 생깁니다. **몇 개까지 걸어도 되는가? 끝난 결과가 어느 명령의 것인지는 어떻게 아는가? 가끔 마지막 몇 개가 끝나지 않는데 왜인가?** 이 글은 작은 큐 한 쌍을 C로 만들어 PC에서 돌리고, 한 줄씩 망가뜨려 증상을 확인합니다. 그다음 실제 드라이버로 옮길 때 바꿀 곳을 봅니다.
 
 ### 이 글의 실행 환경
 
-- ring 동작 모델: C로 작성해 macOS의 Apple clang 21.0.0으로 빌드하고 실행했습니다.
-- NVMe: QEMU 11.1.3 `-device nvme`(root port 아래), Debian 13 arm64 guest, 커널 `6.12.116+deb13-arm64`, fio 3.39, nvme-cli 2.13, liburing 2.9. doorbell 횟수는 QEMU의 trace event `pci_nvme_mmio_doorbell_sq`/`_cq`를 monitor에서 켜고 센 것입니다.
-- 모든 IOPS·지연은 에뮬레이션된 NVMe의 값이라 실제 SSD 성능이 아닙니다. 이 글에서는 doorbell을 *몇 번* 치는지만 비교에 씁니다.
+- 큐 프로그램: macOS의 Apple clang 21.0.0. 장치는 스레드로 흉내 냅니다.
+- NVMe와 io_uring: QEMU 11.1.3의 `-device nvme`, Debian 13 arm64 게스트, 커널 `6.12.116+deb13-arm64`, fio 3.39, liburing 2.9. doorbell 횟수는 QEMU의 trace event `pci_nvme_mmio_doorbell_sq`와 `_cq`로 셌습니다.
+- 흉내 낸 장치이므로 속도는 비교하지 않습니다. 횟수와 순서만 봅니다.
 
 ## 핵심 개념
 
-![NVMe SQ/CQ flow — host와 device의 비동기 통신](/images/blog/modern-recipes/diagrams/part5-02-cq-sq-flow.svg)
+![SQ와 CQ의 동작 순서. host가 SQ에 명령을 쓰고 SQ doorbell로 새 tail을 알리면 장치가 명령을 꺼내 간다. 장치가 CQ에 결과를 쓰고 인터럽트를 보내면 host가 결과를 거두고 CQ doorbell로 새 head를 알린다](/images/blog/modern-recipes/diagrams/part5-02-cq-sq-flow.svg)
 
-| 요소 | 역할 |
-|------|------|
-| SQ (Submission Queue) | host가 쓰고 device가 읽습니다 |
-| CQ (Completion Queue) | device가 쓰고 host가 읽습니다 |
-| Tail | producer가 다음에 쓸 자리 |
-| Head | consumer가 다음에 읽을 자리 |
-| Doorbell | 바뀐 tail(SQ) 또는 head(CQ)를 상대에게 알리는 MMIO 쓰기 |
-| Phase bit | CQ entry가 이번 바퀴에 새로 쓰인 것인지 표시 |
+| 낱말 | 뜻 |
+|---|---|
+| tail | 쓰는 쪽이 다음에 쓸 칸. SQ는 host가, CQ는 장치가 움직임 |
+| head | 읽는 쪽이 다음에 읽을 칸. SQ는 장치가, CQ는 host가 움직임 |
+| doorbell | "여기까지 썼다" 또는 "여기까지 읽었다"를 장치에 알리는 레지스터 쓰기 |
+| 명령 번호 | 명령에 붙여 보내고 결과에 그대로 돌려받는 번호. NVMe의 이름은 CID(Command Identifier) |
+| phase bit | CQ의 칸이 이번 바퀴에 새로 쓰였는지 알려 주는 비트 |
 
-아래 한 칸을 비우는 모델에서 ring이 비었는지는 `head == tail`, 가득 찼는지는 `(tail + 1) % depth == head`로 판단합니다. 가득 찬 상태와 빈 상태를 구분하려고 한 칸을 비워 두므로, depth 4인 ring에는 명령이 3개까지 들어갑니다.
+두 링은 보통 host 메모리에 있고, 장치가 DMA로 읽고 씁니다. 레지스터는 doorbell뿐입니다. 결과가 왔는지 보려고 느린 레지스터 읽기를 할 필요가 없습니다.
 
-NVMe의 일반 NVM command SQE와 CQE는 각각 64 B·16 B입니다. Identify의 SQES/CQES는 컨트롤러가 지원하는 최소·최대 크기를 나타내며, Linux는 아래 구조체 크기를 사용합니다. io_uring의 ring은 count로 용량을 관리하므로 모든 ring이 한 칸을 비운다고 일반화하지 않습니다.
+### 명령 하나가 자리를 차지하는 시간
 
-Linux에서 사용하는 SQ entry와 CQ entry의 크기는 다음과 같습니다. Linux 6.12 `drivers/nvme/host/core.c`는 `BUILD_BUG_ON(sizeof(struct nvme_command) != 64)`로 64바이트를 강제하고, 16바이트 `struct nvme_completion`(`include/linux/nvme.h`)은 result, `sq_head`, `sq_id`, `command_id`, `status`를 담습니다. VM의 QEMU NVMe 컨트롤러도 Identify 결과에서 같은 값을 보고합니다(`sqes`/`cqes`의 하위 4비트가 필요 크기 2^n, 상위 4비트가 최대 크기 2^n).
+세 가지 자원이 서로 다른 때에 비워집니다. 이 그림이 뒤에 나오는 버그 대부분을 설명합니다.
 
-```text
-$ nvme id-ctrl /dev/nvme0 | grep -E "^(vid|mn|sn|oacs|sqes|cqes|maxcmd|nn) "
-vid       : 0x1b36
-sn        : p11a0001
-mn        : QEMU NVMe Ctrl
-oacs      : 0x12b
-sqes      : 0x66
-cqes      : 0x44
-maxcmd    : 0
-nn        : 256
-$ nvme id-ctrl /dev/nvme0 -H | grep -A2 -E "^sqes"
-sqes      : 0x66
-  [7:4] : 0x6	Max SQ Entry Size (64)
-  [3:0] : 0x6	Min SQ Entry Size (64)
-```
+![명령 하나가 자원을 잡고 있는 기간. SQ 칸은 장치가 꺼내 갈 때 금방 비고, 명령 번호는 host가 결과를 거둘 때까지 가장 오래 쓰이며, CQ 칸은 장치가 결과를 쓸 때부터 CQ doorbell까지 쓰인다](/images/blog/modern-recipes/diagrams/part11-07-command-life.svg)
 
-`0x66`은 2^6 = 64바이트, `0x44`는 2^4 = 16바이트입니다.
+SQ의 칸은 금방 빕니다. 그래서 "SQ에 빈칸이 있으면 더 넣는다"고만 하면 장치 안에 명령이 얼마든지 쌓입니다. 그 결과가 한꺼번에 끝나면 CQ가 모자랍니다. 이것을 막으려면 **명령 번호를 정해진 개수만 만들고, 번호가 없으면 넣지 않습니다.**
 
-## Phase bit — wrap 이후의 낡은 entry 거르기
+번호의 개수는 링의 칸 수보다 하나 적게 합니다. 링은 head와 tail이 같으면 비었다고 보므로, 칸을 다 채우면 빈 것과 구분되지 않습니다. 번호가 칸보다 하나 적으면 SQ도 CQ도 가득 찰 수 없어 검사가 하나로 끝납니다.
 
-CQ는 ring이라 한 바퀴를 돌면 같은 자리에 다시 씁니다. host가 "이 자리에 entry가 있으면 새 완료"라고 판단하면, device가 아직 이번 바퀴의 완료를 쓰지 않았을 때 지난 바퀴의 entry를 새 것으로 착각합니다. NVMe는 CQ entry의 status 비트 0을 phase tag로 써서 이 문제를 풉니다. device는 바퀴마다 phase 값을 뒤집어 쓰고, host는 자기가 기대하는 phase와 같은 entry만 새 것으로 봅니다. Linux 6.12 `drivers/nvme/host/pci.c`의 `nvme_cqe_pending()`이 정확히 이 비교입니다.
+## 큐 한 쌍 만들기
 
-```c
-static inline bool nvme_cqe_pending(struct nvme_queue *nvmeq)
-{
-	struct nvme_completion *hcqe = &nvmeq->cqes[nvmeq->cq_head];
+host가 쓰는 코드 전부입니다. 칸은 8개, 번호는 7개입니다.
 
-	return (le16_to_cpu(READ_ONCE(hcqe->status)) & 1) == nvmeq->cq_phase;
-}
-```
-
-같은 구조를 한 프로세스 안에서 흉내 낸 depth 4짜리 ring입니다. `device()`는 doorbell 값까지 SQ를 소비해 CQ에 결과(인자 × 2)를 쓰고, 마지막 칸을 쓰면 phase를 뒤집습니다.
-
-```c
-// phase_queue.c — single-thread behavioral model, not the NVMe wire ABI
+```c title="qpair.h"
+/* qpair.h - host side of one submission/completion queue pair */
+#include <stdatomic.h>
 #include <stdint.h>
-#include <stdbool.h>
-#define DEPTH 4
+
+#define DEPTH 8                          /* slots in each ring */
+#define NTAGS (DEPTH - 1)                /* commands in flight, at most */
+
 struct sqe { uint16_t cid; uint32_t arg; };
-struct cqe { uint32_t result; uint16_t cid; uint8_t status, phase; };
-struct queue {
-    struct sqe sq[DEPTH]; struct cqe cq[DEPTH];
-    unsigned sq_head, sq_tail, sq_db, cq_head, cq_tail;
-    unsigned cq_pending, reaped, acked, doorbells;
-    uint8_t cq_phase, device_phase;
+struct cqe { uint32_t result; uint16_t cid; _Atomic uint16_t status; };   /* bit 0: phase */
+
+struct qpair {
+    struct sqe sq[DEPTH];                /* host writes, device reads */
+    struct cqe cq[DEPTH];                /* device writes, host reads */
+    _Atomic uint32_t sq_db, cq_db;       /* doorbell registers in the device */
+    unsigned sq_tail, cq_head, phase;    /* the rest is known to the host only */
+    unsigned free_tags;                  /* one bit per command number */
+    void *ctx[NTAGS];                    /* who asked for this command */
 };
-static void q_init(struct queue *q) {
-    *q = (struct queue){ .cq_phase = 1, .device_phase = 1 };
+
+static void qp_init(struct qpair *q)
+{
+    *q = (struct qpair){ .phase = 1, .free_tags = (1u << NTAGS) - 1 };
 }
-static int q_submit(struct queue *q, uint16_t cid, uint32_t arg) {
-    unsigned next = (q->sq_tail + 1) % DEPTH;
-    if (next == q->sq_head) return -1;
-    q->sq[q->sq_tail] = (struct sqe){cid, arg};
-    q->sq_tail = next; return 0;
+
+/* Returns -1 when all numbers are in use: call qp_poll() first. */
+static int qp_submit(struct qpair *q, uint32_t arg, void *ctx)
+{
+    if (!q->free_tags)
+        return -1;
+    unsigned tag = (unsigned)__builtin_ctz(q->free_tags);
+    q->free_tags &= ~(1u << tag);
+    q->ctx[tag] = ctx;
+    q->sq[q->sq_tail] = (struct sqe){ (uint16_t)tag, arg };
+    q->sq_tail = (q->sq_tail + 1) % DEPTH;
+    return 0;
 }
-static void q_ring_sq(struct queue *q) { q->sq_db = q->sq_tail; ++q->doorbells; }
-static unsigned q_device(struct queue *q) {
-    unsigned n = 0;
-    while (q->sq_head != q->sq_db && q->cq_pending < DEPTH - 1) {
-        struct sqe s = q->sq[q->sq_head];
-        q->cq[q->cq_tail] = (struct cqe){s.arg * 2u, s.cid, 0, q->device_phase};
-        q->sq_head = (q->sq_head + 1) % DEPTH;
-        if (++q->cq_tail == DEPTH) { q->cq_tail = 0; q->device_phase ^= 1; }
-        ++q->cq_pending; ++n;
+
+static void qp_kick(struct qpair *q)
+{
+    atomic_store_explicit(&q->sq_db, q->sq_tail, memory_order_release);
+}
+
+/* Returns the number of completions, or -1 if the device named an idle command. */
+static int qp_poll(struct qpair *q, void (*done)(void *ctx, uint32_t result))
+{
+    int n = 0;
+    for (;; n++) {
+        struct cqe *e = &q->cq[q->cq_head];
+        if ((atomic_load_explicit(&e->status, memory_order_acquire) & 1) != q->phase)
+            break;                       /* the device has not written this slot yet */
+        unsigned tag = e->cid;
+        uint32_t result = e->result;
+        if (tag >= NTAGS || (q->free_tags >> tag & 1))
+            return -1;
+        q->free_tags |= 1u << tag;
+        if (++q->cq_head == DEPTH) {
+            q->cq_head = 0;
+            q->phase ^= 1;
+        }
+        done(q->ctx[tag], result);
     }
+    if (n)
+        atomic_store_explicit(&q->cq_db, q->cq_head, memory_order_release);
     return n;
 }
-static int q_reap(struct queue *q, struct cqe *out) {
-    struct cqe *e = &q->cq[q->cq_head];
-    if (e->phase != q->cq_phase) return 0;
-    *out = *e; ++q->reaped;
-    if (++q->cq_head == DEPTH) { q->cq_head = 0; q->cq_phase ^= 1; }
-    return 1;
+```
+
+읽을 때 네 곳을 봅니다.
+
+1. **`qp_submit()`은 doorbell을 치지 않습니다.** 여러 개를 쓴 뒤 `qp_kick()`을 한 번 부릅니다. doorbell에는 명령의 개수가 아니라 새 tail을 씁니다.
+2. **빈 번호 목록 `free_tags`가 유일한 문지기입니다.** SQ가 찼는지 따로 보지 않습니다. 꺼내 가지 않은 명령도 번호를 하나씩 쥐고 있어서, SQ에 8개가 쌓일 수 없습니다.
+3. **`qp_poll()`은 번호부터 의심합니다.** 걸어 두지 않은 번호가 돌아오면 -1을 돌려줍니다. 큐가 어긋난 것이므로 계속 쓰지 않고 장치를 초기화해야 합니다.
+4. **결과를 다 읽은 뒤에 CQ doorbell을 칩니다.** 그 전에 치면 읽는 도중에 장치가 칸을 덮을 수 있습니다.
+
+phase bit는 이렇게 동작합니다. 장치는 첫 바퀴의 모든 칸에 1을, 다음 바퀴에는 0을 씁니다. host도 링의 끝을 지날 때마다 기대하는 값을 뒤집습니다. 값이 다르면 지난 바퀴에 쓴 칸입니다. 덕분에 host는 읽은 칸을 지울 필요가 없습니다. 대신 **처음에는 CQ를 0으로 지워 두어야 합니다.** 큐를 다시 만들 때 예전 내용이 남아 있으면 그것을 새 결과로 읽습니다.
+
+### 장치를 스레드로 흉내 내서 돌립니다
+
+시험용 장치는 명령을 16개까지 품고 아무 순서로나 끝냅니다. 링의 칸보다 많이 품게 한 것은 일부러입니다. SQ의 빈칸만 세는 코드라면 이런 장치에 칸 수보다 많은 명령이 걸립니다. 번호 7개로 막은 이 코드는 7개를 넘기지 않습니다. host는 요청마다 인자의 두 배가 돌아왔는지 확인합니다.
+
+<details>
+<summary>demo.c 전체</summary>
+
+```c title="demo.c"
+/* demo.c - a device in a thread, and a host that checks every answer */
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "qpair.h"
+
+#define UNITS 16                         /* commands the device works on at once */
+
+static struct qpair q;
+static atomic_int stop;
+static unsigned total, burst, finished, wrong, doorbells;
+static uint32_t *asked;                  /* asked[i] is the argument of request i */
+
+static void *device(void *unused)
+{
+    struct sqe busy[UNITS];
+    unsigned n = 0, head = 0, tail = 0, phase = 1, seed = 1;
+    while (!atomic_load(&stop)) {
+        if (n < UNITS && head != atomic_load_explicit(&q.sq_db, memory_order_acquire)) {
+            busy[n++] = q.sq[head];      /* the slot is free from here on */
+            head = (head + 1) % DEPTH;
+            continue;
+        }
+        if (!n || (tail + 1) % DEPTH == atomic_load_explicit(&q.cq_db, memory_order_acquire))
+            continue;                    /* nothing to do, or CQ full */
+        seed = seed * 1103515245u + 12345u;
+        unsigned pick = (seed >> 16) % n;          /* finish in any order */
+        q.cq[tail].result = busy[pick].arg * 2;
+        q.cq[tail].cid = busy[pick].cid;
+        atomic_store_explicit(&q.cq[tail].status, phase, memory_order_release);
+        busy[pick] = busy[--n];
+        if (++tail == DEPTH) { tail = 0; phase ^= 1; }
+    }
+    return unused;
 }
-static void q_ring_cq(struct queue *q) {
-    q->cq_pending -= q->reaped - q->acked; q->acked = q->reaped;
+
+static void done(void *ctx, uint32_t result)
+{
+    wrong += result != *(uint32_t *)ctx * 2;
+    finished++;
 }
-/* Bad: nonzero CID does not imply a fresh completion. CID zero is valid too. */
-static int q_reap_nophase(struct queue *q, struct cqe *out) {
-    struct cqe *e = &q->cq[q->cq_head];
-    if (e->cid == 0) return 0;
-    *out = *e; return 1;
+
+int main(int argc, char **argv)
+{
+    total = argc > 1 ? (unsigned)atoi(argv[1]) : 1000;
+    burst = argc > 2 ? (unsigned)atoi(argv[2]) : 1;
+    asked = malloc(total * sizeof *asked);
+    pthread_t t;
+    qp_init(&q);
+    if (!asked || pthread_create(&t, NULL, device, NULL))
+        return 2;
+
+    unsigned sent = 0, waiting = 0, idle = 0;
+    int got = 0;
+    while (finished < total && got >= 0 && idle < 100000000) {
+        while (sent < total && waiting < burst) {
+            asked[sent] = sent + 1;
+            if (qp_submit(&q, asked[sent], &asked[sent]))
+                break;
+            sent++;
+            waiting++;
+        }
+        if (waiting == burst || (waiting && sent == total)) {
+            qp_kick(&q);
+            doorbells++;
+            waiting = 0;
+        }
+        got = qp_poll(&q, done);
+        idle = got ? 0 : idle + 1;
+    }
+    atomic_store(&stop, 1);
+    pthread_join(t, NULL);
+    printf("sent %u finished %u wrong %u SQ doorbells %u%s\n", sent, finished, wrong, doorbells,
+           got < 0 ? "  idle command completed" : finished < total ? "  STUCK" : "");
+    free(asked);
+    return finished != total || wrong;
 }
 ```
 
-이 모델은 CQ head doorbell로 슬롯을 반납하기 전에는 device가 CQ를 덮어쓰지 못하게 합니다. 실제 DMA 공유 메모리의 atomic publication·endian·`dma_rmb()`와 CID별 outstanding 관리는 생략한 단일 thread 모델입니다. `sq_head`도 device 소비 시 즉시 보이게 단순화했으며 실제 host는 CQE의 SQHD 등으로 갱신합니다.
+</details>
 
-아래 출력은 기존 모델의 실행 기록입니다. 수정 모델도 wrap·stale entry·full·doorbell batch를 재검증합니다. 기존 `main()`은 한 라운드에 명령 3개를 넣고 doorbell을 한 번 친 뒤 완료를 거둡니다. 세 라운드 뒤, device가 아무것도 쓰지 않은 상태에서 두 reap 함수를 비교합니다.
+첫 인자는 명령의 수, 둘째 인자는 doorbell 한 번에 묶을 명령의 수입니다.
+
+```bash
+cc -std=c11 -O2 -Wall -Wextra -o demo demo.c -lpthread
+./demo 1000000 1
+./demo 1000000 4
+```
 
 ```text
-$ cc -O2 -Wall -Wextra -o ring ring.c && ./ring
-round 0: cid=1 res=2 cid=2 res=4 cid=3 res=6  (next phase 1, cq_head 3)
-round 1: cid=4 res=8 cid=5 res=10 cid=6 res=12  (next phase 0, cq_head 2)
-round 2: cid=7 res=14 cid=8 res=16 cid=9 res=18  (next phase 1, cq_head 1)
-no new completion: phase check -> 0, nophase check -> 1 (stale cid=6)
-full check: submit 4th into depth 4 ring -> -1
-doorbell writes: 3 for 9 commands
+sent 1000000 finished 1000000 wrong 0 SQ doorbells 1000000
+sent 1000000 finished 1000000 wrong 0 SQ doorbells 250000
 ```
 
-새 완료가 없을 때 phase 검사는 0을 돌려주지만, "비어 있지 않으면 새 것" 검사는 지난 바퀴의 `cid=6`을 새 완료로 잘못 거둡니다. depth 4 ring에 네 번째 명령은 들어가지 않았고, 명령 9개를 doorbell 3번으로 알렸습니다.
+백만 개가 모두 제 짝을 찾았고, 넷씩 묶자 doorbell이 4분의 1이 됐습니다. 같은 코드를 `-fsanitize=thread`로 빌드해 20만 개를 돌렸을 때도 경고가 없었습니다. 이 검사는 두 스레드가 순서 약속 없이 같은 메모리를 건드리는지 찾아 줍니다.
+
+## 한 줄씩 망가뜨려 봅니다
+
+드라이버에서 이 구조가 틀리면 대개 "멈췄다"로만 보입니다. 어느 줄이 빠졌을 때 어떻게 멈추는지 미리 봐 두면 찾기 쉽습니다. 아래 스크립트는 `sed`로 한 줄을 바꾼 사본을 만들어 1,002개를 돌립니다.
+
+```bash title="faults.sh"
+try() {   # name, sed script for qpair.h, sed script for demo.c, burst
+    mkdir -p bug
+    sed "$2" qpair.h > bug/qpair.h
+    sed "$3" demo.c > bug/demo.c
+    cc -std=c11 -O2 -o bug/demo bug/demo.c -lpthread && printf '%-15s' "$1" && ./bug/demo 1002 "$4"
+}
+try "correct"        ''                                          ''                                  4
+try "no phase flip"  '/phase ^= 1/d'                             ''                                  4
+try "number in turn" 's/unsigned tag = (unsigned).*/static unsigned next; unsigned tag = next++ % NTAGS;/' '' 4
+try "no CQ doorbell" '/if (n)/d; /&q->cq_db, q->cq_head/d'       ''                                  4
+try "no last kick"   ''                                          's/ || (waiting && sent == total)//' 4
+try "burst 8"        ''                                          ''                                  8
+```
+
+```text
+correct        sent 1002 finished 1002 wrong 0 SQ doorbells 251
+no phase flip  sent 11 finished 9 wrong 1 SQ doorbells 2  idle command completed
+number in turn sent 40 finished 16 wrong 6 SQ doorbells 10  idle command completed
+no CQ doorbell sent 14 finished 7 wrong 0 SQ doorbells 3  STUCK
+no last kick   sent 1002 finished 1000 wrong 0 SQ doorbells 250  STUCK
+burst 8        sent 7 finished 0 wrong 0 SQ doorbells 0  STUCK
+```
+
+`STUCK`은 host가 오래 기다려도 결과가 오지 않았다는 뜻입니다. 스레드의 순서에 따라 둘째와 셋째 줄은 실행할 때마다 다릅니다. 둘째 줄은 8개가 끝난 뒤 `STUCK`으로 끝나기도 합니다. 셋째 줄은 백 번 돌렸을 때 아홉 번은 아무 문제 없이 1,002개를 끝냈습니다. 한 번 성공했다고 맞는 코드는 아닙니다.
+
+| 바꾼 것 | 무슨 일이 생겼나 | 드라이버에서 보이는 모습 |
+|---|---|---|
+| phase를 뒤집지 않음 | 둘째 바퀴에서 지난 결과를 새것으로 읽음. 장치가 그 칸을 먼저 새로 썼다면 거꾸로 새 결과를 지난 것으로 봄 | 링을 한 바퀴 돈 직후부터 엉뚱한 결과. 또는 칸 수와 같은 8개가 끝난 뒤 멈춤 |
+| 번호 7개를 차례로 돌려 쓰고, 비었는지 보지 않음 | 아직 끝나지 않은 명령과 같은 번호가 나감. 둘이 번호 하나를 쓰므로 `free_tags`가 덜 줄어 7개보다 많이 걸리기도 함 | 결과가 다른 요청에 붙음. 먼저 낸 명령이 늦게 끝날 때만 |
+| CQ doorbell을 빼먹음 | 장치는 CQ가 찼다고 보고 기다림 | 정확히 칸 수 - 1개, 여기서는 7개가 끝난 뒤 멈춤 |
+| 남은 명령에 doorbell을 안 침 | 넷이 모이기를 기다리다 끝남 | 마지막 몇 개만 끝나지 않음 |
+| 번호보다 크게 묶음 | 번호 7개를 다 쓰고 8번째를 기다림 | 하나도 시작하지 않음 |
+
+SQ의 칸 번호를 그대로 명령 번호로 쓰는 것도 `number in turn`과 같은 실수입니다. 칸은 링이 한 바퀴 돌면 다시 쓰이지만, 그 칸에 있던 명령은 아직 끝나지 않았을 수 있습니다.
+
+멈출 때까지 끝난 개수가 단서입니다. **칸 수보다 하나 적으면 CQ doorbell부터, 칸 수와 같으면 phase부터 봅니다.** 여기서는 7개와 8개입니다. 마지막 두 줄은 doorbell을 묶는 순간 따라오는 문제입니다. 묶음을 채우지 못했을 때 언제 칠지를 함께 정해야 합니다. 더 넣을 것이 없거나 번호가 떨어지면 바로 치는 것이 안전합니다.
+
+`idle command completed`가 모든 어긋남을 잡지는 못합니다. 지난 결과의 번호가 마침 다시 쓰이고 있으면 검사를 통과해 `wrong`이 됩니다. Linux NVMe 드라이버는 그래서 16비트 CID의 위쪽 4비트에 재사용 횟수를 넣고, 다르면 `genctr mismatch`를 로그에 남깁니다([`nvme.h`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/nvme.h#L575-L608)). 4비트이므로 이것도 16번마다 같은 값이 돌아옵니다.
+
+## 실제 드라이버로 옮깁니다
+
+위 코드의 규칙은 그대로이고, 스레드 사이의 약속을 장치와의 약속으로 바꿉니다.
+
+| 이 글의 코드 | Linux 드라이버 |
+|---|---|
+| `struct qpair` 안의 배열 | `dma_alloc_coherent()`로 받은 메모리. 큐를 만들 때 이 메모리의 DMA 주소와 칸 수를 장치에 알려 줌 |
+| `struct sqe`, `struct cqe` | 장치가 정한 형식. 이 글의 구조체는 설명용이고, NVMe는 명령 한 칸이 64바이트, 결과 한 칸이 16바이트([`core.c:5028`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c#L5028), [`nvme.h:2018`](https://github.com/torvalds/linux/blob/v6.12/include/linux/nvme.h#L2018)) |
+| doorbell에 release로 쓰기 | `writel()`. 앞서 쓴 명령이 장치에 먼저 보이도록 기다려 줌 |
+| status를 acquire로 읽기 | `READ_ONCE()`로 읽고 `dma_rmb()`. 그 뒤에 나머지를 읽음 |
+| `uint16_t`, `uint32_t` | `__le16`, `__le32`. 장치의 바이트 순서에 맞춤 |
+| 한 스레드가 씀 | 여러 CPU가 같은 SQ에 넣으면 lock |
+
+`writel_relaxed()`에는 기다려 주는 보장이 없습니다. 이것으로 doorbell을 친다면 앞에 `wmb()`를 둡니다(커널 문서 [`memory-barriers.txt`](https://github.com/torvalds/linux/blob/v6.12/Documentation/memory-barriers.txt#L2559-L2600)). `dma_rmb()`를 빼면 어떤 일이 생기는지는 [다음 편의 실험](/blog/embedded/modern-recipes/part11-08-dma-completion#phase를-본-뒤-payload를-읽을-때-barrier가-필요한-이유)에 있습니다.
+
+장치가 답하지 않을 때도 정해야 합니다. 시간이 지났다고 번호를 바로 되돌려 쓰면 안 됩니다. 장치가 그 명령을 아직 쥐고 있다가 늦게 끝내면, 이미 다른 용도로 쓰는 버퍼에 DMA가 들어옵니다. 명령을 취소했다는 확인을 받거나 장치를 초기화한 뒤에 번호와 버퍼를 돌려받습니다. Linux NVMe 드라이버도 첫 시간 초과에는 취소 명령(abort)을 보내고 타이머를 다시 걸 뿐, 번호를 돌려받지 않습니다. 그래도 끝나지 않으면 컨트롤러를 끄고 초기화합니다([`pci.c:1316-1443`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L1316-L1443)).
+
+### Linux NVMe 드라이버는 같은 일을 이렇게 합니다
+
+v6.12의 드라이버에도 SQ가 찼는지 보는 코드가 없습니다. 큐를 등록할 때 번호의 개수를 칸 수 - 1 이하로 정하기 때문입니다([`pci.c:2598`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L2598), [`core.c:4612`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/core.c#L4612)). 번호를 나눠 주는 일은 블록 계층이 합니다. 이 글의 `free_tags`와 같은 역할입니다.
+
+doorbell을 묶는 규칙은 다음 함수에 있습니다([`pci.c:471-486`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L471-L486)).
+
+```c
+static inline void nvme_write_sq_db(struct nvme_queue *nvmeq, bool write_sq)
+{
+	if (!write_sq) {
+		u16 next_tail = nvmeq->sq_tail + 1;
+
+		if (next_tail == nvmeq->q_depth)
+			next_tail = 0;
+		if (next_tail != nvmeq->last_sq_tail)
+			return;
+	}
+
+	if (nvme_dbbuf_update_and_check_event(nvmeq->sq_tail,
+			nvmeq->dbbuf_sq_db, nvmeq->dbbuf_sq_ei))
+		writel(nvmeq->sq_tail, nvmeq->q_db);
+	nvmeq->last_sq_tail = nvmeq->sq_tail;
+}
+```
+
+`write_sq`는 "이번 묶음의 마지막인가"입니다. 마지막이 아니면 그냥 돌아가되, 다음 칸이 지난번 doorbell의 위치라면 링이 다 찬 것이므로 칩니다. 앞에서 `burst 8`이 멈춘 문제를 이렇게 피합니다. 묶음이 중간에 끊기면 블록 계층이 `nvme_commit_rqs()`를 불러 남은 것을 알립니다. `no last kick`에 대한 답입니다. `dbbuf`가 붙은 함수는 주로 가상 NVMe 장치에서 doorbell을 더 줄이는 기능(shadow doorbell)이고, 지원하지 않는 장치에서는 늘 참을 돌려줍니다. 다음 절의 숫자를 읽을 때 이 함수가 중요합니다.
 
 ## NVMe에서 doorbell은 몇 번 치는가
 
-doorbell은 MMIO 쓰기라서 명령마다 치면 비용이 큽니다. Linux NVMe 드라이버는 이를 줄이도록 짜여 있습니다. 6.12 `drivers/nvme/host/pci.c`의 `nvme_queue_rq()`는 명령을 SQ에 복사한 뒤 `nvme_write_sq_db(nvmeq, bd->last)`를 부르고, `nvme_write_sq_db()`는 block layer가 "이번 묶음의 마지막"(`bd->last`)이라고 알려 줄 때만 doorbell을 씁니다(그 전에 ring이 한 바퀴 차면 예외로 doorbell을 씁니다). 묶음이 끝났는데 doorbell이 남아 있으면 `nvme_commit_rqs()`가 마저 씁니다. 여러 요청이 plug로 한꺼번에 내려오면(io_uring은 3개 이상 제출할 때 plug를 씁니다, `io_uring/io_uring.c`) blk-mq가 `nvme_queue_rqs()`를 부르고, `nvme_submit_cmds()`가 묶음 전체를 SQ에 복사한 뒤 doorbell을 한 번 씁니다.
-
-하나 더 고려할 것이 있습니다. 이 QEMU 컨트롤러는 Doorbell Buffer Config(shadow doorbell)를 지원하고(`nvme id-ctrl -H`의 oacs bit 8), Linux는 이 기능이 있으면 doorbell 쓰기 전에 `nvme_dbbuf_update_and_check_event()`로 MMIO가 필요한지 확인합니다. VM에서 QEMU trace `pci_nvme_update_sq_eventidx`가 찍히는 것으로 이 기능이 켜진 것을 확인했습니다. 따라서 아래 숫자는 driver의 묶음 처리와 shadow doorbell 검사를 모두 거친 뒤 실제로 나간 MMIO doorbell 쓰기 횟수입니다.
-
-QEMU NVMe에서 같은 4,096개의 4 KB random read를 queue depth만 바꿔 실행하고, CPU 0에 묶인 I/O queue 1의 doorbell 쓰기를 셌습니다.
+QEMU의 NVMe에서 셌습니다. 4 KB 읽기 4,096개를 CPU 0에서 냈습니다. 아래 명령은 장치를 읽기만 합니다. `--rw`를 쓰기로 바꾸면 디스크의 내용이 지워지므로 바꾸지 않습니다. 표의 숫자는 장치에 실제로 도착한 doorbell 쓰기입니다.
 
 ```bash
 fio --name=qd1 --filename=/dev/nvme0n1 --direct=1 --rw=randread --bs=4k \
@@ -161,87 +336,74 @@ fio --name=qd1 --filename=/dev/nvme0n1 --direct=1 --rw=randread --bs=4k \
 # qd32b: --iodepth=32 --iodepth_batch_submit=32 --iodepth_batch_complete_min=32
 ```
 
-| fio 설정 | 명령 수 | SQ doorbell | CQ doorbell |
-|---|---|---|---|
-| iodepth=1 | 4,096 | 4,096 | 4,096 |
-| iodepth=32 | 4,096 | 153 | 140 |
-| iodepth=32, batch submit/complete 32 | 4,096 | 128 | 133 |
+| fio 설정 | SQ doorbell | CQ doorbell | 명령 수 ÷ SQ doorbell |
+|---|---:|---:|---:|
+| iodepth=1 | 4,096 | 4,096 | 1 |
+| iodepth=32 | 153 | 140 | 약 27 |
+| iodepth=32, 32개씩 제출 | 128 | 133 | 32 |
 
-위 표는 기존 4,096건 측정입니다. 이번 guest의 별도 512건 읽기에서는 SQ doorbell이 QD1 512회, QD32 95회, 32건 batch 16회였고 CQ doorbell은 각각 512·50·16회였습니다. QEMU trace에서 I/O queue만 세었으며, 동시 실행·merging·shadow doorbell에 따라 반복 결과는 달라질 수 있습니다.
+둘째 줄을 "깊이를 늘리니 27개씩 묶였다"고 읽기 쉽습니다. 그렇지 않습니다. fio는 깊이가 32여도 한 번에 하나씩 제출합니다. `iodepth_batch_submit`의 기본값이 1이기 때문입니다([`options.c`](https://github.com/axboe/fio/blob/fio-3.39/options.c#L2285-L2297)). 드라이버에게는 명령마다 "이번 묶음의 마지막"이므로 매번 doorbell을 치려 합니다.
 
-기존 queue depth 1에서는 명령마다 SQ doorbell과 CQ doorbell을 한 번씩 쳤습니다. depth 32에서는 SQ doorbell 153번, CQ doorbell 140번이었습니다. SQ 기준으로 명령 약 27개(4,096 ÷ 153 ≈ 26.8)를 doorbell 하나로 알린 셈입니다. 제출을 32개씩 묶으라고 fio에 지시하면 SQ doorbell은 4,096 ÷ 32 = 128번으로 정확히 맞아떨어집니다. 이 VM에서 queue 1의 CPU 매핑은 `/sys/block/nvme0n1/mq/0/cpu_list` = `0`이었고, guest의 NVMe I/O queue는 CPU 4개에 하나씩 4개였습니다(`nvme0: 4/0/0 default/read/poll queues`).
+줄인 것은 **shadow doorbell**입니다. 드라이버는 새 tail을 host 메모리에도 적어 두고, 장치가 아직 앞의 명령을 처리하고 있으면 `writel()`을 건너뜁니다([`pci.c:352-381`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L352-L381)). QEMU는 명령을 하나 처리할 때마다 메모리의 tail을 다시 읽으므로, doorbell이 없어도 새 명령을 찾습니다([`ctrl.c`](https://github.com/qemu/qemu/blob/v11.1.3/hw/nvme/ctrl.c#L7983-L7986)). 깊이가 1이면 장치가 늘 쉬고 있어서 매번 쳐야 합니다. 이 게스트에서 기능이 켜져 있던 것은 QEMU의 trace event `pci_nvme_update_sq_eventidx`로 확인했습니다. 다만 이 원인은 소스를 읽고 얻은 것입니다. 기능을 끄고 다시 세어 보지는 않았습니다. 둘째 줄의 값은 반복하면 조금씩 달라집니다.
 
-## io_uring — user space에서 쓰는 SQ·CQ
+정말로 묶은 것은 셋째 줄뿐입니다. 32개를 한 번에 제출하니 4,096 ÷ 32 = 128번입니다. CQ doorbell은 조금 다릅니다. 드라이버는 와 있는 결과를 모두 거둔 뒤 한 번만 치므로, 깊이를 늘리면 shadow doorbell이 없어도 줄어들 수 있습니다.
 
-io_uring은 같은 ring 모델을 user space와 커널 사이에 둡니다. 여기서 "device" 역할은 커널입니다. 아래 프로그램은 서로 64 KB씩 떨어진 4 KB 읽기 8개를 SQ에 채우고 `io_uring_submit()` 한 번으로 제출한 뒤, 완료 8개를 거둡니다.
+**shadow doorbell이 없는 장치에서 SQ doorbell을 줄이려면 깊이가 아니라 한 번에 제출하는 수를 늘립니다.** 직접 만드는 FPGA도 이 기능을 넣지 않으면 그런 장치입니다. 장치가 지원하는지는 `nvme id-ctrl -H /dev/nvme0`의 `oacs` 아래 Doorbell Buffer Config 줄로 봅니다.
 
-```c
-// uring_read.c — standalone Linux process; read only; liburing required
+## 깊이는 얼마로 할까
+
+필요한 깊이는 초당 명령 수에 명령 하나의 시간을 곱한 값입니다. 명령 하나가 40 µs 걸리는 장치에서 초당 20만 개를 처리하려면 평균 200,000 × 0.00004 = 8개가 늘 걸려 있어야 합니다. 칸이 8개면 번호가 7개라 모자랍니다. 다음 크기인 16으로 잡습니다.
+
+장치가 받아 주는 한계도 있습니다. NVMe 장치는 큐의 최대 칸 수를 레지스터(`CAP.MQES`, 최대 칸 수 - 1)로 알려 줍니다. Linux는 이 최대와 모듈 인자 `io_queue_depth`(기본 1024) 가운데 작은 쪽을 씁니다([`pci.c:2563`](https://github.com/torvalds/linux/blob/v6.12/drivers/nvme/host/pci.c#L2563-L2564)). 더 깊은 값을 원해도 장치가 허락하는 만큼만 됩니다.
+
+장치가 동시에 처리하는 수보다 훨씬 깊게 하면 처리량은 늘지 않고 SQ에서 기다리는 시간만 늘어납니다. 두 배씩 늘려 재 보고, 처리량이 멈추는 곳에서 그만둡니다.
+
+여러 CPU가 명령을 낸다면 깊이보다 큐의 수를 먼저 늘립니다. NVMe는 큐 쌍을 여러 개 둘 수 있습니다. 위 게스트에서 Linux는 CPU 4개에 I/O 큐를 하나씩 만들었고 인터럽트도 따로였습니다. 한 CPU가 자기 큐에만 넣으면 lock을 두고 다툴 일이 거의 없습니다. 큐의 lock 자체는 남아 있습니다.
+
+## io_uring — 커널이 장치 역할을 합니다
+
+io_uring은 같은 구조를 프로그램과 커널 사이에 둡니다. SQ에 요청을 쓰고 `io_uring_submit()`으로 알립니다. doorbell 자리에 시스템 콜이 있는 셈입니다. 아래 프로그램은 4 KB 읽기 8개를 한 번에 제출합니다. 흐름을 보이려고 오류 검사를 줄인 것이므로 서비스에 그대로 쓰지 않습니다.
+
+```c title="uring_read.c"
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <liburing.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
+
 #define N 8
-static void fatal_pending(struct io_uring *ring, int error) {
-    fprintf(stderr, "ring failure: %s\n", strerror(-error));
-    io_uring_queue_exit(ring);
-    /* Do not reuse/free buffers with unobserved I/O. End this demo process. */
-    _Exit(1);
-}
-int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    int fd = open(argv[1], O_RDONLY | O_DIRECT);
-    if (fd < 0) { perror("open"); return 1; }
-    struct io_uring ring;
-    int rc = io_uring_queue_init(64, &ring, 0);
-    if (rc < 0) { fprintf(stderr, "queue_init: %s\n", strerror(-rc)); close(fd); return 1; }
-    void *buf[N] = {0};
-    for (unsigned i = 0; i < N; ++i) {
-        rc = posix_memalign(&buf[i], 4096, 4096);
-        if (rc) {
-            for (unsigned j = 0; j < i; ++j) free(buf[j]);
-            io_uring_queue_exit(&ring); close(fd); return 1;
-        }
-    }
-    for (unsigned i = 0; i < N; ++i) {
-        struct io_uring_sqe *sqe = io_uring_get_sqe(&ring);
-        if (!sqe) fatal_pending(&ring, -ENOSPC);
-        io_uring_prep_read(sqe, fd, buf[i], 4096, (off_t)i * 65536);
-        io_uring_sqe_set_data64(sqe, i);
-    }
-    unsigned submitted = 0;
-    while (submitted < N) {
-        rc = io_uring_submit(&ring);        // a successful call can submit fewer than N
-        if (rc <= 0 || (unsigned)rc > N - submitted) fatal_pending(&ring, rc < 0 ? rc : -EIO);
-        submitted += (unsigned)rc;
-    }
-    unsigned seen = 0;
-    int failed = 0;
-    for (unsigned i = 0; i < N; ++i) {
-        struct io_uring_cqe *cqe;
-        struct __kernel_timespec timeout = { .tv_sec = 2 };
-        rc = io_uring_wait_cqe_timeout(&ring, &cqe, &timeout);
-        if (rc < 0) fatal_pending(&ring, rc);
-        unsigned long long id = io_uring_cqe_get_data64(cqe);
-        if (id >= N || (seen & (1u << id)) || cqe->res != 4096) failed = 1;
-        if (id < N) seen |= 1u << id;
-        printf("cqe user_data=%llu res=%d\n", id, cqe->res);
-        io_uring_cqe_seen(&ring, cqe);
-    }
-    if (seen != (1u << N) - 1) failed = 1;
-    io_uring_queue_exit(&ring);             // every submitted request has completed
-    for (unsigned i = 0; i < N; ++i) free(buf[i]);
-    close(fd);
-    return failed;
+
+int main(void)
+{
+	struct io_uring ring;
+	int fd = open("/dev/nvme0n1", O_RDONLY | O_DIRECT);
+	if (fd < 0) { perror("open"); return 1; }
+	if (io_uring_queue_init(64, &ring, 0) < 0) { perror("queue_init"); return 1; }
+	printf("sq entries=%u cq entries=%u\n", ring.sq.ring_entries, ring.cq.ring_entries);
+
+	void *buf[N];
+	for (int i = 0; i < N; i++) {
+		if (posix_memalign(&buf[i], 4096, 4096)) return 1;
+		struct io_uring_sqe *sqe = io_uring_get_sqe(&ring);
+		io_uring_prep_read(sqe, fd, buf[i], 4096, (off_t)i * 65536);   /* 64 KB apart: not adjacent */
+		io_uring_sqe_set_data64(sqe, i);
+	}
+	printf("submitted %d in one io_uring_submit()\n", io_uring_submit(&ring));
+
+	for (int i = 0; i < N; i++) {
+		struct io_uring_cqe *cqe;
+		io_uring_wait_cqe(&ring, &cqe);
+		printf("cqe user_data=%llu res=%d\n",
+		       (unsigned long long)io_uring_cqe_get_data64(cqe), cqe->res);
+		io_uring_cqe_seen(&ring, cqe);
+	}
+	io_uring_queue_exit(&ring);
+	return 0;
 }
 ```
 
-부분 제출·CQE 오류·중복 user_data·짧은 읽기를 확인하며 CQE 대기는 건당 최대 2초입니다. 치명적인 ring 오류에서는 아직 I/O 중일 수 있는 버퍼를 재사용하지 않고 이 standalone process를 종료합니다. 장기 실행 서비스는 cancel/drain 및 outstanding 수명 관리를 별도로 구현해야 합니다.
-
-아래 출력은 수정 전 프로그램으로 얻은 기록입니다. 수정 예제는 `gcc -O2 -Wall -Wextra -o uring_read uring_read.c -luring`로 빌드하고 `./uring_read /dev/nvme0n1`로 실행합니다. 기존 실험은 `taskset -c 0`으로 CPU 0에서 돌린 결과와, 그동안 QEMU가 기록한 NVMe doorbell입니다.
+`gcc -O2 -Wall -o uring_read uring_read.c -luring`로 빌드해 `taskset -c 0`으로 돌린 결과와, 그동안 QEMU가 기록한 NVMe doorbell입니다.
 
 ```text
 sq entries=64 cq entries=128
@@ -260,21 +422,15 @@ pci_nvme_mmio_doorbell_cq cqid 1 new_head 84
 pci_nvme_mmio_doorbell_cq cqid 1 new_head 86
 ```
 
-세 가지가 보입니다.
+- 8개를 냈는데 SQ doorbell은 한 번입니다. io_uring이 묶어 내려보냈고 NVMe 드라이버가 마지막에만 쳤습니다.
+- 6번이 5번보다 먼저 끝났습니다. `user_data`가 이 글의 명령 번호 역할을 합니다.
+- CQ가 128개로 SQ의 두 배입니다([`io_uring.c:3552`](https://github.com/torvalds/linux/blob/v6.12/io_uring/io_uring.c#L3552)). io_uring은 SQ의 칸 수로 걸어 둔 요청의 수를 막지 않습니다. 커널이 요청을 가져가면 SQ가 비어 더 넣을 수 있으므로, 거두지 않은 요청의 수는 프로그램이 세어야 합니다. 앞의 그림과 같은 문제입니다. CQ가 넘쳤을 때는 다릅니다. 커널이 넘친 결과를 따로 보관했다가 자리가 나면 CQ에 넣습니다(`IORING_FEAT_NODROP`). 보관할 메모리마저 없을 때만 버리고, 링의 `overflow` 값은 이렇게 버린 수만 셉니다([`io_uring.c:725-763`](https://github.com/torvalds/linux/blob/v6.12/io_uring/io_uring.c#L725-L763)). 이 값이 0이라고 CQ가 넘친 적이 없는 것은 아닙니다.
 
-- io_uring의 SQ 64개에 CQ는 128개입니다. Linux 6.12 `io_uring/io_uring.c`는 따로 지정하지 않으면 `p->cq_entries = 2 * p->sq_entries`로 잡습니다.
-- 8개 명령이 NVMe SQ에 들어갔지만(tail 78 → 86) SQ doorbell은 한 번이었습니다.
-- 완료는 제출 순서와 다르게 왔습니다(6이 5보다 먼저). 그래서 CQ entry에는 어느 요청의 완료인지 알려 주는 값(io_uring의 `user_data`, NVMe의 `command_id`)이 반드시 들어갑니다.
-
-같은 프로그램을 64 KB 간격 대신 연속한 offset(0, 4 KB, 8 KB, …)으로 돌렸을 때는 NVMe SQ tail이 1만 늘었습니다(77 → 78). block layer가 인접한 읽기 8개를 32 KB 명령 하나로 합친 것입니다. "제출한 개수 = 장치가 받은 명령 수"가 아니라는 점도 측정할 때 기억해 둡니다.
-
-## Multi-queue — CPU마다 ring 한 쌍
-
-NVMe는 admin queue 한 쌍과 I/O queue 여러 쌍을 둡니다. 위 VM에서 Linux는 CPU 4개에 I/O queue를 하나씩 만들었고(`/sys/block/nvme0n1/mq/{0..3}/cpu_list`가 각각 `0`, `1`, `2`, `3`), `/proc/interrupts`에도 `nvme0q0`(admin)부터 `nvme0q4`까지 인터럽트가 따로 있었습니다. 한 CPU가 자기 queue에만 제출하면 다른 CPU와 tail을 두고 다툴 일이 없습니다. 위 `nvme_commit_rqs()`가 `nvmeq->sq_lock`을 잡는 것처럼 드라이버는 여전히 queue마다 lock을 두지만, 경쟁 상대가 거의 없는 lock입니다.
+읽는 위치를 연속으로 바꾸면 NVMe SQ의 tail은 1만 움직였습니다. 블록 계층이 이웃한 읽기 8개를 32 KB 명령 하나로 합쳤기 때문입니다. 장치가 받은 명령의 수를 셀 때는 프로그램이 낸 수와 다를 수 있다는 점을 기억합니다.
 
 ## Xilinx XDMA는 무엇이 다른가
 
-XDMA도 "host가 메모리에 작업 목록을 만들고 장치에 알린다"는 점은 같지만, 자료 구조는 ring이 아니라 linked list입니다. Xilinx `dma_ip_drivers` 저장소(commit `a918c51`)의 `XDMA/linux-kernel/xdma/libxdma.h`에서 descriptor는 이렇게 생겼습니다.
+XDMA는 PCIe와 FPGA 사이에서 DMA를 해 주는 Xilinx의 IP입니다. 여기에도 host 메모리에 만든 작업 목록이 있지만 링이 아니라 **연결 리스트**입니다. 다음 작업의 위치가 칸 번호가 아니라 주소로 적혀 있습니다. Xilinx의 [`dma_ip_drivers`](https://github.com/Xilinx/dma_ip_drivers) 저장소(커밋 `a918c51`)에 있는 [`libxdma.h`](https://github.com/Xilinx/dma_ip_drivers/blob/a918c51/XDMA/linux-kernel/xdma/libxdma.h)의 구조체입니다.
 
 ```c
 struct xdma_desc {
@@ -294,54 +450,46 @@ struct xdma_desc {
 } __packed;
 ```
 
-전송을 시작하는 `libxdma.c`의 `engine_start()`도 tail doorbell이 아닙니다. 첫 descriptor의 bus 주소를 SGDMA 레지스터(`first_desc_lo`/`first_desc_hi`)에 쓰고, 이어서 부르는 `engine_start_mode_config()`가 엔진 control 레지스터에 `XDMA_CTRL_RUN_STOP` 비트를 씁니다. control 필드의 `XDMA_DESC_STOPPED`(bit 0), `XDMA_DESC_COMPLETED`(bit 1), `XDMA_DESC_EOP`(bit 4)도 같은 헤더에 있습니다. 그래서 XDMA에 NVMe처럼 "tail을 doorbell에 쓴다"는 코드를 기대하면 안 되고, 완료 처리 역시 다음 편 DMA completion에서 다루는 별도 방식을 씁니다.
+| | SQ·CQ | XDMA 드라이버 |
+|---|---|---|
+| 다음 작업 | 다음 칸 | `next_lo`, `next_hi`의 주소 |
+| 시작 | doorbell에 새 tail | 첫 descriptor의 주소를 레지스터에 쓰고 control의 RUN 비트를 켬 |
+| 완료 | CQ에 번호와 결과 | 끝난 descriptor의 개수. 레지스터에서 읽거나(인터럽트) 메모리로 받음(폴링) |
+| 어울리는 일 | 짧은 명령이 끝없이 들어옴 | 큰 데이터를 조각 여러 개로 나눠 한 번에 옮김 |
+
+그래서 XDMA에 "tail을 doorbell에 쓴다"는 코드는 맞지 않습니다. 완료가 개수로 오므로 끝나는 순서도 목록의 순서와 같습니다. 짧은 명령을 여러 엔진에 뿌리고 끝난 순서대로 받고 싶다면, XDMA로는 데이터만 옮기고 SQ와 CQ는 FPGA 안에 직접 만드는 구성을 생각해 볼 수 있습니다.
 
 ## 자주 보는 함정
 
-> phase bit 없이 "비어 있지 않으면 새 완료"로 판단
+> SQ에 빈칸이 있으니 더 넣어도 된다
 
-위 시뮬레이션의 `q_reap_nophase()`처럼 한 바퀴 뒤에 지난 entry(`cid=6`)를 다시 처리합니다. NVMe는 status 비트 0의 phase를 비교합니다.
+SQ의 칸은 장치가 꺼내 가면 빕니다. 걸어 둔 명령의 수는 번호로 셉니다. NVMe 장치라면 CQ가 찼을 때 기다리지만, 직접 만든 FPGA 로직이 그 검사를 빠뜨렸다면 읽지 않은 결과를 덮습니다.
 
-> 여러 스레드가 lock 없이 같은 SQ에 제출
+> 제출이 끝났는데 doorbell을 치지 않았다
 
-```c
-q->sq[q->sq_tail] = *cmd;
-q->sq_tail++;                 /* 두 스레드가 같은 칸에 쓸 수 있음 */
-```
+평소에는 다음 명령이 밀어 주므로 드러나지 않고, 일이 끊기는 마지막에만 멈춥니다. 시험할 때 묶음의 크기로 나누어떨어지지 않는 수를 씁니다. 1,000개를 넷씩 묶으면 이 버그는 보이지 않습니다.
 
-CPU마다 queue를 나누거나, Linux NVMe 드라이버처럼 queue마다 lock(`sq_lock`)을 둡니다.
+> 큐를 다시 만들면서 CQ를 지우지 않았다
 
-> SQ entry를 다 쓰기 전에 doorbell
+host가 기대하는 첫 phase는 1인데, 예전 내용에 1이 남아 있으면 새 결과로 읽습니다. Linux NVMe 드라이버도 큐를 초기화할 때 CQ를 0으로 채웁니다.
 
-entry가 coherent DMA 메모리에 있다면 doorbell은 `writel()`로 씁니다. `Documentation/memory-barriers.txt`의 "KERNEL I/O BARRIER EFFECTS" 절에 따르면 `writeX()`는 앞선 메모리 쓰기가 끝난 뒤에 나가므로 device가 덜 쓴 entry를 읽지 않습니다. `writel_relaxed()`로 doorbell을 친다면 그 보장이 없으므로 앞에 `wmb()`가 필요합니다.
+> 여러 스레드가 lock 없이 같은 SQ에 넣는다
 
-> CQ head를 device에 알리지 않음
-
-CQ head doorbell을 쓰지 않으면 device는 host가 어디까지 읽었는지 모릅니다. 위 io_uring 실습에서도 QEMU는 완료를 거둔 만큼 CQ doorbell(`new_head 84`, `86`)을 받았습니다.
-
-> SQ full 검사 누락
-
-```c
-q->sq[q->sq_tail] = *cmd;    /* head를 넘어 덮어씀 */
-q->sq_tail = (q->sq_tail + 1) % depth;
-```
-
-`(tail + 1) % depth == head`면 제출을 멈추고 완료를 먼저 거둡니다. 위 시뮬레이션에서 depth 4에 네 번째 명령은 `-1`로 거절됐습니다.
+`free_tags`와 `sq_tail`을 동시에 고치면 같은 번호나 같은 칸을 둘이 씁니다. 큐를 나누거나 제출 전체를 lock으로 감쌉니다. 거두는 쪽도 `free_tags`를 고치므로 같은 lock 안에 있어야 합니다.
 
 ## 정리
 
-- SQ·CQ는 ring 두 개와 doorbell로 이뤄집니다. 이 모델은 한 칸을 비우고, CQ 소비 뒤 head doorbell을 갱신해야 device가 슬롯을 재사용합니다.
-- NVMe SQ entry는 64 B(Linux `BUILD_BUG_ON`), CQ entry는 16 B이고(QEMU `sqes 0x66`/`cqes 0x44`), CQ의 phase는 status 비트 0입니다.
-- phase 검사가 없으면 wrap 뒤에 지난 바퀴의 완료를 다시 처리합니다(시뮬레이션에서 `cid=6`).
-- Linux NVMe 드라이버는 묶음(`bd->last` 또는 `nvme_queue_rqs()`의 batch)마다 SQ doorbell을 한 번 칩니다. QEMU NVMe에서 4,096개 읽기의 SQ doorbell은 QD1 4,096번, QD32 153번, 32개 일괄 제출 128번이었습니다.
-- io_uring도 같은 ring 모델이고, 완료는 순서가 바뀔 수 있으므로 `user_data`로 짝을 맞춥니다.
-- Xilinx XDMA는 ring + tail doorbell이 아니라 linked-list descriptor + 시작 레지스터 모델입니다.
+- 명령 번호의 개수를 링의 칸 수 - 1로 두고, 번호가 없으면 넣지 않습니다. SQ와 CQ가 모두 넘치지 않습니다.
+- 번호는 결과를 거둔 뒤에 돌려받습니다. 비었는지 보지 않고 차례로 돌려 쓰지 않습니다. SQ의 칸 번호도 마찬가지입니다.
+- doorbell을 묶는다면 더 넣을 것이 없거나 번호가 떨어졌을 때 바로 칩니다. 깊이만 늘려서는 SQ doorbell이 줄지 않습니다. 이 글의 QEMU에서 줄어든 것은 shadow doorbell 덕분입니다.
+- 멈췄다면 끝난 개수를 봅니다. 0개면 SQ doorbell, 칸 수 - 1개면 CQ doorbell, 칸 수와 같으면 phase, 마지막 몇 개만 남았다면 남은 묶음입니다.
+- XDMA는 링이 아니라 연결 리스트이고, 시작과 완료를 알리는 방법이 다릅니다.
 
-다음 편은 **DMA Completion**입니다.
+다음 편은 [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion)입니다. 여기서는 CQ를 계속 들여다봤지만, 다음 편은 인터럽트로 받을 때와 들여다볼 때의 비용을 비교합니다.
 
 ## 관련 항목
 
-- [11-06: Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox)
-- [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion)
-- [7-11: UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio)
-- [PE 3-03: DMA Performance](/blog/embedded/performance-engineering/part3-03-dma-performance)
+- [11-06: Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox) — 명령이 하나씩이면 충분할 때의 더 단순한 구조
+- [11-09: PCIe Streaming](/blog/embedded/modern-recipes/part11-09-pcie-streaming) — doorbell을 묶고 큐를 나눴을 때 처리량이 얼마나 달라지는지 계산
+- [9-01: Lock-free Ring](/blog/embedded/modern-recipes/part9-01-lock-free-ring) — 링 하나의 head와 tail을 두 스레드가 안전하게 쓰는 법
+- [7-11: UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) — 커널 드라이버 없이 doorbell 레지스터에 접근하는 법

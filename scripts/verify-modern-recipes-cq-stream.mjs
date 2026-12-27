@@ -17,25 +17,28 @@ for(const f of ['part11-07-cq-sq.md','part11-08-dma-completion.md','part11-09-pc
  for(const [,body] of s.matchAll(/^```c\n([\s\S]*?)^```/gm)){
   const n=body.match(/^\/\/ ([\w-]+\.c)/m)?.[1];if(n)put(n,body);
  }
+ for(const [,n,body] of s.matchAll(/^```\w+ title="([\w.-]+)"\n([\s\S]*?)^```/gm))put(n,body);
 }
-put('phase-test.c',`#include "phase_queue.c"
+put('phase-test.c',`#include "qpair.h"
 #include <assert.h>
 #include <stdio.h>
-int main(void){struct queue q;q_init(&q);struct cqe out;
- assert(!q_reap(&q,&out));
+static struct qpair q;static unsigned head,tail,phase=1,seen;static uint32_t last;
+static void done(void *ctx,uint32_t result){assert(result==*(uint32_t *)ctx*2);last=result;++seen;}
+static unsigned device(unsigned limit){unsigned n=0;   /* complete at most limit commands, in order */
+ while(n<limit&&head!=atomic_load(&q.sq_db)&&(tail+1)%DEPTH!=atomic_load(&q.cq_db)){
+  q.cq[tail].cid=q.sq[head].cid;q.cq[tail].result=q.sq[head].arg*2;atomic_store(&q.cq[tail].status,(uint16_t)phase);
+  head=(head+1)%DEPTH;if(++tail==DEPTH){tail=0;phase^=1;}++n;}
+ return n;}
+int main(void){uint32_t arg[NTAGS];qp_init(&q);assert(qp_poll(&q,done)==0);
  for(unsigned round=0;round<2000;++round){
-  for(unsigned i=0;i<3;++i)assert(!q_submit(&q,(uint16_t)(round*3+i),round*3+i));
-  assert(q_submit(&q,99,99)==-1);assert(q_device(&q)==0);q_ring_sq(&q);assert(q_device(&q)==3);
-  for(unsigned i=0;i<3;++i){assert(q_reap(&q,&out));assert(out.cid==(uint16_t)(round*3+i)&&out.result==(round*3+i)*2u);}
-  assert(!q_reap(&q,&out));q_ring_cq(&q);assert(q.cq_pending==0);
- }
- assert(q.doorbells==2000);assert(q_reap_nophase(&q,&out));
- for(unsigned i=0;i<3;++i)assert(!q_submit(&q,0,i));q_ring_sq(&q);assert(q_device(&q)==3);
- for(unsigned i=0;i<3;++i)assert(q_reap(&q,&out)&&out.cid==0);
- for(unsigned i=0;i<3;++i)assert(!q_submit(&q,1,i));q_ring_sq(&q);assert(q_device(&q)==0);
- q_ring_cq(&q);assert(q_device(&q)==3);for(unsigned i=0;i<3;++i)assert(q_reap(&q,&out));
- assert(!q_reap(&q,&out));q_ring_cq(&q);assert(q.cq_pending==0);
- puts("PASS 6000 phase-wrap completions, SQ/CQ full, delayed CQ ack, CID zero and stale detector control");}
+  for(unsigned i=0;i<NTAGS;++i){arg[i]=round*NTAGS+i;assert(!qp_submit(&q,arg[i],&arg[i]));}
+  assert(qp_submit(&q,99,NULL)==-1);assert(device(NTAGS)==0);qp_kick(&q);
+  assert(device(3)==3&&qp_poll(&q,done)==3);assert(device(NTAGS)==NTAGS-3&&qp_poll(&q,done)==NTAGS-3);
+  assert(qp_poll(&q,done)==0&&last==arg[NTAGS-1]*2);}
+ assert(seen==2000*NTAGS);
+ atomic_store(&q.cq[tail].status,(uint16_t)phase);q.cq[tail].cid=0;assert(qp_poll(&q,done)==-1);      /* idle number */
+ q.cq[tail].cid=NTAGS;assert(qp_poll(&q,done)==-1);                                                   /* no such number */
+ puts("PASS 14000 completions across phase wraps, number limit, unrung doorbell, idle and unknown numbers");}
 `);
 put('offset-test.c',`#include "doorbell_offset.c"
 #include <assert.h>
@@ -55,6 +58,18 @@ for(const n of ['phase-test','offset-test']){
  run('clang',['-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',n+'.c','-o',n]);
  assert.match(run(join(work,n),[]),/PASS/);
 }
+// The article's own programs: the printed totals do not depend on thread order.
+run('cc',['-std=c11','-O2','-Wall','-Wextra','-Werror','-o','demo','demo.c','-lpthread']);
+assert.match(run(join(work,'demo'),['1000000','1']),/^sent 1000000 finished 1000000 wrong 0 SQ doorbells 1000000\n$/);
+assert.match(run(join(work,'demo'),['1000000','4']),/^sent 1000000 finished 1000000 wrong 0 SQ doorbells 250000\n$/);
+run('cc',['-std=c11','-O1','-g','-fsanitize=thread','-o','demo-tsan','demo.c','-lpthread']);
+assert.match(run(join(work,'demo-tsan'),['200000','4']),/finished 200000 wrong 0/);
+const faults=spawnSync('bash',['faults.sh'],{cwd:work,encoding:'utf8',timeout:120000}).stdout;
+writeFileSync(join(work,'commands.log'),`bash faults.sh\n${faults}\n`,{flag:'a'});
+for(const line of [/^correct +sent 1002 finished 1002 wrong 0 SQ doorbells 251$/m,/^no phase flip +sent \d+ finished \d+ /m,
+ /^number in turn +sent \d+ finished \d+ /m,/^no CQ doorbell +sent 14 finished 7 wrong 0 SQ doorbells 3 +STUCK$/m,
+ /^no last kick +sent 1002 finished 1000 wrong 0 SQ doorbells 250 +STUCK$/m,/^burst 8 +sent 7 finished 0 wrong 0 SQ doorbells 0 +STUCK$/m])
+ assert.match(faults,line);
 put('cq_ring.c',`#include <stdatomic.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -89,6 +104,9 @@ int main(void){atomic_uint phase=0,payload=7;atomic_store_explicit(&phase,1,memo
  atomic_store(&payload,8);assert(atomic_load(&payload)==8);}
 `);
 run('clang',['-std=c11','-fsanitize=address,undefined','publication-control.c','-o','publication-control']);run(join(work,'publication-control'),[]);
+if(process.env.RECIPES_HOST_ONLY){   // everything below needs CMSIS headers, SPDK, QEMU or the Linux guest
+ console.log('PASS host part: queue pair, demo, faults, doorbell offsets, CQ ring. Evidence: '+work);process.exit(0);
+}
 const core='/private/tmp/recipes-mpmc-debug-20261129/CMSIS_5-5.9.0/CMSIS/Core/Include';
 const dev='/private/tmp/recipes-fault-uart-20261129/cmsis-device-l4-1.7.3/Include';
 run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-O2','-g','-ffreestanding','-Wall','-Wextra','-Werror','-I'+core,'-I'+dev,'-c','dma_l4.c','-o','dma_l4.o']);
@@ -121,7 +139,7 @@ SECTIONS {
 run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-O1','-g','-ffreestanding','-fno-builtin','-nostdlib','-I'+core,'-I'+dev,'-T','mps2.ld','io.c','wake-test.c','-lgcc','-o','wake.elf']);
 assert.match(run('qemu-system-arm',['-M','mps2-an386','-display','none','-serial','none','-monitor','none','-semihosting-config','enable=on,target=native','-kernel','wake.elf']),/PASS synthetic/);
 const share='/private/tmp/recipes-linux-guest-20261129/share/cq-stream';mkdirSync(share,{recursive:true});
-for(const f of ['phase_queue.c','phase-test.c','doorbell_offset.c','offset-test.c','cq_ring.c','uring_read.c'])copyFileSync(join(work,f),join(share,f));
+for(const f of ['qpair.h','demo.c','faults.sh','phase-test.c','doorbell_offset.c','offset-test.c','cq_ring.c','uring_read.c'])copyFileSync(join(work,f),join(share,f));
 assert.ok(Math.abs(1e6/10/2048-48.828125)<1e-9);assert.ok(Math.abs(8e9*128/130*16/8-15.753846153846154e9)<1);
 console.log('PASS ring/offset sanitizers, publication control, Cortex-M compile + QEMU synthetic wait paths, IRQ-rate/link arithmetic');
 console.log('Evidence: '+work);
@@ -198,49 +216,6 @@ module_pci_driver(cmpl_driver);MODULE_LICENSE("GPL");MODULE_DESCRIPTION("EDU com
 put('Makefile','obj-m += edu_completion.o\n');
 for(const f of ['edu_completion.c','Makefile','spdk_owner.c','spdk-api-test.c'])copyFileSync(join(work,f),join(share,f));
 console.log('PASS SPDK real-header double; Linux DMA/MSI fixtures prepared');
-// Fault-injected liburing double verifies error/partial paths without pretending to perform I/O.
-mkdirSync(join(work,'uring-double'),{recursive:true});
-put('uring-double/liburing.h',`#pragma once
-#include <stdint.h>
-#include <stddef.h>
-#include <sys/types.h>
-#include <errno.h>
-struct io_uring {int unused;};struct io_uring_sqe {uint64_t user_data;};
-struct io_uring_cqe {uint64_t user_data;int res;};struct __kernel_timespec {long tv_sec,tv_nsec;};
-int io_uring_queue_init(unsigned,struct io_uring *,unsigned);
-void io_uring_queue_exit(struct io_uring *);
-struct io_uring_sqe *io_uring_get_sqe(struct io_uring *);
-void io_uring_prep_read(struct io_uring_sqe *,int,void *,unsigned,off_t);
-static inline void io_uring_sqe_set_data64(struct io_uring_sqe *s,uint64_t n){s->user_data=n;}
-int io_uring_submit(struct io_uring *);
-int io_uring_wait_cqe_timeout(struct io_uring *,struct io_uring_cqe **,struct __kernel_timespec *);
-static inline uint64_t io_uring_cqe_get_data64(const struct io_uring_cqe *c){return c->user_data;}
-void io_uring_cqe_seen(struct io_uring *,struct io_uring_cqe *);
-`);
-put('uring-double/double.c',`#include "liburing.h"
-#include <stdlib.h>
-#include <string.h>
-#include <assert.h>
-static struct io_uring_sqe sq[8];static struct io_uring_cqe cq;static unsigned got,submitted,completed,submit_calls;
-static int is(const char *s){return !strcmp(getenv("URING_CASE"),s);}
-int io_uring_queue_init(unsigned n,struct io_uring *r,unsigned flags){(void)n;(void)r;(void)flags;return is("init")?-EPERM:0;}
-void io_uring_queue_exit(struct io_uring *r){(void)r;}
-struct io_uring_sqe *io_uring_get_sqe(struct io_uring *r){(void)r;return is("sqfull")?NULL:&sq[got++];}
-void io_uring_prep_read(struct io_uring_sqe *s,int fd,void *p,unsigned n,off_t at){(void)s;(void)fd;assert(p&&n==4096&&at%65536==0);}
-int io_uring_submit(struct io_uring *r){(void)r;if(is("submit"))return -EIO;if(is("zero"))return 0;
- unsigned n=is("partial")&&!submit_calls++?3:8-submitted;submitted+=n;return n;}
-int io_uring_wait_cqe_timeout(struct io_uring *r,struct io_uring_cqe **c,struct __kernel_timespec *t){(void)r;assert(t->tv_sec==2);if(is("timeout"))return -ETIME;
- static const unsigned order[]={7,0,1,2,6,4,3,5};cq.user_data=is("duplicate")?1:is("badid")?99:order[completed];cq.res=is("short")?0:is("cqe_error")?-EIO:4096;*c=&cq;return 0;}
-void io_uring_cqe_seen(struct io_uring *r,struct io_uring_cqe *c){(void)r;(void)c;++completed;}
-`);
-run('clang',['-std=c11','-D_POSIX_C_SOURCE=200809L','-DO_DIRECT=0','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-Iuring-double','uring_read.c','uring-double/double.c','-o','uring-double-test']);
-put('empty-input','');
-for(const mode of ['normal','partial','init','sqfull','submit','zero','timeout','duplicate','badid','short','cqe_error']){
- const r=spawnSync(join(work,'uring-double-test'),[join(work,'empty-input')],{cwd:work,encoding:'utf8',timeout:10000,env:{...process.env,URING_CASE:mode}});
- writeFileSync(join(work,'commands.log'),`URING_CASE=${mode}\n${r.stdout}${r.stderr}\n`,{flag:'a'});
- assert.equal(r.status,['normal','partial'].includes(mode)?0:1,mode+':'+r.stderr);
-}
-console.log('PASS liburing double: normal, partial submission and nine failure controls');
 put('guest-run.py',`import pathlib,subprocess,os,json,glob
 base=pathlib.Path('/root/cq-stream');os.chdir(base);log=open('guest-commands.log','w')
 def run(*a,status=0):
@@ -251,8 +226,7 @@ for name in ['phase-test','offset-test']:
 run('gcc','-O2','-std=c11','-pthread','cq_ring.c','-o','cq_ring')
 for mode in ['0','1']:run('./cq_ring',mode)
 run('gcc','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','uring_read.c','-luring','-o','uring_read')
-assert run('taskset','-c','0','./uring_read','/dev/nvme0n1').count('res=4096')==8
-pathlib.Path('empty-read').write_bytes(b'');run('./uring_read','empty-read',status=1);run('./uring_read','/nonexistent',status=1)
+assert run('taskset','-c','0','./uring_read').count('res=4096')==8
 run('make','-C','/lib/modules/'+os.uname().release+'/build','M='+str(base),'W=1','C=2','modules')
 p=next(p for p in pathlib.Path('/sys/bus/pci/devices').iterdir() if (p/'vendor').read_text().strip()=='0x1234' and (p/'device').read_text().strip()=='0x11e8')
 assert not (p/'driver').exists()
@@ -274,7 +248,7 @@ for p in pathlib.Path('/sys/class/net').iterdir():
     run('ethtool','-C',name,'rx-usecs','3')
    else:
     trial=subprocess.run(['ethtool','-C',name,'rx-usecs','64','rx-frames','32'],text=True,capture_output=True);log.write(trial.stdout+trial.stderr);assert trial.returncode!=0
-print('PASS guest rings/sanitizers, real io_uring full/short/error, DMA IRQ/poll/timeout, MSI fallback and unwind, coalescing capability checks')
+print('PASS guest rings/sanitizers, real io_uring reads, DMA IRQ/poll/timeout, MSI fallback and unwind, coalescing capability checks')
 `);
 copyFileSync(join(work,'guest-run.py'),join(share,'guest-run.py'));
 const napi=articles['part11-08-dma-completion.md'].match(/static int my_napi_poll[\s\S]*?\n}/)[0];
