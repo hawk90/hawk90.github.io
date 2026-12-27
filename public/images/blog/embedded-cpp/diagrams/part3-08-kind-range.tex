@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  cls/.style={rounded corners=2pt, draw=absbord, fill=absfill, minimum width=32mm, minimum height=9mm, line width=.65pt, text=inkc},
+  num/.style={rectangle, draw=neutbord, fill=nodefill, minimum width=36mm, minimum height=9mm, line width=.4pt, text=inkc, font=\sffamily\small},
+  hit/.style={num, draw=hibord, fill=hifill},
+  inh/.style={draw=edgec, line width=.65pt, -{Stealth[open,length=2.6mm]}},
+  lab/.style={font=\sffamily\small, text=inkc}]
+\node[cls] (D) at (0,0) {\texttt{Driver}};
+\node[cls] (U) at (-2.4,-1.9) {\texttt{Uart}};
+\node[cls] (S) at (2.4,-1.9) {\texttt{Spi}};
+\node[cls] (L) at (-2.4,-3.8) {\texttt{LowPowerUart}};
+\draw[inh] (U.north) -- (D.south west);
+\draw[inh] (S.north) -- (D.south east);
+\draw[inh] (L) -- (U);
+\node[lab] at (8.6,0.5) {객체에 적힌 \texttt{kind}};
+\node[hit] (k0) at (8.6,-0.6) {0\quad\texttt{Uart}};
+\node[hit] (k1) at (8.6,-1.6) {1\quad\texttt{LowPowerUart}};
+\node[num] (k2) at (8.6,-3.2) {2\quad\texttt{Spi}};
+\draw[draw=focusc, line width=1pt] ([xshift=-3mm]k0.north west) -- ([xshift=-5mm]k0.north west) -- ([xshift=-5mm]k0.south west) -- ([xshift=-3mm]k0.south west);
+\node[lab, anchor=east, text=focusc] at (5.9,-0.6) {\texttt{==}};
+\draw[draw=impbord, line width=1pt] ([xshift=3mm]k0.north east) -- ([xshift=5mm]k0.north east) -- ([xshift=5mm]k1.south east) -- ([xshift=3mm]k1.south east);
+\node[lab, anchor=west, text=impbord] at (11.4,-1.1) {\texttt{<= LastUart}};
+\end{tikzpicture}
+\end{document}
