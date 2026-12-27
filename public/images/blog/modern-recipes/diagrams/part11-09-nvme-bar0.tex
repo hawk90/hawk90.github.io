@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  part/.style={draw=nodebord, fill=white, thick, minimum width=5.4cm, minimum height=1.1cm, align=center},
+  hot/.style={part, draw=absbord, fill=absfill},
+  off/.style={anchor=east, font=\ttfamily},
+  note/.style={anchor=west, align=left},
+}
+\node[part] at (0,0) {컨트롤러 레지스터};
+\node[hot] at (0,-1.1) {doorbell};
+\node[part] at (0,-2.2) {MSI-X 테이블};
+\node[part] at (0,-3.3) {PBA};
+\node[off] at (-2.9,0.55) {0x0000};
+\node[off] at (-2.9,-0.55) {0x1000};
+\node[off] at (-2.9,-1.65) {0x2000};
+\node[off] at (-2.9,-2.75) {0x3000};
+\node[off] at (-2.9,-3.85) {0x4000};
+\node[note] at (3.0,0) {시작할 때만 읽고 씀};
+\node[note] at (3.0,-1.1) {명령을 낼 때마다 씀};
+\node[note] at (3.0,-2.2) {커널이 vector마다 주소를 적어 둠};
+\node[note] at (3.0,-3.3) {막혀서 밀린 인터럽트 표시};
+\end{tikzpicture}
+\end{document}
