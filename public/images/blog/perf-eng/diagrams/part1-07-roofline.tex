@@ -6,45 +6,58 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog]
-
-% Axes
-\draw[arr, line width=0.6pt] (0, 0) -- (8, 0);
-\draw[arr, line width=0.6pt] (0, 0) -- (0, 5.5);
-
-% Axis labels
-\node[font=\sffamily\footnotesize, anchor=north] at (4, -0.3) {Arithmetic Intensity (FLOPS/byte)};
-\node[font=\sffamily\footnotesize, anchor=east, rotate=90] at (-0.5, 2.75) {Performance (GFLOPS)};
-
-% Peak compute line (horizontal roof)
-\draw[line width=1pt, draw=absbord] (4, 4) -- (7.5, 4);
-\node[font=\sffamily\bfseries\footnotesize, text=absbord, anchor=south west] at (5.5, 4.1) {Peak FLOPS (compute roof)};
-
-% Memory bandwidth line (sloped)
-\draw[line width=1pt, draw=impbord] (0.3, 0.3) -- (4, 4);
-\node[font=\sffamily\footnotesize, text=impbord, anchor=south east, rotate=45] at (2.5, 2.3) {Memory BW × OI};
-
-% Ridge point
-\fill[hibord] (4, 4) circle (4pt);
-\node[font=\sffamily\bfseries\footnotesize, text=hibord, anchor=south] at (4, 4.3) {Ridge Point};
-
-% Memory-bound region
-\node[font=\sffamily\footnotesize, text=impbord, align=center] at (1.5, 3.5) {Memory\\[1pt]Bound};
-
-% Compute-bound region
-\node[font=\sffamily\footnotesize, text=absbord, align=center] at (6, 3) {Compute\\[1pt]Bound};
-
-% Example algorithm markers
-\fill[conbord] (1.2, 1.2) circle (3pt);
-\node[font=\sffamily\scriptsize, text=conbord, anchor=west] at (1.4, 1.2) {STREAM};
-
-\fill[prpbord] (5.5, 4) circle (3pt);
-\node[font=\sffamily\scriptsize, text=prpbord, anchor=south west] at (5.6, 3.6) {matmul (tiled)};
-
-% Caption
-\node[font=\sffamily\footnotesize, text=mutec, align=center, anchor=north] at (4, -0.9) {%
-알고리즘의 OI가 ridge point 보다 작으면 memory-bound,\\[1pt]
-높으면 compute-bound};
-
+% Log-log: x = (log2(OI)+3)*1.5, y = (log2(GFLOP/s)-3)*1.1. roof.c on M2 Pro, best of 400 runs.
+% Memory roof: 173.8 GB/s, STREAM Copy with 4 threads (post 2-08). Compute roof: 4 x one thread at 32 KB
+% (DEG=4: 58.4 x 4 = 233.6; dashed, DEG=1: 38.4 x 4 = 153.6).
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  ax/.style={font=\sffamily\footnotesize, text=mutec},
+  pt/.style={circle, draw=#1, fill=white, line width=1.1pt, minimum size=2.6mm, inner sep=0pt}
+]
+\draw[draw=gridc] (0,0.000) -- (9,0.000);
+\node[ax, anchor=east] at (-0.1,0.000) {8};
+\draw[draw=gridc] (0,1.100) -- (9,1.100);
+\node[ax, anchor=east] at (-0.1,1.100) {16};
+\draw[draw=gridc] (0,2.200) -- (9,2.200);
+\node[ax, anchor=east] at (-0.1,2.200) {32};
+\draw[draw=gridc] (0,3.300) -- (9,3.300);
+\node[ax, anchor=east] at (-0.1,3.300) {64};
+\draw[draw=gridc] (0,4.400) -- (9,4.400);
+\node[ax, anchor=east] at (-0.1,4.400) {128};
+\draw[draw=gridc] (0,5.500) -- (9,5.500);
+\node[ax, anchor=east] at (-0.1,5.500) {256};
+\draw[draw=gridc] (1.500,0) -- (1.500,5.7);
+\node[ax, anchor=north] at (1.500,-0.1) {0.25};
+\draw[draw=gridc] (3.000,0) -- (3.000,5.7);
+\node[ax, anchor=north] at (3.000,-0.1) {0.5};
+\draw[draw=gridc] (4.500,0) -- (4.500,5.7);
+\node[ax, anchor=north] at (4.500,-0.1) {1};
+\draw[draw=gridc] (6.000,0) -- (6.000,5.7);
+\node[ax, anchor=north] at (6.000,-0.1) {2};
+\draw[draw=gridc] (7.500,0) -- (7.500,5.7);
+\node[ax, anchor=north] at (7.500,-0.1) {4};
+\draw[draw=conbord, line width=1.3pt] (0,1.585) -- (5.140,5.355);
+\draw[draw=absbord, line width=1.3pt] (5.140,5.355) -- (9,5.355);
+\draw[draw=absbord, dashed, line width=0.9pt] (4.233,4.689) -- (9,4.689);
+\node[lab, text=absbord, anchor=north east] at (9.05,4.66) {1차 154};
+\fill[hibord] (5.140,5.355) circle (2.6pt);
+\node[lab, text=hibord, anchor=south] at (4.6,5.52) {ridge point 1.3};
+\node[pt=impbord] at (1.500,2.369) {};
+\node[pt=impbord] at (3.000,3.438) {};
+\node[pt=impbord] at (4.500,4.475) {};
+\node[pt=impbord] at (6.000,5.015) {};
+\node[pt=impbord] at (7.500,4.927) {};
+\node[pt=inkc] at (1.500,0.721) {};
+\node[lab, anchor=west] at (1.650,0.721) {시작: 스레드 1개, NEON 없음 12.6};
+\node[lab, text=impbord, anchor=west] at (1.700,2.249) {35.6};
+\node[rectangle, fill=prpbord, minimum size=2.4mm, inner sep=0pt] (b) at (6.000,4.348) {};
+\node[lab, text=prpbord, anchor=north west] at (5.900,4.198) {8단계를 묶음 123.9};
+\draw[draw=prpbord, dashed, line width=0.9pt, -{Stealth[length=2.2mm]}] (2.250,2.430) to[bend right=14] (b);
+\node[lab, text=conbord, rotate=36, anchor=south] at (2.2,3.33) {메모리 상한 173.8 GB/s};
+\node[lab, text=absbord, anchor=south east] at (9,5.52) {연산 상한 234};
+\draw[draw=inkc, line width=0.7pt] (0,5.7) -- (0,0) -- (9,0);
+\node[lab, anchor=north] at (4.5,-0.6) {OI: DRAM을 오간 1바이트당 연산 수 (FLOP/B)};
+\node[lab, anchor=south west] at (-0.6,5.85) {GFLOP/s};
+\node[pt=impbord] at (0.4,7.0) {};\node[lab, anchor=west] at (0.6,7.0) {스레드 4개 + NEON 실측 (1, 2, 4, 8, 16차 다항식)};
 \end{tikzpicture}
 \end{document}
