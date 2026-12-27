@@ -202,7 +202,7 @@ JTAG이 있으면 SPL 시작 주소(0x920000)에 break를 걸어 PC가 닿는지
 - `stdout-path`가 가리키는 UART와 회로도의 디버그 헤더가 같은지
 - USB-TTL 어댑터의 baud rate (`CONFIG_BAUDRATE` 기본값 115200)
 
-더 앞에서 문자를 보고 싶으면 `DEBUG_UART_MXC` 기반 debug UART를 켭니다(Ch 2). driver model 없이 `CONFIG_DEBUG_UART_BASE` 주소에 직접 씁니다.
+더 앞에서 문자를 보고 싶으면 `DEBUG_UART_MXC` 기반 debug UART를 켭니다(Ch 2). driver model 없이 `CONFIG_DEBUG_UART_BASE` 주소에 직접 씁니다. 이 UART는 `board_init_f()`의 `init_uart_clk()`보다 먼저 시작하므로, 클록과 핀은 `CONFIG_DEBUG_UART_BOARD_INIT=y`와 `board_debug_uart_init()`으로 따로 켭니다.
 
 ### 단계 3: 배너는 뜨는데 *DDR training 실패*
 
