@@ -130,8 +130,8 @@ console.log('PASS part4-05 robust/process-shared API scope and negative unsuppor
 
 const rw = docs.get(names[5]);
 assert.match(rw, /PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP/);
-assert.match(rw, /PTHREAD_RWLOCK_PREFER_WRITER_NP`는 glibc에서 무시/);
-assert.match(rw, /non-PREEMPT_RT `rwlock_t`.*fair/s);
+assert.match(rw, /PTHREAD_RWLOCK_PREFER_WRITER_NP`가 "ignored by glibc"/);
+assert.match(rw, /non-PREEMPT_RT kernel의 `rwlock_t`를 "fair/);
 assert.doesNotMatch(rw, /Linux의 기본 `rwlock_t`가 unfair reader-preferring/);
 console.log('PASS part4-06 glibc and Linux kernel fairness scope assertions');
 
