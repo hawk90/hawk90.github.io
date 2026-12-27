@@ -284,7 +284,9 @@ Wi-Fi와 NVS를 흉내 낸 프로그램으로 부팅을 이어서 돌려 보면,
 
 ### 다시 연결된 뒤에 할 일
 
-연결이 끊기면 ESP-IDF의 네트워크 계층(lwIP)은 기본 설정에서 열려 있던 TCP 연결을 모두 끊습니다([Wi-Fi Driver 가이드](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/api-guides/wifi.html#wifi-event-sta-disconnected)). 같은 IP를 다시 받아도 옛 socket은 쓸 수 없습니다. `IP_EVENT_STA_GOT_IP`를 받으면 socket을 닫고 새로 만듭니다. Wi-Fi는 연결됐는데 서버로 데이터가 가지 않는다면 이 부분을 먼저 봅니다. 끊긴 채 기본 120초가 지나면 `IP_EVENT_STA_LOST_IP`도 오지만, 재시도는 `WIFI_EVENT_STA_DISCONNECTED`에서 이미 하고 있으므로 따로 처리하지 않아도 됩니다.
+연결이 끊기면 ESP-IDF의 네트워크 계층(lwIP)은 기본 설정에서 열려 있던 TCP 연결을 모두 끊습니다([Wi-Fi Driver 가이드](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/api-guides/wifi.html#wifi-event-sta-disconnected)). 같은 IP를 다시 받아도 옛 socket은 쓸 수 없습니다. `IP_EVENT_STA_GOT_IP`를 받으면 socket을 닫고 새로 만듭니다. Wi-Fi는 연결됐는데 서버로 데이터가 가지 않는다면 이 부분을 먼저 봅니다. 끊긴 채 기본 120초가 지나면 `IP_EVENT_STA_LOST_IP`도 오지만, 이때는 `WIFI_EVENT_STA_DISCONNECTED`에서 이미 재시도하고 있습니다.
+
+연결은 그대로인데 DHCP로 받은 IP만 잃을 때도 같은 event가 옵니다([`esp_netif_lwip.c`](https://github.com/espressif/esp-idf/blob/v5.4.2/components/esp_netif/lwip/esp_netif_lwip.c#L1346)). 이때는 끊김 event가 없어 위 코드가 아무 일도 하지 않습니다. 이 event를 받았을 때 아직 연결되어 있다면 `esp_wifi_disconnect()`를 부릅니다. 그러면 끊김 event가 와서 같은 재시도로 이어집니다.
 
 `WIFI_EVENT_STA_CONNECTED` 뒤에 IP가 오지 않는 경우도 있습니다. 공유기에서 IP 주소를 나눠 주는 DHCP가 응답하지 않는 상황이고, 실패 event는 따로 없습니다. 연결된 뒤 30초처럼 정한 시간 안에 IP를 받지 못하면 `esp_wifi_disconnect()`를 불러 같은 재시도 길로 보냅니다.
 

@@ -128,7 +128,7 @@ measure 6x, send once      0.0832 mA 1002 days
 - **셋째 줄**은 [Ch 6](/blog/embedded/riscv/esp32-c3-mastering/chapter06-adc-touch)의 배터리 분압기 21 µA와, 닫힌 문 스위치에 내부 pull-up으로 흐르는 73 µA를 더한 경우입니다. 73 µA는 뒤에서 볼 자동 저항 설정을 끄고 앱이 내부 pull-up을 직접 켰을 때의 값입니다. 둘을 합치면 칩이 자는 전류의 거의 19배입니다.
 - **넷째 줄**은 분압기를 잴 때만 켜고 pull-up을 1 MΩ으로 바꾼 경우입니다.
 - **다섯째 줄**은 문이 하루 20번 여닫혀 그때마다 전송하는 경우입니다.
-- **여섯째와 일곱째 줄**은 자가 방전을 더한 경우입니다. 리튬 이온 배터리는 한 달에 1~2%를 스스로 잃고, 보호 회로가 3%를 더 쓴다고 [Battery University BU-802b](https://batteryuniversity.com/article/bu-802b-what-does-elevating-self-discharge-do)는 적습니다. 보호 회로가 있는 배터리라면 5% 쪽입니다.
+- **여섯째와 일곱째 줄**은 자가 방전을 더한 경우입니다. 리튬 이온 배터리는 한 달에 1~2%를 스스로 잃고, 보호 회로가 3%를 더 쓴다고 [Battery University BU-802b](https://batteryuniversity.com/article/bu-802b-what-does-elevated-self-discharge-do)는 적습니다. 보호 회로가 있는 배터리라면 5% 쪽입니다.
 
 처음 질문의 답은 배터리에 달렸습니다. 한 달에 2%를 잃으면 424일로 1년을 넘기고, 5%를 잃으면 299일로 넘기지 못합니다. 5%이면 자가 방전 0.137 mA가 장치 전체의 0.142 mA와 비슷합니다. 그래서 용량이 더 큰 배터리를 달아도 자가 방전까지 함께 커져 기대만큼 늘지 않습니다. 마지막 줄처럼 온도를 다섯 시간에 한 번만 보내면 370일이 됩니다. 온도를 늦게 받아도 되는지가 이 선택의 조건입니다.
 
