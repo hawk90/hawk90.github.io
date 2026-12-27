@@ -177,7 +177,7 @@ AI 가속기 카드의 *HBM 구성*입니다. stack 구성은 벤더가 공개�
 
 ![AI 가속기의 메모리 tiering — SRAM / HBM / CXL / NVMe / 네트워크 메모리](/images/blog/hardware/hbm/diagrams/ch08-tiering.svg)
 
-다음은 **별도 offload runtime을 설계한다는 가정의 배치 정책**입니다. CXL 1.1 규격은 Type 3를 *호스트를 위한 memory expander*로 정의합니다([Ch 11](/blog/embedded/hardware/hbm/chapter11-cxl-device-types)). 그래서 아래 배치에서 CXL에 둔 KV cache는 GPU가 HBM처럼 바로 읽는 것이 아니라, 호스트 쪽 메모리에서 옮겨 와야 하는 데이터입니다.
+다음은 **별도 offload runtime을 설계한다는 가정의 배치 정책**입니다. CXL Type 3는 호스트의 메모리를 늘리는 장치입니다([CXL 해설 논문](https://arxiv.org/abs/2306.11227) 3.1절, [Ch 11](/blog/embedded/hardware/hbm/chapter11-cxl-device-types)). 그래서 아래 배치에서 CXL에 둔 KV cache는 GPU가 HBM처럼 바로 읽는 것이 아니라, 호스트 쪽 메모리에서 옮겨 와야 하는 데이터입니다.
 
 - *hot KV cache* → HBM
 - *warm KV cache* → CXL
