@@ -1,0 +1,24 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+% VF BAR0 of the igb PF: one 128 KB block, 16 KB per VF (Ch 4 output).
+\begin{tikzpicture}[blog,
+  slot/.style={rectangle, draw=neutbord, fill=neutfill, minimum width=20mm, minimum height=13mm, align=center, inner sep=1pt},
+  used/.style={slot, draw=okbord, fill=okfill},
+  lab/.style={text=inkc, font=\sffamily\small, align=center}
+]
+\node[used] (s0) at (0,0) {VF0\\[2pt]03:10.0};
+\node[used] (s1) at (2,0) {VF1\\[2pt]03:10.2};
+\foreach \i in {2,...,7} { \node[slot] (s\i) at (2*\i,0) {VF\i}; }
+\draw[edge] (s0.north west) -- ++(0,0.5) node[lab, above] {0x8000400000};
+\draw[edge] (s1.north west) -- ++(0,1.2) node[lab, above] {0x8000404000};
+\draw[edge] (s7.north east) -- ++(0,0.5) node[lab, above] {0x8000420000};
+\draw[<->, draw=edgec] ($(s0.south west)+(0,-0.35)$) -- node[lab, below] {16 KB} ($(s0.south east)+(0,-0.35)$);
+\draw[<->, draw=edgec] ($(s0.south west)+(0,-1.15)$) -- node[lab, below] {커널이 VF 8개 몫으로 잡은 128 KB. 지금은 앞의 두 칸만 쓴다} ($(s7.south east)+(0,-1.15)$);
+\end{tikzpicture}
+\end{document}
