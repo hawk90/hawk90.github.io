@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=13mm, y=10mm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  row/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=west}
+]
+\newcommand{\tickat}[2]{\draw[-{Stealth[length=1.6mm]}, draw=absbord, line width=0.8pt] (#1,#2+0.55) -- (#1,#2+0.02);}
+\newcommand{\base}[1]{\draw[draw=edgesc, line width=0.6pt] (0,#1) -- (8.6,#1);}
+% row 1
+\node[row] at (0,1.0) {평소: tick마다 깨어남};
+\base{0}\foreach \t in {0,...,8} {\tickat{\t}{0}}
+% row 2
+\node[row] at (0,-1.0) {tickless: 끝까지 잠};
+\base{-2}\tickat{0}{-2}\tickat{8}{-2}
+\draw[draw=clibord, fill=clifill, line width=0.5pt] (0.3,-2.0) rectangle (7.93,-1.65);
+\node[txt] at (4.15,-1.825) {한 번 길게 셈};
+\node[txt, anchor=north] at (4.15,-2.1) {커널 시각에 7을 더하고, 마지막 1은 SysTick 인터럽트가 더함};
+% row 3
+\node[row] at (0,-3.35) {tickless: 5.6에서 버튼이 깨움};
+\base{-4.4}\tickat{0}{-4.4}\tickat{6}{-4.4}\tickat{7}{-4.4}\tickat{8}{-4.4}
+\draw[draw=clibord, fill=clifill, line width=0.5pt] (0.3,-4.4) rectangle (5.6,-4.05);
+\node[txt] at (2.95,-4.225) {잠};
+\draw[-{Stealth[length=1.6mm]}, draw=conbord, line width=0.8pt] (5.6,-3.65) -- (5.6,-4.02);
+\node[txt, text=conbord, anchor=south] at (5.6,-3.68) {버튼};
+\draw[draw=impbord, fill=impfill, line width=0.5pt] (5.6,-4.4) rectangle (5.93,-4.05);
+\draw[{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, draw=edgesc, line width=0.5pt] (0,-4.65) -- node[txt, below=1pt] {지난 5 tick을 더함} (5,-4.65);
+\draw[draw=impbord, line width=0.5pt] (5.8,-4.4) -- (5.8,-4.85);
+\node[txt, text=impbord, anchor=north] at (6.5,-4.85) {남은 0.4 tick만 세고 이어 감};
+\end{tikzpicture}
+\end{document}
