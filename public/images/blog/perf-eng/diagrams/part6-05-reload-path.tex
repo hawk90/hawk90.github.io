@@ -1,0 +1,27 @@
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc,decorations.pathreplacing,decorations.pathmorphing}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=2pt, draw=absbord, fill=absfill, minimum width=34mm, minimum height=16mm, inner sep=3pt, font=\sffamily\footnotesize, align=center},
+  dram/.style={box, draw=impbord, fill=impfill},
+  cxl/.style={box, draw=clibord, fill=clifill},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  note/.style={font=\sffamily\footnotesize, text=conbord, align=center}
+]
+\node[box] (gpu) at (0,0) {GPU의 HBM\\[2pt]지금 계산하는 KV};
+\node[box, draw=neutbord, fill=neutfill, minimum width=22mm] (cpu) at (7.4,0) {CPU의\\[2pt]PCIe 포트};
+\node[dram] (d) at (13.6,1.7) {호스트 DRAM\\[2pt]최근에 쓴 KV};
+\node[cxl]  (c) at (13.6,-1.7) {CXL 메모리 카드\\[2pt]DRAM에 못 넣은 KV};
+\draw[arr] (cpu) -- node[lab, above] {환산 50.9 GB/s} node[lab, below=1mm] {두 경로가 함께 지남} (gpu);
+\draw[arr] (d.west) -- (cpu.north east);
+\draw[arr] (c.west) -- (cpu.south east);
+\node[lab] at (9.0,-2.1) {x8 카드 24 GB/s};
+\node[note] (re) at (0,-2.9) {버린 KV를 다시 계산\\[2pt]= 5.5 GB/s로 읽는 것과 같은 속도};
+\draw[arr, draw=conbord] (re) -- (gpu);
+\end{tikzpicture}
+\end{document}
