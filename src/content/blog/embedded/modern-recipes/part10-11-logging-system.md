@@ -188,10 +188,13 @@ HardFault 때 ring 전체를 reset으로 지워지지 않는 영역에 복사해
 ```c
 void hardfault_log_save(void) {
     struct crash_log *cl = (void*)BACKUP_SRAM;
-    cl->magic = 0xFA17;
+    cl->magic = 0;                    // invalid while copying
+    __asm volatile("" ::: "memory");
     cl->head = g_head;
     cl->tail = g_tail;
     memcpy(cl->buf, g_log, LOG_RING);
+    __asm volatile("" ::: "memory");  // keep magic after the copy
+    cl->magic = 0xFA17;
     NVIC_SystemReset();
 }
 
@@ -205,7 +208,9 @@ void boot_check_crash(void) {
 }
 ```
 
-`BACKUP_SRAM`은 reset으로 지워지지 않는 영역이어야 합니다. STM32F405/407의 4 KB backup SRAM은 기본으로 꺼져 있어 소프트웨어로 켜야 합니다(DS8626 2.2.18, [10-04](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)). 위 코드는 4096바이트 ring 전체를 복사하므로 4 KB backup SRAM에는 `magic`·`head`·`tail`이 들어갈 자리가 없습니다. ring을 더 작게 잡거나 마지막 일부만 복사합니다. 크래시 기록 전체를 다루는 방법은 [10-12: 포스트모템 분석](/blog/embedded/modern-recipes/part10-12-postmortem-analysis)에 있습니다.
+`magic`은 마지막에 씁니다. 복사하는 도중에 reset되면 `magic`이 0으로 남아, 다음 부팅에서 반쪽 기록을 읽지 않습니다.
+
+`BACKUP_SRAM`은 reset으로 지워지지 않는 영역이어야 합니다. STM32F405/407의 4 KB backup SRAM은 기본으로 꺼져 있어 소프트웨어로 켜야 합니다(DS8626 2.2.18, [10-12의 "전원이 꺼져도 남기려면"](/blog/embedded/modern-recipes/part10-12-postmortem-analysis#전원이-꺼져도-남기려면)). 위 코드는 4096바이트 ring 전체를 복사하므로 4 KB backup SRAM에는 `magic`·`head`·`tail`이 들어갈 자리가 없습니다. ring을 더 작게 잡거나 마지막 일부만 복사합니다. 크래시 기록 전체를 다루는 방법은 [10-12: 포스트모템 분석](/blog/embedded/modern-recipes/part10-12-postmortem-analysis)에 있습니다.
 
 ## Filter / Subsystem tag
 
