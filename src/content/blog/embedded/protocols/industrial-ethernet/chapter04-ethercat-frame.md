@@ -373,7 +373,7 @@ Ethernet II 형식은 L2라 라우터를 넘지 못하는 것이 맞습니다. �
 ## 관련 항목
 
 - [Ch 3: EtherCAT 아키텍처 — Processing on the Fly](/blog/embedded/protocols/industrial-ethernet/chapter03-ethercat-architecture)
-- [Ch 5: EtherCAT Master/Slave — SOEM·IgH](/blog/embedded/protocols/industrial-ethernet/chapter05-ethercat-master)
+- [Ch 5: EtherCAT Master 구현 — SOEM API와 구성·검증의 경계](/blog/embedded/protocols/industrial-ethernet/chapter05-ethercat-master)
 - [Ch 6: PROFINET 개요 — RT·IRT 클래스](/blog/embedded/protocols/industrial-ethernet/chapter06-profinet)
 - [Beckhoff EtherCAT Slave Controller Section I — Technology v2.3](https://download.beckhoff.com/download/document/io/ethercat-development-products/ethercat_esc_datasheet_sec1_technology_2i3.pdf)
 - [SOEM v1.4.0 `ethercattype.h`](https://github.com/OpenEtherCATsociety/SOEM/blob/v1.4.0/soem/ethercattype.h)

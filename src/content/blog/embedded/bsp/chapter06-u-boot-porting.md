@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 ## U-Boot의 boot phases
 
-U-Boot은 SPL·TPL·VPL 같은 초기 단계를 둘 수 있습니다. i.MX 8M Plus EVK는 BootROM → SPL → (TF-A BL31) → U-Boot proper 순서이고, 각 단계는 Ch 1의 부트 체인 표에 정리했습니다. 이어달리기에 비유하면 SPL은 짧은 첫 주자입니다. 몸집이 작아야 SoC 내부 메모리에 들어가고, 하는 일은 DRAM을 깨워 다음 주자가 뛸 트랙을 까는 것입니다.
+U-Boot은 SPL·TPL·VPL 같은 초기 단계를 둘 수 있습니다. i.MX 8M Plus EVK는 BootROM → SPL → (TF-A BL31) → U-Boot proper 순서이고, 각 단계는 Ch 1의 부팅 순서 그림에 정리했습니다. 이어달리기에 비유하면 SPL은 짧은 첫 주자입니다. 몸집이 작아야 SoC 내부 메모리에 들어가고, 하는 일은 DRAM을 깨워 다음 주자가 뛸 트랙을 까는 것입니다.
 
 **SPL (Secondary Program Loader)** 단계는 다음 일을 합니다.
 

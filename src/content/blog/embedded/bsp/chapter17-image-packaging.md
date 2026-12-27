@@ -57,7 +57,7 @@ boot와 rootfs가 두 벌인 이유는 업데이트 때문입니다. 함께 쓰�
 
 ## genimage로 이미지 조립
 
-`genimage`는 설정 파일 하나를 읽어 파티션 이미지와 디스크 이미지를 만드는 도구입니다. Buildroot의 BeagleBone 이미지도 이 도구로 조립합니다([Ch 1](/blog/embedded/bsp/chapter01-what-is-bsp)). 아래 설정에서는 `u-boot`의 `offset`과 `gpt-location`을 눈여겨보면 됩니다.
+`genimage`는 설정 파일 하나를 읽어 파티션 이미지와 디스크 이미지를 만드는 도구입니다. Buildroot의 BeagleBone 이미지도 이 도구로 조립합니다([Buildroot Ch 10](/blog/embedded/buildroot/chapter10-real-board)). 아래 설정에서는 `u-boot`의 `offset`과 `gpt-location`을 눈여겨보면 됩니다.
 
 ```text title="sdcard.cfg"
 image boot-a.vfat {
@@ -400,7 +400,7 @@ FAIL  partitions fit the card: the table needs 113249792 bytes, the card has 671
 
 ### 다른 SoC는 다른 자리를 읽습니다
 
-아래는 U-Boot 문서의 SD 카드 기록 방법에서 읽은 위치입니다. AM335x만 [Ch 1](/blog/embedded/bsp/chapter01-what-is-bsp)에서 본 Buildroot의 BeagleBone 이미지에서 가져왔습니다. 셋째 열은 기본 위치의 128항목 GPT(17 KB까지)와 겹치는지 보여 줍니다.
+아래는 U-Boot 문서의 SD 카드 기록 방법에서 읽은 위치입니다. AM335x만 [Buildroot Ch 10](/blog/embedded/buildroot/chapter10-real-board)의 BeagleBone 이미지에서 가져왔습니다. 셋째 열은 기본 위치의 128항목 GPT(17 KB까지)와 겹치는지 보여 줍니다.
 
 | SoC | 처음 읽는 것 | 기본 GPT와 |
 |-----|----------|------|

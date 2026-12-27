@@ -187,9 +187,15 @@ int wait_sensor(void) {
 
 ### 4. Microsecond delay — DWT cycle counter
 
-`delay_ms`의 해상도가 1 tick이므로 µs 단위는 DWT의 clock cycle counter `CYCCNT`로 셉니다. `dwt_init()`(DEMCR `TRCENA` → `CYCCNT = 0` → `CYCCNTENA`)은 [Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)의 "DWT Cycle Counter — 구현 확인" 절 코드를 그대로 씁니다.
+`delay_ms`의 해상도가 1 tick이므로 µs 단위는 DWT의 clock cycle counter `CYCCNT`로 셉니다. 이 카운터는 리셋 뒤에 꺼져 있으므로 `dwt_init()`을 먼저 한 번 부릅니다. 부르지 않으면 `CYCCNT`가 늘지 않아 `delay_us_dwt()`에서 빠져나오지 못합니다.
 
 ```c
+void dwt_init(void) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;   // turn on the DWT unit
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;              // start counting
+}
+
 void delay_us_dwt(uint32_t us, uint32_t cpu_hz) {
     uint32_t start = DWT->CYCCNT;
     uint32_t cycles = us * (cpu_hz / 1000000u);
@@ -200,7 +206,7 @@ void delay_us_dwt(uint32_t us, uint32_t cpu_hz) {
 
 `systick_init_1ms()`와 같은 이유로 `SystemCoreClock` 대신 클럭을 인자로 받습니다. `cpu_hz / 1000000u`는 정수 나눗셈이라 168 MHz처럼 1 MHz의 배수일 때 정확합니다.
 
-DWT는 구현에 따라 빠질 수 있습니다. Cortex-M4 TRM([DDI 0439B](https://developer.arm.com/documentation/ddi0439/b/)) 9.3절은 일부 DWT 레지스터가 없을 수 있고 없는 레지스터는 0으로 읽힌다고 적으며, CMSIS 5.9.0의 `core_cm0plus.h`에는 DWT 정의가 아예 없습니다. 그래서 `dwt_init()` 뒤 `CYCCNT`가 늘지 않으면 이 방식은 그 칩에서 쓸 수 없습니다. `CYCCNT`는 32-bit이므로 168 MHz에서 2^32 / 168 MHz ≈ 25.57초마다 wrap하고, `us * (cpu_hz / 1000000u)`가 `uint32_t` 범위를 넘으면 `cycles`가 wrap해 짧아지므로, 168 MHz에서 `us`는 25,565,281 이하여야 합니다.
+DWT는 구현에 따라 빠질 수 있습니다. Cortex-M4 TRM([DDI 0439B](https://developer.arm.com/documentation/ddi0439/b/)) 9.3절은 일부 DWT 레지스터가 없을 수 있고 없는 레지스터는 0으로 읽힌다고 적으며, CMSIS 5.9.0의 `core_cm0plus.h`에는 DWT 정의가 아예 없습니다. 그래서 `dwt_init()` 뒤 `CYCCNT`가 늘지 않으면 이 방식은 그 칩에서 쓸 수 없습니다. 카운터가 정말 도는지 확인하는 코드는 [Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling#카운터가-정말-도는가)에 있습니다. `CYCCNT`는 32-bit이므로 168 MHz에서 2^32 / 168 MHz ≈ 25.57초마다 wrap하고, `us * (cpu_hz / 1000000u)`가 `uint32_t` 범위를 넘으면 `cycles`가 wrap해 짧아지므로, 168 MHz에서 `us`는 25,565,281 이하여야 합니다.
 
 ### 5. Periodic task (deadline 누적)
 

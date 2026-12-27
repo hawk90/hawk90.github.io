@@ -149,7 +149,7 @@ Consumer는 `head`를 acquire로 읽은 뒤 slot을 읽고 `tail`을 release로 
 | seq_cst index | 15.1 | 0 |
 | mutex로 감싼 같은 ring | 7.0 | 0 |
 
-Lock을 빼자 처리량이 두 배가 됐습니다. 반면 seq_cst와 release/acquire는 차이가 없었는데, AArch64에서 seq_cst load/store가 acquire/release와 같은 `LDAR`/`STLR`로 컴파일되기 때문입니다([4-08](/blog/embedded/performance-engineering/part4-08-memory-ordering#arm-명령)). Producer를 둘로 늘리거나 reset·파괴를 동시에 허용하면 "각 index를 한쪽만 쓴다"는 전제가 깨집니다. 구체적인 C++ 계약은 [C++ lock-free 기초](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)에서 다룹니다.
+Lock을 빼자 처리량이 두 배가 됐습니다. 반면 seq_cst와 release/acquire는 차이가 없었는데, AArch64에서 seq_cst load/store가 acquire/release와 같은 `LDAR`/`STLR`로 컴파일되기 때문입니다([4-08](/blog/embedded/performance-engineering/part4-08-memory-ordering#arm-명령)). Producer를 둘로 늘리거나 reset·파괴를 동시에 허용하면 "각 index를 한쪽만 쓴다"는 전제가 깨집니다. 구체적인 C++ 계약은 [Embedded C++ 4-04](/blog/embedded/embedded-cpp/part4-04-lock-free-container#두-releaseacquire-관계)에서 다룹니다.
 
 ## MPMC — Multi-Producer Multi-Consumer
 

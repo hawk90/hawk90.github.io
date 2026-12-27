@@ -27,9 +27,9 @@ topics: ["embedded"]
 - **에이전트**: 보드에서 계속 도는 자체 프로그램 `mybsp-agent`입니다. 기본 설정 파일도 함께 설치합니다.
 - **보드 설정 파일**: 에이전트가 접속할 서버 주소를 이 보드에 맞게 바꾼 `/etc/mybsp-agent.conf`입니다. 비밀 값이 들어갈 수 있어서 에이전트만 읽게 합니다.
 
-실제 보드 대신 QEMU의 64비트 Arm 가상 보드 `virt`를 씁니다. [Ch 15](/blog/embedded/bsp/chapter15-boot-time-optimization)에서 부팅했던 것과 같은 종류입니다. Ch 1의 BeagleBone(32비트 Arm)과 CPU는 달라도 파일을 두는 자리와 확인하는 방법은 같습니다. 부트로더와 디스크 파티션은 [Ch 17](/blog/embedded/bsp/chapter17-image-packaging)에서 다룹니다. Buildroot만 쓴다면 Yocto 절은 건너뛰고 [어느 쪽을 고를까](#어느-쪽을-고를까)로 가도 됩니다. 파일 전체와 준비 명령은 [글 끝](#전체-코드로-재현하기)에 있습니다.
+실제 보드 대신 QEMU의 64비트 Arm 가상 보드 `virt`를 씁니다. [Ch 15](/blog/embedded/bsp/chapter15-boot-time-optimization)에서 부팅했던 것과 같은 종류입니다. 이 시리즈의 보드 `acme/cam`과 CPU 종류(64비트 Arm)가 같고, 파일을 두는 자리와 확인하는 방법도 같습니다. 부트로더와 디스크 파티션은 [Ch 17](/blog/embedded/bsp/chapter17-image-packaging)에서 다룹니다. Buildroot만 쓴다면 Yocto 절은 건너뛰고 [어느 쪽을 고를까](#어느-쪽을-고를까)로 가도 됩니다. 파일 전체와 준비 명령은 [글 끝](#전체-코드로-재현하기)에 있습니다.
 
-제품을 Buildroot 2025.02.21로 시작해 2026.11로 올리고, 커널은 6.12.119에서 6.18.66으로 올립니다. Yocto는 6.0.5(Wrynose)를 씁니다. 모두 2026년 12월에 지원 중인 버전입니다. [Ch 1](/blog/embedded/bsp/chapter01-what-is-bsp)은 Buildroot 2024.02, [Buildroot 시리즈](/blog/embedded/buildroot/chapter01-problem)는 2026.02.3으로 실행했으므로 출력이 조금 다를 수 있습니다.
+제품을 Buildroot 2025.02.21로 시작해 2026.11로 올리고, 커널은 6.12.119에서 6.18.66으로 올립니다. Yocto는 6.0.5(Wrynose)를 씁니다. 모두 2026년 12월에 지원 중인 버전입니다. [Ch 1](/blog/embedded/bsp/chapter01-what-is-bsp)과 [Buildroot 시리즈](/blog/embedded/buildroot/chapter01-problem)는 2026.02.3을 기준으로 하므로 출력이 조금 다를 수 있습니다.
 
 ## 조각은 언제 들어가고, 무엇이 무엇을 덮는가
 
