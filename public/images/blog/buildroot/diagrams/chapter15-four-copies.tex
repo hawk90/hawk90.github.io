@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  keep/.style={cls, align=center, font=\small, text width=34mm, minimum height=17mm, draw=absbord, fill=absfill},
+  temp/.style={cls, align=center, font=\small, text width=34mm, minimum height=17mm, draw=neutbord, fill=neutfill, dashed},
+  img/.style={cls, align=center, font=\small, text width=34mm, minimum height=17mm, draw=okbord, fill=okfill},
+  hook/.style={cls, align=center, font=\small, text width=34mm, minimum height=11mm, draw=hibord, fill=hifill},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.6pt}
+]
+\node[keep] (a) at (0, 0) {1. output/target\\[2pt]\footnotesize 다음 빌드까지\\[2pt]\footnotesize 남는다};
+\node[temp] (b) at (5.2, 0) {2. 포맷별 복사본\\[2pt]\footnotesize 이미지를 만들고\\[2pt]\footnotesize 지운다};
+\node[img] (c) at (10.4, 0) {3. rootfs 이미지\\[2pt]\footnotesize output/images};
+\node[img] (d) at (15.6, 0) {4. 디스크 이미지\\[2pt]\footnotesize output/images};
+\node[hook] (h1) at (0, 2.6) {post-build\\[2pt]\footnotesize 빌드 사용자};
+\node[hook] (h2) at (5.2, 2.6) {post-fakeroot\\[2pt]\footnotesize root 흉내};
+\node[hook] (h4) at (15.6, 2.6) {post-image\\[2pt]\footnotesize 빌드 사용자};
+\draw[arr] (a.east) -- (b.west);
+\draw[arr] (b.east) -- (c.west);
+\draw[arr] (c.east) -- (d.west);
+\draw[arr] (h1.south) -- (a.north);
+\draw[arr] (h2.south) -- (b.north);
+\draw[arr] (h4.south) -- (d.north);
+\end{tikzpicture}
+\end{document}
