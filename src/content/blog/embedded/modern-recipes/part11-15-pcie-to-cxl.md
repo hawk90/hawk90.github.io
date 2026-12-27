@@ -45,7 +45,7 @@ CXL 1.x·2.0은 PCIe 5.0과 같은 32 GT/s를, CXL 3.0은 PCIe 6.0을 바탕으�
 
 ![CXL.io 링크 계층과 CXL.cache·CXL.mem 공통 링크 계층의 두 흐름이 ARB/MUX에서 합쳐져 Flex Bus 물리 계층으로 내려가는 관계](/images/blog/modern-recipes/diagrams/part11-15-protocol-paths.svg)
 
-플릿(flit)은 링크 계층에서 정보를 묶어 보내는 단위입니다. 플릿 구성과 링크 대역폭의 오버헤드는 [CXL 인터커넥트 분석](/blog/embedded/performance-engineering/part3-11-cxl-interconnect)에서 이어 읽을 수 있습니다. 이 그림이나 지원 비트만으로 두 프로토콜의 실제 처리 우선순위·지연을 계산하지 않습니다.
+플릿(flit)은 링크 계층에서 정보를 묶어 보내는 단위입니다. 플릿 구성과 링크 대역폭의 오버헤드는 [CXL Internals Ch 9](/blog/embedded/hardware/cxl/chapter09-flit-format)에서 이어 읽을 수 있습니다. 이 그림이나 지원 비트만으로 두 프로토콜의 실제 처리 우선순위·지연을 계산하지 않습니다.
 
 ## Flex Bus DVSEC의 세 값을 분리해서 읽기
 
