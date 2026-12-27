@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Shape only, not measured. Which Linux v6.12 framework acts in which period.
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\small, text=inkc, align=center},
+  note/.style={font=\sffamily\footnotesize, text=inkc, align=center}
+]
+\fill[impfill] (0,0) rectangle (5,3.6);
+\fill[clifill] (5,0) rectangle (10,2.0);
+\fill[absfill] (10,0) rectangle (15,0.7);
+\draw[draw=impbord, line width=1.1pt] (0,3.6) -- (5,3.6) -- (5,2.0) -- (10,2.0) -- (10,0.7) -- (15,0.7);
+\draw[flow] (0,0) -- (15.6,0);
+\draw[flow] (0,0) -- (0,4.4);
+\node[note, anchor=south] at (0,4.45) {소비 전력};
+\node[note, anchor=west] at (15.7,0) {시간};
+\node[lab] at (2.5,1.8) {\textbf{일하는 중}};
+\node[lab] at (7.5,1.0) {\textbf{켜져 있지만 한가함}};
+\node[lab] at (12.5,1.15) {\textbf{전체 정지}};
+\node[note, anchor=north] at (2.5,-0.25) {cpufreq\\[2pt]주파수와 전압을 낮춤};
+\node[note, anchor=north] at (7.5,-0.25) {cpuidle: 쉬는 CPU\\[2pt]runtime PM: 쓰지 않는 장치};
+\node[note, anchor=north] at (12.5,-0.25) {system sleep\\[2pt]깨울 장치는 남겨 둠};
+\end{tikzpicture}
+\end{document}
