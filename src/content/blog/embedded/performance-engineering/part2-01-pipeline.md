@@ -105,7 +105,7 @@ add x1, x1, x5                           F  -  -  D  -  -  E  M  W
 
 옵션을 빼면 `chain4.s`도 앞의 독립 덧셈처럼 8 cycle에 끝납니다. 덧셈의 결과는 E 한 cycle이면 나오고, 바로 뒤 명령의 E로 넘어가기 때문입니다.
 
-이렇게 결과가 다음 입력으로 계속 이어지는 명령들을 **의존 사슬**이라고 합니다. 앞으로 쓸 규칙은 하나입니다. **사슬의 시간은 한 칸의 latency를 모두 더한 것보다 짧아질 수 없습니다.** 여기서 latency는 5단계를 다 지나는 시간이 아니라 *그 결과를 쓰는 명령이 기다리는 시간*입니다. 모델에서 정수 덧셈은 1, load는 2, 실수 덧셈과 곱셈 누적은 4로 정했습니다.
+이렇게 결과가 다음 입력으로 계속 이어지는 명령들을 **의존 사슬**이라고 합니다. 앞으로 쓸 규칙은 하나입니다. **사슬의 시간은 이어진 명령의 latency를 모두 더한 것보다 짧아질 수 없습니다.** 여기서 latency는 5단계를 다 지나는 시간이 아니라 *그 결과를 쓰는 명령이 기다리는 시간*입니다. 모델에서 정수 덧셈은 1, load는 2, 실수 덧셈과 곱셈 누적은 4로 정했습니다.
 
 멈추는 이유가 데이터만은 아닙니다. 같은 하드웨어를 두 명령이 동시에 쓰려 할 때, 그리고 분기가 어디로 갈지 아직 모를 때도 멈춥니다. 이 세 가지를 hazard라고 부르며 종류마다의 비용과 대책은 [다음 편](/blog/embedded/performance-engineering/part2-02-pipeline-stall)에서 다룹니다. 이 글에는 분기만 조금 더 필요합니다.
 
@@ -151,7 +151,7 @@ add x1, x1, x5               F  -  D  -  E  M  W
 
 ## 같은 명령열을 모델과 칩에 넣기
 
-이제 처음의 FIR 루프로 돌아갑니다. 한 바퀴에 탭 네 개를 처리하는 명령열을 네 가지로 배치했습니다. 모두 `ldr` 8개, `fmadd` 4개, 남은 횟수를 하나 줄이는 `subs`, 0이 아니면 처음으로 뛰는 `b.ne`로 14개입니다. 앞에서 센 12개보다 많은 것은 컴파일러가 값 두 개를 한 번에 읽는 `ldp`를 썼기 때문입니다. 여기서는 load를 하나씩 옮겨 보려고 `ldr`로 풀어 썼습니다. `fmadd s0, s16, s20, s0`은 `s0 = s16 × s20 + s0`이고, 이 명령이 사슬의 한 칸입니다.
+이제 처음의 FIR 루프로 돌아갑니다. 한 바퀴에 탭 네 개를 처리하는 명령열을 네 가지로 배치했습니다. 모두 `ldr` 8개, `fmadd` 4개, 남은 횟수를 하나 줄이는 `subs`, 0이 아니면 처음으로 뛰는 `b.ne`로 14개입니다. 앞에서 센 12개보다 많은 것은 컴파일러가 값 두 개를 한 번에 읽는 `ldp`를 썼기 때문입니다. 여기서는 load를 하나씩 옮겨 보려고 `ldr`로 풀어 썼습니다. `fmadd s0, s16, s20, s0`은 `s0 = s16 × s20 + s0`이고, 이 명령이 사슬의 한 단계입니다.
 
 | 파일 | 합의 수 | 명령의 순서 |
 |---|---:|---|
@@ -185,7 +185,7 @@ M2 Pro의 열은 규칙대로입니다. `fmadd` 하나의 latency가 약 4 cycle
 
 숨은 사슬은 latency가 길어지면 나타납니다. `pipe.py`의 `"fmadd": 4`를 8로 바꾸면 `sum1`은 32 cycle로 늘고 `sum4`는 20 cycle에 머뭅니다. 바꾸기 전에 결과를 예상해 보면 규칙을 이해했는지 확인할 수 있습니다.
 
-[다음 편](/blog/embedded/performance-engineering/part2-02-pipeline-stall)에도 `sum1`과 `sum4`가 나오지만 그쪽은 곱셈 없이 `double`을 더하는 루프입니다. 덧셈만 하는 `fadd`는 M2 Pro에서 한 칸이 약 3 cycle이라 여기의 4와 다릅니다.
+[다음 편](/blog/embedded/performance-engineering/part2-02-pipeline-stall)에도 `sum1`과 `sum4`가 나오지만 그쪽은 곱셈 없이 `double`을 더하는 루프입니다. 덧셈만 하는 `fadd`는 M2 Pro에서 사슬 한 단계가 약 3 cycle이라 여기의 4와 다릅니다.
 
 ### 정수 덧셈과 load의 사슬
 
@@ -203,7 +203,7 @@ load-chain     19.00   18.00   24.06 (24.01-24.42)  IPC 0.42
 load-free      12.00   11.00    2.85 (2.84-4.09)  IPC 3.51
 ```
 
-M2 Pro에서 정수 덧셈은 한 칸에 1 cycle, L1 캐시에 있는 load는 한 칸에 약 3 cycle입니다. 사슬을 풀면 덧셈은 약 4.4배, load는 8배 넘게 빨라집니다. `add-chain`의 IPC가 1보다 큰 것은 `subs`와 `b.ne`가 사슬에 걸리지 않아 함께 끝나기 때문입니다.
+M2 Pro에서 정수 덧셈은 사슬 한 단계에 1 cycle, L1 캐시에 있는 load는 한 단계에 약 3 cycle입니다. 사슬을 풀면 덧셈은 약 4.4배, load는 8배 넘게 빨라집니다. `add-chain`의 IPC가 1보다 큰 것은 `subs`와 `b.ne`가 사슬에 걸리지 않아 함께 끝나기 때문입니다.
 
 모델의 첫 열에서 두 덧셈은 똑같이 12 cycle입니다. 한 번에 하나씩만 시작하고 덧셈의 latency가 1이면 사슬이 있어도 잃을 것이 없습니다. **사슬을 풀어서 얻는 것은 코어의 폭과 latency가 정합니다.** Cortex-M4에서 이 점이 다시 나옵니다.
 
@@ -257,7 +257,7 @@ TRM은 Technical Reference Manual, SOG는 Software Optimization Guide입니다. 
 
 속도를 가르는 것은 다음 표입니다. FIR의 안쪽 루프에 쓰는 실수 곱셈 누적만, 출처가 latency와 throughput을 함께 적은 코어에서 뽑았습니다. Cortex-M4는 규칙이 달라 다음 절에서 따로 셉니다. M7은 이 글에서 본 문서에 명령별 값이 없어 넣지 않았으니 보드에서 잽니다.
 
-| 코어 | 명령 | 사슬 한 칸의 latency | cycle당 throughput | 합의 수 N |
+| 코어 | 명령 | 사슬 한 단계의 latency | cycle당 throughput | 합의 수 N |
 |---|---|---:|---:|---:|
 | Cortex-M55 | `VFMA` | 2 | 1 | 2 |
 | Cortex-A55 | `FMADD` | 4 | 2 | 8 |
@@ -467,8 +467,8 @@ add x2, x0, x3                     F  D  E  M  W
     fmadd	s0, s2, s4, s0
     ```
 
-    `s0`이 목적지이면서 입력입니다. 바퀴가 바뀌어도 이어지는 사슬입니다. `ldr x3, [x3]`처럼 주소가 이어지는 것도 사슬이고, 한 칸은 load의 latency입니다. `s1`~`s4`는 매번 새로 읽으니 사슬이 아닙니다.
-3. **세 한계를 계산합니다.** 사슬 한 칸의 latency와 throughput은 그 코어의 TRM이나 SOG에서 찾습니다.
+    `s0`이 목적지이면서 입력입니다. 바퀴가 바뀌어도 이어지는 사슬입니다. `ldr x3, [x3]`처럼 주소가 이어지는 것도 사슬이고, 한 단계는 load의 latency입니다. `s1`~`s4`는 매번 새로 읽으니 사슬이 아닙니다.
+3. **세 한계를 계산합니다.** 사슬 한 단계의 latency와 throughput은 그 코어의 TRM이나 SOG에서 찾습니다.
 4. **합의 수만 바꿔 잽니다.** 명령 수가 거의 같은 두 버전이어야 원인을 사슬로 좁힐 수 있습니다. Cortex-M에서는 DWT의 `CYCCNT`로([1-03](/blog/embedded/performance-engineering/part1-03-measurement)), Linux에서는 `perf stat -e cycles,instructions`로 잽니다. Cortex-M4에서 load가 쓴 추가 cycle만 보려면 [2-10](/blog/embedded/performance-engineering/part2-10-pmu#cortex-m-dwt의-8-bit-카운터)의 `DWT_LSUCNT`를 씁니다. Cortex-M0+에는 `CYCCNT`가 없어 SysTick 같은 타이머로 잽니다.
 
     카운터를 읽는 명령도 앞뒤 명령과 함께 파이프라인에 들어갑니다. 구간이 짧으면 경계의 몇 cycle이 결과를 좌우하므로, 빈 구간을 먼저 재서 빼거나 반복을 늘립니다.
