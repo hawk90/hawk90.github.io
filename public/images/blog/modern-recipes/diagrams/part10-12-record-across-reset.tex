@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  sec/.style={draw=absbord, line width=0.5pt, text=inkc, align=center, text width=3.1cm, minimum height=0.95cm, inner sep=2pt},
+  plain/.style={sec, fill=white},
+  init/.style={sec, fill=absfill},
+  rec/.style={sec, draw=hibord, fill=hifill, line width=0.9pt},
+  head/.style={font=\sffamily\bfseries, text=inkc, align=center},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  flow/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=1pt}
+]
+\foreach \x/\t in {0/{1. HardFault 핸들러}, 6.2/{2. 리셋 뒤 시작 코드}, 12.4/{3. main()}} {
+  \node[head] at (\x,1.0) {\t};
+}
+% column 1
+\node[plain] (s1) at (0,0) {스택};
+\node[rec]   (n1) at (0,-0.95) {\texttt{.noinit}\,: 기록 저장};
+\node[plain] (b1) at (0,-1.9) {\texttt{.bss}};
+\node[plain] (d1) at (0,-2.85) {\texttt{.data}};
+% column 2
+\node[plain] (s2) at (6.2,0) {스택};
+\node[rec]   (n2) at (6.2,-0.95) {\texttt{.noinit}\,: 그대로 둠};
+\node[init]  (b2) at (6.2,-1.9) {\texttt{.bss}\,: 0으로 채움};
+\node[init]  (d2) at (6.2,-2.85) {\texttt{.data}\,: Flash에서 복사};
+% column 3
+\node[plain] (s3) at (12.4,0) {스택};
+\node[rec]   (n3) at (12.4,-0.95) {\texttt{.noinit}\,: 기록 읽음};
+\node[plain] (b3) at (12.4,-1.9) {\texttt{.bss}};
+\node[plain] (d3) at (12.4,-2.85) {\texttt{.data}};
+\draw[flow] (n1.east) -- node[tag, above=2pt] {리셋 요청} (n2.west);
+\draw[flow] (n2.east) -- node[tag, above=2pt] {부팅 계속} (n3.west);
+\end{tikzpicture}
+\end{document}
