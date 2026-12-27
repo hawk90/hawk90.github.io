@@ -2,7 +2,7 @@
 title: "BSP 부트 시간 최적화 — Bootchart·initcall_debug·부팅 경로 측정"
 slug: "embedded/bsp/chapter15-boot-time-optimization"
 date: 2026-05-18T09:15:00
-description: "blame에서 1초 가까이 걸린 서비스를 껐는데 부팅은 왜 그대로일까요. 실제 부팅 기록으로 줄어들 시간을 미리 계산하고, 부트로더부터 앱까지 손댈 순서를 정합니다."
+description: "blame에서 1초 가까이 걸린 서비스를 끄면 부팅도 1초 빨라질까요. 실제 부팅 기록으로 줄어들 시간을 미리 계산하고, 부트로더부터 앱까지 손댈 순서를 정합니다."
 series: "BSP Development"
 seriesOrder: 15
 tags: [embedded, bsp, boot-time, optimization, sub-second]
@@ -16,9 +16,9 @@ topics: ["embedded"]
 
 ## 어떤 문제를 푸는가
 
-Debian을 올린 카메라 보드가 켜지고 첫 화면이 나올 때까지 15초가 걸립니다. `systemd-analyze blame`을 보니 `grub-common.service`가 0.9초를 씁니다. 필요 없는 서비스라 껐는데, 다시 재니 부팅 시간은 그대로입니다. 왜 그럴까요? 그리고 무엇을 꺼야 빨라질까요?
+Debian을 올린 카메라 보드가 켜지고 첫 화면이 나올 때까지 15초가 걸립니다. `systemd-analyze blame`을 보니 `grub-common.service`가 0.9초를 씁니다. 필요 없는 서비스라 끄려고 합니다. 그러면 부팅이 0.9초 빨라질까요? 아니라면 무엇을 꺼야 할까요?
 
-이 글은 부팅 기록 하나를 끝까지 따라가며 답합니다. [Ch 10](/blog/embedded/bsp/chapter10-first-boot)에서 QEMU로 돌린 TF-A v2.15.0 → U-Boot v2024.04 → Linux 6.12 `defconfig` → Debian 13 부팅입니다. QEMU가 CPU의 명령을 소프트웨어로 흉내 내므로(TCG) **초 단위의 값은 보드와 다릅니다.** 가져갈 것은 숫자를 읽고 고를 것을 정하는 방법입니다. 바꾼 뒤의 부팅은 다시 재지 않았으므로, 줄어드는 양은 모두 계산한 최대치입니다.
+이 글은 부팅 기록 하나를 끝까지 따라가며 답합니다. [Ch 10](/blog/embedded/bsp/chapter10-first-boot)에서 QEMU로 돌린 TF-A v2.15.0 → U-Boot v2024.04 → Linux 6.12 `defconfig` → Debian 13 부팅입니다. QEMU가 CPU의 명령을 소프트웨어로 흉내 내므로(TCG) **초 단위의 값은 보드와 다릅니다.** 가져갈 것은 숫자를 읽고 고를 것을 정하는 방법입니다. 서비스를 끄고 다시 재지는 않았으므로, 줄어드는 양은 모두 계산한 최대치입니다.
 
 ## 끝나는 때부터 정합니다
 
@@ -40,6 +40,13 @@ for raw in sys.stdin.buffer:
             start, prev = start or now, prev or now
             print(f"{now - start:8.3f} s  +{now - prev:7.3f}  {mark}", flush=True)
             prev = now
+```
+
+실행하기 전에 포트부터 맞춥니다. `raw -echo`를 빼면 보드가 보낸 글자를 PC가 되돌려 보낼 수 있고, U-Boot는 그것을 자동 부팅을 멈추는 키로 받습니다.
+
+```bash
+stty -F /dev/ttyUSB0 115200 raw -echo
+python3 bootstamp.py < /dev/ttyUSB0
 ```
 
 시각의 기준은 첫 줄이 나온 때입니다. 전원을 넣고 SPL의 첫 줄이 나올 때까지는 들어 있지 않으므로, 그 구간은 전원과 시리얼 신호를 오실로스코프로 함께 봅니다. 리셋 버튼이 아니라 전원을 끊었다 넣고, 첫 부팅은 뺍니다. 처음에는 키를 만들거나 파티션을 늘리는 일이 섞입니다. 여러 번 재서 가운데 값과 가장 느린 값을 함께 적습니다.
@@ -84,7 +91,7 @@ graphical.target @11.432s
               └─systemd-tmpfiles-setup.service @9.586s +565ms
 ```
 
-`blame`은 서비스마다 걸린 시간이고, `critical-chain`은 목표에 닿기까지 서로를 기다린 순서입니다. `@`는 시작한 때, `+`는 걸린 시간이고, 둘 다 사용자 공간이 시작된 때부터 셉니다. systemd는 서비스를 동시에 여러 개 띄웁니다. 다른 서비스와 나란히 돈 0.9초는 없애도 끝나는 때가 달라지지 않습니다. 요리로 치면 밥이 익는 30분 동안 국을 끓인 10분과 같습니다. 국을 안 끓여도 밥은 30분 뒤에 됩니다.
+`blame`은 서비스마다 걸린 시간이고, `critical-chain`은 목표에 닿기까지 서로를 기다린 순서입니다. `@`는 사용자 공간이 시작된 뒤 그 유닛이 시작하거나 활성화된 때이고, `+`는 시작을 마치는 데 걸린 시간입니다. 서비스가 그 뒤로 계속 돈 시간은 들어 있지 않습니다. systemd는 서비스를 동시에 여러 개 띄웁니다. 다른 서비스와 나란히 돈 0.9초는 없애도 끝나는 때가 달라지지 않습니다. 요리로 치면 밥이 익는 30분 동안 국을 끓인 10분과 같습니다. 국을 안 끓여도 밥은 30분 뒤에 됩니다.
 
 `critical-chain`의 마지막 1.8초를 그리면 무엇이 끝을 정하는지 보입니다.
 
@@ -94,30 +101,32 @@ graphical.target @11.432s
 
 | 끄려는 것 | `blame` | `critical-chain`에 | 줄어드는 최대치 |
 |---|---:|---|---:|
-| `grub-common.service` | 935 ms | 없음 | 0 |
+| `grub-common.service` | 935 ms | 없음 | 0(CPU가 남을 때) |
 | `unattended-upgrades.service` | 상위 8개에 없음 | 있음 | 33 ms |
-| `sysinit.target`보다 앞의 일 | | 있음 | 10.2초 가운데 일부 |
+| `sysinit.target`보다 앞의 일 | — | 있음 | 10.2초 가운데 일부 |
 
-`grub-common`은 길 위에 없습니다. 도입에서 끈 보람이 없던 까닭입니다. `unattended-upgrades`는 `multi-user.target` 바로 앞에 있어 범인처럼 보이지만, 그 앞의 `logind`가 끝난 때가 `10.544 + 0.854 = 11.398`초입니다. 없애도 11.431초가 11.398초로 33 ms 당겨질 뿐입니다. 정작 큰 몫은 10.176초에 닿은 `sysinit.target`보다 앞에 있고, 이것이 사용자 공간의 89%입니다.
+`grub-common`은 이 길에 보이지 않습니다. 잘린 앞쪽에 있을 가능성은 `head`를 빼고 확인합니다. 없다면 도입의 물음에는 0.9초를 기대할 수 없다고 답합니다. `unattended-upgrades`는 `multi-user.target` 바로 앞에 있어 범인처럼 보이지만, 그 앞의 `logind`가 끝난 때가 `10.544 + 0.854 = 11.398`초입니다. 없애도 11.431초가 11.398초로 33 ms 당겨질 뿐입니다. 정작 큰 몫은 10.176초에 닿은 `sysinit.target`보다 앞에 있고, 이것이 사용자 공간의 89%입니다.
 
 > ⚠️ 이 계산은 CPU가 남을 때 맞습니다. CPU가 꽉 차 있으면 길 밖의 서비스도 CPU를 나눠 쓰므로, 꺼서 조금 빨라질 수 있습니다. 필요 없는 서비스는 빼는 것이 맞지만, 그것으로 몇 초가 줄어든다고 약속하지는 않습니다.
 
-### 10초 앞은 디스크가 아니라 udev입니다
+### 10초 앞에서는 디스크보다 udev를 먼저 의심합니다
 
-`blame`의 첫 줄 `dev-vda1.device`는 6.8초입니다. 디스크가 느린 것처럼 보이지만, 커널 로그에는 `vda1`이 0.459초에 나타나고 0.667초에 root로 마운트되었습니다. 디스크는 systemd가 시작하기 전부터 쓰고 있었습니다. systemd의 `.device`는 장치가 생긴 때가 아니라 **udev가 그 장치를 처리하고 알려 준 때** 준비됩니다. 바로 아래 줄의 `systemd-udev-trigger.service`가 부팅 때 모든 장치의 이벤트를 다시 일으키는 서비스이고, 5.8초가 걸렸습니다.
+`blame`의 첫 줄 `dev-vda1.device`는 6.8초입니다. 디스크가 느린 것처럼 보이지만, 커널 로그에는 `vda1`이 0.459초에 나타나고 0.667초에 root로 마운트되었습니다. 디스크는 systemd가 시작하기 전부터 쓰고 있었습니다. systemd의 `.device`는 장치가 생긴 때가 아니라 **udev가 그 장치를 처리하고 알려 준 때** [준비됩니다](https://github.com/systemd/systemd/blob/v257/man/systemd.device.xml#L40-L46). 바로 아래 줄의 `systemd-udev-trigger.service`가 부팅 때 모든 장치의 이벤트를 다시 일으키는 서비스이고, 5.8초가 걸렸습니다.
 
-그래서 줄일 곳은 디스크 드라이버가 아니라 udev가 할 일의 양입니다. 제품에 없는 장치의 규칙과 모듈을 rootfs에 넣지 않습니다. 범용 Debian에서 하나씩 빼기보다 [Ch 16](/blog/embedded/bsp/chapter16-rootfs)처럼 필요한 것만 넣은 rootfs를 만드는 편이 빠릅니다. 누가 이 장치를 기다리는지는 `systemctl list-dependencies --before dev-vda1.device`로 봅니다.
+아직은 후보입니다. 위의 `critical-chain`은 9.586초에서 잘려 있어 udev가 정말 길 위에 있는지 보이지 않습니다. `head`를 빼고 다시 실행해 아래쪽에 `systemd-udev-trigger.service`나 `dev-vda1.device`가 나오는지 확인합니다.
+
+길 위에 있다면 줄일 곳은 디스크 드라이버가 아니라 udev가 할 일의 양입니다. 제품에 없는 장치의 규칙과 모듈을 rootfs에 넣지 않습니다. 범용 Debian에서 하나씩 빼기보다 [Ch 16](/blog/embedded/bsp/chapter16-rootfs)처럼 필요한 것만 넣은 rootfs를 만드는 편이 빠릅니다. 누가 이 장치를 기다리는지는 `systemctl list-dependencies --before dev-vda1.device`로 봅니다.
 
 ### 막대가 길면 기다린 것인지 일한 것인지 봅니다
 
-위 출력은 12줄에서 잘려 9.586초 앞이 보이지 않습니다. 전체는 그림으로 보는 편이 낫습니다.
+부팅 전체는 그림으로 보는 편이 낫습니다.
 
 ```bash
 systemd-analyze plot > boot.svg            # when each unit ran
 systemd-analyze critical-chain camera.service
 ```
 
-`plot`은 서비스가 언제 돌았는지만 그립니다. 그동안 CPU가 바빴는지는 `systemd-bootchart`가 보여 줍니다. 커널 명령줄에 `init=/usr/lib/systemd/systemd-bootchart`를 주면 진짜 init을 띄운 뒤 옆에서 CPU와 디스크 사용량을 [기본 20초 동안 모아 SVG로 남깁니다](https://github.com/systemd/systemd-bootchart/blob/main/man/systemd-bootchart.xml). Buildroot에도 `systemd-bootchart` 패키지가 있습니다.
+`plot`은 서비스가 언제 돌았는지만 그립니다. 그동안 CPU가 바빴는지는 `systemd-bootchart`가 보여 줍니다. 커널 명령줄에 `init=/usr/lib/systemd/systemd-bootchart`를 주면 진짜 init을 띄운 뒤 옆에서 CPU와 디스크 사용량을 [기본 20초 동안 모아 SVG로 남깁니다](https://github.com/systemd/systemd-bootchart/blob/main/man/systemd-bootchart.xml). Buildroot에도 `systemd-bootchart` 패키지가 있습니다. 커널에는 [`CONFIG_SCHEDSTATS`](https://github.com/systemd/systemd-bootchart/blob/main/README)가 필요한데, arm64 `defconfig`에는 꺼져 있으므로 먼저 켭니다.
 
 - CPU가 바쁘면 일을 줄입니다. 서비스를 빼거나, 부팅 뒤로 미룹니다.
 - CPU도 디스크도 놀면 무언가를 기다리는 중입니다. 장치의 펌웨어 적재, 네트워크 연결, 정해진 시간의 `sleep`을 찾습니다.
@@ -201,7 +210,7 @@ Accumulated time:
                  9,856  dm_r
 ```
 
-이 표는 이름을 그대로 믿으면 틀리게 읽습니다. `eth_common_init` 앞의 67 ms는 네트워크 초기화가 아닙니다. 이 함수는 [첫 줄에서 표시를 남기므로](https://github.com/u-boot/u-boot/blob/v2024.04/net/eth_common.c#L32-L34), 67 ms는 그 **앞**에서 플래시를 찾고 환경 변수를 읽고 콘솔을 여는 데 쓴 시간입니다. `cli_loop` 앞의 211 ms에는 사람이 키를 누른 시간이 섞였습니다. 더 잘게 나누려면 사이의 함수에 `bootstage_mark_name()`을 넣습니다. `CONFIG_BOOTSTAGE_FDT`를 켜면 이 기록이 커널에 넘기는 DT에도 들어가, 콘솔이 없는 보드에서도 부팅한 뒤에 읽을 수 있습니다.
+이 표는 이름을 그대로 믿으면 틀리게 읽습니다. `eth_common_init` 앞의 67 ms는 네트워크 초기화가 아닙니다. 이 함수는 [첫 줄에서 표시를 남기므로](https://github.com/u-boot/u-boot/blob/v2024.04/net/eth_common.c#L32-L34), 67 ms는 그 **앞**에서 플래시를 찾고 환경 변수를 읽고 콘솔을 여는 데 쓴 시간입니다. `cli_loop` 앞의 211 ms에는 `usb_start` 표시 뒤에 USB 장치를 찾은 시간과, 사람이 키를 눌러 자동 부팅을 멈출 때까지의 시간이 섞였습니다. 더 잘게 나누려면 사이의 함수에 `bootstage_mark_name()`을 넣습니다. `CONFIG_BOOTSTAGE_FDT`를 켜면 이 기록이 커널에 넘기는 DT에도 들어가, 콘솔이 없는 보드에서도 부팅한 뒤에 읽을 수 있습니다.
 
 커널을 읽는 시간은 압축으로 줄일 수 있습니다. arm64 커널은 스스로 압축을 풀지 못하므로 푸는 시간은 부트로더가 냅니다. [Ch 8](/blog/embedded/bsp/chapter08-kernel-config)의 `Image`는 38.2 MB, `Image.gz`는 13.9 MB라 24.4 MB를 덜 읽습니다. 압축을 푸는 시간이 아래 값보다 짧을 때만 이득입니다.
 
@@ -211,7 +220,7 @@ Accumulated time:
 | 90 MB/s | 0.27 s |
 | 250 MB/s | 0.10 s |
 
-빠른 eMMC일수록 압축이 손해가 되기 쉽습니다. 보드에서는 U-Boot의 `CONFIG_CMD_TIME`을 켜고 `time load ...`와 `time unzip ...`으로 두 값을 잽니다. `Image.lz4`나 `Image.zst`도 같은 방법으로 비교합니다.
+빠른 eMMC일수록 압축이 손해가 되기 쉽습니다. 보드에서는 U-Boot의 `CONFIG_CMD_TIME`을 켜고 `time load ...`와 `time unzip ...`으로 두 값을 잽니다. `unzip`은 gzip만 풉니다. v2024.04에는 zstd를 푸는 명령이 따로 없으므로, 다른 압축은 FIT에 넣어 `bootm` 전체의 시간으로 비교합니다.
 
 U-Boot를 통째로 건너뛰는 방법은 Falcon mode입니다. SPL이 커널을 바로 띄웁니다. 대신 U-Boot가 하던 슬롯 선택과 복구 메뉴도 함께 사라집니다. DT는 U-Boot로 미리 고쳐 저장해 둔 것을 쓰므로, [Ch 14](/blog/embedded/bsp/chapter14-thermal-watchdog)에서 본 온도 trip도 그 DT를 만든 칩의 등급으로 굳습니다. 커널이 뜨지 않을 때 U-Boot로 돌아가는 조건은 보드 코드로 직접 만들어야 하므로 마지막에 검토합니다. 만드는 과정은 [Bootloader Ch 5](/blog/embedded/bootloader/chapter05-falcon-mode)에 있습니다.
 
@@ -263,7 +272,7 @@ exec switch_root /newroot /sbin/init
 ## 정리
 
 - 끝나는 때는 제품의 첫 동작으로 정하고, 앱이 찍은 한 줄까지 같은 시계로 잽니다.
-- `blame`은 걸린 시간이고 `critical-chain`은 끝을 정한 길입니다. 이 기록에서 `grub-common`은 0.9초를 썼지만 끝을 당기지 못합니다.
+- `blame`은 걸린 시간이고 `critical-chain`은 끝을 정한 길입니다. 0.9초를 쓴 서비스라도 길 위에 없으면 줄어들 시간은 0으로 계산됩니다.
 - `.device`가 늦은 것은 장치가 아니라 udev가 늦은 것일 수 있습니다. 커널 로그의 시각과 맞춰 봅니다.
 - 실물에서는 QEMU에 보이지 않던 `bootdelay`와 시리얼 출력 시간을 먼저 계산합니다.
 
