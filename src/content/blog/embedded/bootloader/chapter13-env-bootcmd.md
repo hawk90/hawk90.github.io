@@ -278,7 +278,7 @@ Failed to load '/boot/missing'
 rc=0
 ```
 
-각 경로 안에서는 `load ... && load ... && booti ...`처럼 `&&`로 묶습니다. `;`로 이으면 앞의 `load`가 실패해도 `booti`가 실행되어, 메모리에 남아 있던 옛 kernel을 부팅할 수 있습니다.
+각 경로 안에서는 `load ... && load ... && booti ...`처럼 `&&`로 묶습니다. `;`로 이으면 앞의 `load`가 실패해도 `booti`가 실행되어, 메모리에 남아 있던 옛 kernel을 부팅할 수 있습니다. `&&`와 `||`를 한 줄에 섞지는 않습니다. 기본 해석기에서는 앞이 실패해도 `||` 뒤가 실행되지 않으므로, 위처럼 변수로 나누고 `run`으로 잇습니다. 확인한 과정은 [Modern Embedded Recipes 7-02](/blog/embedded/modern-recipes/part7-02-uboot-usage#한-줄에-풀어-쓰면-넘어가지-않습니다)에 있습니다.
 
 ### `boot.scr`는 헤더가 있어야 합니다
 

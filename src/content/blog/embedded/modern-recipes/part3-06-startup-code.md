@@ -399,11 +399,11 @@ arm-none-eabi-nm startup.elf | grep ' _sidata$'            # must equal the LMA
 ```text
 Contents of section .data:
  20000000 3412ed5e                             4..^            
-  4 .data         00000004  20000000  080002d8  00002000  2**2
+  3 .data         00000004  20000000  080002d8  00002000  2**2
 080002d8 A _sidata
 ```
 
-LMA(Load Memory Address)는 초기값이 저장된 플래시 주소입니다. `_sidata`가 이 값과 다르면 링커 스크립트가 틀렸습니다. 예를 들어 `_sidata = LOADADDR(.data);` 대신 `_sidata = _etext;`라고 적으면 이 예제에서는 `0x08000218`이 됩니다. 그 자리에 있는 `.rodata`가 변수로 복사되지만 링크 경고는 나오지 않습니다.
+LMA(Load Memory Address)는 초기값이 저장된 플래시 주소입니다. `_sidata`가 이 값과 다르면 링커 스크립트가 틀렸습니다. 예를 들어 `_sidata = LOADADDR(.data);`를 `_sidata = ADDR(.data);`로 잘못 적으면 저장 주소가 아니라 실행 주소인 `0x20000000`이 됩니다. RAM의 값을 제자리에 다시 쓸 뿐이라 플래시의 초기값은 오지 않습니다. 그래도 링커는 아무 말도 하지 않습니다.
 
 두 주소가 같다면 보드에서 디버거로 `.data` 복사가 끝난 직후를 봅니다.
 
