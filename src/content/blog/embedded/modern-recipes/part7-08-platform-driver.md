@@ -449,7 +449,7 @@ Segmentation fault
 - remove는 devres 해제 전에 불립니다. devm이 모르는 하드웨어 정리만 여기에 둡니다.
 - 로드 뒤 성공 여부는 `/sys/bus/platform/drivers/<name>/`의 symlink로, defer는 `devices_deferred`로 판정합니다.
 
-Runtime PM(`pm_runtime_enable`과 get/put 경로)은 [BSP Power Management](/blog/embedded/bsp/chapter13-power-management)의 'Runtime PM — 디바이스별 dynamic suspend' 절에서 다룹니다.
+Runtime PM(`pm_runtime_enable`과 get/put 경로)은 [BSP 13장의 runtime PM 절](/blog/embedded/bsp/chapter13-power-management#장치가-한가할-때-runtime-pm)에서 다룹니다.
 
 다음 편은 **mmap 4가지 모드**입니다. 이 글의 driver는 레지스터를 커널 안에서만 매핑했는데, 다음 편은 user space 쪽 mmap 모드를 다루고 'UIO에서 장치 영역 mmap' 절에서 장치 영역을 user space에 매핑하는 경우를 봅니다.
 

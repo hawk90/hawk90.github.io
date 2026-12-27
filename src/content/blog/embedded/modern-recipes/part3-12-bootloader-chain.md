@@ -291,7 +291,7 @@ i.MX8MM에서 BootROM의 확인 기능은 HAB(High Assurance Boot)이고, fuse�
 - 부팅할 때마다 `bootcount`가 1 늘고, `bootlimit`을 넘으면 `bootcmd` 대신 `altbootcmd`를 실행합니다. `altbootcmd`가 없으면 이전 버전으로 돌아가지 않고 U-Boot 프롬프트에 머뭅니다.
 - `bootlimit`을 정하지 않으면 이 기능은 꺼져 있습니다.
 - 부팅에 성공했을 때 `bootcount`를 0으로 돌리는 일은 Linux 쪽 프로그램이 해야 합니다.
-- 횟수를 환경 변수에 저장하면(`CONFIG_BOOTCOUNT_ENV`) `upgrade_available`이 1일 때만 저장합니다. 업데이트 직후에만 1로 둡니다.
+- 횟수를 환경 변수에 저장하면(`CONFIG_BOOTCOUNT_ENV`) `upgrade_available`이 0이 아닐 때만 저장합니다. 업데이트 직후에만 1로 둡니다.
 
 어느 쪽으로 부팅할지 바꾸는 일은 `altbootcmd`에 직접 적습니다. 다음은 `qemu_arm64_defconfig`에 위 두 설정을 더한 U-Boot에서 kernel 대신 `echo`로 A와 B를 표시한 예입니다. 환경 변수를 저장하도록 QEMU에 두 번째 flash(`-drive if=pflash,unit=1,format=raw,file=env.img`)를 붙였습니다.
 
