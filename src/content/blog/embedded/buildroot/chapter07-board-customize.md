@@ -446,6 +446,6 @@ overlay는 `output/target/`에 *덮어쓰기만* 합니다. overlay에서 파일
 - [Ch 6: 외부 트리 — BR2_EXTERNAL](/blog/embedded/buildroot/chapter06-br2-external)
 - [Ch 8: 출력 파일시스템 — initramfs, squashfs, ext4, cpio](/blog/embedded/buildroot/chapter08-filesystems)
 - [Ch 10: 실전 — BeagleBone Black 시스템 처음부터 끝까지](/blog/embedded/buildroot/chapter10-real-board)
-- [Ch 15: post-build·post-image 심화](/blog/embedded/buildroot/chapter15-post-build-deep) — post-fakeroot와 fakeroot 한계
+- [Ch 15: post-build·post-image 심화](/blog/embedded/buildroot/chapter15-post-build-deep) — 세 스크립트가 각각 어느 사본을 고치는지, 완성된 이미지 검사, FIT 서명
 - [원문 — Buildroot Manual: Customizing the generated target filesystem](https://buildroot.org/downloads/manual/manual.html#rootfs-custom)
 - [genimage README](https://github.com/pengutronix/genimage)

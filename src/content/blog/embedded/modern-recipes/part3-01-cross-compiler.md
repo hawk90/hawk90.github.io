@@ -284,7 +284,7 @@ GCC의 C++ 기본 언어 모드는 버전마다 다릅니다. GCC "C++ Standards
 
 ## 관련 항목
 
-- [3-02: 컴파일 4단계](/blog/embedded/modern-recipes/part3-02-compile-pipeline)
+- [3-02: 컴파일 4단계](/blog/embedded/modern-recipes/part3-02-compile-pipeline) — 오류 메시지를 보고 어느 단계의 문제인지 가르기
 - [3-06: 스타트업 코드 분석](/blog/embedded/modern-recipes/part3-06-startup-code)
 - [3-11: Make와 CMake (cross-compile)](/blog/embedded/modern-recipes/part3-11-make-cmake-cross)
 - 더 깊이 — [Embedded C++ for Real Systems: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags)

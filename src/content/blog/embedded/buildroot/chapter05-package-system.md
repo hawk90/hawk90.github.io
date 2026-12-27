@@ -402,7 +402,7 @@ Python 패키지는 어떤 도구로 빌드할지 `_SETUP_TYPE`에 반드시 적
 ## 관련 항목
 
 - [Ch 3: Kconfig 설정 — menuconfig와 defconfig](/blog/embedded/buildroot/chapter03-kconfig)에서 `.config`와 defconfig의 관계를 봅니다.
-- [Ch 9: 새 패키지 작성 — autotools, cmake, python](/blog/embedded/buildroot/chapter09-new-package)에서 실제 패키지를 추가하고 hash와 패치를 시험합니다.
+- [Ch 9: 새 패키지 작성 — autotools, cmake, python](/blog/embedded/buildroot/chapter09-new-package)에서 소스를 읽어 `.mk`를 채우고, 빌드가 성공해도 빠지는 기능을 찾습니다.
 - [BSP Development Ch 12: 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add)는 프로그램이 아니라 커널 드라이버가 필요한지 판단할 때 봅니다.
 - [Buildroot Manual — Adding new packages to Buildroot](https://buildroot.org/downloads/manual/manual.html#adding-packages)
 - [Buildroot 2026.02.3의 `package/pkg-generic.mk`](https://gitlab.com/buildroot.org/buildroot/-/blob/2026.02.3/package/pkg-generic.mk)
