@@ -8,12 +8,15 @@
 \begin{document}
 \input{../../../_design.tex}
 \begin{tikzpicture}[blog]
-\node[font=\sffamily\bfseries, anchor=south] at (1,5.3) {Example divider: nominal gain 2};
-\draw (0,4.5) node[above] {Battery input}
+\draw (0,4.5) node[above] {배터리 + (3.0--4.2 V)}
   -- (0,4) to[R] (0,2.5) coordinate (tap)
   to[R] (0,1) -- (0,0.5) node[ground]{};
-\draw (tap) -- (2,2.5) node[right] {ADC GPIO0};
-\node[anchor=west] at (0.6,3.25) {R1: 100 kOhm};
-\node[anchor=west] at (0.6,1.75) {R2: 100 kOhm};
+\draw (tap) -- (4.6,2.5) node[right] {GPIO0 (ADC1\_CH0)};
+\draw (3,2.5) to[C] (3,1) -- (3,0.5) node[ground]{};
+\fill (tap) circle (1.6pt) (3,2.5) circle (1.6pt);
+\node[anchor=east] at (-0.4,3.25) {R1 100 kΩ};
+\node[anchor=east] at (-0.4,1.75) {R2 100 kΩ};
+\node[anchor=west] at (3.4,1.75) {C 100 nF};
+\node[anchor=south] at (2.4,2.65) {1.5--2.1 V};
 \end{tikzpicture}
 \end{document}
