@@ -6,43 +6,30 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
+% Sources: U-Boot v2024.04 lib/efi_loader/efi_bootmgr.c
+%   efi_bootmgr_load(), try_load_entry(); efi_var_file.c; efi_load_initrd.c
 \begin{tikzpicture}[blog,
-  box/.style={cls, minimum width=28mm, minimum height=10mm, font=\sffamily\small}
+  stp/.style={cls, minimum width=44mm, text width=40mm, minimum height=16mm, inner sep=4pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center}
 ]
+\node[stp, draw=hibord, fill=hifill] (nx) at (0,0)
+  {\textbf{BootNext}\\[2pt]있으면 지우고\\[2pt]그 번호를 한 번 시도};
+\node[stp, draw=hibord, fill=hifill] (od) at (0,-3.6)
+  {\textbf{BootOrder}\\[2pt]적힌 번호를\\[2pt]앞에서부터 시도};
+\node[stp, draw=absbord, fill=absfill] (op) at (7.2,-1.8)
+  {\textbf{Boot\#\#\#\#}\\[2pt]파일 경로, initrd 경로,\\[2pt]넘길 문자열};
+\node[stp, draw=prpbord, fill=prpfill] (st) at (14.4,-1.8)
+  {\textbf{EFI 프로그램}\\[2pt]커널의 EFI stub이\\[2pt]initrd와 DTB를 받음};
+\node[stp, draw=clibord, fill=clifill] (kn) at (14.4,-5.4)
+  {\textbf{Linux 커널}};
+\node[stp, draw=warnbord, fill=warnfill] (ml) at (0,-7.2)
+  {\textbf{프롬프트로 돌아옴}\\[2pt]\texttt{Cannot load any image}};
 
-% Title
-\node[font=\sffamily\bfseries] at (2.5, 5.5) {U-Boot EFI 부트 흐름};
-
-% Left column - Traditional
-\node[font=\sffamily\small\bfseries, text=mutec] at (-2, 4.5) {Traditional};
-\node[box, draw=absbord, fill=absfill] (uboot1) at (-2, 3.2) {U-Boot};
-\node[box, draw=impbord, fill=impfill] (booti) at (-2, 1.6) {booti};
-\node[box, draw=clibord, fill=clifill] (kernel1) at (-2, 0) {Linux Kernel};
-
-\draw[arr] (uboot1) -- (booti);
-\draw[arr] (booti) -- (kernel1);
-
-% Right column - EFI
-\node[font=\sffamily\small\bfseries, text=mutec] at (7, 4.5) {EFI Boot};
-\node[box, draw=absbord, fill=absfill] (uboot2) at (7, 3.2) {U-Boot};
-\node[box, draw=hibord, fill=hifill] (efi) at (7, 1.6) {EFI Loader};
-\node[box, draw=prpbord, fill=prpfill] (stub) at (7, 0) {vmlinuz.efi};
-\node[box, draw=clibord, fill=clifill] (kernel2) at (7, -1.6) {Linux Kernel};
-
-\draw[arr] (uboot2) -- (efi);
-\draw[arr] (efi) -- node[right, font=\sffamily\tiny] {bootefi} (stub);
-\draw[arr] (stub) -- (kernel2);
-
-% Center - comparison
-\node[font=\sffamily\scriptsize, text=mutec, text width=32mm, align=center] at (2.5, 1.6) {EFI Boot Services\\[2pt]Console, Block I/O\\[2pt]Variable Storage};
-
-% Divider
-\draw[draw=gridc, line width=0.5pt, dashed] (2.5, 4.8) -- (2.5, -2.2);
-
-% Benefits
-\node[font=\sffamily\footnotesize, text=mutec, align=left, anchor=north west] at (-3, -2.8) {%
-EFI 장점: distro ISO 직접 부팅, GRUB/systemd-boot 호환\\[2pt]
-EBBR 표준으로 ARM64 배포판 통합 가능};
-
+\draw[flow] (nx.east) -- node[lab, above right=0mm and -4mm]{있음} (op.north west);
+\draw[flow] (nx) -- node[lab, left=1mm]{없거나\\[2pt]읽기 실패} (od);
+\draw[flow] (od.east) -- (op.south west);
+\draw[alt] (od) -- node[lab, left=1mm]{모두 읽기 실패} (ml);
+\draw[flow] (op) -- node[lab, above]{파일을 읽어\\[2pt]실행} (st);
+\draw[flow] (st) -- node[lab, left=1mm]{Boot Services 종료} (kn);
 \end{tikzpicture}
 \end{document}
