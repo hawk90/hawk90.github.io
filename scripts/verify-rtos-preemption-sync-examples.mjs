@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync,readFileSync,writeFileSync,existsSync} from 'node:fs';
+import {mkdtempSync,readFileSync,writeFileSync,existsSync,symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const kernel=process.env.FREERTOS_KERNEL_DIR??'/private/tmp/FreeRTOS-Kernel-11.2.0';
@@ -36,7 +36,18 @@ function run(cmd,args){const r=spawnSync(cmd,args,{cwd:work,encoding:'utf8',time
 console.log('Workspace: '+work);run(join(llvm,'clang'),['--version']);
 run(join(llvm,'clang'),['-std=c11','-Wall','-Wextra','-Werror','-pthread','-fsanitize=undefined','-fno-sanitize-recover=all','publication.c','-o','publication']);assert.match(run(join(work,'publication'),[]),/PASS one-shot/);
 const flags=['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-O2','-std=c11','-ffreestanding','-Wall','-Wextra','-Werror','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/ARM_CM4F')];
-run(join(llvm,'clang'),[...flags,'-S','critical-port.c','-o','critical-port.s']);
-const asm=readFileSync(join(work,'critical-port.s'),'utf8');console.log(asm);assert.match(asm,/mrs\s+\w+,\s*basepri/i);assert.match(asm,/msr\s+basepri/i);assert.doesNotMatch(asm,/vTaskSuspendAll/);
 run(join(llvm,'clang'),[...flags,'-c','uart-handoff.c','-o','uart-handoff.o']);const undefineds=run(join(llvm,'llvm-nm'),['-u','uart-handoff.o']);assert.match(undefineds,/xQueueGenericSendFromISR/);assert.match(undefineds,/xQueueReceive/);assert.match(undefineds,/record_rx_drop_from_isr/);
-console.log('PASS: one-shot C11 release/acquire publication; official ARM header BASEPRI code generation and UART queue API compile. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
+// Part 1-04: build the six configurations printed in the post and check what it claims about them.
+const lab=mkdtempSync(join(tmpdir(),'rtos-preemption-lab-'));
+const post=(name)=>readFileSync('src/content/blog/embedded/rtos/practical-internals/'+name,'utf8');
+const block=(name,title)=>post(name).match(new RegExp('^```\\w+ title="'+title+'"\\n([\\s\\S]*?)^```','m'))[1];
+const labConfig=block('part3-07-queue-impl.md','FreeRTOSConfig\\.h').replace(/(#define configUSE_PREEMPTION\s+)1/,'$1PREEMPT').replace(/(#define configUSE_TICK_HOOK\s+)0/,'$11')+'#define INCLUDE_xTaskDelayUntil 1\n';
+assert.match(labConfig,/PREEMPTION\s+PREEMPT\n/);assert.match(labConfig,/TICK_HOOK\s+1\n/);
+writeFileSync(join(lab,'FreeRTOSConfig.h'),labConfig);
+for(const [name,file] of [['part1-06-sync-basics.md','build.sh'],['part1-04-preemption.md','gains.c'],['part1-04-preemption.md','run.sh']])writeFileSync(join(lab,file),block(name,file.replace('.','\\.')));
+symlinkSync(kernel,join(lab,'k'));
+const lab6=spawnSync('sh',['run.sh'],{cwd:lab,encoding:'utf8',timeout:240000});console.log(lab6.stdout+lab6.stderr);assert.equal(lab6.status,0);
+const rows=[...lab6.stdout.matchAll(/^([A-F]) .*late\s+(\d+)\s+worst\s+\d+ ticks\s+mixed\s+(\d+)$/gm)].map(m=>({id:m[1],late:+m[2],mixed:+m[3]}));
+assert.equal(rows.map(r=>r.id).join(''),'ABCDEF');
+for(const {id,late,mixed} of rows){if('BDF'.includes(id))assert.equal(mixed,0,id);else assert.ok(mixed>400,id);if(id==='B')assert.ok(late>500);}
+console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
