@@ -210,42 +210,13 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
 | **`BR2_PER_PACKAGE_DIRECTORIES`** | 의존성 검증 job에만 | 속도 이득 5.5%, 디스크 +1.3 GB, 매뉴얼상 experimental |
 | **`output/`** | 같은 runner에서만 | 변경 없는 재빌드는 16초대지만, 다른 commit 사이에서는 무엇을 다시 빌드할지 Buildroot가 추적하지 않음 |
 
-### GitHub Actions 예
+### CI 설정으로 옮길 때
 
-```yaml
-- name: Cache dl/
-  uses: actions/cache@v6
-  with:
-    path: dl/
-    key: buildroot-dl-${{ hashFiles('configs/freescale_imx8mpevk_defconfig') }}
-    restore-keys: buildroot-dl-
+실제 GitLab·GitHub 설정은 [Ch 19](/blog/embedded/buildroot/chapter19-cicd)에 있습니다. 여기서는 이 장의 측정과 이어지는 세 가지만 봅니다.
 
-- name: Cache ccache
-  uses: actions/cache@v6
-  with:
-    path: ccache/
-    key: buildroot-ccache-${{ github.ref }}-${{ github.sha }}
-    restore-keys: |
-      buildroot-ccache-${{ github.ref }}-
-      buildroot-ccache-
-
-- name: Build
-  env:
-    BR2_CCACHE_DIR: ${{ github.workspace }}/ccache
-  run: |
-    make freescale_imx8mpevk_defconfig
-    echo "BR2_CCACHE=y" >> .config
-    make olddefconfig
-    make
-```
-
-`restore-keys`의 fallback이 핵심입니다. actions/cache README는 `restore-keys`를 "used for restoring stale cache if no cache hit occurred for key"로 설명하고, `tips-and-workarounds.md`는 캐시가 "immutable and cannot be updated"라서 매번 새로 저장하려면 run마다 고유한 key와 `restore-keys`를 함께 쓰라고 적습니다. ccache key에 `github.sha`를 넣은 이유가 그것입니다.
-
-ccache의 위치는 `BR2_CCACHE_DIR`로 직접 정했습니다. 기본값인 `$(HOME)/.buildroot-ccache`를 그대로 두면, 컨테이너 안에서 빌드할 때 `HOME`이 달라져 캐시 단계가 저장하는 디렉터리와 빌드가 쓰는 디렉터리가 어긋날 수 있습니다. 컨테이너를 쓴다면 이 변수가 안까지 전달되는지도 확인합니다.
-
-캐시가 보이는 범위에도 제한이 있습니다. GitHub 문서에 따르면 PR(Pull Request) 작업이 저장한 캐시는 그 PR에서만 복원할 수 있고, 다른 PR은 기본 브랜치가 저장한 캐시를 씁니다. 그래서 `main`에 push할 때도 이 workflow를 돌려야 새 PR이 채워진 캐시로 시작합니다.
-
-이 workflow는 이 장에서 GitHub에서 실행하지 않았고, 형식은 위 두 문서를 따랐습니다. [Ch 19](/blog/embedded/buildroot/chapter19-cicd)에서 CI 전략을 더 다룹니다.
+- **ccache는 defconfig에서 켭니다.** 본체의 defconfig를 그대로 쓴다면 `.config`에 `BR2_CCACHE=y`를 더하고 `make olddefconfig`를 실행합니다. 캐시 디렉터리만 정하면 ccache는 켜지지 않습니다.
+- **위치는 `BR2_CCACHE_DIR`로 직접 정합니다.** 기본값은 `$(HOME)/.buildroot-ccache`입니다. 컨테이너 안에서는 `HOME`이 달라져, CI가 저장하는 디렉터리와 빌드가 쓰는 디렉터리가 어긋날 수 있습니다.
+- **ccache의 key에는 브랜치를 넣을 수 있습니다.** GitHub라면 `github.ref`를 앞에 두고, `restore-keys`에 같은 브랜치의 캐시와 전체 캐시를 차례로 적습니다. 커널 버전이 다른 브랜치를 오가도 자기 브랜치의 캐시를 먼저 찾습니다.
 
 ## 흔한 실수
 
