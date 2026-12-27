@@ -24,7 +24,7 @@ SysTick 인터럽트가 `xTaskIncrementTick()`을 부르고, 이 함수가 `pdTR
 
 ### IRQ Preemption
 
-Cortex-M 포트의 `portYIELD_FROM_ISR(x)`는 `portEND_SWITCHING_ISR(x)`이고, x가 `pdFALSE`가 아니면 ICSR(0xE000ED04)에 PENDSVSET bit를 씁니다([`ARM_CM3/portmacro.h` L98-L111](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h#L98-L111)). 호출 지점에서 곧바로 task를 실행하는 함수가 아닙니다. 현재 ISR과 그보다 우선순위가 높은 예외가 모두 끝난 뒤, 가장 낮은 우선순위인 PendSV가 tail-chain으로 들어와 context를 바꿉니다(DDI 0403E.b B1.5.12).
+Cortex-M 포트의 `portYIELD_FROM_ISR(x)`는 `portEND_SWITCHING_ISR(x)`이고, x가 `pdFALSE`가 아니면 ICSR(0xE000ED04)에 PENDSVSET bit를 씁니다([`ARM_CM3/portmacro.h` L98-L111](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h#L98-L111)). 호출 지점에서 곧바로 task를 실행하는 함수가 아닙니다. 현재 ISR과 그보다 우선순위가 높은 예외가 모두 끝난 뒤, 가장 낮은 우선순위인 PendSV가 tail-chain으로 들어와 context를 바꿉니다(DDI 0403E.e B1.5.12).
 
 ISR이 *higher-priority task를 깨우면* (`xSemaphoreGiveFromISR` 등) 두 번째 인자 `xHigherPriorityTaskWoken`이 `pdTRUE`가 됩니다. 이 값을 `portYIELD_FROM_ISR`에 넘기느냐에 따라 결과가 다릅니다. 아래는 우선순위 1의 `lo`가 TIMER0 IRQ를 pending시키고, ISR이 우선순위 3의 `hi`가 기다리는 세마포어를 주는 실험입니다. `lo`는 IRQ 직후 `hi`가 이미 돌았는지 확인합니다.
 
@@ -137,7 +137,7 @@ FreeRTOS V11.2.0 Cortex-M3/M4F 포트의 `taskENTER_CRITICAL()`은 `vPortEnterCr
 ISR은 *task가 아닙니다*. 단순히 *현재 task를 잠시 빼앗는* 코드입니다. ISR 도중에는 다음 규칙이 적용됩니다.
 
 - task 전환을 하지 않습니다. PendSV가 가장 낮은 우선순위라 모든 ISR이 끝나야 들어옵니다.
-- 다른 ISR이 *더 높은 priority*면 nested IRQ가 가능합니다(DDI 0403E.b B1.5.4).
+- 다른 ISR이 *더 높은 priority*면 nested IRQ가 가능합니다(DDI 0403E.e B1.5.4).
 - ISR이 task를 깨우고 `portYIELD_FROM_ISR(pdTRUE)`를 부르면, ISR이 끝난 직후 PendSV가 tail-chain으로 실행되어 전환합니다.
 
 ```c
@@ -277,7 +277,7 @@ arm-none-eabi-gcc 16.2.0의 출력입니다.
 - [ARM_CM3 portmacro.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h): `portEND_SWITCHING_ISR`(L98), `vPortRaiseBASEPRI`(L212)
 - [ARM_CM4F port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c), [portmacro.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/portmacro.h): 같은 BASEPRI·PendSV 규약
 - [tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c): `xTaskIncrementTick`의 전환 조건(L4826, L4861)
-- ARM DDI 0403E.b B1.5.4(우선순위와 선점), B1.5.12(tail-chaining)
+- ARM DDI 0403E.e B1.5.4(우선순위와 선점), B1.5.12(tail-chaining)
 
 QEMU 실행 결과는 icount 가상 시간 기준입니다. 순서와 tick 단위 결과는 커널 코드에서 나오지만, cycle 수와 latency의 절댓값은 실제 보드에서 다시 재야 합니다.
 
