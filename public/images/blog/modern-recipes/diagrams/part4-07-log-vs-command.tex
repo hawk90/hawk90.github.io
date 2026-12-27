@@ -1,0 +1,54 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+% x scale: 3 cm = 1 ms, x = 0 is the tick at 20 ms
+\begin{tikzpicture}[blog,
+  lbl/.style={anchor=east, text=inkc},
+  ttl/.style={anchor=west, text=inkc, font=\sffamily\small\bfseries},
+  ctl/.style={draw=absbord, fill=absfill, line width=0.5pt},
+  wri/.style={draw=hibord, fill=hifill, line width=0.5pt},
+  got/.style={draw=okbord, fill=okfill, line width=0.4pt},
+  los/.style={draw=warnbord, fill=warnfill, line width=0.4pt}
+]
+% ---- polling ----
+\node[ttl] at (0,2.5) {폴링: 40바이트를 다 넘길 때까지 돌아오지 않음};
+\node[lbl] at (-0.3,1.4) {\texttt{main()}};
+\draw[wri] (0.15,1.05) rectangle (10.05,1.75);
+\node at (5.1,1.4) {\texttt{uart\_write()} 3.30 ms};
+\draw[ctl] (0,1.05) rectangle (0.15,1.75);
+\foreach \x in {10.05,10.3,10.55} \draw[ctl] (\x,1.05) rectangle (\x+0.15,1.75);
+\draw[ctl] (12,1.05) rectangle (12.15,1.75);
+\node[lbl] at (-0.3,0.3) {받는 명령};
+\draw[got] (0.60,0) rectangle (0.86,0.6);
+\foreach \i in {1,...,8} \draw[los] (0.60+\i*0.26,0) rectangle (0.86+\i*0.26,0.6);
+\node[anchor=west, text=warnbord] at (3.15,0.3) {첫 글자 S만 남고 여덟 바이트가 사라짐};
+% ---- interrupt ----
+\begin{scope}[yshift=-3.7cm]
+\node[ttl] at (0,2.5) {인터럽트: 버퍼에 넣고 바로 돌아옴};
+\node[lbl] at (-0.3,1.4) {\texttt{main()}};
+\foreach \x in {0,3,6,9,12} \draw[ctl] (\x,1.05) rectangle (\x+0.15,1.75);
+\draw[wri] (0.15,1.05) rectangle (0.25,1.75);
+\node[text=mutec] at (4.5,1.4) {다른 일};
+\node[text=mutec] at (7.5,1.4) {다른 일};
+\node[text=mutec] at (10.5,1.4) {다른 일};
+\node[text=mutec] at (1.6,1.4) {다른 일};
+\node[lbl] at (-0.3,0.3) {받는 명령};
+\foreach \i in {0,...,8} \draw[got] (0.60+\i*0.26,0) rectangle (0.86+\i*0.26,0.6);
+\node[anchor=west, text=okbord] at (3.15,0.3) {ISR이 하나씩 꺼내 모두 받음};
+% axis
+\draw[->, draw=mutec, line width=0.7pt] (0,-0.5) -- (12.8,-0.5);
+\foreach \x/\t in {0/20,3/21,6/22,9/23,12/24} {
+  \draw[draw=mutec] (\x,-0.42) -- (\x,-0.58);
+  \node[anchor=north, text=mutec] at (\x,-0.62) {\t\ ms};
+}
+\end{scope}
+% legend
+\draw[ctl] (0,-5.6) rectangle (0.3,-5.3);
+\node[anchor=west] at (0.4,-5.45) {1 ms마다 하는 제어 계산 (너비는 과장)};
+\end{tikzpicture}
+\end{document}
