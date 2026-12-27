@@ -246,9 +246,9 @@ try {
   expect(dumpable.includes('PR_SET_DUMPABLE, 0') && dumpable.includes('PR_SET_DUMPABLE, 1') && !dumpable.includes('PR_SET_DUMPABLE, 2'), 'dumpable example includes invalid API value');
   record('01', 'named Linux C sample source checked; Linux headers/runtime unavailable, so no compile or execution');
 
-  expect(ch5.includes('CXL 하드웨어나 vmcore에서 실행 검증한 절차를 보고하지 않습니다'), 'chapter05 runtime caveat missing');
+  expect(ch5.includes('실제 장치 대신 QEMU의 가상 CXL 장치를 썼습니다') && ch5.includes('일으켜 보지 못해 커널 소스로 예상한 것'), 'chapter05 runtime caveat missing');
   expect(ch6.includes('실제 vmcore에서 확인되지 않았습니다') && ch6.includes('환경별 편차 있음') && !ch6.includes('kernel 6.5+ 필요'), 'chapter06 unassessed caveat incomplete');
-  record('05', 'CXL runtime boundary explicitly stated; no hardware/vmcore validation claimed');
+  record('05', 'QEMU vmcore source and unobserved device-loss case explicitly stated; no hardware validation claimed');
   record('06', 'concept-only scope explicit; unverified runtime identifiers are not marked as verified');
 
   const gateArgs = paths;

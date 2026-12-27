@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc, minimum width=4.6cm, minimum height=1.2cm},
+  life/.style={draw=neutbord, line width=0.8pt, dashed},
+  msg/.style={draw=edgec, line width=1pt, -{Stealth[length=3mm]}},
+  lab/.style={font=\sffamily\small, text=inkc, align=center},
+  act/.style={box, draw=okbord, fill=okfill},
+  slp/.style={box, draw=neutbord, fill=neutfill}
+]
+\node[box, draw=impbord, fill=impfill] (up) at (0,0)  {장치 쪽 ARB/MUX};
+\node[box, draw=absbord, fill=absfill] (dp) at (10,0) {host 쪽 ARB/MUX};
+\draw[life] (up.south) -- (0,-9.6);
+\draw[life] (dp.south) -- (10,-9.6);
+\node[act] at (0,-1.8)  {io: Active\\[2pt]mem: Active};
+\node[act] at (10,-1.8) {io: Active\\[2pt]mem: Active};
+\draw[msg] (0,-3.6) -- node[lab, above] {mem을 재우자 (PM Request)} (10,-3.6);
+\node[slp] at (10,-4.9) {io: Active\\[2pt]mem: L1};
+\draw[msg] (10,-6.7) -- node[lab, above] {mem을 재웠다 (PM Status)} (0,-6.7);
+\node[slp] at (0,-8.0) {io: Active\\[2pt]mem: L1};
+\node[box, draw=hibord, fill=hifill, minimum width=14.6cm] at (5,-10.2) {io가 Active이므로 물리 링크는 계속 켜져 있음};
+\end{tikzpicture}
+\end{document}

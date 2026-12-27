@@ -24,7 +24,7 @@ UART ISR에서 task 하나로 byte를 전달하거나 producer task에서 consum
 | 길이 저장 | 별도 message prefix 없음 | sizeof(configMESSAGE_BUFFER_LENGTH_TYPE) |
 | 작은 receive buffer | 들어가는 byte만 수신 가능 | 첫 message가 안 들어가면 0, message 유지 |
 
-길이 prefix는 `sbBYTES_TO_STORE_MESSAGE_LENGTH = sizeof(configMESSAGE_BUFFER_LENGTH_TYPE)`(`stream_buffer.c:222`)이고, 기본 type은 `size_t`(`include/FreeRTOS.h:2867`)입니다. Cortex-M3 빌드에서는 4 byte입니다(3-07의 실행). `FreeRTOS.h:2864-2866`의 주석은 길이가 항상 `size_t`의 byte 수로 표현하는 범위보다 작다면 `FreeRTOSConfig.h`에서 이 type을 바꿀 수 있다고 적습니다. `uint16_t`로 바꾸면 message마다 2 byte를 아낍니다.
+길이 prefix는 `sbBYTES_TO_STORE_MESSAGE_LENGTH = sizeof(configMESSAGE_BUFFER_LENGTH_TYPE)`(`stream_buffer.c:222`)이고, 기본 type은 `size_t`(`include/FreeRTOS.h:2867`)입니다. Cortex-M3 빌드에서는 4 byte입니다([1-09](/blog/embedded/rtos/practical-internals/part1-09-queues)의 QEMU 실행). `FreeRTOS.h:2864-2866`의 주석은 길이가 항상 `size_t`의 byte 수로 표현하는 범위보다 작다면 `FreeRTOSConfig.h`에서 이 type을 바꿀 수 있다고 적습니다. `uint16_t`로 바꾸면 message마다 2 byte를 아낍니다.
 
 동적 생성은 `StreamBuffer_t`와 저장소를 `pvPortMalloc()` 한 번으로 잡고, 요청 크기에 1 byte를 더합니다(`stream_buffer.c:375-385`). 주석은 이것을 "free space가 논리적으로 기대한 것보다 1 byte 작게 보고되는 것을 막는 구현상의 quirk"라고 설명합니다. 그래서 `xStreamBufferCreate(8, 1)`의 빈 공간은 8로 보입니다.
 

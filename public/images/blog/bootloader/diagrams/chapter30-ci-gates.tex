@@ -1,0 +1,34 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  st/.style={cls, text width=40mm, minimum height=20mm, inner sep=5pt},
+  ask/.style={font=\sffamily\footnotesize, text=inkc, align=center, text width=42mm, anchor=north},
+  miss/.style={font=\sffamily\footnotesize, text=warnbord, align=center, text width=42mm, anchor=north}
+]
+\node[st, draw=absbord, fill=absfill] (c) at (0,0)    {\textbf{1. 설정}\\[3pt]\texttt{savedefconfig} 비교};
+\node[st, draw=clibord, fill=clifill] (b) at (5.4,0)  {\textbf{2. 빌드}\\[3pt]컴파일, 크기 제한};
+\node[st, draw=impbord, fill=impfill] (q) at (10.8,0) {\textbf{3. QEMU 부팅}\\[3pt]부팅과 거부를 모두 시험};
+\node[st, draw=hibord, fill=hifill]   (h) at (16.2,0) {\textbf{4. 실제 보드}\\[3pt]전원 제어, 시리얼 콘솔};
+\draw[flow] (c) -- (b);
+\draw[flow] (b) -- (q);
+\draw[flow] (q) -- (h);
+
+\node[font=\sffamily\bfseries\footnotesize, anchor=east, align=right] at (-2.6,-1.75) {답하는 질문};
+\node[ask] at (0,-1.4)    {적은 옵션이\\[2pt]정말 켜졌나};
+\node[ask] at (5.4,-1.4)  {이미지가 만들어지고\\[2pt]자리에 들어가나};
+\node[ask] at (10.8,-1.4) {공통 코드와 정책이\\[2pt]뜻대로 동작하나};
+\node[ask] at (16.2,-1.4) {이 하드웨어에서\\[2pt]부팅하나};
+
+\node[font=\sffamily\bfseries\footnotesize, anchor=east, align=right, text=warnbord] at (-2.6,-3.25) {못 잡는 것};
+\node[miss] at (0,-2.9)    {코드 오류};
+\node[miss] at (5.4,-2.9)  {빠진 옵션,\\[2pt]부팅 실패};
+\node[miss] at (10.8,-2.9) {BootROM, fuse,\\[2pt]DDR training};
+\node[miss] at (16.2,-2.9) {시험하지 않은 보드의\\[2pt]차이};
+\end{tikzpicture}
+\end{document}

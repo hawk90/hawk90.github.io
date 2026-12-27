@@ -266,8 +266,10 @@ extra=swiotlb=force run owner virt 1G      # force bounce buffers
 | 방향 | CPU가 만지기 전 | 장치에 다시 넘기기 전 |
 |---|---|---|
 | `DMA_TO_DEVICE` (송신) | 장치가 다 읽은 뒤 `dma_sync_single_for_cpu()` | 고친 뒤 `dma_sync_single_for_device()` |
-| `DMA_FROM_DEVICE` (수신) | 장치가 다 쓴 뒤 `dma_sync_single_for_cpu()` | 생략 가능. CPU는 이 방향의 버퍼에 쓰지 않습니다. |
+| `DMA_FROM_DEVICE` (수신) | 장치가 다 쓴 뒤 `dma_sync_single_for_cpu()` | `dma_map_single()` 버퍼는 생략 가능. CPU는 이 방향의 버퍼에 쓰지 않습니다. |
 | `DMA_BIDIRECTIONAL` | 장치가 끝난 뒤 `dma_sync_single_for_cpu()` | 고친 뒤 `dma_sync_single_for_device()` |
+
+`dma_alloc_noncoherent()`로 받은 버퍼는 방향과 관계없이 장치에 넘기기 전에 `dma_sync_single_for_device()`를 부릅니다([dma-api.rst](https://github.com/torvalds/linux/blob/v6.12/Documentation/core-api/dma-api.rst)).
 
 한 번 보내고 끝나는 버퍼라면 map 전에 다 쓰고 unmap 뒤에 다시 만지는 것으로 충분하고, sync는 필요 없습니다. 옮겨 쓸 기본형은 다음과 같습니다.
 
@@ -988,7 +990,7 @@ Cortex-M7 쪽도 같은 QEMU로 돌렸습니다.
 ## 관련 항목
 
 - [8-03: Cache Alignment](/blog/embedded/modern-recipes/part8-03-cache-alignment) — 캐시를 켠 채로 DMA 버퍼를 쓸 때의 line 단위 관리
-- [8-05: Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy) — DMA-BUF로 버퍼를 다른 장치와 공유하기, `io_uring`과 DPDK의 버퍼
+- [8-05: Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy) — 원본을 다시 써도 되는 때를 `sendfile`, `io_uring`, DMA-BUF에서 확인하기
 - [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) — 전송이 끝났음을 확인하는 방법
 - [7-11: UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) — 사용자 공간에서 DMA 주소를 등록하기
 - [PCIe Ch 11: DMA·IOMMU](/blog/embedded/hardware/pcie/chapter11-linux-dma) — 같은 API로 데이터를 왕복시키고 IOMMU fault를 추적한 실험

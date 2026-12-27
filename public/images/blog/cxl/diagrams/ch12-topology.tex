@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc, minimum width=3.1cm, minimum height=1.9cm},
+  hb/.style={box, draw=absbord, fill=absfill},
+  sw/.style={box, draw=prpbord, fill=prpfill},
+  dv/.style={box, draw=impbord, fill=impfill},
+  ln/.style={draw=edgec, line width=1pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center}
+]
+\node[hb] (hb) at (0,0)    {host bridge\\[2pt]\texttt{cxl.1}\\[2pt]bus 0c};
+\node[hb] (rp) at (4.1,0)  {root port\\[2pt]\texttt{rp0}\\[2pt]0c:00.0};
+\node[sw] (us) at (8.2,0)  {switch upstream\\[2pt]\texttt{us0}\\[2pt]0d:00.0};
+\node[sw] (d0) at (12.3,1.5)  {switch downstream\\[2pt]\texttt{dsp0}\\[2pt]0e:00.0};
+\node[sw] (d1) at (12.3,-1.5) {switch downstream\\[2pt]\texttt{dsp1}\\[2pt]0e:01.0};
+\node[dv] (m0) at (16.4,1.5)  {Type 3 (volatile)\\[2pt]\texttt{cxl-vmem0}\\[2pt]0f:00.0};
+\node[dv] (m1) at (16.4,-1.5) {Type 3 (persistent)\\[2pt]\texttt{cxl-pmem1}\\[2pt]10:00.0};
+\draw[ln] (hb) -- (rp); \draw[ln] (rp) -- (us);
+\draw[ln] (us.east) -- ++(0.5,0) |- (d0.west);
+\draw[ln] (us.east) -- ++(0.5,0) |- (d1.west);
+\draw[ln] (d0) -- (m0); \draw[ln] (d1) -- (m1);
+\node[lab] at (0,-1.5)   {Linux: port1};
+\node[lab] at (8.2,-1.5) {Linux: port2};
+\node[lab] at (16.4,2.9)  {Linux: mem0, endpoint3};
+\node[lab] at (16.4,-2.9) {Linux: mem1, endpoint4};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,40 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  bar/.style={rectangle, draw=#1, line width=0.4pt, minimum height=8mm, inner sep=0pt, anchor=west, font=\sffamily\footnotesize},
+  lbl/.style={font=\sffamily\footnotesize, text=inkc},
+  sub/.style={font=\sffamily\scriptsize, text=mutec}
+]
+% time axis: 1 unit = 1 cm
+\node[lbl, anchor=east] at (-0.3,3.0) {묶음 0};
+\node[lbl, anchor=east] at (-0.3,1.4) {묶음 1};
+% slot 0, frame 0
+\node[lbl] at (2.6,3.75) {프레임 0};
+\node[bar=absbord, fill=absfill, minimum width=12mm] at (0,3.0) {입력 복사};
+\node[bar=impbord, fill=impfill, minimum width=28mm] at (1.2,3.0) {추론};
+\node[bar=clibord, fill=clifill, minimum width=12mm] at (4.0,3.0) {출력 복사};
+% slot 0, frame 2
+\node[lbl] at (8.2,3.75) {프레임 2};
+\node[bar=absbord, fill=absfill, minimum width=12mm] at (5.6,3.0) {입력 복사};
+\node[bar=impbord, fill=impfill, minimum width=28mm] at (6.8,3.0) {추론};
+\node[bar=clibord, fill=clifill, minimum width=12mm] at (9.6,3.0) {출력 복사};
+% slot 1, frame 1
+\node[lbl] at (5.4,0.65) {프레임 1};
+\node[bar=absbord, fill=absfill, minimum width=12mm] at (2.8,1.4) {입력 복사};
+\node[bar=impbord, fill=impfill, minimum width=28mm] at (4.0,1.4) {추론};
+\node[bar=clibord, fill=clifill, minimum width=12mm] at (6.8,1.4) {출력 복사};
+% wait marker
+\draw[draw=focusc, dashed, line width=0.7pt] (5.4,2.3) -- (5.4,4.2);
+\node[lbl, text=focusc] at (5.4,4.5) {slot\_wait(0)이 끝난 뒤에 재사용};
+% axis
+\draw[draw=edgec, -{Stealth[length=2mm]}] (0,0) -- (11.2,0);
+\node[sub, anchor=west] at (11.3,0) {시간};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  dev/.style={cls, minimum width=24mm, minimum height=12mm},
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  num/.style={circle, draw=focusc, fill=white, text=focusc, line width=0.8pt, inner sep=0pt,
+              minimum size=6mm, font=\sffamily\bfseries\small}
+]
+\node[dev, fill=absfill, draw=absbord] (c) at (0,0) {제어기};
+\foreach \i/\n in {1/A,2/B,3/C,4/D}
+  \node[dev, fill=neutfill, draw=neutbord] (s\i) at (3.7*\i,0) {스위치 \n};
+\node[dev, fill=impfill, draw=impbord] (d) at (18.5,0) {드라이브};
+\draw[flow] (c) -- (s1); \draw[flow] (s1) -- (s2); \draw[flow] (s2) -- (s3);
+\draw[flow] (s3) -- (s4); \draw[flow] (s4) -- (d);
+\foreach \i in {1,...,5} \node[num] at (3.7*\i-1.95,0.62) {\i};
+\foreach \i in {1,...,4} {
+  \node[small, fill=clifill, draw=clibord, rounded corners=1pt, inner sep=4pt] (x\i) at (3.7*\i,-1.7) {사진 등};
+  \draw[flow] (x\i) -- (s\i);
+}
+\end{tikzpicture}
+\end{document}

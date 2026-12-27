@@ -103,7 +103,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 |---|---|---|
 | 1-01 | [RTOS가 필요한 이유](/blog/embedded/rtos/practical-internals/part1-01-why-rtos) | 슈퍼루프의 한계, 실시간 요구사항 |
 | 1-02 | [Task와 Thread 개념](/blog/embedded/rtos/practical-internals/part1-02-task-thread) | TCB, 상태 머신, 생명 주기 |
-| 1-03 | [스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) | RR, Priority-based, EDF, Rate Monotonic |
+| 1-03 | [스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) | 우선순위를 주는 순서, 마감을 지키는지 계산(RTA), EDF와 비교 |
 | 1-04 | [Preemption과 Cooperation](/blog/embedded/rtos/practical-internals/part1-04-preemption) | 선점형 vs 협력형, trade-off |
 | 1-05 | [인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) | ISR context, deferred processing |
 | 1-06 | [동기화 기초](/blog/embedded/rtos/practical-internals/part1-06-sync-basics) | Critical section, mutual exclusion |
@@ -125,7 +125,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 2-05 | [ARM Cortex-M Context Switch](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context) | PendSV, 어셈블리 분석 |
 | 2-06 | [ARMv7-A Context Switch](/blog/embedded/rtos/practical-internals/part2-06-cortex-a-context) | AArch32 모드, SVC, banked register |
 | 2-07 | [RISC-V Context Switch](/blog/embedded/rtos/practical-internals/part2-07-riscv-context) | ECALL, mret, CSR |
-| 2-08 | [Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) | SysTick, 하드웨어 타이머 연동 |
+| 2-08 | [Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) | 사라지는 짧은 대기, tick 주기 정하기, SysTick 조건 |
 | 2-09 | [Tickless 모드 구현](/blog/embedded/rtos/practical-internals/part2-09-tickless) | 쉬는 동안 tick 멈추기·시간 보정 |
 | 2-10 | [Scheduler Latency 측정](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency) | 시작·종료 지점 정하기·GPIO·DWT·cyclictest |
 | 2-11 | [RTOS Tracing과 Observability](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability) | 이벤트 기록·잃은 개수·SystemView |
@@ -136,13 +136,13 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
-| 3-01 | [Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) | Interrupt disable, spin lock |
+| 3-01 | [Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) | 누구를 막는지로 고르기, BASEPRI, 막는 시간 |
 | 3-02 | [Semaphore 내부 구현](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) | 대기 큐, 카운터 관리 |
 | 3-03 | [Mutex 내부 구현](/blog/embedded/rtos/practical-internals/part3-03-mutex-impl) | Owner tracking, recursion |
 | 3-04 | [Priority Inversion 문제](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) | 원인, 사례, Mars Pathfinder |
 | 3-05 | [Priority Inheritance 구현](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) | 상속·복원 시점·여러 mutex |
 | 3-06 | [Priority Ceiling Protocol](/blog/embedded/rtos/practical-internals/part3-06-priority-ceiling) | original·immediate ceiling |
-| 3-07 | [큐 내부 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) | Ring buffer, 복사 vs 참조 |
+| 3-07 | [큐 내부 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) | ring 위치, 대기 목록, 멈춘 큐 읽기 |
 | 3-08 | [Event Group 구현](/blog/embedded/rtos/practical-internals/part3-08-event-group) | 비트 플래그, AND/OR 대기 |
 | 3-09 | [ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) | FromISR 패턴, 지연 처리 |
 | 3-10 | [데드락 탐지와 회피](/blog/embedded/rtos/practical-internals/part3-10-deadlock) | wait-for graph·lock ordering·timeout |
@@ -161,12 +161,12 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 4-05 | [메모리 풀 구현](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | Fixed-size block allocator |
 | 4-06 | [스택 오버플로 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) | Canary, MPU 활용 |
 | 4-07 | [SMP RTOS 설계](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos) | 멀티코어, 로드 밸런싱 |
-| 4-08 | [Spinlock과 SMP 동기화](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | ticket lock·MCS·WFE/SEV |
+| 4-08 | [Spinlock과 SMP 동기화](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | LDREX/STREX, EXTEXCLALL, WFE/SEV, ticket lock·MCS |
 | 4-09 | [Software Timer 구현](/blog/embedded/rtos/practical-internals/part4-09-software-timer) | Timer task, callback |
 | 4-10 | [System Call 구현](/blog/embedded/rtos/practical-internals/part4-10-syscall) | User/Kernel 모드 분리 |
 | 4-11 | [TrustZone과 TF-M 통합](/blog/embedded/rtos/practical-internals/part4-11-trustzone-tfm) | Cortex-M33 보안 격리, 태스크별 secure context, PSA |
 | 4-12 | [AMP와 OpenAMP](/blog/embedded/rtos/practical-internals/part4-12-amp-openamp) | Heterogeneous SoC, RPMsg, remoteproc |
-| 4-13 | [C++ in RTOS](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) | RAII·std::thread·coroutine |
+| 4-13 | [C++ in RTOS](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) | task를 가진 객체의 수명, std::thread, coroutine |
 
 ### Part 5: RTOS Source Analysis & Comparison (7편)
 

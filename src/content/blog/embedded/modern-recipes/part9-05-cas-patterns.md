@@ -371,7 +371,7 @@ macOS의 Apple clang은 이 16바이트 CAS를 LSE `caspal` 한 명령으로 만
 
 ### Compare-exchange + sequence number
 
-Vyukov의 bounded MPMC queue는 CAS로 enqueue 위치를 예약하고, 칸마다 둔 sequence 번호로 "이 칸이 지금 쓸 수 있는가"와 "다 썼다"를 알립니다. 아래는 [9-10](/blog/embedded/modern-recipes/part9-10-mpmc-queue)의 enqueue 흐름을 보여 주되 signed 차이 계산을 unsigned modular 차이로 바꾼 발췌입니다. N은 2 이상인 2의 거듭제곱이고 카운터 공간의 절반보다 작아야 합니다. 멈춘 연산이 재개될 때 비교하는 ticket의 간격도 반 범위 미만이어야 하며, 카운터가 임의 횟수 wrap한 실행까지 처리한다는 보장은 아닙니다.
+Vyukov의 bounded MPMC queue는 CAS로 enqueue 위치를 예약하고, 칸마다 둔 sequence 번호로 "이 칸이 지금 쓸 수 있는가"와 "다 썼다"를 알립니다. 아래는 [9-10](/blog/embedded/modern-recipes/part9-10-mpmc-queue)의 `mpmc.h`에서 enqueue 부분만 옮긴 발췌입니다. Vyukov 원문의 signed 차이 계산은 unsigned modular 차이로 바꿨습니다. N은 2 이상인 2의 거듭제곱이고 카운터 공간의 절반보다 작아야 합니다. 멈춘 연산이 재개될 때 비교하는 ticket의 간격도 반 범위 미만이어야 하며, 카운터가 임의 횟수 wrap한 실행까지 처리한다는 보장은 아닙니다.
 
 ```cpp
     bool try_enqueue(const T &v)

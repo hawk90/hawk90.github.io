@@ -70,7 +70,7 @@ constexpr PinId kLed = make_pin(0, 5);   // OK
 constexpr PinId kBad = make_pin(9, 5);   // ERROR at compile time
 ```
 
-상수 평가가 constexpr가 아닌 함수 호출에 닿으면 상수식이 아니므로 컴파일 오류가 됩니다. 오류 경로에 `throw`를 쓰는 예제가 많지만, 이 시리즈의 기본 플래그인 `-fno-exceptions`에서는 실행하지 않는 `throw` 문장도 컴파일 오류입니다. arm-none-eabi-g++ 16.2.0은 `error: exception handling disabled, use '-fexceptions' to enable`, Clang 23.1.5는 `error: cannot use 'throw' with exceptions disabled`로 멈췄습니다([Part 2-04](/blog/embedded/embedded-cpp/part2-04-constexpr-advanced#컴파일-타임-register-비트-마스크-생성)). 그래서 이 글의 예제는 모두 비constexpr 오류 함수를 부릅니다. consteval 함수는 런타임에 불리지 않으므로 이 오류 함수는 선언만 있고 정의가 없어도 링크됩니다.
+상수 평가가 constexpr가 아닌 함수 호출에 닿으면 상수식이 아니므로 컴파일 오류가 됩니다. 오류 경로에 `throw`를 쓰는 예제가 많지만, 이 시리즈의 기본 플래그인 `-fno-exceptions`에서는 실행하지 않는 `throw` 문장도 컴파일 오류입니다. arm-none-eabi-g++ 16.2.0은 `error: exception handling disabled, use '-fexceptions' to enable`, Clang 23.1.5는 `error: cannot use 'throw' with exceptions disabled`로 멈췄습니다([Part 2-04](/blog/embedded/embedded-cpp/part2-04-constexpr-advanced#핀-번호로-레지스터-마스크-만들기)). 그래서 이 글의 예제는 모두 비constexpr 오류 함수를 부릅니다. consteval 함수는 런타임에 불리지 않으므로 이 오류 함수는 선언만 있고 정의가 없어도 링크됩니다.
 
 ### 매크로 vs consteval
 
@@ -368,4 +368,4 @@ consteval PinId make_pin(int port, int pin);
 
 ## 다음 글
 
-[Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) — 컴파일 타임 다형성의 핵심 도구입니다. type-safe하고 zero-cost인 generic 코드를 다룹니다.
+[Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics) — 링 버퍼를 복사해 크기만 바꿨다가 생긴 버그에서 시작해, 타입과 크기를 인자로 받는 원본 하나로 합칩니다.

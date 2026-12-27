@@ -19,7 +19,7 @@ topics: ["embedded"]
 
 드문 일이 아닙니다. NEON이 기본으로 켜진 AArch64에서는 컴파일러도 NEON을 씁니다. 그래서 비교할 상대는 "한 픽셀씩 도는 C"가 아니라 "컴파일러가 이미 vectorize한 C"입니다. 이 글은 **어떤 loop를 손으로 쓸 가치가 있는가**를 네 예제로 답합니다.
 
-lane, tail, `restrict`, vectorizer 보고를 읽는 법은 앞 편 [8-07](/blog/embedded/modern-recipes/part8-07-simd)에서 다뤘습니다. intrinsic을 처음 본다면 [Performance Engineering 2-09](/blog/embedded/performance-engineering/part2-09-simd-neon)의 덧셈 예제부터 보는 편이 쉽습니다.
+lane, tail, `restrict`, vectorizer 보고를 읽는 법은 앞 편 [8-07](/blog/embedded/modern-recipes/part8-07-simd)에서 다뤘습니다. intrinsic을 처음 본다면 [Performance Engineering 2-09](/blog/embedded/performance-engineering/part2-09-simd-neon)의 내적 예제부터 보는 편이 쉽습니다.
 
 측정은 Apple M2 Pro에서 했습니다. Armv8 NEON을 실제로 실행하는 CPU지만 대상 Cortex-A 보드는 아닙니다. 코어마다 명령을 동시에 처리하는 능력이 다르므로 **여기 나온 배율을 보드에 옮기지 말고, 비교하는 방법을 옮깁니다.** 컴파일러는 Homebrew Clang 23.1.8과 GCC 16.2.0이고, 다른 작업이 돌고 있던 컴퓨터라 25번 가운데 가장 빠른 값을 적었습니다.
 

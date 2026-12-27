@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  stage/.style={cls, minimum width=30mm, minimum height=13mm, inner sep=4pt},
+  file/.style={cls, draw=mutec, fill=white, minimum width=28mm, minimum height=9mm, inner sep=4pt},
+  rd/.style={flow, draw=mutec},
+  envl/.style={flow, draw=impbord, latex-latex, line width=0.9pt}
+]
+
+\node[stage]   (rom) at (0,0)    {\textbf{SoC ROM}\\[2pt]\footnotesize 칩에 내장};
+\node[stage, draw=clibord, fill=clifill] (spl) at (4.2,0)  {\textbf{SPL}\\[2pt]\footnotesize SDRAM 초기화};
+\node[stage, draw=clibord, fill=clifill]   (ub)  at (8.4,0)  {\textbf{U-Boot}\\[2pt]\footnotesize \texttt{bootcmd} 실행};
+\node[stage, draw=absbord, fill=absfill]  (lx)  at (14.2,0) {\textbf{Linux}\\[2pt]\footnotesize \texttt{fw\_setenv}};
+\draw[flow] (rom) -- (spl);
+\draw[flow] (spl) -- (ub);
+\draw[flow] (ub) -- (lx);
+
+\draw[draw=black!35, fill=black!3, rounded corners=3pt] (2.3,-4.3) rectangle (16.0,-2.2);
+\node[file] (mlo) at (4.2,-3.1)  {\texttt{MLO}};
+\node[file] (img) at (7.6,-3.1)  {\texttt{u-boot.img}};
+\node[file] (zi)  at (11.0,-3.1) {\texttt{zImage}, DTB};
+\node[file, draw=impbord, fill=impfill] (env) at (14.2,-3.1) {\texttt{uboot.env}};
+\node[anchor=west, font=\sffamily\footnotesize, text=mutec] at (2.5,-4.0) {SD 카드의 첫 파티션 (FAT)};
+
+\draw[rd] (mlo.north) -- (0,-1.45) -- (rom.south);
+\draw[rd] (img.north) -- (4.2,-1.45) -- (spl.south);
+\draw[rd] (zi.north) -- (8.4,-1.45) -- (ub.south);
+\draw[envl] (ub.south east) -- (env.north west);
+\draw[envl] (lx.south) -- (env.north);
+\end{tikzpicture}
+\end{document}

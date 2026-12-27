@@ -210,34 +210,13 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
 | **`BR2_PER_PACKAGE_DIRECTORIES`** | 의존성 검증 job에만 | 속도 이득 5.5%, 디스크 +1.3 GB, 매뉴얼상 experimental |
 | **`output/`** | 같은 runner에서만 | 변경 없는 재빌드는 16초대지만, 다른 commit 사이에서는 무엇을 다시 빌드할지 Buildroot가 추적하지 않음 |
 
-### GitHub Actions 예
+### CI 설정으로 옮길 때
 
-```yaml
-- name: Cache dl/
-  uses: actions/cache@v4
-  with:
-    path: dl/
-    key: buildroot-dl-${{ hashFiles('configs/freescale_imx8mpevk_defconfig') }}
-    restore-keys: buildroot-dl-
+실제 GitLab·GitHub 설정은 [Ch 19](/blog/embedded/buildroot/chapter19-cicd)에 있습니다. 여기서는 이 장의 측정과 이어지는 세 가지만 봅니다.
 
-- name: Cache ccache
-  uses: actions/cache@v4
-  with:
-    path: ~/.buildroot-ccache
-    key: buildroot-ccache-${{ github.ref }}-${{ github.sha }}
-    restore-keys: |
-      buildroot-ccache-${{ github.ref }}-
-      buildroot-ccache-
-
-- name: Build
-  run: |
-    make freescale_imx8mpevk_defconfig
-    echo "BR2_CCACHE=y" >> .config
-    make olddefconfig
-    make
-```
-
-`restore-keys`의 fallback이 핵심입니다. actions/cache README는 `restore-keys`를 "used for restoring stale cache if no cache hit occurred for key"로 설명하고, `tips-and-workarounds.md`는 캐시가 "immutable and cannot be updated"라서 매번 새로 저장하려면 run마다 고유한 key와 `restore-keys`를 함께 쓰라고 적습니다. ccache key에 `github.sha`를 넣은 이유가 그것입니다. 이 workflow는 이 장에서 GitHub에서 실행하지 않았고, 형식은 위 두 문서를 따랐습니다. [Ch 19](/blog/embedded/buildroot/chapter19-cicd)에서 CI 전략을 더 다룹니다.
+- **ccache는 defconfig에서 켭니다.** 본체의 defconfig를 그대로 쓴다면 `.config`에 `BR2_CCACHE=y`를 더하고 `make olddefconfig`를 실행합니다. 캐시 디렉터리만 정하면 ccache는 켜지지 않습니다.
+- **위치는 `BR2_CCACHE_DIR`로 직접 정합니다.** 기본값은 `$(HOME)/.buildroot-ccache`입니다. 컨테이너 안에서는 `HOME`이 달라져, CI가 저장하는 디렉터리와 빌드가 쓰는 디렉터리가 어긋날 수 있습니다.
+- **ccache의 key에는 브랜치를 넣을 수 있습니다.** GitHub라면 `github.ref`를 앞에 두고, `restore-keys`에 같은 브랜치의 캐시와 전체 캐시를 차례로 적습니다. 커널 버전이 다른 브랜치를 오가도 자기 브랜치의 캐시를 먼저 찾습니다.
 
 ## 흔한 실수
 
@@ -267,7 +246,7 @@ CI는 빌드마다 빈 output에서 시작하는 경우가 많습니다. 위 실
 - [Ch 4: 첫 빌드 — QEMU에서 동작하는 시스템](/blog/embedded/buildroot/chapter04-first-build) — 첫 빌드가 왜 30분인지의 출발점
 - [Ch 11: Toolchain 선택 — internal vs external](/blog/embedded/buildroot/chapter11-toolchain) — toolchain 결정이 ccache hit rate에 미치는 영향
 - [Ch 15: post-build·post-image 심화](/blog/embedded/buildroot/chapter15-post-build-deep) — 캐싱 다음 단계의 산출물 후처리
-- [Ch 19: CI/CD 파이프라인](/blog/embedded/buildroot/chapter19-cicd) — 캐시 전략을 CI에 녹이는 실전
+- [Ch 19: CI/CD 구축 — Container Build와 Cache 공유](/blog/embedded/buildroot/chapter19-cicd) — 캐시를 설정했는데도 이어지지 않을 때 확인하는 순서
 - [Ch 20: Yocto로의 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — sstate와의 비교
 - [원문 — Buildroot Manual: Using ccache in Buildroot](https://buildroot.org/downloads/manual/manual.html#ccache)
 - [원문 — Buildroot Manual: Top-level parallel build](https://buildroot.org/downloads/manual/manual.html#top-level-parallel-build)

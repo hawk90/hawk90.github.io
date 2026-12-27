@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=2pt, draw=#1bord, fill=#1fill, line width=0.6pt, align=center, inner sep=4pt},
+  go/.style={-{Stealth[length=2.6mm]}, line width=0.9pt, draw=edgec},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center}]
+
+\node[box=neut, text width=36mm, minimum height=88mm] (host) at (0,0) {서버\\[4pt]CPU와 DDR};
+
+\node[box=con, text width=46mm, minimum height=18mm] (t1) at (10.4,3.3) {Type 1: 스마트 NIC\\[2pt]캐시};
+\node[box=hi,  text width=46mm, minimum height=22mm] (t2) at (10.4,0)   {Type 2: 가속기\\[2pt]캐시 + 메모리};
+\node[box=imp, text width=46mm, minimum height=18mm] (t3) at (10.4,-3.3) {Type 3: 메모리 확장 카드\\[2pt]메모리};
+
+\draw[go] (t1.west) -- (host.east |- t1);
+\draw[go] ([yshift=5mm]t2.west) -- ([yshift=5mm]host.east |- t2);
+\draw[go] ([yshift=-5mm]host.east |- t2) -- ([yshift=-5mm]t2.west);
+\draw[go] (host.east |- t3) -- (t3.west);
+
+\node[lab] at (4.9,3.75)  {CXL.cache: 카드가 DDR을 읽고 씀};
+\node[lab] at (4.9,0.95)  {CXL.cache: 카드가 DDR을 읽고 씀};
+\node[lab] at (4.9,-0.95) {CXL.mem: CPU가 카드를 읽고 씀};
+\node[lab] at (4.9,-2.85) {CXL.mem: CPU가 카드를 읽고 씀};
+\end{tikzpicture}
+\end{document}

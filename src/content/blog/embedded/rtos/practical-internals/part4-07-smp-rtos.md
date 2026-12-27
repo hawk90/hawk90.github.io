@@ -380,7 +380,7 @@ core 1 busy, irq masked  IPIs to core 1: 1  wake-up after 30 ticks
 
 V11.3.1의 변경 기록은 "Armv8-M ports"라고 넓게 적지만, 포트 헤더는 검증된 `ARM_CM33_NTZ`가 아니면 `#error`로 막습니다. 이 목록 밖에도 있습니다. ESP32는 Espressif가 관리하는 별도의 SMP 커널을 쓰고, 듀얼 Cortex-M33 칩인 RP2350의 포트는 커뮤니티 포트 저장소에 있습니다.
 
-Cortex-M33 포트를 새 보드에 올릴 때 직접 채울 것은 네 가지입니다.
+Cortex-M33 포트를 새 보드에 올릴 때 직접 채울 것은 다섯 가지입니다.
 
 | 채울 것 | 하는 일 | AN521에서 |
 | --- | --- | --- |
@@ -388,6 +388,7 @@ Cortex-M33 포트를 새 보드에 올릴 때 직접 채울 것은 네 가지입
 | `configWAKE_SECONDARY_CORES` | 멈춰 있는 core 1을 깨움 | 벡터 테이블 주소를 쓰고 `CPUWAIT`를 0으로 |
 | `vInterruptCore()` | IPI를 보냄 | MHU0 |
 | core 1의 reset 코드 | 인터럽트 우선순위 설정, 준비 완료 표시, `svc 102`로 첫 task 시작 | `core1_reset()` |
+| core마다 `ACTLR.EXTEXCLALL` 또는 shareable MPU 영역 | 두 core의 LDREX/STREX가 서로를 보게 함([4-08](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp#두-core가-같은-감시-장치를-보는가)) | 이 글의 코드에는 없음. QEMU에서는 없어도 동작 |
 
 `vInterruptCore()`는 특히 빠뜨리기 쉽습니다. 포트에 아무 일도 하지 않는 weak 함수(같은 이름의 함수를 정의하면 그쪽으로 바뀌는 기본 함수)가 들어 있어서, 정의하지 않아도 빌드가 됩니다. 그러면 core 1에 다시 고르라고 알릴 방법이 없습니다. 이 글의 코드에서 이 함수만 빼면 오류 없이 빌드되지만, core 1에 고정한 첫 job이 시작하지 못해 첫 줄도 출력되지 않습니다.
 
@@ -653,7 +654,7 @@ SECTIONS {
 - 인터럽트 마스크는 자기 core만 막습니다. 다른 core까지 막으려면 lock이 함께 필요하고, 커널 lock을 오래 쥐면 모든 core가 늦어집니다.
 - 다른 core를 깨우는 시간에는 그 core가 인터럽트를 막는 시간이 더해집니다.
 
-다음 [4-08](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp)에서는 이 글에서 커널이 대신 잡아 준 spinlock을 직접 만들고, 여러 core가 기다릴 때의 순서와 비용을 비교합니다.
+다음 [4-08](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp)에서는 이 글에서 커널이 대신 잡아 준 spinlock을 직접 만들며 각 부품이 어떤 고장을 막는지 확인하고, 기다린 순서를 지키는 lock까지 살펴봅니다.
 
 ## 근거 자료
 

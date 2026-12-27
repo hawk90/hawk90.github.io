@@ -145,7 +145,9 @@ Starting kernel ...
 
 부팅 경로 자체는 C와 D를 직접 쓰지 않습니다. 옛 스크립트의 `boot_a_script`는 `source ${scriptaddr}`, bootstd의 script bootmeth는 `boot/bootmeth_script.c:224`에서 `cmd_source_script(addr, NULL, NULL)`로 이미지 이름 없이 부르므로 configuration 서명을 확인하는 쪽으로 갑니다. 문제는 그 판단이 **환경 변수**에 달려 있다는 점입니다. [Ch 13](/blog/embedded/bootloader/chapter13-env-bootcmd)에서 본 것처럼 환경은 flash나 eMMC에 평문으로 저장되고 서명되지 않습니다. 저장 장치에 쓸 수 있는 공격자는 `verify=n`을 환경에 넣기만 하면 됩니다. [Ch 27](/blog/embedded/bootloader/chapter27-chain-of-trust)에서 본 "검증 키가 체인 밖 DTB에 있는" 틈과 같은 구조의 틈이 환경 변수에도 있습니다.
 
-막는 방법은 두 가지입니다. 환경을 체인 안으로 들이거나, 환경 쓰기를 막습니다. v2024.04 `env/Kconfig:759`의 `ENV_WRITEABLE_LIST`는 "only environment variables which explicitly set the 'w' writeable flag can be written and modified at runtime"이고 "No variables can be otherwise created, written or imported"라고 설명합니다. 도움말대로라면 `w` 플래그를 주지 않은 `verify`는 런타임에 만들 수도, 저장된 환경에서 가져올 수도 없습니다. `CONFIG_ENV_IS_NOWHERE`는 환경을 저장장치에 보관하지 않는 선택지입니다. **런타임 변경을 막는 설정은 아닙니다.** v2024.04 QEMU 빌드에서 flash 환경을 끄고 이 설정만 켜자 `setenv review_marker transient`와 `printenv`는 정상 동작했습니다. 이 빌드에는 `saveenv`가 없었고, `reset` 뒤에는 변수가 사라졌습니다. 따라서 저장된 환경 주입을 없애는 것과 콘솔·스크립트의 변수 변경을 막는 것은 별도로 확인해야 합니다. `ENV_WRITEABLE_LIST`를 적용한 C·D 재시험은 이 장에서 수행하지 않았습니다.
+막는 방법은 두 가지입니다. 환경을 체인 안으로 들이거나, 환경 쓰기를 막습니다. v2024.04 `env/Kconfig:759`의 `ENV_WRITEABLE_LIST`는 "only environment variables which explicitly set the 'w' writeable flag can be written and modified at runtime"이고 "No variables can be otherwise created, written or imported"라고 설명합니다. 하지만 코드는 도움말보다 좁게 막습니다. [`env/flags.c:561`](https://github.com/u-boot/u-boot/blob/v2024.04/env/flags.c#L553-L564)이 `w` 플래그를 확인하는 때는 `H_EXTERNAL`이 붙은 요청, 곧 **저장 장치에서 환경을 읽어 올 때**뿐입니다. 그래서 `w`를 주지 않은 `verify`는 공격자가 저장해 두어도 들어오지 않습니다. 반면 콘솔이나 스크립트에서 실행한 `setenv verify n`과 `env import`에는 이 표시가 없어 그대로 통과합니다. 이 설정을 켜더라도 부팅을 중단하고 콘솔에 들어오는 길과 서명하지 않은 스크립트는 따로 막아야 합니다.
+
+`CONFIG_ENV_IS_NOWHERE`는 환경을 저장장치에 보관하지 않는 선택지입니다. **런타임 변경을 막는 설정은 아닙니다.** v2024.04 QEMU 빌드에서 flash 환경을 끄고 이 설정만 켜자 `setenv review_marker transient`와 `printenv`는 정상 동작했습니다. 이 빌드에는 `saveenv`가 없었고, `reset` 뒤에는 변수가 사라졌습니다. 따라서 저장된 환경 주입을 없애는 것과 콘솔·스크립트의 변수 변경을 막는 것은 별도로 확인해야 합니다. `ENV_WRITEABLE_LIST`를 적용한 C·D 재시험은 이 장에서 수행하지 않았습니다.
 
 ## 어떤 형식을 고를까
 
@@ -163,7 +165,7 @@ Starting kernel ...
 - legacy `boot.scr`의 CRC는 1바이트 손상(`Bad data crc`)은 잡지만, 공격자가 새로 만든 스크립트는 막지 못합니다.
 - 서명한 FIT script는 `source <addr>`에서는 공격자 스크립트를 막지만, `source <addr>:script-1`은 이미지 해시만 봐서 통과시킵니다.
 - 환경 변수 `verify=n`은 `source`와 `bootm` 모두에서 서명 검사를 끕니다. 공격자 키 FIT가 `required = "conf"` 키가 있는 상태로 부팅됐습니다.
-- 서명 부팅 정책은 환경의 저장·가져오기와 런타임 변경 경로를 함께 관리해야 합니다. `ENV_WRITEABLE_LIST`는 쓰기 허용 목록이고, `ENV_IS_NOWHERE`는 비영속 환경입니다. 후자만으로 `verify` 같은 변수의 실행 중 변경을 막지는 못합니다.
+- 서명 부팅 정책은 환경의 저장·가져오기와 런타임 변경 경로를 함께 관리해야 합니다. `ENV_WRITEABLE_LIST`는 저장된 환경에서 허용한 변수만 읽고, `ENV_IS_NOWHERE`는 환경을 저장하지 않습니다. 어느 쪽도 콘솔에서 `verify` 같은 변수를 바꾸는 일은 막지 못합니다.
 
 ## 다음 편
 

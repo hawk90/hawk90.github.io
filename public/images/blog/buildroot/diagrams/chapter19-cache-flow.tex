@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  job/.style={cls, draw=clibord, fill=clifill, minimum width=46mm, minimum height=15mm, inner sep=4pt},
+  store/.style={cls, draw=absbord, fill=absfill, minimum width=36mm, minimum height=13mm, inner sep=4pt},
+  res/.style={cls, draw=impbord, fill=impfill, minimum width=36mm, minimum height=13mm, inner sep=4pt},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, align=center}
+]
+\node[job] (dljob) at (0, 0) {\textbf{download}\\[2pt]\footnotesize 모든 보드의 \texttt{make source}};
+\node[job] (bbb) at (8.6, 1.5) {\textbf{build: acme\_bbb}\\[2pt]\footnotesize \texttt{output/}는 끝나면 버림};
+\node[job] (qemu) at (8.6, -1.5) {\textbf{build: acme\_qemu}\\[2pt]\footnotesize \texttt{output/}는 끝나면 버림};
+\node[store] (dl) at (4.3, 4.3) {\texttt{dl/}\\[2pt]\footnotesize 보드 공통};
+\node[store] (cb) at (8.6, 4.3) {ccache\\[2pt]\footnotesize \texttt{acme\_bbb}용};
+\node[store] (cq) at (8.6, -4.3) {ccache\\[2pt]\footnotesize \texttt{acme\_qemu}용};
+\node[res] (ab) at (14.6, 1.5) {산출물\\[2pt]\footnotesize 이미지, SDK};
+\node[res] (aq) at (14.6, -1.5) {산출물\\[2pt]\footnotesize 이미지, SDK};
+\draw[flow, latex-latex] (dljob.north) |- (dl.west);
+\draw[flow] (dl.south) |- (bbb.west);
+\draw[flow] (dl.south) |- (qemu.west);
+\draw[flow, latex-latex] (cb) -- (bbb);
+\draw[flow, latex-latex] (cq) -- (qemu);
+\draw[flow] (bbb) -- (ab);
+\draw[flow] (qemu) -- (aq);
+\node[lab] at (1.5, 4.85) {받고 저장};
+\node[lab, anchor=west] at (4.45, 2.9) {읽기만};
+\end{tikzpicture}
+\end{document}

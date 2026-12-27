@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=white, rounded corners=2pt, line width=0.5pt, text=inkc, align=center, text width=2.6cm, minimum height=1.2cm, inner sep=3pt},
+  flow/.style={{Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt},
+  wr/.style={-{Stealth[length=2.2mm]}, line width=1pt},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  zone/.style={rounded corners=3pt, line width=0.5pt, inner sep=9pt}
+]
+\node[box] (gdb) at (0,0) {GDB\\[2pt]ELF의 심볼};
+\node[box] (srv) at (5.0,0) {OpenOCD\\[2pt]GDB 서버};
+\node[box, draw=hibord, fill=hifill] (dwt) at (10.6,0) {DWT\\[2pt]주소 비교기};
+\node[box] (core) at (10.6,-2.2) {코어의 쓰기\\[2pt]\texttt{strb}};
+\node[box] (dma) at (10.6,-4.9) {DMA의 쓰기};
+\node[box, draw=impbord, fill=impfill] (ram) at (16.2,-2.2) {SRAM\\[2pt]\texttt{user\_count}};
+\begin{scope}[on background layer]
+\node[zone, draw=absbord, fill=absfill!60, fit=(dwt)(core)] (cz) {};
+\end{scope}
+\node[tag, anchor=south] at (cz.north) {Cortex-M4 코어};
+\draw[flow] (gdb) -- node[tag, above] {TCP 3333} (srv);
+\draw[flow] (srv) -- node[tag, above] {SWD} (cz.west |- srv);
+\draw[wr, draw=hibord, dashed] (core) -- node[tag, right] {비교} (dwt);
+\draw[wr, draw=edgec] (core) -- (ram);
+\draw[wr, draw=conbord] (dma) -| node[tag, below, pos=0.25] {DWT를 지나지 않음(추론)} (ram);
+\end{tikzpicture}
+\end{document}

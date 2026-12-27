@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={draw=#1bord, fill=#1fill, rounded corners=2pt, text width=3.8cm, minimum height=1.5cm, align=center, inner sep=4pt},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=mutec}
+]
+\node[box=abs] (rom) at (0, 0)      {\textbf{SoC ROM}\\[2pt]칩 안에 있음};
+\node[box=abs] (ub)  at (6.4, 0)    {\textbf{U-Boot}\\[2pt]남은 횟수를 봄};
+\node[box=ok]  (ab)  at (12.8, 0)   {\textbf{슬롯 A 또는 B}\\[2pt]평소의 시스템};
+\node[box=con] (rec) at (12.8, -3.4) {\textbf{recovery}\\[2pt]슬롯을 다시 씀};
+\node[box=con] (usb) at (6.4, -3.4) {\textbf{USB 다운로드}\\[2pt]U-Boot를 다시 씀};
+\draw[arr] (rom) -- (ub);
+\draw[arr] (ub) -- node[lab, above] {횟수 있음} (ab);
+\draw[arr] (ub.south east) -- node[lab, below left=0pt and 2pt] {둘 다 0} (rec.north west);
+\draw[arr] (rec) -- node[lab, right=3pt] {설치 뒤\\[2pt]재부팅} (ab);
+\draw[arr] (rom.south) |- node[lab, below, pos=0.72] {U-Boot가 깨짐} (usb.west);
+\node[lab, text=warnbord] at (6.4, -4.7) {사람이 케이블을 꽂습니다};
+\node[lab] at (12.8, -4.7) {사람 없이 시작합니다};
+\end{tikzpicture}
+\end{document}

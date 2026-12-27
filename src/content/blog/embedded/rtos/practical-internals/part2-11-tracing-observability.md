@@ -377,7 +377,7 @@ ms += ((time - last) & 0xFFFFFFFF) / hz * 1000      # survives one wrap
 
 ITM(Instrumentation Trace Macrocell)은 코드가 레지스터에 쓴 값을 칩 밖으로 내보내는 하드웨어입니다. DWT(Data Watchpoint and Trace)와 ETM(Embedded Trace Macrocell)은 코드를 넣지 않아도 CPU의 움직임을 기록합니다. ITM과 DWT의 기록은 SWO(Serial Wire Output) 핀으로 나옵니다.
 
-늦은 메시지 같은 문제는 앞의 세 도구로 풉니다. 태스크와 큐를 아는 것은 커널에 들어간 매크로이기 때문입니다. ETM은 실행한 명령의 흐름을 보여 주지만, 내보내는 속도가 모자라면 중간이 빠지고 어느 태스크의 명령인지는 따로 알려 줘야 합니다([ARM DS·Lauterbach 글](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach)의 RTOS Awareness 절).
+늦은 메시지 같은 문제는 앞의 세 도구로 풉니다. 태스크와 큐를 아는 것은 커널에 들어간 매크로이기 때문입니다. ETM은 실행한 명령의 흐름을 보여 주지만, 내보내는 속도가 모자라면 중간이 빠지고 어느 태스크의 명령인지는 따로 알려 줘야 합니다([ARM DS·Lauterbach 글](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach)의 "다른 질문에는 다른 기능을 씁니다" 절).
 
 ### Tracealyzer와 TraceRecorder
 

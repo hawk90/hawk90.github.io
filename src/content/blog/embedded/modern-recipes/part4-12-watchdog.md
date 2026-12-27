@@ -169,13 +169,13 @@ HAL의 `__HAL_DBGMCU_FREEZE_IWDG()`·`__HAL_DBGMCU_FREEZE_WWDG()`가 같은 비�
 
 ### Reset 원인 확인
 
-reset 후 `RCC_CSR`의 flag로 원인을 가립니다.
+reset 후 `RCC_CSR`의 flag로 원인을 가립니다. 한 번의 reset에 flag가 여러 개 설 수 있어서 **검사 순서**가 중요합니다.
 
 ```c
 typedef enum {
     RESET_UNKNOWN,   // no flag set
     RESET_POR,       // power-on / power-down
-    RESET_PIN,       // NRST pin
+    RESET_PIN,       // NRST pin, no other flag set
     RESET_SOFT,      // NVIC_SystemReset()
     RESET_IWDG,      // independent watchdog
     RESET_WWDG,      // window watchdog
@@ -192,13 +192,31 @@ reset_cause_t get_reset_cause(void) {
     if (csr & RCC_CSR_SFTRSTF)  return RESET_SOFT;
     if (csr & RCC_CSR_LPWRRSTF) return RESET_LPWR;
     if (csr & RCC_CSR_PORRSTF)  return RESET_POR;
-    if (csr & RCC_CSR_PINRSTF)  return RESET_PIN;
     if (csr & RCC_CSR_BORRSTF)  return RESET_BOR;
+    if (csr & RCC_CSR_PINRSTF)  return RESET_PIN;   // internal resets pull NRST low too
     return RESET_UNKNOWN;
 }
 ```
 
-검사 순서의 근거는 HAL v1.8.5 `stm32f4xx_hal_rcc.h`의 flag 설명입니다. `RCC_FLAG_BORRST`는 "POR/PDR or BOR reset", `RCC_FLAG_PORRST`는 "POR/PDR reset"이므로 전원 투입은 `BORRSTF`도 함께 세웁니다. 그래서 `PORRSTF`를 먼저 보지 않으면 모든 전원 투입이 brown-out으로 분류됩니다. flag는 `RMVF`로 지우기 전까지 남으므로(HAL `__HAL_RCC_CLEAR_RESET_FLAGS()`가 `RMVF`를 씀) 읽은 직후 지웁니다. HAL `__HAL_RCC_CLEAR_RESET_FLAGS()`의 설명은 RMVF가 지우는 flag로 PINRST, PORRST, SFTRST, IWDGRST, WWDGRST, LPWRRST를 듭니다. 부트로더가 먼저 `RMVF`를 썼다면 application에서는 이 flag들이 0이고, 아무 flag도 남지 않은 경우를 POR로 보고하지 않도록 `RESET_UNKNOWN`을 따로 둡니다. main 첫 줄에서 호출해 cause를 backup register나 Flash에 기록하면 field에서 IWDG reset 빈도를 셀 수 있습니다.
+순서를 정하는 근거는 RM0090(Rev 23)의 세 가지 설명입니다.
+
+- **칩 안에서 난 reset도 NRST 핀을 0으로 만듭니다**(7.1.2). 그래서 `PINRSTF`는 다른 flag와 함께 설 수 있고, 맨 마지막에 봅니다. `BORRSTF`보다 먼저 보면 전압 저하를 외부 reset으로 보고합니다.
+- **`BORRSTF`는 전원을 켤 때도 섭니다**(7.3.21). `PORRSTF`를 먼저 보지 않으면 모든 전원 투입이 brown-out이 됩니다. BOR는 기본으로 꺼져 있습니다(5.2.2). 켜지 않은 보드에서는 전압이 잠깐 떨어져도 `RESET_POR`로 나옵니다.
+- **flag는 전원 reset이나 `RMVF`로만 지워집니다**(7.3.21). `PORRSTF`와 `IWDGRSTF`가 함께 있다면 전원을 켠 뒤에 watchdog reset이 난 것입니다. 그래서 watchdog, 소프트웨어, 저전력 flag를 전원 flag보다 먼저 봅니다.
+
+| 함께 선 flag | 반환값 |
+| --- | --- |
+| `PORRSTF`, `PINRSTF`, `BORRSTF` | `RESET_POR` (전원을 켠 직후의 값) |
+| `BORRSTF`, `PINRSTF` | `RESET_BOR` (BOR를 켠 보드) |
+| `IWDGRSTF`, `PINRSTF` | `RESET_IWDG` |
+| `PORRSTF`, `PINRSTF`, `BORRSTF`, `IWDGRSTF` | `RESET_IWDG` (전원을 켠 뒤 flag를 지우지 않음) |
+| `PINRSTF`만 | `RESET_PIN` |
+
+첫 줄은 매뉴얼에 적힌 초기값 `0x0E000000`입니다. 나머지 조합은 위의 설명에서 이끌어 낸 것이고, 보드에서 읽은 값은 아닙니다.
+
+읽은 직후 `RMVF`로 지웁니다. 지우지 않으면 `IWDGRSTF`와 `SFTRSTF`처럼 서로 다른 reset의 flag가 쌓이고, 어느 쪽이 마지막인지 알 수 없습니다. 부트로더가 먼저 지웠다면 application에서는 모두 0입니다. 이 경우를 POR로 보고하지 않도록 `RESET_UNKNOWN`을 따로 둡니다.
+
+main 첫 줄에서 호출해 cause를 backup register나 Flash에 기록하면 field에서 IWDG reset 빈도를 셀 수 있습니다. HardFault 기록과 함께 읽는 방법은 [10-12](/blog/embedded/modern-recipes/part10-12-postmortem-analysis)에 있습니다.
 
 ## 동작 확인
 
@@ -249,7 +267,7 @@ window를 넓히려면 W를 *올립니다*. HAL 식대로 refresh 가능 구간�
 - 독립 안전망은 IWDG, refresh가 너무 이른 것까지 잡아야 하면 WWDG입니다. 두 워치독 모두 켜면 끌 수 없습니다.
 - IWDG timeout은 공칭 32 kHz가 아니라 LSI max(47 kHz)로 계산합니다. 이 글의 설정에서 refresh 간격과 sleep 길이의 상한은 0.681 s입니다.
 - breakpoint를 쓰는 debug 빌드는 freeze 비트를 set합니다.
-- reset 원인은 IWDG·WWDG·SW·LPWR → POR → PIN → BOR 순으로 보고, flag가 없으면 `RESET_UNKNOWN`으로 남깁니다.
+- reset 원인은 IWDG·WWDG·SW·LPWR → POR → BOR → PIN 순으로 보고, flag가 없으면 `RESET_UNKNOWN`으로 남깁니다.
 
 다음 편은 **Flash 프로그래밍**입니다. 내부 flash에 설정을 저장하다 전원이 꺼져도 옛 값이나 새 값을 지키는 순서를 다룹니다.
 

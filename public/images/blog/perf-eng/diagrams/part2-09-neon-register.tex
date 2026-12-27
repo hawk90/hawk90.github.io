@@ -6,38 +6,30 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog,
-  cell/.style={rectangle, draw=nodebord, line width=0.4pt, minimum width=12mm, minimum height=8mm, inner sep=1pt, font=\sffamily\scriptsize, align=center}
-]
+\begin{tikzpicture}[blog, x=1mm, y=1mm]
 
-% Title
-\node[font=\sffamily\small\bfseries, text=inkc, anchor=west] at (0, 1.2) {NEON register Q0 (128 bit)};
+% All rows split the same 96 mm, so every row starts and ends at the same x.
+\node[font=\sffamily\small\bfseries, text=inkc, anchor=west, inner sep=0pt] at (0, 14) {v0 레지스터 하나 (128-bit)};
 
-% Row 1: 4 × float32
-\foreach \i/\x in {0/0, 1/1.3, 2/2.6, 3/3.9} {
-  \node[cell, fill=absfill, draw=absbord] at (\x, 0) {f32};
+\foreach \i in {0,...,3} {
+  \draw[fill=absfill, draw=absbord, line width=0.4pt] (\i*24, 0) rectangle ++(24, 8);
+  \node[font=\sffamily\scriptsize] at (\i*24+12, 4) {float};
 }
-\node[font=\sffamily\scriptsize, text=absbord, anchor=west] at (5.4, 0) {4 $\times$ float (SP)};
+\node[font=\sffamily\scriptsize, text=absbord, anchor=west] at (99, 4) {float 4칸};
 
-% Row 2: 8 × int16
-\foreach \i/\x in {0/0, 1/0.65, 2/1.3, 3/1.95, 4/2.6, 5/3.25, 6/3.9, 7/4.55} {
-  \node[cell, fill=impfill, draw=impbord, minimum width=6mm] at (\x, -1.2) {i16};
+\foreach \i in {0,...,7} {
+  \draw[fill=impfill, draw=impbord, line width=0.4pt] (\i*12, -12) rectangle ++(12, 8);
+  \node[font=\sffamily\scriptsize] at (\i*12+6, -8) {int16};
 }
-\node[font=\sffamily\scriptsize, text=impbord, anchor=west] at (5.4, -1.2) {8 $\times$ int16};
+\node[font=\sffamily\scriptsize, text=impbord, anchor=west] at (99, -8) {int16 8칸};
 
-% Row 3: 16 × int8
-\foreach \i/\x in {0/0, 1/0.325, 2/0.65, 3/0.975, 4/1.3, 5/1.625, 6/1.95, 7/2.275, 8/2.6, 9/2.925, 10/3.25, 11/3.575, 12/3.9, 13/4.225, 14/4.55, 15/4.875} {
-  \node[cell, fill=clifill, draw=clibord, minimum width=3mm, font=\sffamily\tiny] at (\x, -2.2) {};
+\foreach \i in {0,...,15} {
+  \draw[fill=clifill, draw=clibord, line width=0.4pt] (\i*6, -24) rectangle ++(6, 8);
+  \node[font=\sffamily\tiny] at (\i*6+3, -20) {int8};
 }
-\node[font=\sffamily\scriptsize, text=clibord, anchor=west] at (5.4, -2.2) {16 $\times$ int8};
+\node[font=\sffamily\scriptsize, text=clibord, anchor=west] at (99, -20) {int8 16칸};
 
-% Additional note
-\node[font=\sffamily\scriptsize, text=mutec, anchor=west] at (0, -3.2) {2 $\times$ float64 / 2 $\times$ int64 also};
-
-% Caption
-\node[font=\sffamily\footnotesize, text=mutec, align=left, anchor=north west] at (0, -4) {%
-동일 레지스터를 다양한 데이터 타입으로 해석\\[2pt]
-한 명령으로 4$\sim$16개 요소 동시 처리};
+\node[font=\sffamily\scriptsize, text=mutec, anchor=west, inner sep=0pt] at (0, -30) {float64 2칸, int64 2칸으로도 씁니다};
 
 \end{tikzpicture}
 \end{document}

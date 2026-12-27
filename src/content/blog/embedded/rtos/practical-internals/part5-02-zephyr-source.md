@@ -259,7 +259,7 @@ CPU mask는 runnable이 아닌 thread에만 바꿀 수 있습니다(SMP 문서, 
 
 
 
-다음 편은 [5-03 RT-Thread](/blog/embedded/rtos/practical-internals/part5-03-rt-thread)에서 경량 커널과 풍부한 component를 함께 가진 중국 출신 RTOS를 봅니다.
+다음 편은 [5-03 RT-Thread](/blog/embedded/rtos/practical-internals/part5-03-rt-thread)에서 `main()`이 부르지 않는 모듈을 RT-Thread가 부팅 때 어떻게 찾아 실행하는지 봅니다.
 
 ## 관련 항목
 

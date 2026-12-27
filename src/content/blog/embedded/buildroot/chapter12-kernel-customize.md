@@ -427,7 +427,7 @@ Ch 11에서 다룬 ABI 문제의 *커널 쪽* 사례입니다. userspace가 보�
 
 ## 다음 장 예고
 
-다음 편은 **Ch 13: U-Boot 통합**. 같은 device tree·toolchain 위에 *부트로더*를 어떻게 정렬해 single source of truth를 유지하는지 다룹니다.
+다음 편은 **Ch 13: U-Boot 통합**입니다. 커널에서 본 defconfig와 fragment 방식으로 부트로더를 빌드하고, U-Boot와 Linux가 같은 환경 변수를 읽고 쓰도록 맞춥니다.
 
 
 ## 관련 항목
@@ -435,6 +435,6 @@ Ch 11에서 다룬 ABI 문제의 *커널 쪽* 사례입니다. userspace가 보�
 - [Ch 4: 첫 빌드 — QEMU에서 동작하는 시스템](/blog/embedded/buildroot/chapter04-first-build) — `linux-menuconfig`가 처음 등장한 흐름
 - [Ch 7: 보드 customize — br2-external과 board 디렉터리](/blog/embedded/buildroot/chapter07-board-customize) — DTS·linux.config 파일의 거주 위치
 - [Ch 11: Toolchain 선택 — internal vs external](/blog/embedded/buildroot/chapter11-toolchain) — kernel headers ABI 일치
-- [Ch 13: U-Boot 통합 — 같은 device tree 위에서](/blog/embedded/buildroot/chapter13-uboot-integration) — 부트로더와 커널의 DTS 정렬
-- [BSP Development Ch 11: 커널 포팅](/blog/embedded/bsp/chapter11-bootlog-debugging) — BSP 관점에서 vendor fork → mainline 정렬
+- [Ch 13: U-Boot 통합 — 빌드·env·fw_env 흐름](/blog/embedded/buildroot/chapter13-uboot-integration) — 같은 fragment 방식으로 부트로더를 설정하고 `fw_env.config`를 맞추기
+- [BSP Development Ch 11: 부트로그 디버깅](/blog/embedded/bsp/chapter11-bootlog-debugging) — 바꾼 커널이 `Starting kernel ...` 뒤로 조용하거나 panic으로 멈출 때
 - [원문 — Buildroot Manual §13: Customizing the generated target filesystem](https://buildroot.org/downloads/manual/manual.html)

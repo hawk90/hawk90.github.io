@@ -1,0 +1,50 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc},
+  msg/.style={font=\ttfamily\footnotesize, text=inkc, fill=white, inner sep=1.5pt},
+  stage/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  catch/.style={font=\sffamily\footnotesize, text=focusc, anchor=west}
+]
+\foreach \y/\h/\c in {-1.0/1.5/neutfill, -2.7/2.6/absfill, -5.5/1.5/absfill, -7.2/1.5/clifill, -8.9/2.5/impfill}
+  \fill[fill=\c, opacity=0.55, rounded corners=3pt] (-5.2,\y) rectangle (15.4,\y-\h);
+\node[cls, minimum width=26mm, minimum height=9mm] (h) at (0,0) {호스트};
+\node[cls, minimum width=26mm, minimum height=9mm] (d) at (8.2,0) {카드};
+\node[small, anchor=west, text=mutec] at (10.0,0) {이 단계에서 걸리는 카드};
+\draw[dashed, draw=mutec] (h.south) -- (0,-11.7);
+\draw[dashed, draw=mutec] (d.south) -- (8.2,-11.7);
+\newcommand{\req}[2]{\draw[arr] (0.1,#1) -- node[msg] {#2} (8.1,#1);}
+\newcommand{\rsp}[2]{\draw[arr] (8.1,#1) -- node[msg] {#2} (0.1,#1);}
+\node[stage] at (-5.0,-1.75) {1. 버전과 방식 정하기};
+\req{-1.4}{GET\_VERSION ...}
+\rsp{-2.1}{... ALGORITHMS}
+\node[catch] at (10.0,-1.75) {없음};
+\node[stage] at (-5.0,-4.0) {2. 신원 확인};
+\req{-3.1}{GET\_CERTIFICATE}
+\rsp{-3.7}{CERTIFICATE}
+\node[catch] at (10.0,-3.4) {걸림: 이름만 베낌, 다른 제조사};
+\req{-4.3}{CHALLENGE (nonce)}
+\rsp{-4.9}{CHALLENGE\_AUTH (signature)}
+\node[catch] at (10.0,-4.6) {걸림: 인증서만 베낌};
+\node[stage] at (-5.0,-6.25) {3. 측정값 받기};
+\req{-5.9}{GET\_MEASUREMENTS (nonce)}
+\rsp{-6.6}{MEASUREMENTS (signature)}
+\node[catch] at (10.0,-6.25) {걸림: 지난번 답을 다시 냄};
+\node[stage] at (-5.0,-7.95) {4. 호스트의 정책};
+\draw[arr] (0.1,-7.6) -- (1.2,-7.6) -- (1.2,-8.3) -- (0.1,-8.3);
+\node[small, anchor=west] at (1.4,-7.95) {허용 목록과 견줌 (SPDM 밖)};
+\node[catch] at (10.0,-7.95) {걸림: 옛 펌웨어, 디버그 켜짐};
+\node[stage] at (-5.0,-10.15) {5. 세션 열기};
+\req{-9.3}{KEY\_EXCHANGE}
+\rsp{-9.85}{KEY\_EXCHANGE\_RSP (signature)}
+\req{-10.4}{FINISH}
+\rsp{-10.95}{FINISH\_RSP}
+\node[catch] at (10.0,-10.15) {걸림: 진짜 카드에 질문을 중계};
+\end{tikzpicture}
+\end{document}

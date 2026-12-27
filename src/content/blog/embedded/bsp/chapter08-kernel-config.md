@@ -2,7 +2,7 @@
 title: "Linux 커널 BSP 설정 — defconfig·Kconfig·DT 통합"
 slug: "embedded/bsp/chapter08-kernel-config"
 date: 2026-05-18T09:08:00
-description: "BSP에서 커널을 빌드합니다. defconfig 선택과 커스터마이즈, DT 통합, 모듈 vs 빌트인 결정을 정리합니다."
+description: "arm64 defconfig에 보드 설정을 얹을 때 root 파일시스템보다 먼저 필요한 드라이버를 찾아 빌트인으로 바꾸고, 조각 파일에 적은 옵션이 .config에 정말 들어갔는지 확인합니다."
 series: "BSP Development"
 seriesOrder: 8
 tags: [embedded, bsp, linux-kernel, defconfig]
@@ -12,269 +12,305 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-**커널 설정은 어떤 기능을 포함하고, 무엇을 built-in 또는 module로 제공할지 정하는 작업입니다.** 빌트인은 부팅 경로에 필요하고, 모듈은 필요할 때 불러옵니다. 그 경계가 BSP의 첫 정체성입니다.
+> **root 파일시스템을 여는 데 필요한 드라이버는 모두 커널 이미지 안에 있어야 합니다.** 그리고 설정 파일에 `=y`라고 적었다고 그대로 들어가는 것은 아닙니다. 의존하는 옵션이 `=m`이면 커널은 아무 말 없이 `=m`으로 낮춥니다. 적은 줄이 최종 `.config`에 있는지 직접 비교합니다.
 
-부트로더가 커널로 넘어간 순간, 커널이 쓸 수 있는 드라이버는 *빌드 당시* 넣어 둔 것뿐입니다. root 파일시스템을 마운트하기 전에는 모듈을 읽어 올 곳이 없으므로, 그 전에 필요한 드라이버는 이미지 안에 있어야 합니다. 그래서 BSP에서 가장 먼저 정하는 것이 "무엇을 빌트인하고, 무엇을 모듈로 미루는가"입니다.
+## 어떤 문제를 푸는가
 
-이 장의 명령과 출력은 kernel.org의 linux-6.12 tarball(sha256 확인)을 Debian 13 arm64 guest(4 vCPU)에서 네이티브로 설정·빌드한 결과입니다.
+[Ch 6](/blog/embedded/bsp/chapter06-u-boot-porting)의 `acme/cam` 보드에서 Linux를 처음 부팅한다고 해 봅시다. 개발 중에는 root 파일시스템을 PC에 두고 네트워크로 읽는 NFS(Network File System) root를 쓰기로 했습니다. 파일을 고칠 때마다 저장 장치에 다시 쓰지 않아도 되기 때문입니다. 이 보드에는 이더넷 포트가 하나 있고, i.MX 8M Plus의 두 이더넷 컨트롤러 FEC와 EQOS(Ethernet QoS) 가운데 EQOS에 연결돼 있습니다.
 
-## defconfig — 보드별 기본 설정
+커널은 메인라인 6.12의 `defconfig`로 빌드했습니다. i.MX 8M Plus를 지원하고, NFS root 기능도 켜져 있습니다. 그런데 이 커널로는 NFS root를 열 수 없습니다. **무엇이 빠졌고, 어떻게 찾아서 넣으며, 정말 들어갔는지는 어떻게 확인할까요?**
 
-`arch/<arch>/configs/` 아래의 defconfig이 시작점입니다. 먼저 어떤 defconfig이 어느 트리에 있는지부터 확인해야 합니다. linux-6.12의 arm64에는 보드별 defconfig이 없습니다.
+설정은 Linux v6.12 소스로 직접 만들어 확인했습니다. 산출물의 크기는 같은 버전을 Debian 13 arm64 가상 머신(4 vCPU)에서 빌드한 결과입니다. 보드에서 부팅하지는 않았으므로, 부팅 중의 동작은 소스를 근거로 설명합니다.
 
-```text
-$ ls linux-6.12/arch/arm64/configs/
-defconfig
-hardening.config
-virt.config
-```
+## 시작점은 `defconfig` 하나입니다
 
-arm64 메인라인은 `defconfig` 하나에 모든 SoC를 담는 방식이고, i.MX 8M도 여기서 `CONFIG_ARCH_MXC=y`로 켜집니다. 흔히 보이는 `imx_v8_defconfig`나 `bcm2711_defconfig`는 vendor 트리의 파일입니다. GitHub의 `nxp-imx/linux-imx`(`lf-6.6.y` 브랜치)에는 `arch/arm64/configs/imx_v8_defconfig`가, `raspberrypi/linux`(`rpi-6.12.y`)에는 `bcm2711_defconfig`가 있습니다. 32-bit ARM은 사정이 달라서, linux-6.12 `arch/arm/configs/`에 `omap2plus_defconfig`(BeagleBone Black의 AM335x), `imx_v6_v7_defconfig`, `multi_v7_defconfig`, `stm32_defconfig`, `bcm2835_defconfig`가 있습니다.
+arm64 메인라인에는 보드별 설정 파일이 없습니다. `arch/arm64/configs/defconfig` 하나가 모든 SoC를 켜고, 어떤 보드인지는 디바이스 트리가 알려 줍니다. `imx_v8_defconfig`나 `bcm2711_defconfig`를 쓰라는 글은 NXP나 Raspberry Pi가 관리하는 커널 기준입니다. 32-bit ARM은 사정이 달라서 `arch/arm/configs/`에 `imx_v6_v7_defconfig`, `omap2plus_defconfig` 같은 파일이 있습니다.
 
-arm64 `defconfig`을 적용하고 빌드한 명령입니다(arm64 guest라 `CROSS_COMPILE`이 없습니다).
+PC에서 빌드한다면 먼저 대상과 컴파일러를 지정하고, 끝까지 같은 셸을 씁니다. `ARCH`를 빠뜨리면 `make`는 PC의 아키텍처로 설정을 만듭니다.
 
 ```bash
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
 make defconfig
-make -j4 Image Image.gz modules dtbs
 ```
 
-결과 `.config`는 11,168줄이었고, `=y`가 3,168개, `=m`이 1,167개였습니다. 빌드는 `real 18m48.218s`가 걸렸습니다(같은 guest에서 다른 작업을 함께 돌린 상태였습니다).
+`make defconfig`는 이 파일에 적힌 1,726줄에 나머지 옵션의 기본값을 채워 `.config`를 만듭니다. 결과는 약 11,000줄입니다. 드라이버 옵션의 값은 대개 다음 셋 중 하나입니다.
 
-`Image`는 비압축 커널, `Image.gz`는 그 gzip 압축본입니다. `Documentation/arch/arm64/booting.rst:63-65`는 "The AArch64 kernel does not currently provide a decompressor"라고 적습니다. 즉 `Image.gz`를 쓰면 압축을 푸는 일은 부트로더 몫입니다. 32-bit ARM의 `zImage`는 스스로 압축을 푸는 이미지입니다.
+| 값 | 뜻 | 쓸 수 있는 때 |
+|---|---|---|
+| `=y` | 빌트인(built-in). `Image` 안에 들어감 | 부팅하는 동안 언제든 |
+| `=m` | 모듈(module). 따로 떨어진 `.ko` 파일 | root 파일시스템을 연 뒤 |
+| `is not set` | 빌드하지 않음 | 쓸 수 없음 |
 
-## menuconfig — 트리 탐색
+셋을 다 고를 수 있는 옵션을 `tristate`, 켜고 끄기만 하는 옵션을 `bool`이라고 합니다. `CONFIG_LOCALVERSION`처럼 문자열이나 숫자를 받는 옵션도 있습니다.
 
-defconfig를 시작점으로 두고 `menuconfig`로 옵션을 살펴봅니다. ncurses 기반 UI이며, `/` 키로 옵션을 검색할 수 있습니다.
+`defconfig`가 모든 기능을 켜 두지는 않습니다. 실행 중인 커널에 디바이스 트리 조각을 얹는 `OF_OVERLAY`는 꺼져 있습니다.
 
-```bash
-make menuconfig
-```
+## root보다 먼저 필요한 드라이버를 고릅니다
 
-자주 켜고 끄는 옵션들을 분류해 보면 다음과 같습니다.
+빌트인은 차에 달린 장비, 모듈은 트렁크에 실은 공구와 같습니다. 트렁크를 여는 데 필요한 공구를 트렁크에 넣어 두면 꺼낼 수 없습니다. `.ko` 파일은 root 파일시스템의 `/lib/modules`에 있으므로, root를 여는 드라이버를 모듈로 두면 똑같은 일이 생깁니다.
 
-| 영역 | 옵션 | 의미 |
-|------|------|------|
-| Preemption | `CONFIG_PREEMPT_NONE` | Kconfig 제목 "No Forced Preemption (Server)" |
-| Preemption | `CONFIG_PREEMPT_VOLUNTARY` | "Voluntary Kernel Preemption (Desktop)" |
-| Preemption | `CONFIG_PREEMPT` | "Preemptible Kernel (Low-Latency Desktop)", help는 "desktop or embedded system with latency requirements in the milliseconds range" |
-| Preemption | `CONFIG_PREEMPT_RT` | 실시간. 6.12부터 메인라인 Kconfig에 있음 |
-| Timer | `CONFIG_HZ_100` / `CONFIG_HZ_250` / `CONFIG_HZ_1000` | 스케줄러 tick 주파수 |
-| Tickless | `CONFIG_NO_HZ_IDLE` / `CONFIG_NO_HZ_FULL` | idle/실행 중 tick 정지 |
-| DT | `CONFIG_OF` / `CONFIG_OF_OVERLAY` | Device Tree 지원, overlay |
-| Debug | `CONFIG_DEBUG_FS` | `/sys/kernel/debug/` 마운트 가능 |
-| Debug | `CONFIG_DEBUG_INFO` | DWARF 디버그 정보 (gdb·perf) |
-| Debug | `CONFIG_MAGIC_SYSRQ` | kernel SysRq 기능; 입력 경로와 허용 mask는 별도 설정 |
-| Tracing | `CONFIG_FTRACE` / `CONFIG_FUNCTION_TRACER` | ftrace 활성 |
-| Modules | `CONFIG_MODULES` / `CONFIG_MODULE_UNLOAD` | LKM 빌드와 unload |
-| initramfs | `CONFIG_BLK_DEV_INITRD` | initrd/initramfs |
+위쪽은 SD 카드가 root일 때, 아래쪽은 EQOS로 NFS root를 열 때입니다. 아래쪽에서 화살표가 한 바퀴 도는 것을 봅니다.
 
-linux-6.12 arm64 `defconfig`의 실제 값은 `CONFIG_PREEMPT=y`, `CONFIG_HZ_250=y`(`CONFIG_HZ=250`), `CONFIG_NO_HZ_IDLE=y`, `CONFIG_DEBUG_FS=y`, `CONFIG_DEBUG_INFO=y`, `CONFIG_MAGIC_SYSRQ=y`, `CONFIG_PRINTK_TIME=y`이고 `CONFIG_OF_OVERLAY`는 꺼져 있습니다. `PREEMPT_RT`는 `kernel/Kconfig.preempt:70-73`에 `depends on EXPERT && ARCH_SUPPORTS_RT`로 들어 있고, arm64는 `arch/arm64/Kconfig:105`에서 `ARCH_SUPPORTS_RT`를 select합니다. 별도 패치 없이 고를 수 있습니다.
+![SD 드라이버가 Image 안에 있으면 카드를 읽어 root를 마운트한다. NFS root에서는 이더넷 드라이버 dwmac-imx.ko가 root 안에 있는데, 그 파일을 읽으려면 이더넷이 먼저 열려야 해서 진행할 수 없다](/images/blog/bsp/diagrams/ch08-root-boundary.svg)
 
-## 빌트인(`=y`) vs 모듈(`=m`)
+필요한 드라이버는 장치 하나로 끝나지 않습니다. SD 카드 슬롯의 디바이스 트리 노드는 클록, 핀, 전원을 다른 노드에서 받습니다. EVK의 SD 카드 전원은 GPIO로 켜는 레귤레이터이므로 GPIO 드라이버까지 있어야 합니다. 하나라도 준비되지 않으면 SD 드라이버는 뒤로 미뤄집니다. `defconfig`에서 root를 둘 곳마다 필요한 옵션의 값을 찾으면 다음과 같습니다.
 
-비유하면 빌트인은 차에 기본으로 달린 장비, 모듈은 트렁크에 실은 공구입니다. 트렁크(rootfs)를 열기 전에는 공구를 꺼낼 수 없습니다.
+| root를 둘 곳 | 필요한 옵션 | `defconfig`의 값 |
+|---|---|---|
+| eMMC | `MMC_SDHCI_ESDHC_IMX`, `CLK_IMX8MP`, `PINCTRL_IMX8MP` | 모두 `y` |
+| SD 카드 | eMMC의 옵션과 `REGULATOR_FIXED_VOLTAGE`, `GPIO_MXC` | 모두 `y` |
+| NFS, FEC 포트 | `FEC`, `ROOT_NFS`, `IP_PNP_DHCP` | 모두 `y` |
+| **NFS, EQOS 포트** | `STMMAC_ETH`, `STMMAC_PLATFORM`, `DWMAC_IMX8` | **모두 `m`** |
+| NVMe SSD | `PCI_IMX6_HOST`는 `y`, `BLK_DEV_NVME` | **`m`** |
 
-| 값 | 의미 |
-|---|---|
-| `y` (built-in) | `vmlinux`/`Image` 안에 포함. 부팅 즉시 가능 |
-| `m` (module) | `.ko` 파일. rootfs에서 `modprobe`로 로드 |
-| `n` (disabled) | 빌드 안 함 |
+파일시스템 드라이버도 빌트인이어야 합니다. `EXT4_FS`와 `SQUASHFS`는 `y`이지만 `F2FS_FS`는 꺼져 있습니다. squashfs는 압축 방식마다 옵션이 따로 있어서 `SQUASHFS_ZSTD`도 꺼져 있습니다. 이 때문에 멈춘 로그는 [Buildroot Ch 8](/blog/embedded/buildroot/chapter08-filesystems#커널이-squashfs를-모르면)에 있습니다.
 
-기준은 "rootfs를 마운트하기 전에 필요한가"입니다. arm64 `defconfig`이 이 기준대로 되어 있는지 위 `.config`에서 보면, i.MX의 콘솔 `CONFIG_SERIAL_IMX=y`, PL011 `CONFIG_SERIAL_AMBA_PL011=y`, SD/eMMC `CONFIG_MMC_SDHCI=y`·`CONFIG_MMC_SDHCI_ESDHC_IMX=y`, `CONFIG_EXT4_FS=y`가 모두 빌트인입니다.
+콘솔도 빌트인이어야 합니다. 모듈이면 root를 열기 전의 로그가 UART에 나오지 않습니다. `SERIAL_IMX`와 `SERIAL_IMX_CONSOLE`은 `defconfig`에서 둘 다 `y`이므로 끄지만 않으면 됩니다.
 
-**빌트인이 옳은 것**
+나머지는 모듈로 두어도 됩니다. 소리, 카메라, 화면, Wi-Fi가 그렇습니다. 부팅에 initramfs를 쓰면 경계가 달라집니다. initramfs는 커널과 함께 메모리에 올라오는 작은 파일시스템이라, 거기에 `.ko`를 넣고 먼저 불러올 수 있습니다.
 
-- 부트 콘솔 드라이버 (8250, imx-uart, pl011)
-- rootfs를 마운트하는 스토리지 드라이버 (mmc, ufs, scsi, nvme)
-- rootfs 파일시스템 (ext4, squashfs, f2fs)
-- 부트 클럭, 부트 power 도메인
-- pinctrl, gpio, regulator의 핵심 드라이버
-- IOMMU (DMA 보안 요구 시)
-- 핵심 네트워크 (root over NFS일 경우)
+### 디바이스 트리에서 드라이버를 찾습니다
 
-**모듈이 옳은 것**
-
-- USB 호스트, USB 디바이스 (필요시 로드)
-- 사운드 (ALSA SoC 드라이버)
-- WiFi, Bluetooth (firmware도 같이)
-- GPU (DRM/KMS)
-- 비디오 코덱 (V4L2)
-- 카메라 sensor 드라이버
-
-**빌트인 vs 모듈 — 케이스 바이 케이스**
-
-- 이더넷 — NFS root면 빌트인, 일반 부팅이면 모듈
-- I2C 컨트롤러 — EEPROM이 부팅 직후 필요하면 빌트인
-- SPI flash — 부팅 후 환경설정 읽으면 빌트인
-
-크기도 기준입니다. 위 빌드에서 arm64 `defconfig` 하나가 만든 산출물은 다음과 같습니다.
-
-| 산출물 | 크기·개수 |
-|--------|----------|
-| `arch/arm64/boot/Image` | 38,246,912바이트 |
-| `arch/arm64/boot/Image.gz` | 13,874,511바이트 |
-| `vmlinux` (디버그 정보 포함 ELF) | 153,683,816바이트 |
-| `*.ko` | 1,309개 |
-| `*.dtb` | 1,191개 (그중 `imx8mp*` 36개) |
-
-모든 SoC를 담은 defconfig이라 `Image`가 36 MiB를 넘습니다. 보드 하나만 지원하는 제품이라면 다른 SoC를 끄고 `Image`를 줄입니다. 부팅 시간에 미치는 영향은 Ch 15에서 측정합니다.
-
-## savedefconfig — 변경사항 저장
-
-`.config`는 위처럼 11,168줄이고, 그중 Kconfig 기본값과 다른 항목만 `savedefconfig`가 추출합니다. 아래에서 보듯 그 결과는 1,685줄이었습니다. 다음 그림은 이 설정 흐름을 보여줍니다.
-
-![커널 설정 흐름 — defconfig에서 menuconfig를 거쳐 savedefconfig까지](/images/blog/bsp/diagrams/ch08-kernel-config-flow.svg)
-
-```bash
-make savedefconfig
-cp defconfig arch/arm64/configs/myboard_defconfig
-
-git diff arch/arm64/configs/myboard_defconfig
-# 변경된 항목만 보임
-```
-
-linux-6.12에서 `make defconfig` 직후 `make savedefconfig`를 돌리면, 결과는 in-tree `arch/arm64/configs/defconfig`과 같지 않습니다.
+위 표를 손으로 만들 필요는 없습니다. 커널 소스의 `scripts/dtc/dt_to_config`가 DTB의 노드마다 맞는 드라이버와 옵션, 지금 `.config`의 값을 찾아 줍니다. EVK의 DTB로 실행하고 필요한 노드만 골랐습니다. 줄 끝의 값을 봅니다.
 
 ```text
-$ wc -l arch/arm64/configs/defconfig defconfig .config
-  1726 arch/arm64/configs/defconfig
-  1685 defconfig
- 11168 .config
+$ make freescale/imx8mp-evk.dtb
+$ ./scripts/dtc/dt_to_config --short-name -c .config \
+    arch/arm64/boot/dts/freescale/imx8mp-evk.dtb > drivers.txt
+$ grep -E 'ethernet@30bf|regulator-usdhc2|pinctrl@3033' drivers.txt
+-dDc-------y- : regulator-usdhc2 : regulator-fixed : drivers/gpio/gpiolib-of.c : CONFIG_OF_GPIO : y
+-dDc-------y- : regulator-usdhc2 : regulator-fixed : drivers/regulator/fixed.c : CONFIG_REGULATOR_FIXED_VOLTAGE : y
+-d-c-------y- : pinctrl@30330000 : fsl,imx8mp-iomuxc : drivers/pinctrl/freescale/pinctrl-imx8mp.c : CONFIG_PINCTRL_IMX8MP : y
+Md-c------m-F : ethernet@30bf0000 : nxp,imx8mp-dwmac-eqos : drivers/net/ethernet/stmicro/stmmac/dwmac-imx.c : CONFIG_DWMAC_IMX8 : m
+Md-c----x---- : ethernet@30bf0000 : snps,dwmac-5.10a : drivers/net/ethernet/stmicro/stmmac/stmmac_platform.c : stmmac-platform-objs : x
 ```
 
-in-tree 파일에는 이미 기본값이 된 항목(예: `CONFIG_COMMON_CLK_MT8192_*=y` 여러 줄)과 순서가 다른 줄이 남아 있어서, `diff`로 비교하면 in-tree 쪽 줄 55개와 savedefconfig 쪽 줄 14개가 달랐습니다. savedefconfig 결과는 그 커널 revision의 Kconfig 기본값에 대한 차이이므로, 커널을 올리면 다시 `olddefconfig` 후 비교합니다.
+`CONFIG_DWMAC_IMX8 : m`으로 끝나는 줄이 이 글의 원인입니다. EQOS의 드라이버가 모듈입니다. 이 도구는 소스에서 `compatible` 문자열을 검색해 추측하므로 상관없는 드라이버도 섞여 나옵니다. EQOS 드라이버가 의존하는 `STMMAC_ETH`처럼 노드에 직접 나타나지 않는 옵션은 알려 주지 않습니다. 이더넷 PHY나 PCIe에 꽂은 NVMe처럼 부팅 중에 찾는 장치도 나오지 않습니다. 이 도구로는 빠진 드라이버의 후보를 찾고, 답은 다음 절처럼 `.config`에서 확인합니다.
 
-### defconfig 비교와 merge 예시
+PHY는 회로도에서 부품 이름을 찾아 따로 확인합니다. `defconfig`에서 `REALTEK_PHY`는 `y`이지만 `MARVELL_PHY`는 `m`입니다. Marvell PHY를 쓰는 보드라면 조각 파일에 `CONFIG_MARVELL_PHY=y`도 적습니다.
 
-기존 defconfig에서 변경된 옵션만 확인하는 방법입니다.
+## 보드의 설정은 조각 파일에 적습니다
 
-`merge_config.sh`는 config fragment를 합치고, `scripts/diffconfig`는 두 `.config`의 차이를 보여 줍니다. 세 줄짜리 fragment로 해 본 결과입니다.
+`defconfig`를 복사해 고치면 커널을 올릴 때마다 1,700줄을 비교해야 합니다. 보드에서 바꾼 것만 작은 파일에 적고 `defconfig` 위에 얹는 편이 관리하기 쉽습니다. 이런 파일을 config fragment라고 합니다. EQOS 드라이버를 `y`로 바꾸고, 카메라 처리가 늦지 않도록 실시간 커널(`PREEMPT_RT`)도 켜려고 합니다.
 
 ```text
-$ cat myboard.config
-CONFIG_LOCALVERSION="-myboard"
-CONFIG_USB_XHCI_HCD=y
-CONFIG_SPI_IMX=y
-$ grep -E "^CONFIG_(LOCALVERSION|USB_XHCI_HCD|SPI_IMX)=" .config
-CONFIG_LOCALVERSION=""
-CONFIG_SPI_IMX=m
-CONFIG_USB_XHCI_HCD=y
-$ cp .config kcfg.before
-$ ./scripts/kconfig/merge_config.sh -m .config myboard.config
+$ cat acme-cam.config
+CONFIG_LOCALVERSION="-acme-cam"
+CONFIG_DWMAC_IMX8=y
+CONFIG_PREEMPT_RT=y
+```
+
+`merge_config.sh -m`으로 합치고 `make olddefconfig`로 의존 관계를 다시 계산합니다.
+
+```text
+$ make defconfig
+$ cp .config before.config
+$ ./scripts/kconfig/merge_config.sh -m .config acme-cam.config
 ...
-Previous value: CONFIG_SPI_IMX=m
-New value: CONFIG_SPI_IMX=y
+Value of CONFIG_DWMAC_IMX8 is redefined by fragment acme-cam.config:
+Previous value: CONFIG_DWMAC_IMX8=m
+New value: CONFIG_DWMAC_IMX8=y
 ...
 $ make olddefconfig
-$ ./scripts/diffconfig kcfg.before .config
- LOCALVERSION "" -> "-myboard"
- SPI_IMX m -> y
+#
+# configuration written to .config
+#
 ```
 
-`CONFIG_USB_XHCI_HCD`는 `defconfig`에서 이미 `y`라 차이에 나오지 않습니다. fragment를 만들기 전에 base config의 값을 먼저 확인해야 하는 이유입니다. `-m`은 fragment를 합치기만 하고 `make olddefconfig`는 직접 돌리라는 옵션이라, 의존성 해석은 그 다음 줄에서 일어납니다.
-
-## Kconfig 의존성
-
-새 옵션을 추가하면 `Kconfig` 파일을 손봐야 합니다. 의존성과 선택 관계의 기본 syntax는 짧지만 자주 헷갈립니다.
+`New value: CONFIG_DWMAC_IMX8=y`가 나왔고 오류도 없습니다. 그런데 실제로 바뀐 것은 이름뿐입니다.
 
 ```text
-config MYBOARD_LED
-    tristate "MyBoard LED driver"
-    depends on GPIOLIB && OF
-    select LEDS_CLASS
-    default n
-    help
-      Enable LED control for MyBoard.
-
-config MYBOARD_AUDIO
-    bool "MyBoard audio codec"
-    depends on SND_SOC && I2C
-    select SND_SOC_GENERIC_DMAENGINE_PCM
+$ ./scripts/diffconfig before.config .config
+ LOCALVERSION "" -> "-acme-cam"
+$ grep DWMAC_IMX8 .config
+CONFIG_DWMAC_IMX8=m
 ```
 
-| 키워드 | 의미 |
-|--------|------|
-| `tristate` | `y`/`m`/`n` 가능 |
-| `bool` | `y`/`n`만 가능 |
-| `depends on` | 이 조건을 만족해야 옵션이 보임 |
-| `select` | 강제로 켬 (의존하지 않고 켬) |
-| `imply` | 권장하지만 강제 안 함 |
-| `default` | 기본값 |
+### 적은 줄이 남아 있는지 비교합니다
 
-`depends on`은 *나도 따라가는* 의존성이고, `select`는 *남을 끌고 가는* 의존성입니다. `Documentation/kbuild/kconfig-language.rst:137-155`는 `select`가 "will force a symbol to a value without visiting the dependencies"라고 경고합니다. 위 예에서 `MYBOARD_AUDIO`가 `select SND_SOC_GENERIC_DMAENGINE_PCM`을 하면 그 심볼의 `depends on`이 만족되지 않아도 켜집니다. 그래서 같은 문서는 `select`를 prompt가 없고 의존성도 없는 심볼에만 쓰라고 권합니다. `imply`는 같은 문서 163행의 "weak reverse dependencies"로, 기본값만 올리고 사용자가 끌 수 있습니다.
-
-## DT 통합 — DTB 빌드
-
-커널 빌드는 `arch/<arch>/boot/dts/<vendor>/<board>.dts`도 함께 컴파일합니다.
+`merge_config.sh`가 보여 준 값은 합친 직후의 값입니다. 그 뒤 `olddefconfig`가 의존 관계에 맞지 않는 값을 고치는데, 무엇을 고쳤는지는 말하지 않습니다. 조각 파일의 줄마다 최종 `.config`의 값을 찾아 비교하는 스크립트를 둡니다. `check-config.sh`로 저장합니다.
 
 ```bash
-make dtbs                              # 모든 DTB
-make freescale/imx8mm-myboard.dtb      # 단일 DTB
+frag=acme-cam.config
+for f in .config "$frag"; do
+    [ -s "$f" ] || { echo "$f: missing or empty" >&2; exit 1; }
+done
+bad=$(sed 's/^# \(CONFIG_[A-Za-z0-9_]*\) is not set$/\1=n/' "$frag" |
+    grep '^CONFIG_' | while IFS='=' read -r name want; do
+        have=$(grep "^$name=" .config | cut -d= -f2-)
+        [ "${have:-n}" = "$want" ] || echo "$name: want $want, have ${have:-n}"
+    done)
+if [ -n "$bad" ]; then
+    echo "$bad" >&2
+    exit 1
+fi
 ```
 
-`Makefile`에 새 보드를 등록합니다.
+두 설정을 비교하면 빠진 옵션과 실제 값이 나옵니다.
+
+```text
+$ sh check-config.sh
+CONFIG_DWMAC_IMX8: want y, have m
+CONFIG_PREEMPT_RT: want y, have n
+```
+
+아무것도 나오지 않고 종료 코드가 0이어야 정상입니다. 조각 파일의 주석은 건너뛰고, 두 파일 가운데 하나라도 없거나 비어 있으면 실패합니다. 옵션을 끌 때는 `# CONFIG_X is not set`이라고 적습니다.
+
+두 옵션이 빠진 이유는 서로 다릅니다.
+
+- **`DWMAC_IMX8`은 `m`으로 낮아졌습니다.** 이 옵션은 `STMMAC_PLATFORM` 아래에 있고, 그것은 다시 `STMMAC_ETH`에 의존합니다. 둘이 `m`이면 그 위의 드라이버만 `y`가 될 수 없습니다. `Image` 안의 코드가 아직 읽지 않은 `.ko`의 함수를 부를 수는 없기 때문입니다.
+- **`PREEMPT_RT`는 아예 사라졌습니다.** 이 옵션은 `depends on EXPERT && ARCH_SUPPORTS_RT`이고, `defconfig`는 `EXPERT`를 켜지 않습니다. 6.12의 arm64는 별도 패치 없이 실시간 커널을 고를 수 있지만, `CONFIG_EXPERT=y`를 함께 적어야 합니다. `defconfig`의 선점 방식은 `PREEMPT=y`입니다. 둘이 어떻게 다른지는 [Practical RTOS Internals 5-07](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux)에서 측정합니다.
+
+의존 관계는 `make menuconfig`에서 `/`를 누르고 옵션 이름을 검색하면 보입니다. `Depends on` 줄 옆에 각 옵션의 지금 값이 함께 나옵니다.
+
+실시간 커널은 지금 필요한 것이 아니므로 빼고, 이더넷 쪽은 의존하는 옵션까지 적습니다.
+
+```text
+$ cat acme-cam.config
+CONFIG_LOCALVERSION="-acme-cam"
+CONFIG_STMMAC_ETH=y
+CONFIG_STMMAC_PLATFORM=y
+CONFIG_DWMAC_IMX8=y
+```
+
+같은 순서로 다시 합치면 검사를 통과하고, `diffconfig`에는 원한 변화가 나옵니다.
+
+```text
+$ sh check-config.sh
+$ ./scripts/diffconfig before.config .config
+ DWMAC_IMX8 m -> y
+ LOCALVERSION "" -> "-acme-cam"
+ PCS_XPCS m -> y
+ STMMAC_ETH m -> y
+ STMMAC_PLATFORM m -> y
+```
+
+`PCS_XPCS`는 적지 않았는데도 바뀌었습니다. `STMMAC_ETH`가 이 옵션을 `select`하기 때문입니다. 빌드 스크립트에서는 `make olddefconfig` 바로 뒤에 `sh check-config.sh || exit 1`을 넣습니다. 빠진 옵션이 있으면 컴파일을 시작하기 전에 멈춥니다.
+
+`-m` 없이 `merge_config.sh`를 실행하면 스크립트가 `olddefconfig`에 해당하는 일까지 하고 `Value requested for CONFIG_PREEMPT_RT not in final .config`라고 알려 줍니다. 다만 이때도 종료 코드는 0입니다. 자동 빌드에서는 위의 검사가 필요합니다.
+
+### `depends on`과 `select`는 방향이 반대입니다
+
+드라이버를 직접 추가하면 `Kconfig`에도 항목을 적습니다. 두 관계를 섞어 쓰기 쉬우므로 예로 구분합니다.
+
+```text
+config ACME_CAM_LED
+    tristate "acme/cam LED driver"
+    depends on GPIOLIB && OF
+    select NEW_LEDS
+    select LEDS_CLASS
+    help
+      Control the status LED on the acme/cam board.
+```
+
+`depends on`은 **조건**입니다. `GPIOLIB`이 꺼져 있으면 이 옵션은 메뉴에 나오지 않고, 조각 파일에 적어도 사라집니다. `select`는 **요구**입니다. 이 옵션을 켜면 `LEDS_CLASS`를 강제로 켭니다. 이때 `LEDS_CLASS` 자신의 의존성은 확인하지 않습니다. `LEDS_CLASS`는 `NEW_LEDS` 아래에 있으므로 예에서는 둘을 함께 적었습니다. 커널의 [Kconfig 문서](https://github.com/torvalds/linux/blob/v6.12/Documentation/kbuild/kconfig-language.rst#L137-L155)는 그래서 메뉴에 보이지 않거나 의존성이 없는 옵션에만 `select`를 쓰라고 권합니다. `imply`는 약한 `select`여서, 켜도록 권하지만 사용자가 끌 수 있습니다.
+
+## 빌드하고 결과물을 나눠 담습니다
+
+디바이스 트리는 커널과 함께 빌드합니다. 새 보드의 DTS를 `arch/arm64/boot/dts/freescale/`에 두고, 같은 폴더의 `Makefile`에 한 줄을 더합니다. 이 줄이 없으면 `make dtbs`가 파일을 건너뜁니다.
 
 ```make
-# arch/arm64/boot/dts/freescale/Makefile
-dtb-$(CONFIG_ARCH_MXC) += imx8mm-myboard.dtb
+dtb-$(CONFIG_ARCH_MXC) += acme-cam.dtb
 ```
 
-EVK도 같은 줄로 등록되어 있습니다(`freescale/Makefile:172`, `dtb-$(CONFIG_ARCH_MXC) += imx8mp-evk.dtb`). 빌드된 DTB는 소스와 같은 디렉터리에 생기고, U-Boot는 arm64 `Image`를 `booti <kernel> - <dtb>`로 부팅합니다(Ch 6).
+그다음 커널, 모듈, DTB를 빌드하고 모듈을 root 파일시스템에 설치합니다. `ARCH`와 `CROSS_COMPILE`을 지정한 처음의 셸에서 이어서 실행합니다.
 
-### DT overlay
+```bash
+make -j"$(nproc)" Image Image.gz modules dtbs
+make INSTALL_MOD_PATH=/srv/nfs/acme-cam modules_install
+```
 
-overlay(`.dtso`)도 `make dtbs`가 함께 빌드합니다. base와 overlay를 합친 DTB를 Makefile에서 만드는 방법(`-dtbs :=`)과 적용 시점은 Ch 3에서 실제로 해 봤습니다. arm64 `defconfig`은 `CONFIG_OF_OVERLAY`를 켜지 않으므로 커널 런타임 overlay는 기본으로 없습니다.
+메인라인 `defconfig` 그대로 빌드했을 때의 결과물입니다. 4 vCPU 가상 머신에서 다른 작업과 함께 돌려 18분 48초가 걸렸습니다. 모듈의 전체 용량까지 잰 결과는 [Modern Recipes 7-05](/blog/embedded/modern-recipes/part7-05-kernel-build)에 있습니다.
+
+| 결과물 | 크기·개수 | 가는 곳 |
+|---|---|---|
+| `arch/arm64/boot/Image` | 38,246,912바이트 | 부트 파티션이나 TFTP 서버 |
+| `arch/arm64/boot/Image.gz` | 13,874,511바이트 | `Image` 대신. 부트로더가 압축을 풀어야 함 |
+| `arch/arm64/boot/dts/<vendor>/*.dtb` | 1,191개 | 보드의 것 하나만 `Image`와 함께 |
+| `*.ko` | 1,309개 | root 파일시스템의 `/lib/modules/<버전>/` |
+| `vmlinux` | 153,683,816바이트 | PC에 보관. [Ch 11](/blog/embedded/bsp/chapter11-bootlog-debugging)에서 오류 주소를 소스 줄로 바꿀 때 사용 |
+
+arm64 커널에는 [스스로 압축을 푸는 코드가 없습니다](https://github.com/torvalds/linux/blob/v6.12/Documentation/arch/arm64/booting.rst#L63-L67). `Image.gz`를 쓰려면 부트로더가 그 압축을 지원해야 합니다.
+
+`Image`와 모듈은 **한 번의 빌드에서 나온 것끼리** 써야 합니다. 모듈은 커널 버전 이름의 폴더에서 찾으므로, 커널만 새로 바꾸면 모듈을 하나도 찾지 못할 수 있습니다. `CONFIG_LOCALVERSION`으로 이름을 붙여 두면 보드에서 구분할 수 있습니다.
+
+### 필요 없는 SoC는 나중에 끕니다
+
+`Image`가 36 MB인 것은 모든 SoC의 드라이버가 들어 있기 때문입니다. `Kconfig.platforms`의 SoC 옵션 가운데 `ARCH_NXP`와 `ARCH_MXC`만 남기고 끄면 다음과 같이 줄었습니다.
+
+| 설정 | `=y` | `=m` |
+|---|---:|---:|
+| `defconfig` | 3,167 | 1,167 |
+| i.MX만 남김 | 2,095 | 735 |
+
+옵션의 개수만 셌고 줄어든 `Image`의 크기는 재지 않았습니다. 개수도 PC의 도구에 따라 몇 개 달라집니다. 컴파일러로 사용자 프로그램을 링크할 수 있는지 같은 결과도 `.config`에 기록되기 때문입니다. 앞에서 본 SD 카드와 eMMC의 드라이버는 모두 `y`로 남았습니다. 그래도 첫 부팅에 성공한 다음에 줄입니다. 처음부터 줄이면 부팅에 실패했을 때 보드가 문제인지 뺀 옵션이 문제인지 구분할 수 없습니다. 부팅 시간에 주는 영향은 [Ch 15](/blog/embedded/bsp/chapter15-boot-time-optimization)에서 측정합니다.
+
+`defconfig`가 켜 둔 옵션 가운데 두 가지는 남길지 먼저 정합니다. `CONFIG_DEBUG_FS`를 끄면 [Ch 4](/blog/embedded/bsp/chapter04-pinmux-clock)에서 본 `clk_summary`와 뒤에서 쓸 `devices_deferred`가 사라집니다. `CONFIG_PRINTK_TIME`을 끄면 로그에서 시간이 빠져 부팅이 어디서 느린지 알 수 없습니다. 제품에서 debugfs를 막을지는 보안 정책으로 정하되, 개발용 설정에는 둘 다 남깁니다.
+
+### 조각 파일과 `savedefconfig`
+
+`menuconfig`에서 이것저것 바꾼 뒤 무엇을 바꿨는지 잊었다면 `make savedefconfig`를 씁니다. 기본값과 다른 옵션만 `defconfig`라는 파일로 뽑아 줍니다. 바꾸기 전과 후를 각각 뽑아 비교합니다. 소스 트리의 `defconfig`와 바로 비교하면 안 되는 이유와 예는 [Modern Recipes 7-05](/blog/embedded/modern-recipes/part7-05-kernel-build)에 있습니다.
+
+## NFS root로 부팅하고 확인합니다
+
+드라이버가 준비돼도 root가 어디인지 알려 주지 않으면 열리지 않습니다. 부트로더가 커널에 다음 인자를 넘겨야 합니다. 주소는 NFS 서버가 도는 PC의 것으로 바꿉니다.
+
+```text
+root=/dev/nfs nfsroot=192.168.0.10:/srv/nfs/acme-cam ip=dhcp rw
+```
+
+`root=/dev/nfs`는 실제 장치가 아니라 NFS를 쓰라는 표시이고, `ip=dhcp`는 커널이 스스로 주소를 받게 합니다. 나머지 형식은 [커널의 NFS root 문서](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/nfs/nfsroot.rst)에 있습니다. 콘솔을 정하는 `console=` 인자는 그대로 둡니다.
+
+### 보드에서 도는 커널이 맞는지 봅니다
+
+설정을 고쳤는데 증상이 그대로라면 예전 커널이 부팅했을 수 있습니다. `defconfig`는 `IKCONFIG_PROC`를 켜므로 실행 중인 커널의 설정을 읽을 수 있습니다.
+
+```bash
+uname -r
+zcat /proc/config.gz | grep DWMAC_IMX8
+```
+
+`uname -r`에 `-acme-cam`이 붙고 `CONFIG_DWMAC_IMX8=y`가 나와야 합니다. NFS root가 아직 안 열리면 위의 두 명령은 쓸 수 없습니다. 그때는 부팅 로그 첫머리의 `Linux version 6.12.0-acme-cam`으로 이름만 확인합니다.
+
+### 메시지로 원인을 좁힙니다
+
+root를 열지 못할 때 나오는 메시지는 원인에 따라 다릅니다. NFS에서는 앞쪽의 `IP-Config:` 줄까지 함께 봅니다.
+
+| 보이는 메시지 | 먼저 볼 것 |
+|---|---|
+| `IP-Config:` 줄 없이 `VFS: Unable to mount root fs via NFS.` | 이더넷 드라이버가 `=y`인지, `ip=dhcp`를 넘겼는지 |
+| `IP-Config: Retrying forever (NFS root)...` 반복 | 이더넷은 열렸음. 케이블, PHY 드라이버, DHCP 서버 |
+| `IP-Config: Complete:` 다음에 `VFS: Unable to mount root fs via NFS.` | 주소까지 받았음. 서버 주소와 경로, 서버의 export 설정 |
+| `Waiting for root device ...`에서 멈춤 | `root=`의 장치 이름, 저장 장치와 그 클록·핀·전원 드라이버가 `=y`인지 |
+| `VFS: Unable to mount root fs on unknown-block(179,...)` | 저장 장치는 찾았음. 파일시스템 옵션이 `=y`인지 |
+
+첫 줄이 이 글의 실패입니다. 드라이버가 모듈이면 커널은 [네트워크 장치가 나타나기를 12초쯤 기다리다가](https://github.com/torvalds/linux/blob/v6.12/net/ipv4/ipconfig.c#L1438-L1471) 아무 메시지 없이 그만둡니다. 드라이버가 없다는 말은 어디에도 나오지 않습니다.
+
+`Waiting for root device`는 `rootwait`를 준 경우입니다. 이 옵션은 [장치가 나타날 때까지 제한 없이 기다립니다](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/kernel-parameters.txt#L5907-L5909). 필요한 드라이버가 모듈이면 장치는 나타나지 않고, 화면은 오류 없이 멈춥니다. 개발 중에는 `rootwait=10`처럼 시간을 주면 10초 뒤 오류로 바뀝니다.
 
 ## vendor 커널 vs mainline 커널
 
-BSP 초기에 마주하는 큰 결정입니다. 이 시리즈의 두 보드가 반대 선택의 예입니다. Buildroot의 BeagleBone Black defconfig은 메인라인에 `am335x-boneblack.dts`가 있는데도 BeagleBoard 재단의 vendor 트리 `6.1.46-ti-r13`을 받아 씁니다(Ch 1). 반면 i.MX 8M Plus EVK는 메인라인 linux-6.12의 `defconfig`과 `imx8mp-evk.dts`로 빌드됩니다. 어느 쪽이 맞는지는 요구 장치마다 메인라인 드라이버와 binding이 있는지를 표로 만들어 정합니다(Ch 1, Ch 12).
+지금까지는 메인라인 커널을 썼습니다. SoC 회사가 고쳐서 내놓는 vendor 커널을 쓸 수도 있습니다. 이 시리즈의 두 보드는 서로 다른 선택을 보여 줍니다. i.MX 8M Plus EVK는 메인라인의 `defconfig`와 `imx8mp-evk.dts`로 빌드됩니다. Buildroot의 BeagleBone Black 설정은 메인라인에 DTS가 있는데도 vendor 커널 `6.1.46-ti-r13`을 씁니다.
 
-## 빌드 산출물
+SoC 이름이 아니라 **제품에 필요한 장치**로 정합니다. 카메라, 화면, 비디오 코덱, NPU처럼 필요한 장치를 적고, 하나씩 메인라인에 드라이버와 디바이스 트리 binding이 있는지 찾습니다. 모두 있으면 메인라인을 고릅니다. 없는 것이 있으면 그 드라이버만 가져올 수 있는지, vendor 커널을 통째로 써야 하는지 비교합니다. vendor 커널을 고르면 보안 수정도 그 회사가 내놓는 일정에 맞춰야 합니다. 이 비용은 [Ch 21](/blog/embedded/bsp/chapter21-maintenance)에서 다룹니다.
 
-빌드가 끝나면 다음이 생깁니다.
-
-| 산출물 | 설명 |
-|--------|------|
-| `arch/arm64/boot/Image` | 압축 안 한 커널 |
-| `arch/arm64/boot/Image.gz` | gzip 압축 |
-| `arch/arm64/boot/dts/<vendor>/*.dtb` | 빌드된 DTB |
-| `*.ko` | 소스 트리 곳곳에 생긴 모듈 |
-| `System.map` | 심볼과 주소의 대응표 |
-| `vmlinux` | ELF (gdb·addr2line용) |
-
-`vmlinux`(위 빌드에서 147 MiB)는 보드에 올리지 않고 디버깅에 씁니다. Ch 11에서 이 파일로 panic 주소를 함수 이름으로 바꿉니다.
-
-```bash
-make INSTALL_MOD_PATH=/tmp/rootfs modules_install
-# /tmp/rootfs/lib/modules/<version>/ 에 .ko 설치
-```
-
-## 흔한 실수
-
-- **모듈로 둔 MMC 드라이버**: initramfs 없이 rootfs가 eMMC에 있다면, `rootwait`는 "Wait (indefinitely) for root device to show up"(`Documentation/admin-guide/kernel-parameters.txt:5907`)이라 영원히 기다립니다. 모듈을 읽을 rootfs가 없으니 장치가 나타나지 않습니다.
-- **`CONFIG_DEBUG_FS=n`으로 빌드한 양산 커널**: Ch 4·12·13에서 쓴 `clk_summary`, `regulator_summary`, `devices_deferred`, `wakeup_sources`가 모두 debugfs 파일입니다. 양산에서 끌지는 보안 정책으로 정합니다.
-- **`CONFIG_PRINTK_TIME=n`**: dmesg에 timestamp가 없어 boot 단계별 지연을 볼 수 없습니다. Ch 15의 측정이 이 timestamp에 기댑니다.
-- **fragment를 base 확인 없이 작성**: 위 `CONFIG_USB_XHCI_HCD=y`처럼 이미 같은 값이면 fragment가 아무 일도 하지 않습니다. `diffconfig`로 실제 바뀐 것만 확인합니다.
+이 장의 방법은 어느 쪽에나 쓸 수 있습니다. 시작하는 `defconfig`의 이름만 다릅니다.
 
 ## 정리
 
-- linux-6.12의 arm64 defconfig은 `defconfig` 하나입니다. `imx_v8_defconfig`, `bcm2711_defconfig`는 vendor 트리에 있습니다.
-- arm64 `defconfig` 빌드는 `Image` 38,246,912바이트, 모듈 1,309개, DTB 1,191개를 만들었습니다.
-- 빌트인은 *부팅에 필요한* 드라이버에만, 모듈은 나중에 로드해도 되는 것에만 씁니다.
-- 6.12에서는 `PREEMPT_RT`가 메인라인 Kconfig 옵션입니다.
-- `savedefconfig` 결과(1,685줄)는 in-tree defconfig(1,726줄)과 달랐으므로, 같은 revision에서 `merge_config.sh` + `diffconfig`로 차이를 관리합니다.
-- Kconfig의 `depends on`은 따라가는 의존성, `select`는 끌고 가는 의존성입니다.
-- DTB는 `make dtbs`로 빌드하고 vendor 디렉터리 `Makefile`에 `dtb-$(CONFIG_ARCH_MXC) +=` 형태로 등록합니다.
-- vendor 커널과 메인라인의 선택은 요구 장치별 지원 표로 정합니다. BeagleBone Black(Buildroot)은 vendor, i.MX 8M Plus EVK는 메인라인으로 빌드됩니다.
+- `acme/cam`의 NFS root가 열리지 않은 것은 EQOS 드라이버가 `=m`이었기 때문입니다. 그 드라이버가 의존하는 `STMMAC_ETH`와 `STMMAC_PLATFORM`까지 `=y`로 바꿔야 했습니다.
+- root를 둘 곳을 정하고, 거기까지 가는 데 필요한 클록·핀·전원·장치·파일시스템 드라이버를 빌트인으로 둡니다.
+- 조각 파일을 합친 뒤에는 적은 값과 최종 `.config`의 값을 스크립트로 비교합니다.
+- 첫 부팅은 `defconfig`에 필요한 것만 더해서 하고, 성공한 다음에 줄입니다.
 
-## 다음 편 예고
+## 다음 편
 
-[Ch 9: Multi-core SMP bring-up](/blog/embedded/bsp/chapter09-smp-bringup)에서는 boot CPU 외의 나머지 코어를 어떻게 깨우는지, PSCI와 spin-table의 차이가 무엇인지 살펴봅니다.
+[Ch 9: Multi-core SMP bring-up](/blog/embedded/bsp/chapter09-smp-bringup)에서는 이 커널로 부팅했는데 코어가 네 개보다 적게 올라올 때, 어디서 막혔는지 찾습니다.
 
 ## 관련 항목
 
-- [Ch 7: Device Tree 작성](/blog/embedded/bsp/chapter07-tfa-trustzone)
-- [Ch 9: Multi-core SMP bring-up](/blog/embedded/bsp/chapter09-smp-bringup)
-- [Ch 10: 첫 부팅 — 0%부터 login prompt까지](/blog/embedded/bsp/chapter10-first-boot)
-- [Buildroot로 첫 이미지 만들기](/blog/embedded/buildroot/chapter01-problem) — 커널과 rootfs 통합
-- [Embedded Performance Engineering](/blog/embedded/performance-engineering/00-preface) — `CONFIG_PREEMPT`·`HZ` 선택의 성능 영향
+- [Ch 7: TF-A·TrustZone 통합](/blog/embedded/bsp/chapter07-tfa-trustzone) — 커널보다 먼저 실행되고 부팅 뒤에도 남는 BL31
+- [Ch 11: 부트로그 디버깅](/blog/embedded/bsp/chapter11-bootlog-debugging) — root를 열지 못한 실제 panic 로그
+- [Ch 12: BSP 드라이버 추가](/blog/embedded/bsp/chapter12-driver-add) — 드라이버가 있는데도 장치에 붙지 않을 때
+- [Buildroot Ch 12: 커널 Customize](/blog/embedded/buildroot/chapter12-kernel-customize) — 같은 조각 파일을 Buildroot에 넣는 법
+- [Bootloader Ch 11: 네트워크 부팅](/blog/embedded/bootloader/chapter11-network-boot) — U-Boot가 네트워크로 커널을 받는 단계

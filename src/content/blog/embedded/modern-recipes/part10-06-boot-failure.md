@@ -151,10 +151,22 @@ dfu-util -a 0 -s 0x08000000:leave -D firmware.bin
 reset이 반복되면 무엇이 reset을 일으켰는지부터 봅니다. STM32F4의 `RCC->CSR`에는 reset 원인 플래그가 있고, `RMVF`로 지웁니다(비트 이름은 `cmsis_device_f4` 헤더).
 
 ```c
-if (RCC->CSR & RCC_CSR_IWDGRSTF) printf("IWDG reset!\n");
-if (RCC->CSR & RCC_CSR_PINRSTF)  printf("Pin reset\n");
-RCC->CSR |= RCC_CSR_RMVF;    // clear
+uint32_t csr = RCC->CSR;
+RCC->CSR |= RCC_CSR_RMVF;    // clear, so the next boot shows only its own reset
+printf("reset flags: 0x%02lx\n", (unsigned long)(csr >> 24));
 ```
+
+플래그는 한 번에 여러 개가 섭니다. 칩 안에서 난 reset도 NRST 핀을 0으로 만들기 때문에(RM0090 Rev 23 7.1.2) `PINRSTF`가 함께 설 수 있습니다. **`PINRSTF`가 있다고 외부 reset으로 판단하지 않습니다.** 다른 플래그가 하나도 없을 때만 NRST 핀을 봅니다.
+
+| 출력 | 선 플래그 | 뜻 | 다음에 볼 곳 |
+| --- | --- | --- | --- |
+| `0x0e` | `PORRSTF`, `PINRSTF`, `BORRSTF` | 전원이 꺼졌다 켜짐, BOR를 켜지 않았다면 전압 강하도 포함 | 전원과 커넥터 |
+| `0x06` | `PINRSTF`, `BORRSTF` | BOR를 켠 보드에서 전압이 잠깐 떨어짐 | 부하가 커지는 순간의 전원 |
+| `0x24` | `IWDGRSTF`, `PINRSTF` | watchdog이 reset함 | 아래의 timeout 계산, 멈춘 코드 |
+| `0x14` | `SFTRSTF`, `PINRSTF` | 코드가 reset을 요청함 | `NVIC_SystemReset()`을 부르는 곳, HardFault 핸들러 |
+| `0x04` | `PINRSTF` | 외부 reset | NRST 회로, 디버거, 버튼 |
+
+`0x0e`는 매뉴얼의 초기값(7.3.21)입니다. BOR(Brownout Reset)는 option byte로 켜며 기본은 꺼짐입니다(5.2.2). 나머지는 플래그 설명에서 계산한 값이고, 보드에서 읽은 값은 아닙니다. `0x2e`처럼 watchdog과 전원 플래그가 함께 있으면, 전원을 켠 뒤 지우지 않은 상태에서 watchdog reset이 난 것입니다. 원인을 하나로 정하는 함수는 [4-12](/blog/embedded/modern-recipes/part4-12-watchdog#reset-원인-확인)에, HardFault 기록과 함께 읽는 방법은 [10-12](/blog/embedded/modern-recipes/part10-12-postmortem-analysis)에 있습니다.
 
 watchdog이 원인이라면 timeout 계산을 다시 봅니다. HAL v1.8.6 `stm32f4xx_hal_iwdg.c`는 IWDG가 LSI로 돌고, 32 kHz LSI 기준 timeout이 약 125 µs~32.7 s이며, LSI 주파수 편차 때문에 timeout이 달라진다고 적습니다. DS8626 Table 34의 LSI는 최소 17, 대표 32, 최대 47 kHz입니다. 32 kHz 기준으로 100 ms를 잡은 timeout은 LSI가 47 kHz이면 100 × 32/47 = 68 ms로 짧아집니다. 초기화가 그보다 오래 걸리면 매번 reset됩니다.
 
@@ -178,7 +190,8 @@ PA13·PA14는 reset 직후 SWDIO·SWCLK입니다(DS8626 Table 7). 여기에 LED�
 - vector table 첫 두 word가 0xFFFFFFFF면 빈 flash입니다. QEMU에서 첫 fetch부터 IACCVIOL과 STKERR가 났습니다.
 - HSE를 기다리는 루프에서 멈추면 `RCC->CR`의 bit 16(HSEON)은 1, bit 17(HSERDY)은 0입니다. QEMU 11.1.3 + LLDB로 그 위치를 직접 봤습니다.
 - STM32F405/407의 boot loader는 USART1·USART3·CAN2·USB DFU로 flash를 다시 씁니다(DS8626 2.2.13).
-- reset 반복은 `RCC->CSR`로 원인을 보고, IWDG timeout은 LSI 17~47 kHz 편차까지 넣어 잡습니다.
+- reset 반복은 `RCC->CSR`로 원인을 봅니다. `PINRSTF`는 다른 플래그가 없을 때만 외부 reset입니다.
+- watchdog이 원인이면 IWDG timeout은 LSI 17~47 kHz 편차까지 넣어 잡습니다.
 
 다음 편은 **인터럽트 누락/중복 진단**입니다.
 

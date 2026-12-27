@@ -105,7 +105,9 @@ void*memcpy(void*d,const void*s,size_t n){unsigned char*p=d;const unsigned char*
 size_t strlen(const char*s){size_t n=0;while(s[n])n++;return n;}
 `);
 write('stubs.c','void SVC_Handler(void){}void PendSV_Handler(void){}void SysTick_Handler(void){}\n');
-const cc='arm-none-eabi-gcc';const flags=['-mcpu=cortex-m3','-mthumb','-O2','-std=c11','-ffreestanding','-fno-builtin','-nostdlib','-Wall','-Wextra','-I',work,'-I',join(kernel,'include'),'-I',join(kernel,'portable/GCC/ARM_CM3'),'-DvPortSVCHandler=SVC_Handler','-DxPortPendSVHandler=PendSV_Handler','-DxPortSysTickHandler=SysTick_Handler'];
+const cc='arm-none-eabi-gcc';const flags=['-mcpu=cortex-m3','-mthumb','-O2','-std=c11','-ffreestanding','-fno-builtin','-nostdlib','-Wall','-Wextra','-I',work,'-I',join(kernel,'include'),'-I',join(kernel,'portable/GCC/ARM_CM3'),'-DvPortSVCHandler=SVC_Handler','-DxPortPendSVHandler=PendSV_Handler','-DxPortSysTickHandler=SysTick_Handler',
+ // configASSERT stores __FILE__, so map the kernel path to a fixed one: the text size must not depend on where the kernel is.
+ `-fmacro-prefix-map=${kernel}=/private/tmp/FreeRTOS-Kernel-11.2.0`];
 const kernelFiles=['tasks.c','queue.c','list.c','timers.c','event_groups.c','portable/GCC/ARM_CM3/port.c','portable/MemMang/heap_4.c'].map(x=>join(kernel,x));
 run([cc,'--version']);run(['qemu-system-arm','--version']);
 // Regression: a scan scope mixing individual files and a directory must index

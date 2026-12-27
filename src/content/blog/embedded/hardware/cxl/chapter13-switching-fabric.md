@@ -601,7 +601,7 @@ host가 거절하거나 아예 답하지 않는 경우가 남았습니다. 다�
 
 PBR(Port Based Routing)은 fabric 가장자리의 포트마다 12비트 번호를 붙이고, 메시지에 받는 쪽의 번호를 싣고, 필요한 경우 보내는 쪽의 번호도 싣습니다. 번호 공간의 크기와 만들 수 있는 모양은 [Ch 4의 PBR 절](/blog/embedded/hardware/cxl/chapter04-pooling-gfam#pbr--port-based-routing)에서 다뤘으므로, 여기서는 FM이 할 일만 봅니다.
 
-대신 번호를 나누어 주고 switch마다 경로표를 채우는 일이 생깁니다. FM 명령을 구현한 공개 라이브러리 libcxlmi의 [헤더](https://github.com/computexpresslink/libcxlmi/blob/60a89cea9796db629983e7bb39b077abce0c1276/src/cxlmi/api-types.h#L2185-L2275)에는 포트 번호를 배정하는 Configure PID Assignment(`5704h`)와 경로표를 쓰는 Set DRT(`5709h`)가 있습니다. 경로를 잘못 짜면 메시지가 서로를 기다리며 멈출 수 있는데, 이 조건도 같은 절에 있습니다. QEMU의 switch 모델은 한 층과 HBR만 다루므로 PBR 쪽은 실행하지 않았습니다.
+대신 번호를 나누어 주고 switch마다 경로표를 채우는 일이 생깁니다. FM 명령을 구현한 공개 라이브러리 libcxlmi의 [헤더](https://github.com/computexpresslink/libcxlmi/blob/60a89cea9796db629983e7bb39b077abce0c1276/src/cxlmi/api-types.h#L2185-L2275)에는 포트 번호를 배정하는 Configure PID Assignment(`5704h`)와 경로표를 쓰는 Set DRT(`5709h`)가 있습니다. 경로표는 switch가 스스로 만들지 않고 FM이 fabric 전체를 보고 정합니다(해설 논문 5.5절). QEMU의 switch 모델은 한 층과 HBR만 다루므로 PBR 쪽은 실행하지 않았습니다.
 
 ## 정리
 
@@ -617,7 +617,7 @@ PBR(Port Based Routing)은 fabric 가장자리의 포트마다 12비트 번호�
 
 ## 관련 항목
 
-- [Ch 4: Pooling·GFAM·Fabric](/blog/embedded/hardware/cxl/chapter04-pooling-gfam) — 나누어 쓰기와 함께 쓰기의 차이, PBR의 연결 조건
+- [Ch 4: Pooling·GFAM·Fabric](/blog/embedded/hardware/cxl/chapter04-pooling-gfam) — 나누어 쓰기와 함께 쓰기의 차이, PBR이 만들 수 있는 연결 모양
 - [Ch 2: System Architecture](/blog/embedded/hardware/cxl/chapter02-system-architecture) — SLD와 MLD의 구분
 - [Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation) — 실험에 쓴 VM의 전체 구성
 - [HBM·GDDR 심화 Ch 12: 메모리 풀링과 데이터센터 토폴로지](/blog/embedded/hardware/hbm/chapter12-cxl-pooling-fabric) — 풀링이 비용을 줄이는 조건

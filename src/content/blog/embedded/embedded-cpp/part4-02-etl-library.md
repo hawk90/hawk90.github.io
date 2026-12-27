@@ -221,7 +221,7 @@ READ of size 4 at 0x00016b126090 thread T0
 - [Part 4-01: Intrusive Containers](/blog/embedded/embedded-cpp/part4-01-intrusive-containers) — 원소를 담지 않고 이미 있는 객체를 엮는 방식
 - [Part 3-06: 에러 처리 정책](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) — ETL 오류 callback에서 부를 `fatal_error()`와 crash 기록
 - [Part 4-06: State Machine](/blog/embedded/embedded-cpp/part4-06-state-machine) — `etl::fsm`을 enum·`std::variant`와 비교
-- [Practical RTOS Internals 4-13: RTOS에서 C++](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) — RTOS 쪽에서 본 ETL 오류 처리 설정과 타입 안전한 정적 queue
+- [Practical RTOS Internals 4-13: RTOS에서 C++](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos) — ETL을 RTOS task에서 쓸 때의 stack과 값만 복사하는 정적 queue
 
 ## 다음 글
 

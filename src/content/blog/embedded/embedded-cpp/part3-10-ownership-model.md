@@ -367,7 +367,7 @@ ownership.cpp:45:14: error: object of type 'Logger' cannot be assigned because i
 
 함수가 새로 만든 것을 줄 때는 값이나 `MessagePtr`을 반환합니다(F.26). `take_message()`가 그 모양이고, 반환한 임시 객체는 받는 변수 자리에 바로 만들어지므로 이동도 일어나지 않습니다. `MessagePtr`을 매개변수로 받는 것은 소유권을 다룰 때뿐입니다. 읽기만 하는 함수가 `const MessagePtr&`을 받으면, 스택에 만든 `Message`를 넘길 수 없게 될 뿐 얻는 것이 없습니다.
 
-여러 태스크가 같은 메시지를 쓰고 누가 마지막인지 실행 전에 알 수 없다면 소유자가 한 명이라는 전제가 깨집니다. 먼저 받는 쪽마다 하나씩 복사해 주는 방법을 보고, 그럴 수 없을 때 `std::shared_ptr`을 검토합니다. 카운터를 둘 메모리, 마지막에 놓는 태스크에서 도는 소멸자, 서로 가리켜 영원히 풀리지 않는 순환은 [Part 3-09](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice#shared_ptrt--공유-소유)에 있습니다.
+여러 태스크가 같은 메시지를 쓰고 누가 마지막인지 실행 전에 알 수 없다면 소유자가 한 명이라는 전제가 깨집니다. 먼저 받는 쪽마다 하나씩 복사해 주는 방법을 보고, 그럴 수 없을 때 `std::shared_ptr`을 검토합니다. 카운터를 둘 메모리, 마지막에 놓는 태스크에서 도는 소멸자, 서로 가리켜 영원히 풀리지 않는 순환은 [Part 3-09](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice#전송과-기록이-서로-기다리지-않을-때)에 있습니다.
 
 ### 오래 빌리는 멤버
 
@@ -509,7 +509,7 @@ exit=0
 
 ### 넘기지 않아도 되면 넘기지 않습니다
 
-이 모든 장치는 메시지를 복사하지 않으려고 넣었습니다. 메시지가 몇 바이트라면 큐가 값을 통째로 복사하게 두는 편이 낫습니다. 보낸 쪽과 받은 쪽이 각자의 복사본을 가지므로 돌려줄 것이 없습니다. 이때는 바이트로 복사해도 되는 타입인지 `static_assert`로 확인합니다. 그 검사를 넣은 큐가 [Practical RTOS 4-13의 `StaticQueue`](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos#static-queue-template--type-safety--no-heap)입니다. 구조체 안에 포인터가 있으면 검사는 통과하지만 주소만 복사되므로 이 글의 문제로 돌아옵니다.
+이 모든 장치는 메시지를 복사하지 않으려고 넣었습니다. 메시지가 몇 바이트라면 큐가 값을 통째로 복사하게 두는 편이 낫습니다. 보낸 쪽과 받은 쪽이 각자의 복사본을 가지므로 돌려줄 것이 없습니다. 이때는 바이트로 복사해도 되는 타입인지 `static_assert`로 확인합니다. 그 검사를 넣은 큐가 [Practical RTOS 4-13의 `StaticQueue`](/blog/embedded/rtos/practical-internals/part4-13-cpp-in-rtos#데이터는-복사해서-넘긴다)입니다. 구조체 안에 포인터가 있으면 검사는 통과하지만 주소만 복사되므로 이 글의 문제로 돌아옵니다.
 
 설정값이나 최근 상태처럼 여러 태스크가 계속 함께 보는 것도 넘길 필요가 없습니다. 전역 객체가 계속 소유하고, 태스크는 mutex를 쥔 동안만 빌려 읽거나 복사해 갑니다. 그 잠금은 [Part 2-02의 `RtosMutex`](/blog/embedded/embedded-cpp/part2-02-raii-patterns#stdmutex가-없는-툴체인에서-rtos-잠금-쓰기)에 있습니다.
 

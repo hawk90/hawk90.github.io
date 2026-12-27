@@ -1,0 +1,37 @@
+\documentclass[tikz,border=10pt]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  seg/.style={rectangle, minimum height=9mm, inner sep=0pt, line width=0.5pt, font=\sffamily\footnotesize, align=center},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, anchor=east, align=right},
+  note/.style={font=\sffamily\footnotesize, text=edgec, align=center}
+]
+% vertical guides
+\draw[draw=focusc, line width=0.7pt, dashed] (4.0, 3.5) -- (4.0, -1.9);
+\draw[draw=edgesc, line width=0.5pt, dashed] (9.0, 2.3) -- (9.0, -1.9);
+\node[note, text=focusc] at (4.0, 3.8) {tick 기한};
+
+% lateness bracket
+\draw[draw=focusc, line width=0.8pt, <->] (4.0, 2.55) -- (9.0, 2.55);
+\node[note, text=focusc] at (6.5, 2.9) {타이머로 재는 값: 40\,$\mu$s 늦음};
+
+% core row
+\node[lab] at (-0.3, 1.5) {코어가 실행한 것};
+\node[seg, draw=nodebord, fill=nodefill, minimum width=25mm] at (1.25, 1.5) {main loop};
+\node[seg, draw=conbord, fill=confill, minimum width=65mm] at (5.75, 1.5) {인터럽트를 막은 구간};
+\node[seg, draw=absbord, fill=absfill, minimum width=40mm] at (11.0, 1.5) {tick ISR: 늦었는지 확인};
+
+% trace row
+\node[lab] at (-0.3, -0.2) {trace 버퍼};
+\node[seg, draw=neutbord, fill=neutfill, minimum width=25mm] at (1.25, -0.2) {덮어씀};
+\node[seg, draw=impbord, fill=impfill, minimum width=105mm] at (7.75, -0.2) {멈추기 직전까지 실행한 순서가 남음};
+\draw[draw=edgec, line width=0.8pt] (13.0, 2.3) -- (13.0, -0.9);
+\node[note] at (13.0, 2.65) {late\_tick에서 멈춤};
+
+\node[note] at (6.5, -1.4) {읽을 곳: 기한과 ISR 진입 사이};
+\end{tikzpicture}
+\end{document}

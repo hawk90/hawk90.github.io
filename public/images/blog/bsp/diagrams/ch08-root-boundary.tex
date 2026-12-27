@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc, align=center},
+  bx/.style={rectangle, rounded corners=2pt, line width=0.5pt, minimum height=13mm, align=center, font=\sffamily\small, outer sep=0pt},
+  yes/.style={bx, draw=impbord, fill=impfill, text width=42mm},
+  dev/.style={bx, draw=absbord, fill=absfill, text width=34mm},
+  fs/.style={bx, draw=neutbord, fill=neutfill, text width=42mm},
+  bad/.style={bx, draw=warnbord, fill=warnfill, text width=42mm},
+  go/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec},
+  no/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=warnbord, dashed},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=center, fill=white, inner sep=2pt}
+]
+\node[hdr, anchor=west] at (-2.1, 1.4) {root가 SD 카드일 때: 드라이버가 \texttt{Image} 안에 있음};
+\node[yes] (d1) at (0, 0) {\texttt{Image}\\[2pt] SD 드라이버 \texttt{=y}};
+\node[dev] (h1) at (6.2, 0) {SD 카드};
+\node[fs]  (r1) at (12.4, 0) {root 파일시스템\\[2pt] 마운트됨};
+\draw[go] (d1) -- node[lab, above=1pt] {읽음} (h1);
+\draw[go] (h1) -- (r1);
+
+\node[hdr, anchor=west] at (-2.1, -2.0) {root가 NFS일 때: 드라이버가 root 안에 있음};
+\node[bad] (d2) at (0, -3.4) {\texttt{Image}\\[2pt] 이더넷 드라이버 없음};
+\node[dev] (h2) at (6.2, -3.4) {이더넷 포트};
+\node[fs]  (r2) at (12.4, -3.4) {root 파일시스템\\[2pt] \texttt{dwmac-imx.ko}};
+\draw[no] (d2) -- node[lab, above=1pt] {열 수 없음} (h2);
+\draw[no] (h2) -- (r2);
+\draw[no] (r2.south) -- ++(0,-0.9) -| node[lab, pos=0.25] {이 파일이 먼저 있어야 이더넷이 열림} (d2.south);
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,47 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  lbl/.style={font=\sffamily\small, text=inkc, anchor=east},
+  ttl/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west},
+  busy/.style={draw=impbord, fill=impfill, line width=0.5pt},
+  sig/.style={draw=absbord, line width=1.1pt},
+  tick/.style={draw=hibord, line width=0.7pt, dashed},
+  tag/.style={font=\sffamily\footnotesize, text=inkc}
+]
+% panel 1
+\node[ttl] at (0,1.35) {일을 마치고 마지막에 지움};
+\node[lbl] at (-0.3,0.3) {\texttt{PR}};
+\node[lbl] at (-0.3,-0.9) {ISR};
+\draw[sig] (0,0) -- (1,0) -- (1,0.6) -- (6.4,0.6) -- (6.4,0) -- (13,0);
+\draw[busy] (1.5,-1.2) rectangle (6.8,-0.6);
+\node[tag] at (4.1,-0.9) {첫 번째 실행};
+\draw[tick] (1,1.0) -- (1,-1.4);
+\draw[tick] (4,1.0) -- (4,-0.6);
+\node[tag] at (1,-1.75) {엣지 1};
+\node[tag] at (4,-1.75) {엣지 2};
+\node[tag, anchor=west] at (6.6,0.35) {지움: 엣지 2의 기록도 사라짐};
+% panel 2
+\begin{scope}[yshift=-4.6cm]
+\node[ttl] at (0,1.35) {먼저 지우고 일을 함};
+\node[lbl] at (-0.3,0.3) {\texttt{PR}};
+\node[lbl] at (-0.3,-0.9) {ISR};
+\draw[sig] (0,0) -- (1,0) -- (1,0.6) -- (1.9,0.6) -- (1.9,0) -- (4,0) -- (4,0.6) -- (7.7,0.6) -- (7.7,0) -- (13,0);
+\draw[busy] (1.5,-1.2) rectangle (6.8,-0.6);
+\draw[busy] (7.3,-1.2) rectangle (12.6,-0.6);
+\node[tag] at (4.9,-0.9) {첫 번째 실행};
+\node[tag] at (9.95,-0.9) {두 번째 실행};
+\draw[tick] (1,1.0) -- (1,-1.4);
+\draw[tick] (4,1.0) -- (4,-1.4);
+\node[tag] at (1,-1.75) {엣지 1};
+\node[tag] at (4,-1.75) {엣지 2};
+\node[tag, anchor=west] at (7.9,0.35) {엣지 2가 남아 한 번 더 실행};
+\end{scope}
+\end{tikzpicture}
+\end{document}

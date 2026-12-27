@@ -168,6 +168,80 @@ interrupt 1: event count=2
 
 `uio_pdrv_genirq` 대신 자기 UIO driver를 쓰면 handler는 driver가 정합니다. uio core가 line을 대신 꺼 주지 않으므로, handler가 장치의 status 레지스터를 보고 자기 interrupt면 장치 쪽에서 ack하거나 막은 뒤 `IRQ_HANDLED`를, 아니면 `IRQ_NONE`을 돌려줍니다(`uio-howto.rst:340-352`). `irqcontrol`을 구현하지 않은 driver에 `write`하면 `-ENOSYS`입니다(같은 문서 105-110행).
 
+### PCI 장치라면 다시 켜는 방법이 다릅니다
+
+PCI 장치에는 `uio_pci_generic`을 씁니다. 이 driver는 interrupt가 오면 장치의 PCI Command 레지스터에서 Interrupt Disable 비트(bit 10)를 켭니다. `irqcontrol`이 없으므로 `write(1)`은 `-ENOSYS`로 실패하고, 사용자 프로그램이 config space에서 그 비트를 직접 꺼야 다음 interrupt가 옵니다(`uio-howto.rst`의 "Generic PCI UIO driver").
+
+QEMU의 교육용 PCI 장치 edu로 interrupt 다섯 번을 받아 봤습니다(QEMU 11.1.3 `virt`, Debian 13 arm64, 커널 6.12.116). `modprobe uio_pci_generic` 뒤에 `echo "1234 11e8" > /sys/bus/pci/drivers/uio_pci_generic/new_id`로 묶었습니다.
+
+```text
+$ cat /sys/class/uio/uio0/maps/map0/addr /sys/class/uio/uio0/maps/map0/size
+0x0000000010000000
+0x0000000000100000
+$ ./uio_irq
+irq count=2 status=0x101 raise->wakeup 5.0 us
+irq count=3 status=0x101 raise->wakeup 9.4 us
+irq count=4 status=0x102 raise->wakeup 6.6 us
+irq count=5 status=0x103 raise->wakeup 6.7 us
+irq count=6 status=0x104 raise->wakeup 6.3 us
+$ grep uio /proc/interrupts
+ 48:          6          0          0          0     GICv3  38 Level     uio_pci_generic
+```
+
+- 첫 status가 `0x101`인 까닭은 앞선 실행이 지우지 않은 비트가 남아 있었기 때문입니다. edu의 status는 올린 값을 OR로 쌓습니다. count가 2에서 시작하는 것도 그때의 interrupt 한 번이 더해진 값입니다. 새로 쓰는 프로그램은 기다리기 전에 status를 읽어 한 번 지웁니다.
+- `raise->wakeup`은 VM 안에서 잰 시간이라 실제 장치의 지연으로 읽지 않습니다.
+
+<details>
+<summary>uio_irq.c — 위 출력을 만든 프로그램</summary>
+
+```c title="uio_irq.c"
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#define EDU_IRQ_STATUS 0x24
+#define EDU_IRQ_RAISE  0x60
+#define EDU_IRQ_ACK    0x64
+
+static double now_us(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+}
+
+int main(void)
+{
+	int uio = open("/dev/uio0", O_RDWR);
+	int cfg = open("/sys/class/uio/uio0/device/config", O_RDWR);
+	if (uio < 0 || cfg < 0) { perror("open"); return 1; }
+	volatile uint32_t *r = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, uio, 0);
+	if (r == MAP_FAILED) { perror("mmap"); return 1; }
+
+	unsigned char cmd_hi;                       /* high byte of the Command register */
+	pread(cfg, &cmd_hi, 1, 5);
+	cmd_hi &= ~0x4;                             /* clear bit 10, Interrupt Disable */
+
+	for (int i = 0; i < 5; i++) {
+		uint32_t count;
+		pwrite(cfg, &cmd_hi, 1, 5);             /* re-enable INTx before waiting */
+		double t0 = now_us();
+		r[EDU_IRQ_RAISE / 4] = 0x100 + i;       /* ask the device to raise its interrupt */
+		if (read(uio, &count, 4) != 4) { perror("read"); return 1; }
+		double t1 = now_us();
+		uint32_t st = r[EDU_IRQ_STATUS / 4];
+		r[EDU_IRQ_ACK / 4] = st;                /* clear the cause in the device */
+		printf("irq count=%u status=0x%x raise->wakeup %.1f us\n", count, st, t1 - t0);
+	}
+	return 0;
+}
+```
+
+</details>
+
 ### VFIO — 이 VM에서 확인한 것
 
 Debian 13 arm64 VM(커널 `6.12.116+deb13-arm64`)에서 `vfio-pci`를 올리고 container의 API와 IOMMU backend 지원을 물었습니다.
@@ -278,7 +352,7 @@ HW_REG_DMA_ADDR = (uint32_t)(uintptr_t)buf;   /* virtual address, not a bus addr
 ## 정리
 
 - UIO는 장치 메모리를 `mmap`으로, interrupt를 `read`/`poll`의 event count로 사용자 공간에 엽니다.
-- `uio_pdrv_genirq`는 interrupt마다 line을 끄고, 사용자 공간이 `/dev/uioX`에 1을 써야 다시 켭니다. 이 실행에서 그 사이에 걸린 interrupt는 다시 켜는 순간 들어왔습니다.
+- `uio_pdrv_genirq`는 interrupt마다 line을 끄고, 사용자 공간이 `/dev/uioX`에 1을 써야 다시 켭니다. 이 실행에서 그 사이에 걸린 interrupt는 다시 켜는 순간 들어왔습니다. PCI 장치의 `uio_pci_generic`은 config space의 Interrupt Disable 비트를 끄는 방식입니다.
 - UIO는 DMA를 보호하지 않습니다. DMA가 필요하면 IOMMU가 있는 VFIO나 커널 DMA API를 씁니다.
 - VFIO는 IOMMU group 단위로 장치를 넘기고, `VFIO_IOMMU_MAP_DMA`로 등록한 범위만 장치의 DMA에 열어 줍니다.
 - IOMMU가 없으면 VFIO는 group을 만들지 않고, no-IOMMU 모드는 격리 없이 taint를 남깁니다.

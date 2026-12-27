@@ -309,7 +309,7 @@ bpftrace 0.17은 `reason`을 이름이 아니라 숫자로 찍었습니다. `MIG
 
 ## 다음 장 예고
 
-Memory Diagnostics 시리즈의 CXL 쪽은 여기서 마무리합니다. 장치가 죽은 뒤의 분석은 [Postmortem Debugging Ch 5](/blog/tools/debugging/postmortem/chapter05-cxl-device-postmortem)의 CXL 디바이스 core dump와 Ch 6의 fabric 장애 분석으로 이어집니다.
+Memory Diagnostics 시리즈의 CXL 쪽은 여기서 마무리합니다. 서버가 멈춘 뒤 메모리 덤프에 CXL 메모리가 보이지 않을 때의 분석은 [Postmortem Debugging Ch 5](/blog/tools/debugging/postmortem/chapter05-cxl-device-postmortem)로, 여러 host에 걸친 장애는 Ch 6으로 이어집니다.
 
 ## 관련 항목
 

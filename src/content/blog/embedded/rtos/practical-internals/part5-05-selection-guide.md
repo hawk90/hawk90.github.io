@@ -138,7 +138,7 @@ SMP(Symmetric Multi-Processing)는 커널 하나가 여러 core에 태스크를 
 
 심박 센서에 필요한 것은 심박 서비스, 페어링, 배터리 서비스, 전원 관리, 그리고 무선 펌웨어 업데이트입니다. 5년 동안 보안 수정을 받아도 이미 팔린 제품에 넣을 수 없으면 소용이 없습니다. Zephyr에는 심박 서비스와 페어링까지 들어 있는 `peripheral_hr` 샘플이 있고, BLE의 host(연결과 페어링, 서비스를 맡는 위쪽 절반)와 controller(무선 신호를 맡는 아래쪽 절반)가 모두 소스로 들어 있습니다. NuttX에도 nRF52840 DK용 BLE 구성이 둘 있습니다. `sdc`는 NuttX가 가진 host를, `sdc_nimble`은 외부의 Apache NimBLE을 host로 쓰고, controller는 둘 다 앞에서 본 Nordic 라이브러리를 받습니다. 외부 코드를 받는 것은 두 후보가 같습니다. Zephyr의 이 샘플도 `CMSIS_6`, `hal_nordic`, `mbedtls`, `tf-psa-crypto`를 함께 씁니다. 차이는 BLE 스택을 누가 관리하느냐입니다. Zephyr에서는 host와 controller의 문제를 한 프로젝트에 묻고, NuttX에서는 controller의 문제를 Nordic에 물어야 합니다. NuttX 13.1.1이 받는 controller는 `sdk-nrfxlib` v2.3.0으로 고정돼 있어, 보안 수정이 나오면 이 버전도 직접 올려야 합니다. 이 단계에서 Zephyr를 첫 번째로 두고 image를 만들어 봅니다.
 
-표에 없는 RT-Thread도 이 방식의 후보가 됩니다. 커널과 파일 시스템, shell, POSIX 계층을 한 저장소에 두고 라이선스는 Apache-2.0입니다. [5-03](/blog/embedded/rtos/practical-internals/part5-03-rt-thread)에서 v5.1.0을 빌드했을 때 QEMU 보드용 BSP(Board Support Package)는 바로 돌았지만 Linux simulator용 BSP는 glibc 헤더와 충돌해 빌드되지 않았습니다. 이런 차이는 기능 표에 나오지 않으므로, 마지막 두세 후보는 하루를 들여서라도 직접 빌드합니다.
+표에 없는 RT-Thread도 이 방식의 후보가 됩니다. 커널과 파일 시스템, shell, POSIX 계층을 한 저장소에 두고 라이선스는 Apache-2.0입니다. [5-03](/blog/embedded/rtos/practical-internals/part5-03-rt-thread)에서 v5.1.0을 빌드했을 때 QEMU 보드용 BSP(Board Support Package)는 바로 돌았지만 Linux simulator용 BSP는 arm64 Debian 13에서 glibc 헤더와 충돌해 빌드되지 않았습니다. 이런 차이는 기능 표에 나오지 않으므로, 마지막 두세 후보는 하루를 들여서라도 직접 빌드합니다.
 
 ## 3단계 — 같은 보드에서 image를 만들어 비교
 

@@ -2,7 +2,7 @@
 title: "C++20 Concepts 활용 — 템플릿 제약과 가독성 개선"
 slug: "embedded/embedded-cpp/part2-10-concepts"
 date: 2026-04-29T09:18:00
-description: "Template 제약을 명시 — SFINAE의 가독성 개선, 에러 메시지 명확화, 자체 문서화."
+description: "센서 평균을 내는 템플릿이 성공 여부(bool)를 온도로 읽는 버그를 concept으로 막습니다. 조건을 얼마나 엄격하게 적을지, FIFO가 있는 센서만 빠른 함수로 보내는 방법, 통과했는데도 틀리는 경우를 확인합니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 18
 tags: [cpp, embedded, concepts, cpp20, templates, constraints]
@@ -12,432 +12,448 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Concepts = templates의 type safety."** — 어떤 type을 받는지 함수 시그니처에 명시되며, 에러가 템플릿 본문이 아니라 호출 위치에서 어느 조건이 깨졌는지와 함께 보고됩니다.
+> **concept은 템플릿이 받을 타입의 조건에 붙인 이름입니다.** 컴파일러는 적은 조건만 확인하므로, `read()`를 부를 수 있는지만 물으면 엉뚱한 값을 돌려주는 센서도 통과합니다. 돌려주는 타입까지 적고, 드라이버를 만든 자리에서 `static_assert`로 한 번 더 확인합니다. 단위나 부호처럼 타입에 나타나지 않는 약속은 concept이 지켜 주지 않습니다.
 
 ## 어떤 문제를 푸는가
 
-C++20 이전의 template은 받을 수 있는 type 제약이 코드에 드러나지 않습니다.
+보드에 온도 센서가 둘 있습니다. 하나는 ADC로 읽는 서미스터이고, 하나는 I2C로 연결된 칩입니다. 여덟 번 읽어 평균을 내는 일은 같으니 템플릿 하나로 만들었습니다. 센서는 호스트에서 돌려 볼 수 있게 정해진 값을 돌려주는 대역입니다.
 
-```cpp
-template<typename T>
-T add(T a, T b) {
-    return a + b;
+```cpp title="sensors.h"
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+inline int transfers = 0;                         // how often the bus was used
+
+struct Thermistor {                               // through the ADC
+    std::int16_t read() { ++transfers; return 235; }        // 0.1 degC: 23.5 degC
+};
+
+struct DigitalTemp {                              // an I2C chip
+    bool read() { ++transfers; last_ = 241; return true; }  // true: the chip answered
+    std::int16_t value() const { return last_; }            // 0.1 degC
+private:
+    std::int16_t last_ = 0;
+};
+
+struct FifoTemp {                                 // keeps its last samples in a FIFO
+    std::int16_t read() { ++transfers; return 228; }
+    void read_burst(std::span<std::int16_t> out) {
+        ++transfers;
+        for (std::int16_t& sample : out) sample = 228;
+    }
+};
+```
+
+```cpp title="first.cpp"
+#include <cstdio>
+#include "sensors.h"
+
+template <typename S>
+std::int16_t average(S& sensor) {                 // mean of eight readings
+    std::int32_t sum = 0;
+    for (int i = 0; i < 8; ++i) sum += sensor.read();
+    return std::int16_t(sum / 8);
 }
 
-add(1, 2);        // OK
-add(1.5, 2.5);    // OK
-add(std::string("a"), std::string("b"));   // OK
-add(MyStruct{}, MyStruct{});               // ERROR — operator+ 없으면 컴파일 에러
+int main() {
+    Thermistor board;
+    DigitalTemp outdoor;
+    std::printf("board   %d\n", average(board));
+    std::printf("outdoor %d\n", average(outdoor));
+}
 ```
-
-`add(MyStruct{}, MyStruct{})`를 컴파일하면 오류는 템플릿 본문의 `a + b`에서 납니다. g++-16의 출력입니다(전체 7줄, 소스 인용 줄 생략).
 
 ```text
-add.cpp: In instantiation of 'T add(T, T) [with T = MyStruct]':
-add.cpp:11:26:   required from here
-add.cpp:10:28: error: no match for 'operator+' (operand types are 'MyStruct' and 'MyStruct')
+$ g++-16 -std=c++20 -Wall -Wextra first.cpp -o first && ./first
+board   235
+outdoor 1
 ```
 
-이 예는 짧습니다. 문제는 템플릿이 깊어질 때입니다. [Part 2-06](/blog/embedded/embedded-cpp/part2-06-templates-basics#4-template-error-message-폭증)의 `std::sort(list)`처럼 오류가 라이브러리 내부 줄을 가리키고, 사용자는 어떤 조건을 어겼는지 거꾸로 추적해야 합니다. C++20의 **concepts**는 제약을 시그니처에 명시해 오류를 호출 위치로 끌어옵니다.
+`board`는 23.5도입니다. `outdoor`는 24.1도여야 하는데 0.1도로 나왔습니다. `DigitalTemp::read()`는 온도가 아니라 **칩이 응답했는지**를 `bool`로 돌려줍니다. 여덟 번 모두 성공했으니 1을 여덟 번 더해 8로 나눈 것입니다. 경고도 없습니다. `bool`을 정수에 더하는 것은 C++에서 정상적인 변환이기 때문입니다.
+
+`average()`가 원하는 것은 "`read()`가 0.1도 단위의 `int16_t`를 돌려준다"였습니다. 그런데 코드 어디에도 그 말이 없습니다. `template <typename S>`는 아무 타입이나 받겠다는 뜻이고, 컴파일러는 본문의 식이 말이 되는지만 봅니다. C++20의 concept은 이 조건을 적는 문법입니다.
 
 ## Concept 정의
 
 ```cpp
-#include <concepts>
-
-template<typename T>
-concept Addable = requires(T a, T b) {
-    { a + b } -> std::same_as<T>;
+template <typename S>
+concept Sensor = requires(S& sensor) {
+    { sensor.read() } -> std::same_as<std::int16_t>;           // 0.1 degC
 };
 
-template<Addable T>
-T add(T a, T b) {
-    return a + b;
-}
-
-add(1, 2);                  // OK
-add(MyStruct{}, MyStruct{});  // ERROR — 호출 위치에서 거부
+template <Sensor S>
+std::int16_t average(S& sensor);
 ```
 
-Clang 23.1.5의 출력입니다(note 줄만, 전체 13줄).
+`requires` 뒤의 괄호는 함수의 인자처럼 생겼지만 객체를 만들지는 않습니다. "`S&` 타입의 `sensor`가 있다고 치고"라는 가정입니다. 중괄호 안에는 그것으로 하려는 일을 적습니다. 이 줄은 `sensor.read()`를 부를 수 있고, 그 결과의 타입이 정확히 `std::int16_t`인지 묻습니다. 실제로 부르지는 않고 컴파일할 때 확인만 합니다. `std::same_as`는 두 타입이 같은지 묻는 표준 concept이고 `<concepts>`에 있습니다.
+
+`typename` 자리에 `Sensor`를 적으면 `average()`는 이 조건을 만족하는 타입만 받습니다. `DigitalTemp`를 넘기면 이제 빌드가 멈춥니다. Arm GNU Toolchain 14.2.Rel1의 출력에서 이유가 적힌 줄만 옮겼습니다. 줄 번호는 [뒤에 실은 `average.h`와 `main.cpp`](#fifo가-있는-센서는-다른-함수로-보냅니다)의 것입니다.
 
 ```text
-add.cpp:11:23: error: no matching function for call to 'add'
-add.cpp:10:3: note: candidate template ignored: constraints not satisfied [with T = MyStruct]
-add.cpp:6:10: note: because 'MyStruct' does not satisfy 'Addable'
-add.cpp:5:65: note: because 'a + b' would be invalid: invalid operands to binary expression ('MyStruct' and 'MyStruct')
+main.cpp:24:12: error: no matching function for call to 'average(DigitalTemp&)'
+average.h:7:9:   required for the satisfaction of 'Sensor<S>' [with S = DigitalTemp]
+average.h:8:18: note: 'sensor.read()' does not satisfy return-type-requirement
 ```
 
-오류 위치가 `add`의 본문(10행)에서 호출(11행)로 옮겨 왔고, "Addable을 만족하지 않는다"와 그 이유가 순서대로 나옵니다. 줄 수는 오히려 늘었습니다. 같은 파일을 g++-16으로 컴파일하면 concept 없는 버전이 7줄, concept 버전이 29줄이었습니다. concept의 이득은 짧은 메시지가 아니라 조건이 이름으로 보인다는 점입니다.
+위에서부터 **내가 고칠 줄**, 만족하지 못한 concept의 이름, 깨진 조건입니다. 전체 출력은 이보다 깁니다. 오버로드가 여럿이면 후보마다 이유를 되풀이하므로, `error:` 줄을 먼저 보고 그다음 `note:`에서 내가 만든 concept의 이름을 찾습니다. Clang 23.1.8은 같은 자리에서 실제 타입까지 알려 줍니다.
 
-이 `Addable`은 `std::int8_t`도 거부합니다. `int8_t + int8_t`는 정수 승격으로 `int`가 되므로 `-> std::same_as<T>`가 거짓이고, Clang은 `because 'std::same_as<int, signed char>' evaluated to false`라고 알려 줍니다. 임베디드 코드에서 흔한 작은 정수 타입을 받으려면 `-> std::convertible_to<T>`처럼 조건을 고릅니다.
-
-## Concept syntax 세 가지
-
-### 1. `requires` clause
-
-```cpp
-template<typename T>
-requires std::integral<T>
-T square(T x) {
-    return x * x;
-}
+```text
+./average.h:8:26: note: because 'std::same_as<bool, std::int16_t>' evaluated to false
 ```
 
-### 2. 짧은 form
+고치는 방법은 `average()`를 바꾸는 것이 아니라 칩을 약속한 모양으로 감싸는 것입니다.
 
 ```cpp
-template<std::integral T>
-T square(T x) {
-    return x * x;
-}
-```
-
-### 3. abbreviated function template
-
-```cpp
-auto square(std::integral auto x) {
-    return x * x;
-}
-```
-
-가장 짧고, 함수 시그니처 자체가 제약을 표현합니다. 다만 `T`라는 이름이 없으므로 본문에서 타입이 필요하면 `decltype(x)`를 써야 하고, 두 매개변수가 같은 타입이어야 한다는 조건은 시그니처만으로 표현할 수 없고(`std::integral auto a, std::integral auto b`는 서로 다른 타입을 허용합니다), `requires std::same_as<decltype(a), decltype(b)>`를 따로 붙여야 합니다.
-
-## 표준 concepts (`<concepts>`·`<compare>`·`<ranges>`)
-
-```cpp
-// 기본 type
-std::integral<T>
-std::signed_integral<T>
-std::unsigned_integral<T>
-std::floating_point<T>
-
-// 관계
-std::same_as<T, U>
-std::derived_from<Derived, Base>
-std::convertible_to<From, To>
-std::common_with<T, U>
-
-// 비교
-std::equality_comparable<T>
-std::totally_ordered<T>
-std::three_way_comparable<T>
-
-// 호출 가능
-std::invocable<F, Args...>
-std::predicate<F, Args...>
-
-// 생성/이동
-std::default_initializable<T>
-std::copy_constructible<T>
-std::move_constructible<T>
-std::movable<T>
-std::copyable<T>
-
-// 범위 (ranges)
-std::ranges::range<R>
-std::ranges::input_range<R>
-std::ranges::random_access_range<R>
-```
-
-필요한 계약을 제공하는 표준 concept이 있는지 먼저 확인합니다. 비교용 `three_way_comparable`은 `<compare>`, 범위 concept은 `<ranges>`의 선언을 사용합니다.
-
-## `requires` expression
-
-custom concept 정의의 기본 도구입니다.
-
-```cpp
-template<typename T>
-concept Container = requires(T c) {
-    typename T::value_type;        // 1. nested type 존재
-    typename T::iterator;
-    { c.begin() } -> std::same_as<typename T::iterator>;   // 2. method 시그니처
-    { c.end() } -> std::same_as<typename T::iterator>;
-    { c.size() } -> std::convertible_to<std::size_t>;     // 3. 변환 가능 반환
-};
-```
-
-requires 안에는 4가지 표현이 있습니다.
-
-1. **Simple requirement** — `expr;`로, expr이 valid해야 합니다.
-2. **Type requirement** — `typename T::xxx;`로, nested type이 존재해야 합니다.
-3. **Compound requirement** — `{ expr } -> Concept;`로, expr의 결과가 concept을 만족해야 합니다.
-4. **Nested requirement** — `requires Concept<T>;`로, 또 다른 concept을 적용합니다.
-
-## 임베디드 — Driver concept
-
-```cpp
-template<typename T>
-concept Driver = requires(T d) {
-    { d.init() }       -> std::same_as<bool>;
-    { d.reset() }      -> std::same_as<void>;
-    { d.is_ready() }   -> std::convertible_to<bool>;
-};
-
-template<Driver D>
-void register_driver(D& driver) {
-    if (!driver.init()) {
-        log_error("driver init failed");
-        return;
-    }
-    // ...
-}
-```
-
-Driver를 만족하지 않는 타입은 시그니처에서 거부됩니다. 이는 호출식·반환 타입의 문법적 계약이며 실제 초기화 성공, 주소·길이의 유효성, 레지스터 상태 같은 런타임 검사는 여전히 필요합니다.
-
-## 임베디드 — 컴파일 타임 dispatch with concepts
-
-`if constexpr`과 concept을 함께 씁니다.
-
-```cpp
-template<typename T>
-concept HasUserDeserialize = requires(T t, const uint8_t* buf, size_t len) {
-    { t.deserialize(buf, len) } -> std::same_as<bool>;
-};
-
-template<typename T>
-bool decode(T& obj, const uint8_t* buf, size_t len) {
-    if (buf == nullptr) return false;
-    if constexpr (HasUserDeserialize<T>) {
-        return obj.deserialize(buf, len);
-    } else if constexpr (std::is_same_v<T, std::array<std::uint8_t, 4>>) {
-        if (len < obj.size()) return false;
-        std::memcpy(obj.data(), buf, obj.size());
-        return true;
-    } else {
-        static_assert(sizeof(T) == 0,
-                      "Type must have deserialize() or be a four-byte array");
-    }
-}
-```
-
-`<array>`, `<cstdint>`, `<cstring>`, `<type_traits>`가 필요합니다. raw byte fallback은 바이트 배열로 제한했습니다. trivially copyable인 임의 struct도 포인터·padding·잘못된 enum/bool 표현을 포함할 수 있어 외부 입력을 검증 없이 memcpy해도 안전하다는 뜻은 아닙니다.
-
-## Concept 조합
-
-`&&`(and)와 `||`(or)로 조합합니다.
-
-```cpp
-template<typename T>
-concept NumericSerializable =
-    std::integral<T> ||
-    std::floating_point<T>;
-
-template<typename T>
-concept LightweightNumeric =
-    NumericSerializable<T> &&
-    sizeof(T) <= 4;
-
-template<LightweightNumeric T>
-void write_field(T value) {
-    // ...
-}
-
-write_field(int8_t(5));        // OK
-write_field(float(1.5f));      // OK
-write_field(double(1.5));      // ERROR — double은 8 byte
-write_field(std::string());    // ERROR — not numeric
-```
-
-`double` 호출에 Clang 23.1.5는 `note: because 'double' does not satisfy 'LightweightNumeric'`과 `note: because 'sizeof(double) <= 4' (8 <= 4) evaluated to false`를 내, 조합된 concept의 어느 항이 깨졌는지까지 보여 줬습니다.
-
-## CRTP + Concepts — 강력한 결합
-
-[Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism)의 CRTP를 concept으로 명확하게 만듭니다.
-
-```cpp
-template<typename T>
-concept LoggerImpl = requires(T t, const char* msg) {
-    { t.log_impl(msg) } -> std::same_as<void>;
-};
-
-template<typename Derived>
-class LoggerBase {
-public:
-    void log(const char* msg) requires LoggerImpl<Derived> {
-        static_cast<Derived*>(this)->log_impl(msg);
+struct DigitalSensor {                            // DigitalTemp in the promised shape
+    DigitalTemp& chip;
+    std::int16_t read() {
+        chip.read();                              // no answer: the previous value stays
+        return chip.value();
     }
 };
-
-class UartLogger : public LoggerBase<UartLogger> {
-public:
-    void log_impl(const char* msg) { /* */ }
-};
-
-class BadLogger : public LoggerBase<BadLogger> {
-public:
-    // 이 선언 자체는 가능; BadLogger{}.log("x") 호출 때 제약 실패
-};
 ```
 
-아래 `concept-check.cpp`에서 같은 구조의 `Bad`에 `log()`를 부르면 Clang 23.1.5는 `error: invalid reference to function 'log': constraints not satisfied`, `note: because 'Bad' does not satisfy 'LoggerImpl'`, `note: because 't.log_impl()' would be invalid: no member named 'log_impl' in 'Bad'`를 냅니다.
+감싸면서 "응답이 없으면 어떻게 할까"를 정하게 됐습니다. 여기서는 앞의 값을 그대로 씁니다. 실패를 호출한 쪽에 알려야 한다면 `read()`가 `std::optional<std::int16_t>`를 돌려주게 하고, concept도 그렇게 고칩니다.
 
-base를 지정할 때 Derived는 불완전하므로 class template 매개변수에 멤버 검사 concept을 적용하지 않습니다. Derived 정의가 끝난 뒤 멤버 호출의 제약을 평가하며, 정상 구현은 호출되고 누락된 구현의 호출만 거부됩니다.
+## 조건을 얼마나 엄격하게 적을까
 
-## Concept으로 SFINAE 대체
+돌려주는 타입을 검사할 때 `std::same_as` 대신 `std::convertible_to`를 쓰는 예제가 많습니다. "이 타입으로 바꿀 수 있으면 된다"는 뜻입니다. 도입부의 버그에는 소용이 없습니다. `bool`은 `int16_t`로 바꿀 수 있습니다.
+
+| `read()`가 돌려주는 타입 | `convertible_to<int16_t>` | `same_as<int16_t>` |
+| --- | --- | --- |
+| `int16_t` | 통과 | 통과 |
+| `bool` | **통과** | 막음 |
+| `float` | **통과** (소수점 아래를 버림) | 막음 |
+| `int` | 통과 (큰 값은 잘림) | 막음 |
+| `const int16_t&` | 통과 | 막음 |
+| `void` | 막음 | 막음 |
+
+값의 뜻이 타입에 걸려 있으면 `same_as`를 씁니다. 대신 끝에서 두 번째 줄처럼 문제없는 드라이버도 막힙니다. `const int16_t&`를 돌려주는 드라이버까지 받고 싶다면 `convertible_to`로 풀지 말고, 받을 타입을 `||`로 이은 concept을 하나 더 만듭니다.
 
 ```cpp
-// SFINAE (C++17)
-template<typename T,
-         std::enable_if_t<std::is_integral_v<T>, int> = 0>
-T abs(T x) {
-    return x < 0 ? -x : x;
-}
-
-// Concept (C++20)
-template<std::integral T>
-T abs(T x) {
-    return x < 0 ? -x : x;
-}
-
-// abbreviated (C++20)
-auto abs(std::integral auto x) {
-    return x < 0 ? -x : x;
-}
+template <typename R>
+concept Reading = std::same_as<R, std::int16_t> || std::same_as<R, const std::int16_t&>;
+template <typename S>
+concept Sensor = requires(S& sensor) { { sensor.read() } -> Reading; };
 ```
 
-C++20 쪽은 제약을 시그니처에 직접 표현합니다. 위 abs는 signed 최솟값의 부호 반전을 처리하지 않은 문법 비교용 예이므로 완전한 산술 API는 아닙니다.
+반대로 `if`에 넣을 `is_ready()`처럼 참인지 거짓인지만 볼 값이라면 `convertible_to<bool>`로 충분합니다.
 
-## 임베디드 — Range-based 알고리즘
+### `requires` 안에서 자주 틀리는 곳
+
+`requires` 안에 비교식을 그냥 적으면 **값이 아니라 문법만** 검사합니다.
 
 ```cpp
-#include <ranges>
-
-template<std::ranges::input_range R>
-auto sum(R&& range) {
-    typename std::ranges::range_value_t<R> total{};
-    for (auto&& val : range) total += val;
-    return total;
-}
-
-int arr[] = {1, 2, 3, 4, 5};
-auto s = sum(arr);   // 15
-
-std::array<float, 3> floats = {1.0f, 2.0f, 3.0f};
-auto sf = sum(floats);   // 6.0f
+template <typename T> concept NotAtAll = requires { sizeof(T) <= 4; };            // always true
+template <typename T> concept Small    = requires { requires sizeof(T) <= 4; };
 ```
 
-input_range는 반복 가능성만 검사합니다. 실제로는 값 타입의 기본 생성과 `total += val`도 유효해야 하고 overflow·정밀도 계약도 필요합니다. 숫자 합 전용 API라면 `std::integral<std::ranges::range_value_t<R>>` 같은 추가 제약을 둡니다.
+`NotAtAll<double>`은 참입니다. `sizeof(double) <= 4`는 결과가 `false`일 뿐 쓸 수 있는 식이기 때문입니다. `-Wall -Wextra`에서도 경고가 없습니다. 참인지 확인하려면 앞에 `requires`를 한 번 더 붙입니다. 조건이 그것뿐이라면 `concept Small = sizeof(T) <= 4;`가 가장 분명합니다.
 
-## Concept 오버로드 — 더 specific 우선
+멤버 변수를 검사할 때도 한 번쯤 걸립니다. `{ t.value } -> std::same_as<std::int16_t>`는 `value`가 `int16_t`여도 거짓입니다. 이름이 붙은 변수를 가리키는 식이라 참조로 보기 때문입니다. `std::same_as<std::int16_t&>`라고 적습니다.
 
-```cpp
-template<std::integral T>
-void print(T value) { /* integer 전용 */ }
+계산 결과를 검사할 때는 작은 정수를 조심합니다. `int16_t` 둘을 더하면 `int`가 되므로 `{ a + b } -> std::same_as<T>`는 `int16_t`를 막습니다. 이때는 `std::convertible_to<T>`를 씁니다.
 
-template<std::floating_point T>
-void print(T value) { /* float 전용 */ }
+`requires` 안에 적을 수 있는 것은 네 가지입니다.
 
-template<typename T>
-void print(T value) { /* fallback */ }
+| 모양 | 묻는 것 |
+| --- | --- |
+| `sensor.start();` | 이 식을 쓸 수 있나 |
+| `{ sensor.read() } -> std::same_as<std::int16_t>;` | 쓸 수 있고, 결과의 타입이 맞나 |
+| `typename S::value_type;` | 이런 이름의 타입이 안에 있나 |
+| `requires sizeof(S) <= 16;` | 이 조건이 참인가 |
 
-print(1);       // integer 버전
-print(1.5);     // float 버전
-print("str");   // fallback
-```
+## FIFO가 있는 센서는 다른 함수로 보냅니다
 
-이 예제는 integral/floating_point 후보가 fallback보다 우선합니다. 제약된 템플릿은 제약 없는 템플릿보다 더 제약된 것으로 순서가 정해지기 때문입니다([temp.constr.order]). 두 제약된 후보 사이의 순서는 조건의 개수가 아니라 atomic constraint가 같은 식인지와 subsumption으로 정해지며, 한쪽이 다른 쪽을 포함하지 않으면 호출이 모호해집니다.
+센서가 하나 더 생겼습니다. `FifoTemp`는 최근 값을 칩 안의 FIFO에 모아 두고, 버스를 한 번만 써서 여덟 개를 내줍니다. 이런 센서만 따로 처리하도록 조건을 하나 더한 concept을 만듭니다.
 
-## 자주 보는 함정과 안티패턴
-
-### 1. concept이 너무 복잡함
-```cpp
-template<typename T>
-concept Foo = requires(T t) {
-    { t.method1() } -> std::convertible_to<int>;
-    { t.method2() } -> std::same_as<void>;
-    { t.method3(int(0), float(0.0f)) } -> std::same_as<bool>;
-    typename T::value_type;
-    typename T::iterator;
-    requires std::integral<typename T::value_type>;
-    // ... 20 more
-};
-```
-조건이 많으면 하나가 실패했을 때 진단이 그 많은 조건을 따라가며 길어집니다. 작은 concept으로 분해해 `&&`로 조합하면 위 `LightweightNumeric`처럼 어느 부분 concept이 실패했는지 진단에 이름으로 나옵니다.
-
-### 2. requires 표현이 의도와 어긋남
-```cpp
-template<typename T>
-concept Foo = requires(T t) {
-    t.bar();   // 호출만 됨 (반환 타입 무관)
-    { t.baz() } -> std::same_as<int>;   // 반환 정확히 int
-    { t.qux() } -> std::convertible_to<int>;   // int로 변환 가능
-};
-```
-표현마다 의미가 다르므로 의도에 맞게 골라 씁니다.
-
-### 3. concept 없이 그냥 template
-```cpp
-template<typename T>
-T process(T x);   // 어떤 T든 받음
-```
-문서성과 사용자 친화성이 떨어집니다. concept으로 제약을 명시합니다.
-
-### 4. concept과 macro 혼동
-concept은 type system이고 macro는 텍스트 치환이므로 둘은 전혀 다릅니다.
-
-### 5. toolchain 미지원
-설치한 컴파일러 버전의 언어 모드와 `__cpp_concepts`를 확인합니다. 벤더 제품군 이름만으로 지원 여부를 단정하지 않고 최소 예제를 컴파일합니다.
-
-### 6. 직접 만든 concept 과용
-표준 concept이 이미 있는데도 직접 정의하는 경우가 있습니다. `std::integral` 대신 `MyInt`를 새로 만드는 식이 그 예입니다.
-
-## 작은 예제 — CRTP 검사를 호출 시점으로 미루기
-
-```cpp title="concept-check.cpp"
-#include <cassert>
+```cpp title="average.h"
+#pragma once
+#include <array>
 #include <concepts>
-template<class T> concept LoggerImpl = requires(T& t) {
-    { t.log_impl() } -> std::same_as<void>;
+#include "sensors.h"
+
+template <typename S>
+concept Sensor = requires(S& sensor) {
+    { sensor.read() } -> std::same_as<std::int16_t>;           // 0.1 degC
 };
-template<class D> struct LoggerBase {
-    void log() requires LoggerImpl<D> { static_cast<D*>(this)->log_impl(); }
+
+template <typename S>
+concept BurstSensor = Sensor<S> && requires(S& sensor, std::span<std::int16_t> out) {
+    { sensor.read_burst(out) } -> std::same_as<void>;
 };
-struct Good : LoggerBase<Good> {
-    int calls=0; void log_impl() { ++calls; }
+
+template <Sensor S>
+std::int16_t average(S& sensor) {                              // one transfer per reading
+    std::int32_t sum = 0;
+    for (int i = 0; i < 8; ++i) sum += sensor.read();
+    return std::int16_t(sum / 8);
+}
+
+template <BurstSensor S>
+std::int16_t average(S& sensor) {                              // one transfer in total
+    std::array<std::int16_t, 8> samples{};
+    sensor.read_burst(samples);
+    std::int32_t sum = 0;
+    for (std::int16_t sample : samples) sum += sample;
+    return std::int16_t(sum / 8);
+}
+```
+
+`FifoTemp`는 두 조건을 모두 만족하므로 두 함수를 다 부를 수 있습니다. 이때 컴파일러는 조건의 개수를 세지 않고, **상대의 조건을 모두 포함하면서 더 좁은 쪽**을 고릅니다. `BurstSensor`가 `Sensor<S> &&`로 시작하므로, `Sensor`를 포함하고 하나를 더했다는 것을 압니다. 표준은 이 관계를 포함(subsumption)이라고 부릅니다. 조건이 아예 없는 템플릿이 함께 있다면 조건이 붙은 쪽이 이깁니다.
+
+```text
+$ g++-16 -std=c++20 -Wall -Wextra main.cpp -o main && ./main
+board    235, 8 transfers
+outdoor  241, 8 transfers
+fifo     228, 1 transfers
+```
+
+`outdoor`가 24.1도로 바로 나오고, `fifo`는 버스를 한 번만 썼습니다.
+
+<details>
+<summary><code>main.cpp</code> — <code>-DBAD</code>를 주면 <code>DigitalTemp</code>를 그대로 넘깁니다</summary>
+
+```cpp title="main.cpp"
+#include <cstdio>
+#include "average.h"
+
+struct DigitalSensor {                            // DigitalTemp in the promised shape
+    DigitalTemp& chip;
+    std::int16_t read() {
+        chip.read();                              // no answer: the previous value stays
+        return chip.value();
+    }
 };
-struct Bad : LoggerBase<Bad> {};
-static_assert(LoggerImpl<Good>);
-static_assert(!LoggerImpl<Bad>);
-template<std::integral T> constexpr int choose(T) { return 1; }
-template<class T> constexpr int choose(T) { return 0; }
-static_assert(choose(1)==1 && choose(1.5)==0);
+
+template <Sensor S> void report(const char* name, S sensor) {
+    transfers = 0;
+    const int value = average(sensor);
+    std::printf("%-8s %d, %d transfers\n", name, value, transfers);
+}
+
 int main() {
-    Good g; g.log(); assert(g.calls==1);
-#ifdef BAD_CALL
-    Bad b; b.log();
+    DigitalTemp chip;
+    report("board", Thermistor{});
+    report("outdoor", DigitalSensor{chip});
+    report("fifo", FifoTemp{});
+#ifdef BAD
+    average(chip);
 #endif
 }
 ```
 
-Homebrew Clang 23.1.5, arm64 macOS에서 `clang++ -std=c++20 -Wall -Wextra -pedantic-errors concept-check.cpp -o concept-check && ./concept-check`가 exit 0이었습니다. `-DBAD_CALL`은 위의 `constraints not satisfied` 진단으로, g++-16에서는 `error: no matching function for call to 'Bad::log()'`로 거부됩니다. 제약을 base 템플릿 매개변수로 옮기면 `Good`의 base 지정 시점에 검사가 실패한다는 것은 [Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism#c20-concepts--crtp)에서 두 컴파일러로 확인했습니다.
+</details>
 
-[atomic constraint 규칙](https://eel.is/c++draft/temp.constr.atomic)과 [제약의 부분 순서 규칙](https://eel.is/c++draft/temp.constr.order)을 참고합니다. concept 검사 자체는 런타임 dispatch를 추가하지 않습니다. 다만 제약으로 선택되는 오버로드가 달라지면 실행 동작과 생성 코드도 달라질 수 있습니다.
+### 조건을 다시 적으면 비교하지 못합니다
 
-## C++20 concepts의 실용 가치
+`Sensor`를 가져다 쓰지 않고 같은 조건을 손으로 다시 적으면 어떻게 될까요.
 
-1. **에러 메시지** — 호출 위치에서 어떤 계약을 만족하지 않는지 드러냅니다. 위 측정처럼 메시지가 짧아지지는 않습니다.
-2. **자체 문서화** — 함수 시그니처가 제약을 명시합니다.
-3. **오버로드 명확화** — atomic constraint의 subsumption으로 더 제약된 후보가 우선하며, 서로 포함하지 않는 제약은 모호할 수 있습니다.
-4. **SFINAE 대체** — 짧고 읽기 좋습니다.
+```cpp
+template <typename S>
+concept Burst2 = requires(S& sensor, std::span<std::int16_t> out) {
+    { sensor.read() } -> std::same_as<std::int16_t>;           // repeats Sensor
+    { sensor.read_burst(out) } -> std::same_as<void>;
+};
+template <Sensor S> int pick(S&) { return 1; }
+template <Burst2 S> int pick(S&) { return 2; }
+```
+
+`Burst2`는 이름도 있고 조건도 더 많습니다. 그런데 `FifoTemp`를 넘기면 `call of overloaded 'pick(FifoTemp&)' is ambiguous`로 멈춥니다. 컴파일러가 식의 글자를 비교하지 않고 **같은 concept에서 나온 조건인지**만 보기 때문입니다. concept 없이 두 함수에 `requires` 식을 직접 적어도 마찬가지입니다. 그래서 오버로드를 나누는 조건에는 이름을 붙이고, 좁은 concept은 넓은 concept을 **가져다** 씁니다.
+
+## 조용히 느린 쪽으로 갈 때
+
+골라 주는 기능에는 함정이 있습니다. 다른 사람이 FIFO 센서의 드라이버를 새로 만들면서 인자를 포인터와 개수로 받았습니다.
+
+```cpp title="slow.cpp"
+#include <cstdio>
+#include "average.h"
+
+struct NewFifo {                                  // the driver author chose another signature
+    std::int16_t read() { ++transfers; return 228; }
+    void read_burst(std::int16_t* out, std::size_t count) {
+        ++transfers;
+        for (std::size_t i = 0; i < count; ++i) out[i] = 228;
+    }
+};
+#ifdef CHECK
+static_assert(BurstSensor<NewFifo>);
+#endif
+
+int main() {
+    NewFifo fifo;
+    std::printf("%d", average(fifo));
+    std::printf(", %d transfers\n", transfers);
+}
+```
+
+```text
+$ g++-16 -std=c++20 -Wall -Wextra slow.cpp -o slow && ./slow
+228, 8 transfers
+```
+
+값은 맞는데 버스를 여덟 번 씁니다. `std::span` 하나로는 이 `read_burst()`를 부를 수 없으니 `BurstSensor`가 아니고, `Sensor`이기는 하니 하나씩 읽는 함수로 갔습니다. 오류가 아니라 정상적인 선택이라 아무도 알려 주지 않습니다.
+
+![average(sensor)를 부르면 먼저 Sensor인지 보고, 아니면 컴파일 오류가 난다. 맞으면 BurstSensor인지 보고, 맞으면 한 번에 읽는 함수로, 아니면 하나씩 읽는 함수로 간다. read_burst의 인자가 다른 NewFifo는 조용히 하나씩 읽는 쪽으로 간다](/images/blog/embedded-cpp/diagrams/part2-10-which-average.svg)
+
+막는 방법은 드라이버를 정의한 바로 아래에 **내가 무엇을 만들었는지** 적는 것입니다. `-DCHECK`로 켜면 이렇게 멈춥니다.
+
+```text
+slow.cpp:12:15: error: static assertion failed
+average.h:13:24: note: the required expression 'sensor.read_burst(out)' is invalid
+```
+
+이 줄은 `average()`를 부르는 코드가 아직 없어도 동작합니다. 드라이버를 고친 사람이 자기 파일에서 바로 오류를 봅니다. 반대쪽도 하나 적어 두면 좋습니다. `static_assert(!Sensor<DigitalTemp>);`는 누군가 concept의 조건을 느슨하게 고쳤을 때 멈춥니다.
+
+## 통과했는데 본문에서 틀릴 때
+
+컴파일러는 **함수 본문이 concept에 적은 것만 쓰는지** 확인하지 않습니다. 가장 큰 값을 찾는 함수를 더하면서, 센서를 고치지 않을 것 같아 `const`를 붙였습니다.
+
+```cpp title="body.cpp"
+#include "average.h"
+
+template <Sensor S>
+std::int16_t peak(const S& sensor) {              // const, but Sensor asked about S&
+    std::int16_t highest = sensor.read();
+    for (int i = 1; i < 8; ++i) {
+        const std::int16_t sample = sensor.read();
+        if (sample > highest) highest = sample;
+    }
+    return highest;
+}
+#ifdef CALL
+std::int16_t test(Thermistor& t) { return peak(t); }
+#endif
+```
+
+이 템플릿은 그대로 컴파일됩니다. 부르는 순간(`-DCALL`)에야 오류가 나고, 위치는 부른 줄이 아니라 본문입니다.
+
+```text
+body.cpp:5:39: error: passing 'const Thermistor' as 'this' argument discards qualifiers [-fpermissive]
+```
+
+`Sensor`는 `S&`로 `read()`를 부를 수 있는지 물었는데 본문은 `const S&`로 불렀습니다. concept을 만족한다는 답과 본문이 컴파일된다는 것은 별개입니다. 오류가 함수 안을 가리키면 센서보다 concept을 먼저 의심합니다. 본문이 하는 일이 concept에 빠져 있을 때가 많습니다. 여기서는 `read()`가 센서의 상태를 바꿀 수 있으므로 `peak()`의 `const`를 떼는 것이 맞습니다. concept을 `const S&`로 고치면 `const`가 아닌 `read()`를 가진 `Thermistor`까지 막힙니다.
+
+이런 어긋남은 템플릿을 만든 사람이 찾아야 합니다. concept에 적은 것만 갖춘 가장 작은 타입을 하나 만들어, 그 타입으로 함수를 한 번씩 만들어 봅니다.
+
+```cpp
+struct MinimalSensor {                            // only what Sensor promises
+    std::int16_t read();
+    MinimalSensor(const MinimalSensor&) = delete;
+};
+template std::int16_t average(MinimalSensor&);    // compile the body once
+```
+
+`Sensor`가 약속하지 않은 복사까지 막아 둔 타입입니다. 누군가 본문에서 센서를 복사하면 `Thermistor`로는 드러나지 않지만 여기서는 `use of deleted function`으로 멈춥니다.
+
+## 조건을 적는 자리
+
+같은 조건을 세 자리에 적을 수 있습니다.
+
+```cpp
+template <Sensor S> int f(S& sensor);                                      // one concept
+template <typename S> requires Sensor<S> && (sizeof(S) <= 16) int g(S&);   // several conditions
+int h(Sensor auto& sensor);                                                // no name needed
+```
+
+보통은 첫째를 씁니다. 조건이 둘 이상이고 따로 이름을 붙일 만하지 않으면 둘째입니다. 셋째는 가장 짧지만 타입의 이름이 없습니다. `int two(Sensor auto& x, Sensor auto& y)`는 **서로 다른 센서 둘**을 받습니다. 같은 타입이어야 한다면 첫째 모양으로 적습니다.
+
+C++17에서 같은 조건을 적으면 이렇습니다.
+
+```cpp
+template <typename S,
+          std::enable_if_t<std::is_same_v<decltype(std::declval<S&>().read()), std::int16_t>, int> = 0>
+std::int16_t average(S& sensor);
+```
+
+막는 타입은 같지만 무엇을 바라는지 읽어 내기 어렵고, 더 좁은 조건을 저절로 골라 주지도 않습니다. C++17에 머물러야 한다면 [Part 2-09](/blog/embedded/embedded-cpp/part2-09-type-traits)의 방법을 씁니다.
+
+조건을 쓰는 곳이 둘 더 있습니다.
+
+- **함수 안에서 일부만 다를 때:** `if constexpr (BurstSensor<S>)`로 가릅니다. 함수를 둘로 나눌 만큼 다르지 않다면 이쪽이 짧습니다. 조용히 다른 쪽으로 가는 함정은 여기에도 있습니다. [Part 2-09의 `fallback.cpp`](/blog/embedded/embedded-cpp/part2-09-type-traits#잘못-만든-trait는-조용히-false가-됩니다)에서는 `const` 하나를 빠뜨려 엉뚱한 바이트가 나갑니다.
+- **CRTP의 기반 클래스:** 기반 클래스를 적는 순간에는 파생 클래스가 완성되지 않아 조건이 늘 거짓입니다. 기반 클래스가 아니라 그 안의 멤버 함수에 겁니다([Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism#c20-concepts--crtp)).
+
+## 이미 있는 concept부터 찾습니다
+
+표준 라이브러리에 있는 것은 새로 만들지 않습니다. 펌웨어에서 자주 쓰는 것만 추렸습니다.
+
+| 받고 싶은 것 | concept | 헤더 | 주의 |
+| --- | --- | --- | --- |
+| 정수 | `std::integral`, `std::unsigned_integral` | `<concepts>` | `bool`과 `char`도 통과 |
+| 실수 | `std::floating_point` | `<concepts>` | `double`도 통과 |
+| 특정 타입 하나 | `std::same_as<T>` | `<concepts>` | 참조와 `const`까지 같아야 함 |
+| 어떤 클래스를 상속한 타입 | `std::derived_from<Base>` | `<concepts>` | `public` 상속만 |
+| 콜백 | `std::invocable<Args...>` | `<concepts>` | 반환 타입은 따로 확인 |
+| 이어진 메모리의 버퍼 | `std::ranges::contiguous_range` | `<ranges>` | 원소 타입은 따로 확인 |
+
+콜백은 함수 포인터로, 버퍼는 `std::span`으로 받는 편이 나을 때도 많습니다. 템플릿이 아니면 부르는 타입마다 코드가 늘지 않습니다.
+
+## 비용과 준비물
+
+concept은 컴파일할 때 묻고 끝나므로 실행 중에 하는 일이 없습니다. 두 센서의 평균을 내는 함수를 concept이 있을 때와 없을 때로 컴파일해 비교했습니다. 옵션은 `-mcpu=cortex-m4 -mthumb -std=c++20 -Os -fno-exceptions -fno-rtti`입니다. 둘 다 68바이트이고 명령도 같았습니다.
+
+<details>
+<summary><code>cost.cpp</code> — <code>-DCONCEPT</code>을 줄 때와 뺄 때를 비교합니다</summary>
+
+```cpp title="cost.cpp"
+#include <cstdint>
+extern volatile std::uint16_t adc, fifo;
+struct Thermistor { std::int16_t read() { return adc; } };
+struct FifoTemp { std::int16_t read() { return fifo; } };
+#include <concepts>
+#ifdef CONCEPT
+template <typename S> concept Sensor = requires(S& s) { { s.read() } -> std::same_as<std::int16_t>; };
+template <Sensor S>
+#else
+template <typename S>
+#endif
+std::int16_t average(S& sensor) {
+    std::int32_t sum = 0;
+    for (int i = 0; i < 8; ++i) sum += sensor.read();
+    return std::int16_t(sum / 8);
+}
+int run(Thermistor& t, FifoTemp& f) { return average(t) + average(f); }
+```
+
+</details>
+
+다만 concept은 함수의 **심볼 이름**에 들어갑니다. `average<Thermistor>`가 인라인되지 않고 남으면 GCC 14.2는 `_Z7averageITk6Sensor10ThermistorEsRT_`처럼 `Sensor`가 든 이름을 만듭니다. 미리 빌드해 둔 라이브러리의 템플릿에 concept을 더했다면 라이브러리도 다시 빌드합니다.
+
+GCC 14.2의 기본값은 C++17이라 `-std=c++20`을 적어야 합니다. 벤더가 준 툴체인이 지원하는지는 `__cpp_concepts` 매크로로 확인합니다. 이 글의 컴파일러는 C++20 모드에서 `202002`를 내고, C++17 모드에서는 매크로가 없습니다.
+
+## 언제 쓰고 무엇은 남는가
+
+concept이 확인하는 것은 타입의 모양입니다. 섭씨 1도 단위의 `int16_t`를 돌려주는 센서는 `Sensor`를 통과하고, 평균은 열 배 틀립니다. 단위까지 막고 싶다면 `int16_t` 대신 `DeciCelsius` 같은 타입을 만들어 돌려주게 합니다. 초기화를 했는지, 버스가 응답하는지는 실행 중에 확인할 일입니다.
+
+| 상황 | 선택 |
+| --- | --- |
+| 여러 사람이 드라이버를 만들어 넘기는 템플릿 | concept을 만들고, 드라이버 옆에 `static_assert` |
+| 타입에 따라 다른 함수를 골라야 함 | 넓은 concept과 그것을 포함하는 좁은 concept |
+| 한 파일 안에서 한두 타입으로만 부르는 템플릿 | 없어도 됨. 틀리면 오류가 바로 옆에서 남 |
+| 버퍼 크기처럼 값에 대한 조건 | 본문의 `static_assert`에 이유를 문장으로 |
+| 실행 중에 드라이버를 바꿔야 함 | 가상 함수. concept은 컴파일할 때만 고름 |
+| 정수 하나만 받는 함수 | 템플릿이 필요 없음. `int32_t`로 받음 |
 
 ## 정리
 
-- Concepts는 template 제약을 시그니처에 명시하는 C++20 기능입니다.
-- 표준 concepts는 `<concepts>`와 `<ranges>`에 풍부하게 준비돼 있습니다.
-- 3가지 syntax를 지원합니다 — `requires`, `template<Concept T>`, `auto func(Concept auto x)`.
-- CRTP와 concept을 함께 쓰면 interface가 명확해지고 누락된 멤버는 명확한 에러로 드러납니다.
-- SFINAE를 대체하며, 진단이 실패한 concept과 그 이유를 이름으로 보여 줍니다.
-- toolchain 버전·언어 모드·최소 예제로 실제 지원을 확인합니다.
+- 템플릿이 조용히 틀린 값을 내면, 본문이 바라는 것 가운데 시그니처에 없는 것을 찾습니다.
+- 반환 타입의 뜻이 중요하면 `same_as`, 참과 거짓만 보면 `convertible_to<bool>`을 씁니다.
+- 오버로드를 나누는 조건에는 이름을 붙이고, 좁은 concept은 넓은 concept을 가져다 만듭니다. 같은 조건을 다시 적으면 모호해집니다.
+- 드라이버 옆의 `static_assert`는 느린 함수로 새는 것을 막고, concept이 느슨해지는 것도 알려 줍니다.
+
+## 참고 자료
+
+- C++20 표준 초안 N4861: [\[expr.prim.req\]](https://timsong-cpp.github.io/cppwp/n4861/expr.prim.req) — `requires` 식의 네 가지 조건, [\[temp.constr.atomic\]](https://timsong-cpp.github.io/cppwp/n4861/temp.constr.atomic) — 두 조건을 같다고 보는 기준, [\[temp.constr.order\]](https://timsong-cpp.github.io/cppwp/n4861/temp.constr.order) — 더 좁은 쪽을 고르는 규칙
+- [GCC 14.2 매뉴얼, C++ 언어 옵션](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/C_002b_002b-Dialect-Options.html) — `-fconcepts`와 `-std=c++20`의 관계
 
 ## 관련 항목
 
-- [Part 2-06: Templates 기초](/blog/embedded/embedded-cpp/part2-06-templates-basics)
-- [Part 2-08: CRTP 패턴 분석](/blog/embedded/embedded-cpp/part2-08-static-polymorphism) — CRTP
-- [Part 2-09: Type Traits](/blog/embedded/embedded-cpp/part2-09-type-traits) — SFINAE
-- [Part 1-08: C++ 표준 선택](/blog/embedded/embedded-cpp/part1-08-cpp-standard-choice) — C++20 채택 결정
+- [Part 2-09: Type Traits](/blog/embedded/embedded-cpp/part2-09-type-traits) — 조건을 시그니처에 둘 때와 본문에 둘 때의 차이, C++17에서 쓰는 방법
+- [Part 5-02: GPIO 추상화](/blog/embedded/embedded-cpp/part5-02-gpio-abstraction) — 핀 타입에 붙인 `OutputPin`, `InputPin`
+- [Part 5-03: 주변장치 추상화](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) — 기다리는 송신기와 기다리지 않는 송신기를 가르는 concept
 
-## 다음 글 (Part 3 시작)
+## 다음 글
 
-[Part 3-01: 동적 할당 없이 C++ 쓰기](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — 임베디드의 첫 번째 원칙입니다. `new`, `malloc` 없이 modern C++를 쓰는 패턴을 다룹니다.
+[Part 3-01: 동적 할당 없는 임베디드 C++](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — Part 3은 메모리 이야기로 시작합니다. `new`와 `malloc` 없이 컨테이너와 객체를 두는 방법을 봅니다.

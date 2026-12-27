@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Source: U-Boot v2024.04 include/env_internal.h (env_t), CONFIG_ENV_SIZE = 0x40000
+% Field widths are not to scale.
+\begin{tikzpicture}[blog,
+  f/.style={draw=nodebord, line width=0.4pt, minimum height=11mm, inner sep=0pt, anchor=west, align=center},
+  crc/.style={f, fill=absfill, draw=absbord, minimum width=26mm},
+  flg/.style={f, fill=warnfill, draw=warnbord, minimum width=20mm},
+  dat/.style={f, fill=impfill, draw=impbord},
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  off/.style={font=\sffamily\footnotesize, text=mutec, anchor=north}
+]
+\node[hdr] at (0,1.2) {사본 하나};
+\node[crc] at (0,0) {CRC32\\[2pt]4 byte};
+\node[dat, minimum width=112mm] at (2.6,0) {\texttt{arch=arm\textbackslash0baudrate=115200\textbackslash0} …};
+\node[off] at (0.1,-0.65) {0};
+\node[off] at (2.6,-0.65) {4};
+
+\node[hdr] at (0,-2.2) {사본 두 개 (redundant)};
+\foreach \y/\n in {-3.4/첫째 사본,-5.6/둘째 사본} {
+  \node[crc] at (0,\y) {CRC32\\[2pt]4 byte};
+  \node[flg] at (2.6,\y) {flags\\[2pt]1 byte};
+  \node[dat, minimum width=92mm] at (4.6,\y) {\texttt{arch=arm\textbackslash0baudrate=115200\textbackslash0} …};
+  \node[off] at (0.1,\y-0.65) {0};
+  \node[off] at (2.6,\y-0.65) {4};
+  \node[off] at (4.6,\y-0.65) {5};
+  \node[font=\sffamily\footnotesize, text=inkc, anchor=west] at (14.2,\y) {\n};
+}
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문 shift 루프의 ldr, add, str. 상자 길이는 실제 cycle 비율이 아님
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  dep/.style={-{Stealth[length=2.4mm]}, draw=focusc, line width=0.9pt}
+]
+% #1 x, #2 y, #3 border, #4 fill
+\newcommand{\rmw}[4]{%
+  \foreach \n/\s in {0/ldr,1/add,2/str} {
+    \draw[draw=#3, fill=#4] (#1+1.0*\n,#2) rectangle (#1+1.0*\n+1.0,#2+0.7);
+    \node[t] at (#1+1.0*\n+0.5,#2+0.35) {\s};
+  }}
+\node[h] at (0,1.3) {조용한 신호: 모두 같은 칸};
+\foreach \k in {0,1,2} {
+  \node[t, anchor=west] at (0,-1.1*\k+0.35) {표본 \k\ $\rightarrow$ 칸 128};
+  \rmw{3.4+3.7*\k}{-1.1*\k}{hibord}{hifill}
+}
+\draw[dep] (6.4,0.35) -- (7.6,0.35) -- (7.6,-0.4);
+\draw[dep] (10.1,-0.75) -- (11.3,-0.75) -- (11.3,-1.5);
+\node[t, anchor=west] at (7.85,0.35) {저장한 값이 다음 ldr의 입력};
+
+\node[h] at (0,-3.3) {시끄러운 신호: 대개 다른 칸};
+\foreach \k/\b in {0/37,1/201,2/90} {
+  \node[t, anchor=west] at (0,-4.25-1.1*\k) {표본 \k\ $\rightarrow$ 칸 \b};
+  \rmw{3.4+0.5*\k}{-4.6-1.1*\k}{impbord}{impfill}
+}
+\node[t, anchor=west] at (8.2,-5.35) {기다릴 값이 없어 겹쳐 실행};
+\end{tikzpicture}
+\end{document}

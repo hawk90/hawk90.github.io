@@ -2,7 +2,7 @@
 title: "Ready List 자료구조 분석 — Linked List·Bitmap·O(1) Scheduler"
 slug: "embedded/rtos/practical-internals/part2-01-ready-list"
 date: 2026-05-05T09:11:00
-description: "FreeRTOS V11.2.0 ready list와 priority bitmap을 대조하고, 실제 list API로 선택·회전·제거를 확인합니다. 교육용 8×8 bitmap은 64우선순위로 구분합니다."
+description: "CMSIS-RTOS2가 우선순위를 56개로 고정하면 FreeRTOS의 task 전환이 느려지는지, 실제 tasks.c를 PC에서 돌려 확인합니다. generic 검색과 bitmap 선택의 비용을 비교하고 우선순위 번호를 정하는 기준을 세웁니다."
 series: "Practical RTOS Internals"
 seriesOrder: 11
 tags: [scheduler, ready-list, bitmap, linked-list, o1]
@@ -11,328 +11,324 @@ topics: ["embedded", "embedded/rtos"]
 
 ## 한 줄 요약
 
-> Ready 선택 비용은 scheduler latency의 한 요소입니다. 삽입·제거·우선순위 정책·예외·lock·context 비용까지 구분해 확인합니다.
+> **우선순위 수를 늘려서 느려지는 것은 bitmap을 쓰지 못할 때뿐이고, 그때도 비용은 우선순위의 개수보다 번호 사이의 간격이 정합니다.** bitmap을 쓰면 32개까지 간격과 상관없이 같은 시간에 찾습니다.
 
-## 스케줄러가 푸는 문제
+## 어떤 문제를 푸는가
 
-전환이 필요한 tick·API·ISR 이후 경로에서 스케줄러가 같은 질문을 던집니다.
-
-> **"지금 ready 상태인 task 중 가장 높은 priority는 누구인가?"**
-
-이 질문에 대한 답이 걸리는 시간은 1-10의 RTA에서 모든 전환에 더해지는 항입니다. 그래서 ready list 자료구조는 다음 비용을 놓고 고릅니다.
-
-- 다음 task 검색의 상한과 실제 비용
-- 삽입·삭제·우선순위 변경의 상한
-- 임베디드답게 **메모리가 작아야** 함
-
-이 조건을 어떻게 만족하느냐로 RTOS 마다 색깔이 나뉩니다.
-
-## 가장 단순한 시도 — 정렬된 단일 list
+CMSIS-RTOS2는 여러 RTOS를 같은 함수로 부르도록 Arm이 정한 API입니다. STM32 프로젝트에 이 API를 켰더니 `FreeRTOSConfig.h`에 이런 두 줄이 있습니다.
 
 ```c
-List_t xReadyList;  // priority 내림차순 정렬
-
-// 다음 task — head
-TCB_t *next = listGET_OWNER_OF_HEAD_ENTRY(&xReadyList);
-
-// insert — 적절한 위치 찾기
-for (item = head; item != end; item = item->next) {
-    if (item->priority < new_task->priority) break;
-}
+#define configMAX_PRIORITIES                     56
+#define configUSE_PORT_OPTIMISED_TASK_SELECTION  0
 ```
 
-찾기는 O(1)이지만 삽입이 **O(N)** 입니다. 은행 창구에서 손님이 올 때마다 줄 전체를 우선순위대로 다시 세우는 것과 같습니다. task가 ready가 될 때마다(매 tick, 매 give) 이 삽입이 일어나므로, 최악 삽입 시간이 ready task 수에 비례해 늘어납니다.
-
-## FreeRTOS 기본 — Array of Lists (Generic)
-
-각 priority 별로 *별도 doubly-linked list*를 둡니다.
+우선순위는 세 개만 쓰는데 56개를 잡아 놓았고, 이름에 "optimised"가 들어간 옵션은 꺼져 있습니다. 32로 줄이고 옵션을 켜 보니 빌드가 멈춥니다. CMSIS-RTOS2를 FreeRTOS 위에 올려 주는 코드가 두 값을 확인하기 때문입니다([CMSIS-FreeRTOS v11.2.0 `freertos_os2.h` L345-L360](https://github.com/ARM-software/CMSIS-FreeRTOS/blob/v11.2.0/CMSIS/RTOS2/FreeRTOS/Include/freertos_os2.h#L345-L360)).
 
 ```c
-List_t pxReadyTasksLists[configMAX_PRIORITIES];
+#if (configMAX_PRIORITIES != 56)
+  #error "Definition configMAX_PRIORITIES must equal 56 to implement Thread Management API."
+#endif
+#if (configUSE_PORT_OPTIMISED_TASK_SELECTION != 0)
+  #error "Definition configUSE_PORT_OPTIMISED_TASK_SELECTION must be zero to implement Thread Management API."
+#endif
 ```
 
-우선순위마다 줄을 따로 세우는 셈입니다. 32 priority면 list 32개이고, 이 장의 config(`configMAX_PRIORITIES 8`)에서는 8개입니다([`tasks.c` L475](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L475)). 같은 priority 안에서는 *round-robin*이 자연스럽게 됩니다(1-03의 time slicing 실험).
+이 설정 때문에 task 전환이 느려질까요? 느려진다면 얼마나 느려지고, 줄일 방법이 있을까요? 답은 커널이 돌 준비가 된 task를 어떻게 모아 두고 어떻게 고르는지에 있습니다. 이 글은 FreeRTOS V11.2.0의 단일 코어 구성을 봅니다.
 
-### 다음 task 찾기
+## 우선순위마다 줄을 하나씩 세웁니다
 
-FreeRTOS V11.2.0 단일 코어 generic 선택 매크로 `taskSELECT_HIGHEST_PRIORITY_TASK()`([`tasks.c` L194-L208](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L194-L208))를 함수 모양으로 옮긴 조각입니다. 이 모드에서 `uxTopReadyPriority`는 bitmap이 아니라 "ready task가 있을 수 있는 가장 높은 priority"이며, **큰 priority부터 내려갑니다**. idle task가 늘 우선순위 0에 ready로 있으므로 루프는 0에서 반드시 멈춥니다(`configASSERT( uxTopPriority )`).
+스케줄러는 전환할 때마다 같은 질문에 답합니다. 지금 돌 수 있는 task 중 우선순위가 가장 높은 것은 무엇인가. 줄 하나에 모두 세우고 우선순위 순으로 정렬하면 고르기는 쉽습니다. 대신 task가 깨어날 때마다 자기 자리를 찾아 줄을 훑어야 합니다.
+
+FreeRTOS는 우선순위마다 list를 따로 둡니다([`tasks.c` L475](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L475)).
+
+```c
+List_t pxReadyTasksLists[ configMAX_PRIORITIES ];
+```
+
+이것이 ready list입니다. 깨어난 task는 자기 우선순위의 list에 바로 들어갑니다. 넣는 함수 `vListInsertEnd()`와 빼는 함수 `uxListRemove()`는 앞뒤 포인터만 고치므로, task가 몇 개든 걸리는 시간이 같습니다([`list.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/list.c)).
+
+남은 일은 비어 있지 않은 list 가운데 가장 높은 것을 찾는 것입니다. FreeRTOS에는 두 방법이 있고 `configUSE_PORT_OPTIMISED_TASK_SELECTION`이 고릅니다.
+
+![우선순위 26의 task가 잠든 뒤 다음 task를 찾는 두 방법. 왼쪽은 빈 list 26과 25를 지나 24에 멈춘다. 오른쪽은 bitmap에서 앞에 있는 0이 7개임을 세어 31에서 7을 빼고 24를 바로 얻는다](/images/blog/rtos/diagrams/part2-01-ready-list-bitmap.svg)
+
+## 0이면 한 칸씩 내려갑니다
+
+값이 0이면 C만으로 된 방법을 씁니다. generic 방식이라고 부르겠습니다. `uxTopReadyPriority`에 ready task가 있을 만한 가장 높은 우선순위를 적어 두고, 거기서부터 빈 list를 지나 내려갑니다. 원본 매크로([`tasks.c` L194-L208](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L194-L208))를 함수 모양으로 풀면 다음과 같습니다.
 
 ```c
 UBaseType_t top = uxTopReadyPriority;
-while (listLIST_IS_EMPTY(&pxReadyTasksLists[top])) {
-    configASSERT(top > 0);
+while( listLIST_IS_EMPTY( &pxReadyTasksLists[ top ] ) )
+{
+    configASSERT( top );                /* the idle task keeps list 0 occupied */
     --top;
 }
-listGET_OWNER_OF_NEXT_ENTRY(pxCurrentTCB, &pxReadyTasksLists[top]);
-uxTopReadyPriority = top;
+listGET_OWNER_OF_NEXT_ENTRY( pxCurrentTCB, &pxReadyTasksLists[ top ] );
+uxTopReadyPriority = top;               /* start here next time */
 ```
 
-선택의 최악 검색은 priority 수 P에 비례하는 O(P)입니다. 0부터 올라가며 처음 비어 있지 않은 list를 고르면 낮은 priority나 idle을 선택해 정책이 뒤집힙니다. `listGET_OWNER_OF_NEXT_ENTRY`는 값을 반환하지 않고 첫 인자에 결과를 넣는 매크로입니다.
+`listGET_OWNER_OF_NEXT_ENTRY()`는 그 list에서 지난번에 고른 task의 다음 task를 `pxCurrentTCB`에 넣습니다. 그래서 우선순위가 같은 task끼리는 고를 때마다 차례가 넘어갑니다([2-03](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm)).
 
-### Insert / Remove
+마지막 줄이 중요합니다. 내려간 자리를 기억하므로 다음 전환은 거기서 시작합니다. 더 높은 task가 깨어나면 `prvAddTaskToReadyList()`가 값을 다시 올립니다. 그러니 매번 56칸을 훑는 것이 아닙니다. **가장 높은 list가 방금 비었을 때만, 그다음 task까지의 간격만큼** 내려갑니다.
 
-```c
-vListInsertEnd(&pxReadyTasksLists[priority], &task->xStateListItem);
-uxListRemove(&task->xStateListItem);
-```
+### 커널을 PC에서 돌려 세어 봅니다
 
-알려진 item의 제거와 `vListInsertEnd`는 O(1) 포인터 조작입니다. 반면 정렬 삽입 `vListInsert`는 list를 처음부터 훑어 자리를 찾으므로 O(N)입니다([`list.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/list.c)). ready list는 `vListInsertEnd`만 쓰고, 정렬이 필요한 delayed list와 event list가 `vListInsert`를 씁니다.
-
-이 generic 방식은 C만으로 되어 있어서 모든 포트에서 동작합니다. CLZ 명령이 없는 Cortex-M0(ARMv6-M)와 Cortex-M23(ARMv8-M Baseline) 포트는 이 방식만 씁니다(아래).
-
-## FreeRTOS 최적화 — Bitmap + CLZ
-
-`configUSE_PORT_OPTIMISED_TASK_SELECTION = 1`로 켜면 highest-priority 검색이 priority 수와 상관없는 몇 개의 명령이 됩니다. Cortex-M3 포트에서는 이 값의 기본이 1이고, `configMAX_PRIORITIES`가 32를 넘으면 `#error`입니다([`ARM_CM3/portmacro.h` L141-L170](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h#L141-L170)).
-
-```c
-volatile UBaseType_t uxTopReadyPriority;  // bit N = priority N에 ready task 있음
-List_t pxReadyTasksLists[configMAX_PRIORITIES];
-```
-
-이 모드에서 `uxTopReadyPriority`는 *32 bit bitmap*입니다. priority 5에 task가 하나라도 있으면 bit 5가 켜집니다. 엘리베이터 버튼판의 불 켜진 층과 같아서, 맨 위에 켜진 불만 찾으면 됩니다.
-
-Ready list의 자료구조를 그림으로 보면 이렇습니다. priority bitmap의 set bit 위치가 곧 list array의 index가 되고, CLZ 한 명령으로 가장 높은 priority를 찾습니다.
-
-![Ready list bitmap과 priority별 linked list](/images/blog/rtos/diagrams/part2-01-ready-list-bitmap.svg)
-
-### CLZ — bit 위치와 코드 생성 확인
-
-```c
-// ARM CLZ (Count Leading Zeros) intrinsic
-unsigned int uxTopPriority = (31UL - __builtin_clz((unsigned)uxTopReadyPriority));
-listGET_OWNER_OF_NEXT_ENTRY(pxCurrentTCB, &pxReadyTasksLists[uxTopPriority]);
-```
-
-CLZ는 *상위 비트부터 0의 개수*를 셉니다. 포트는 이 식을 `portGET_HIGHEST_PRIORITY()`로 정의합니다(`ARM_CM3/portmacro.h` L168). 0 입력에서는 CLZ가 32를 내므로, idle이 늘 ready라서 bitmap이 0이 되지 않는다는 전제가 여기서도 쓰입니다.
-
-아래 "재현" 절의 `priority-probe.c`를 arm-none-eabi-gcc 16.2.0 `-mcpu=cortex-m4 -O2`로 컴파일한 결과입니다. 0 검사(`cbz`) 뒤 핵심은 두 명령입니다.
+말로만 확인하기에는 상태가 여럿이라 실제 `tasks.c`를 PC에서 돌렸습니다. task의 코드는 실행하지 않고, 커널 함수만 차례로 부르면서 list의 내용과 건너뛴 칸 수를 출력합니다. `sensor`와 `log`는 CMSIS-RTOS2의 `osPriorityNormal`인 24, `control`은 `osPriorityRealtime`인 48입니다. 전체 코드는 [글 끝](#재현-커널을-pc에서-돌리기)에 있습니다.
 
 ```text
-00000000 <highest_priority>:
-   0:	cbz	r0, c <highest_priority+0xc>
-   2:	clz	r0, r0
-   6:	rsb	r0, r0, #31
-   a:	bx	lr
-   c:	movs	r0, #32
-   e:	bx	lr
+$ ./ready-probe
+start                  run control  top 48  ready  48: control  24: sensor log  0: IDLE
+  switch: 24 empty lists skipped
+control sleeps 2       run sensor   top 24  ready  24: sensor log  0: IDLE
+  switch: 0 empty lists skipped
+tick 1                 run log      top 24  ready  24: sensor log  0: IDLE
+  switch: 0 empty lists skipped
+tick 2                 run control  top 48  ready  48: control  24: sensor log  0: IDLE
+  switch: 24 empty lists skipped
+control sleeps 10      run sensor   top 24  ready  24: sensor log  0: IDLE
+  switch: 0 empty lists skipped
+sensor sleeps 10       run log      top 24  ready  24: log  0: IDLE
+  switch: 24 empty lists skipped
+log sleeps 10          run IDLE     top  0  ready  0: IDLE
 ```
 
-같은 파일을 `-mcpu=cortex-m0`으로 컴파일하면 `clz` 대신 `bl __clzsi2`가 나오고 `nm`에 `U __clzsi2`가 남습니다. ARMv6-M에는 CLZ가 없어 libgcc 함수 호출로 바뀌는 것입니다. 전체 선택에는 이 두 명령 말고도 인덱스 계산과 list 접근이 더해집니다. V11.2.0 `ARM_CM3` 포트의 `tasks.c`를 컴파일한 `vTaskSwitchContext`에도 `clz` 하나가 들어 있었습니다.
+`run`이 고른 task, `top`이 `uxTopReadyPriority`, `ready` 뒤가 각 list의 내용입니다. 세 가지를 볼 수 있습니다.
 
-### bitmap 유지
+- **돌고 있는 task도 ready list에 있습니다.** 첫 줄에서 `control`은 돌고 있으면서 48번 list에도 있습니다. 잠들어야 빠집니다.
+- **내려가는 것은 list가 비었을 때뿐입니다.** `control`이 잠들 때 48에서 24로 24칸을 지났습니다. tick마다 `sensor`와 `log`가 번갈아 돌 때는 0칸입니다. 같은 24번 list에서 다음 task를 집기만 하기 때문입니다.
+- **깨어날 때는 훑지 않습니다.** tick 2에서 `control`이 깨어나자 `top`이 바로 48이 됐습니다.
 
-Insert와 remove 때 bitmap을 함께 갱신합니다.
+### 그래서 얼마나 느린가
+
+한 칸을 지나는 데 드는 명령을 셉니다. `tasks.c`를 arm-none-eabi-gcc 16.2.0 `-mcpu=cortex-m4 -O2`, `configMAX_PRIORITIES 56`으로 컴파일해 `vTaskSwitchContext()`의 반복문만 옮겼습니다. `configASSERT`는 정의하지 않았습니다.
+
+```text
+     882:	ldr.w	r1, [r2, #-20]!
+     886:	subs	r3, #1
+     888:	cmp	r1, #0
+     88a:	beq.n	882 <vTaskSwitchContext+0x2e>
+```
+
+한 칸에 명령 네 개입니다. `List_t`가 20바이트라 주소를 20씩 줄이며 list의 task 수를 읽습니다. 위의 24칸이면 96개이고, 가장 먼 55칸이면 220개입니다.
+
+명령 하나를 1~2 cycle로 가정하면 96개는 168 MHz에서 0.6~1.1 µs입니다. 1 ms마다 도는 `control`이 잠들 때 한 번씩 든다면 CPU의 0.1% 정도입니다. 대개는 문제가 되지 않습니다. 주기가 수십 µs인 task라면 이야기가 달라지므로 보드에서 재 봅니다. 재는 방법은 [2-10](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency)에 있습니다.
+
+### 번호를 붙이면 줄어듭니다
+
+CMSIS-RTOS2를 쓰면 56과 0은 바꿀 수 없습니다. 바꿀 수 있는 것은 task의 번호입니다. `control`을 `osPriorityRealtime`(48) 대신 `osPriorityNormal2`(26)로 옮겨도 `sensor`와 `log`보다 높은 것은 같습니다. 같은 프로그램에 26을 넣어 돌리면 처음 세 줄이 이렇게 바뀝니다.
+
+```text
+$ ./ready-probe 26
+start                  run control  top 26  ready  26: control  24: sensor log  0: IDLE
+  switch: 2 empty lists skipped
+control sleeps 2       run sensor   top 24  ready  24: sensor log  0: IDLE
+```
+
+24칸이 2칸이 됐습니다. 우선순위는 순서만 맞으면 되므로 이름에 끌려 멀리 띄울 이유가 없습니다. 다만 모두 잠들어 IDLE로 갈 때의 24칸은 남습니다. 그때는 할 일이 없으므로 급한 task가 늦어지지 않습니다.
+
+RAM도 조금 듭니다. 32비트 Cortex-M에서 `List_t`는 20바이트이므로([2-02](/blog/embedded/rtos/practical-internals/part2-02-blocked-list)의 크기 표) 56개면 1,120바이트입니다. 우선순위를 8개만 쓰는 프로젝트라면 160바이트입니다.
+
+## 1이면 bitmap에서 한 번에 찾습니다
+
+CMSIS-RTOS2를 쓰지 않고 FreeRTOS API를 직접 부른다면 1로 둘 수 있습니다. Cortex-M3·M4 포트는 정의하지 않았을 때의 기본값도 1입니다([`ARM_CM4F/portmacro.h` L144-L172](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/portmacro.h#L144-L172)).
+
+이때 `uxTopReadyPriority`의 뜻이 바뀝니다. 숫자 하나가 아니라 32비트 bitmap이고, bit 24가 1이면 우선순위 24에 ready task가 있습니다. 넣을 때 bit를 켜고, 빼서 list가 비면 끕니다. 아래의 `|=`와 `&=`는 값을 읽어 고친 뒤 다시 쓰는 동작이라 중간에 끊기면 bit를 잃을 수 있습니다. 그래서 커널은 critical section 안이나 스케줄러를 멈춘 동안에만 ready bitmap을 바꿉니다.
 
 ```c
-// Insert — 비어있던 list라면 bit set
-portRECORD_READY_PRIORITY(priority, uxTopReadyPriority);
-vListInsertEnd(&pxReadyTasksLists[priority], item);
-
-// Remove — list가 비면 bit clear
-uxListRemove(item);
-if (listLIST_IS_EMPTY(&pxReadyTasksLists[priority])) {
-    portRESET_READY_PRIORITY(priority, uxTopReadyPriority);
-}
+#define portRECORD_READY_PRIORITY( uxPriority, uxReadyPriorities )  ( uxReadyPriorities ) |= ( 1UL << ( uxPriority ) )
+#define portRESET_READY_PRIORITY( uxPriority, uxReadyPriorities )   ( uxReadyPriorities ) &= ~( 1UL << ( uxPriority ) )
+#define portGET_HIGHEST_PRIORITY( uxTopPriority, uxReadyPriorities ) \
+    uxTopPriority = ( 31UL - ( uint32_t ) ucPortCountLeadingZeros( ( uxReadyPriorities ) ) )
 ```
 
-Cortex-M3 포트에서 `portRECORD_READY_PRIORITY`는 `( uxReadyPriorities ) |= ( 1UL << ( uxPriority ) )`, reset은 `&= ~( 1UL << ( uxPriority ) )`입니다(`ARM_CM3/portmacro.h` L163-L164). C 한 줄이지만 load-modify-store이므로, 커널은 이를 critical section이나 scheduler suspend 안에서만 부릅니다(1-06의 `counter++`와 같은 이유).
+가장 높은 bit는 CLZ(Count Leading Zeros) 명령이 찾습니다. 맨 앞에서부터 이어지는 0의 개수를 세는 명령이라, 31에서 빼면 가장 높은 우선순위가 나옵니다. 같은 `tasks.c`를 이 옵션으로 컴파일하면 반복문이 있던 자리가 이렇게 바뀝니다.
 
-> 💡 CLZ는 ARMv7-M(Cortex-M3/M4/M7)과 ARMv8-M Mainline(Cortex-M33 등)에 있고, ARMv6-M(Cortex-M0/M0+)과 ARMv8-M Baseline(Cortex-M23)에는 없습니다. FreeRTOS는 이를 포트에서 다르게 처리합니다. Cortex-M23 포트는 `#error ARMv8-M baseline implementations (such as Cortex-M23) do not support port-optimised task selection.`을 냅니다([`ARM_CM23_NTZ/non_secure/portmacrocommon.h` L559](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM23_NTZ/non_secure/portmacrocommon.h#L559)). Cortex-M0 포트의 `portmacro.h`에는 관련 매크로가 아예 없어서, 1로 켜고 `tasks.c`를 컴파일하면 `implicit declaration of function 'portRECORD_READY_PRIORITY'` 등 세 개의 오류가 났습니다(arm-none-eabi-gcc 16.2.0).
+```text
+     8c8:	clz	r3, r3
+     8cc:	uxtb	r3, r3
+     8ce:	rsb	r3, r3, #31
+```
 
-## 교육용 8×8 Bitmap — 64 priority
+찾는 일은 `clz`와 `rsb`가 하고, `uxtb`는 결과를 8비트 변수에 담느라 붙은 명령입니다. 31에서 0으로 내려가든 5에서 4로 내려가든 세 명령이면 됩니다. 우선순위와 task가 몇 개든 고르는 시간이 같아서 이런 방식을 O(1) scheduler라고 부릅니다. bitmap이 0이면 CLZ가 32를 돌려 엉뚱한 번호가 나오지만, IDLE이 늘 bit 0을 켜 두므로 그런 일은 없습니다.
 
-32비트 bitmap 하나로는 32 priority까지만 됩니다. 그 이상은 bitmap을 두 단계로 쌓습니다. 8bit group bitmap과 8개의 8bit detail bitmap은 **8×8=64개** priority를 나타냅니다. 아파트 동 번호판과 각 동의 층 번호판을 따로 두는 것과 같습니다. 256개를 나타내려면 group이 32개 필요하므로 group bitmap도 한 단계 더 쌓아야 합니다.
+대신 조건이 둘 있습니다.
+
+| 조건 | 어기면 |
+|---|---|
+| `configMAX_PRIORITIES`가 32 이하 | `portmacro.h`가 `#error`로 멈춤 |
+| CLZ 명령이 있는 코어(Cortex-M3·M4·M7·M33 등) | Cortex-M23 포트는 `#error`([`portmacrocommon.h` L559](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM23_NTZ/non_secure/portmacrocommon.h#L559)), Cortex-M0 포트는 `implicit declaration of function 'portRECORD_READY_PRIORITY'` 등 오류 세 개 |
+
+Cortex-M0의 오류 메시지는 원인을 알려 주지 않습니다. 이 포트에는 위의 매크로 세 개가 아예 없어서 나는 오류이므로, 옵션을 0으로 두거나 지우면 됩니다.
+
+## 32개를 넘으면서 빠르게 찾으려면
+
+bitmap을 두 단계로 쌓으면 됩니다. RT-Thread가 그렇게 합니다. 우선순위가 32개를 넘으면 8개씩 묶어, 어느 묶음에 ready task가 있는지를 32비트 변수에 적고 묶음 안의 자리는 8비트 표에 적습니다([v5.1.0 `scheduler_up.c` L94-L101](https://github.com/RT-Thread/rt-thread/blob/v5.1.0/src/scheduler_up.c#L94-L101)).
 
 ```c
-uint8_t ready_groups;
-uint8_t ready_bits[8];
-// priority p: group=p/8, bit=p%8, 0 <= p < 64
+number = __rt_ffs(rt_thread_ready_priority_group) - 1;
+highest_ready_priority = (number << 3) + __rt_ffs(rt_thread_ready_table[number]) - 1;
 ```
 
-CLZ가 없으면 8bit 값마다 가장 낮은 set bit 위치를 담은 256 entry 표(LUT)를 써서 group 한 번, detail 한 번 찾습니다. 여기서 256은 8bit 입력 패턴의 수이지 priority 수가 아닙니다. 이 교육용 구조는 이 장의 실험에서 실행하지 않았습니다.
+두 번만 찾으면 되고, 묶음 32개에 8을 곱해 256개까지 됩니다. RT-Thread는 숫자가 작을수록 높은 우선순위라서 가장 높은 bit 대신 가장 낮은 bit(`ffs`, find first set)를 찾습니다. FreeRTOS의 코드를 옮길 때 자주 헷갈리는 부분입니다.
 
-## Linux fair scheduler — 버전 구분
+우선순위마다 list를 두는 것이 유일한 답도 아닙니다.
 
-Linux의 일반 task(fair class)는 다른 문제를 풉니다. 가장 급한 task가 아니라 *CPU를 가장 덜 받은* task를 고릅니다. v6.5까지의 CFS는 RB tree에 task를 *virtual runtime* 순으로 넣고 *가장 왼쪽 노드*를 다음 task로 골랐습니다. 아래 두 필드는 v6.12 `kernel/sched/sched.h`의 `struct cfs_rq`(L662, L668)에도 그대로 있습니다.
+| 커널 | ready task를 담는 곳 | 고른 이유 |
+|---|---|---|
+| FreeRTOS V11.2.0 | 우선순위별 list, 선택은 generic 또는 bitmap | 넣고 빼는 시간이 일정함 |
+| RT-Thread v5.1.0 | 우선순위별 list, 두 단계 bitmap | 256개까지 일정한 시간에 찾음 |
+| Zephyr v3.7.0 | list 하나(`SCHED_DUMB`), red-black tree(`SCHED_SCALABLE`), 우선순위별 list(`SCHED_MULTIQ`) 중 선택 | ready task가 서넛이면 list 하나가 가장 작음([`kernel/Kconfig` L307-L340](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/kernel/Kconfig#L307-L340)) |
+| Linux v6.12의 일반 task | red-black tree | 급한 task를 먼저 돌리는 대신 CPU를 고르게 나눔([`sched-eevdf.rst`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/scheduler/sched-eevdf.rst?h=v6.12)) |
 
-```c
-struct cfs_rq {
-    struct rb_root_cached tasks_timeline;
-    struct sched_entity *curr;
-};
+Linux의 일반 task는 목표가 달라서 이 글의 질문에 해당하지 않습니다. v6.6부터는 CPU를 덜 받은 task 가운데 가상 마감이 가장 이른 것을 고르는 EEVDF(Earliest Eligible Virtual Deadline First)로 옮겨 가고 있습니다.
 
-// 다음 task — cached leftmost
-se = rb_first_cached(&cfs_rq->tasks_timeline);
+## 내 task가 어느 list에 있는지 보기
 
-// insert / remove
-__enqueue_entity(cfs_rq, se);  // O(log N)
-__dequeue_entity(cfs_rq, se);  // O(log N)
+ready list를 알면 "우선순위를 올렸는데도 안 돈다"를 나눠 볼 수 있습니다. task가 ready인데 밀리는 것과, 아직 ready가 아닌 것은 고칠 곳이 다릅니다.
+
+FreeRTOS의 task에는 list에 거는 고리가 두 개 있습니다. `xStateListItem`은 ready, 시간을 정한 대기, 중지 가운데 한 곳에 걸립니다. `xEventListItem`은 queue나 semaphore의 대기 list에 걸립니다. 고리마다 지금 걸린 list의 주소가 `pxContainer`에 들어 있습니다. 보드를 멈추고 GDB(GNU Debugger)에서 확인합니다. `h`는 `xTaskCreate()`가 준 handle입니다.
+
+```text
+(gdb) print ((TCB_t *)h)->uxPriority
+(gdb) info symbol ((TCB_t *)h)->xStateListItem.pxContainer
+(gdb) print pxCurrentTCB->pcTaskName
 ```
 
-찾기는 leftmost 캐시 덕에 O(1), 삽입·삭제는 O(log N)입니다.
+이 세 명령은 V11.2.0 소스의 필드 이름으로 적은 것이고, 보드나 QEMU에 GDB를 붙여 실행해 보지는 않았습니다. `pxReadyTasksLists`는 배열이라 `info symbol`이 이름 뒤에 `+ 480`처럼 바이트 거리를 붙일 것입니다. 이 출력 모양도 확인하지 못했습니다. 거리를 `List_t`의 크기 20으로 나누면 우선순위이므로, 480이면 24번 list입니다.
 
-CFS는 *fair share*를 추구하므로 RTOS와 목적이 다릅니다. 게다가 v6.6부터는 선택 규칙도 바뀌었습니다. v6.12 [`Documentation/scheduler/sched-eevdf.rst`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/scheduler/sched-eevdf.rst?h=v6.12)는 "The Linux kernel began transitioning to EEVDF in version 6.6"이라고 적습니다. `kernel/sched/fair.c`에서 `pick_eevdf()`는 v6.5에는 없고 v6.6부터 있습니다. EEVDF는 eligible한 task 중 virtual deadline이 가장 이른 것을 고르므로, 최신 Linux의 선택을 "최소 vruntime 노드"라고 설명하면 틀립니다. 이 장은 Linux scheduler를 실행해 보지 않았습니다.
+| `info symbol`이 가리키는 곳 | 뜻 | 다음에 볼 것 |
+|---|---|---|
+| `pxReadyTasksLists` | 돌 준비가 됐음 | 지금 도는 task의 우선순위. 더 높거나 같은 task가 CPU를 놓지 않는지 |
+| `xDelayedTaskList1` 또는 `2` | 시간을 정하고 기다리는 중 | delay 값, timeout |
+| `xSuspendedTaskList` | 중지됐거나 `portMAX_DELAY`로 기다리는 중 | `xEventListItem.pxContainer`가 0이 아니면 그 queue나 semaphore에 누가 주는지. 0이면 `vTaskSuspend()`를 불렀거나 task notification을 기다리는지 |
 
-## 한 표로 비교
+기다리던 일이 생기거나 시간이 다 되면 커널이 두 고리를 모두 떼고 ready list에 넣습니다. queue나 semaphore에서 여러 task가 기다리면 우선순위가 높은 task부터, 같으면 먼저 온 순서로 깨어납니다. `vTaskPlaceOnEventList()`가 우선순위 순으로 정렬해 넣기 때문입니다([`tasks.c` L5317](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L5317)). 다른 RTOS로 옮길 때는 이 순서를 다시 확인합니다. 먼저 온 순서로만 깨우는 커널이라면 가장 급한 task가 맨 뒤에 설 수 있습니다.
 
-| 범위 | 검색 | 삽입·제거 |
-| --- | --- | --- |
-| FreeRTOS V11.2.0 generic 단일 코어 | 최고 priority에서 하향 검색 O(P) | `vListInsertEnd`·알려진 item 제거 O(1) |
-| FreeRTOS Cortex-M3/M4 optimized | bitmap + CLZ, 최대 32 priority | 같음, bitmap bit 갱신 추가 |
-| 교육용 8×8 bitmap | group + detail 두 번, 64 priority | bit 두 개 갱신 |
-| Zephyr v3.7.0 | `CONFIG_SCHED_DUMB`(linked list), `CONFIG_SCHED_SCALABLE`(red/black tree), `CONFIG_SCHED_MULTIQ`(priority별 queue, `SCHED_DEADLINE`과 함께 못 씀) 중 선택 | backend마다 다름 |
-| Linux fair class | CFS(≤ v6.5) leftmost, EEVDF(v6.6~) eligible 중 earliest deadline | O(log N) |
-
-Zephyr 행은 v3.7.0 [`kernel/Kconfig` L307-L340](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/kernel/Kconfig#L307-L340)의 세 선택지입니다. 이 장의 config에서 TCB 크기는 88바이트(1-02)였고, 크기는 config에 따라 달라집니다.
-
-## Wait list — Ready list와 짝
-
-ready list만 있으면 RTOS는 동작하지 않습니다. semaphore·mutex·queue 각자가 *대기 중 task*를 보관하는 wait list를 가집니다.
-
-FreeRTOS에서는 queue의 `xTasksWaitingToSend`·`xTasksWaitingToReceive`가 wait list이고(1-09의 `QueueDefinition`), semaphore와 mutex도 같은 구조를 씁니다. task를 이 list에 거는 `vTaskPlaceOnEventList()`는 정렬 삽입 `vListInsert()`를 씁니다([`tasks.c` L5317](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L5317)). 정렬 키는 task를 만들 때 `xEventListItem`에 넣어 둔 `configMAX_PRIORITIES - uxPriority`입니다(L1940). 값이 작을수록 앞에 오므로 priority가 높은 task가 head에 섭니다. 깨울 때는 head 하나만 꺼내면 *가장 우선해야 할 task*가 나옵니다(`xTaskRemoveFromEventList()`).
-
-## TCB가 두 list에 동시 link
-
-여기서 흥미로운 디테일이 있습니다. 한 task는 *timeout 대기의 state list와 event wait list 양쪽*에 들어가야 할 때가 있습니다.
-
-```c
-typedef struct {
-    /* ... */
-    ListItem_t xStateListItem;    // ready / blocked / suspended 중 하나
-    ListItem_t xEventListItem;    // 특정 이벤트 wait list
-} tskTCB;
-```
-
-FreeRTOS는 TCB에 **두 개의 ListItem**을 둡니다(1-02의 `tskTCB`). 하나는 상태 list용, 다른 하나는 이벤트 list용입니다. timeout이 걸린 semaphore wait는 `xStateListItem`으로 delayed list에, `xEventListItem`으로 semaphore의 wait list에 동시에 걸립니다. 아래 tick 코드가 timeout으로 깨울 때는 event list 쪽도 함께 떼어 내고, semaphore give로 먼저 깨어나면 `xTaskRemoveFromEventList()`가 delayed list 쪽을 떼어 냅니다.
-
-## Delayed list — Timeout이 있는 task
-
-`vTaskDelay()`나 timeout 있는 `xSemaphoreTake()`를 호출한 task는 *delayed list*로 갑니다. tick마다 expired task를 ready로 옮깁니다.
-
-두 list의 선언은 [`tasks.c` L476-L477](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L476-L477)에 있습니다. 아래는 tick ISR이 부르는 `xTaskIncrementTick()`의 해당 루프([L4767-L4822](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L4767-L4822))에서 coverage marker와 주석, 선점 판정 부분을 뺀 것입니다.
-
-```c
-for( ; ; )
-{
-    if( listLIST_IS_EMPTY( pxDelayedTaskList ) != pdFALSE )
-    {
-        xNextTaskUnblockTime = portMAX_DELAY;
-        break;
-    }
-    pxTCB = listGET_OWNER_OF_HEAD_ENTRY( pxDelayedTaskList );
-    xItemValue = listGET_LIST_ITEM_VALUE( &( pxTCB->xStateListItem ) );
-    if( xConstTickCount < xItemValue )
-    {
-        xNextTaskUnblockTime = xItemValue;
-        break;
-    }
-    listREMOVE_ITEM( &( pxTCB->xStateListItem ) );
-    if( listLIST_ITEM_CONTAINER( &( pxTCB->xEventListItem ) ) != NULL )
-        listREMOVE_ITEM( &( pxTCB->xEventListItem ) );
-    prvAddTaskToReadyList( pxTCB );
-    /* ... 선점 필요 여부 판정 ... */
-}
-```
-
-delayed list는 깨어날 tick 순으로 정렬되어 있으므로 head만 보고 "아직 아니다"를 판정하면 바로 멈춥니다. 다음 깨어날 시각은 `xNextTaskUnblockTime`에 캐시해 두어, 그 전 tick에서는 이 루프에 아예 들어오지 않습니다.
-
-list 두 개를 두는 이유는 *tick counter wrap-around* 때문입니다. wrap이 일어나는 순간 두 list를 교환합니다. 자세한 two-list 동작은 [2-02](/blog/embedded/rtos/practical-internals/part2-02-blocked-list)에서 다룹니다.
-
-## 자주 하는 실수
-
-> ⚠️ priority를 32단계 다 쓰기
-
-priority 하나마다 `List_t` 하나가 ready list 배열에 생깁니다. 필요한 구분 수는 RM이라면 서로 다른 주기의 수입니다(1-03). 같은 priority로 합친 task끼리는 time slicing으로 번갈아 돌므로 RTA에서 서로를 간섭 항에 넣어 다시 계산합니다.
-
-> ⚠️ wait list 순서를 가정
-
-FreeRTOS의 queue wait list는 priority 순이지만(`queue.c` L114-L115 주석 "Stored in priority order"), 같은 priority끼리는 먼저 온 순입니다. 다른 RTOS로 옮길 때 이 순서가 같다고 가정하면, 그 RTOS가 FIFO로 깨우는 경우 가장 급한 task가 맨 뒤에 섭니다.
-
-> ⚠️ Generic mode와 Opt mode를 혼동
-
-Cortex-M0에서 `configUSE_PORT_OPTIMISED_TASK_SELECTION = 1`로 두면 위처럼 빌드가 깨집니다. 반대로 Cortex-M3에서 generic mode로 두면 선택이 O(P)가 되는 대신 코드는 조금 작아집니다. 이 장의 config로 `tasks.c`를 컴파일하면 text가 optimized 7,972바이트, generic 7,792바이트였습니다.
+시간을 기다리는 list와 tick마다 그것을 확인하는 `xTaskIncrementTick()`의 반복문은 [2-02](/blog/embedded/rtos/practical-internals/part2-02-blocked-list)에서 봅니다.
 
 ## 정리
 
-- FreeRTOS ready list는 **priority 별 doubly-linked list 배열**입니다.
-- **Bitmap + CLZ**가 Cortex-M3/M4에서 선택을 `clz` + `rsb` 두 명령으로 줄입니다. M0·M23 포트는 generic만 씁니다.
-- 8×8 bitmap은 64 priority를 나타내며, 256 entry LUT의 256은 입력 패턴 수입니다.
-- Linux fair class는 v6.5까지 CFS(RB tree + vruntime), v6.6부터 EEVDF입니다. RTOS와는 목표 자체가 다릅니다.
-- TCB가 두 ListItem을 가져 state list와 event wait list 양쪽에 동시에 link 됩니다.
+| 상황 | 설정 | 할 일 |
+|---|---|---|
+| FreeRTOS API를 직접 쓰고 코어가 Cortex-M3 이상 | 기본값(1), 우선순위 32개 이하 | 그대로 둠 |
+| CMSIS-RTOS2를 씀 | 56과 0으로 고정 | 자주 도는 task들의 번호를 붙여 둠 |
+| Cortex-M0·M23 | 0만 가능 | `configMAX_PRIORITIES`를 쓰는 만큼만 잡고 번호를 붙여 둠 |
 
-다음 편은 **Blocked List 자료구조** — timeout 정렬과 delta list 기법을 다룹니다.
+처음의 두 줄은 실수로 꺼진 최적화가 아니라 우선순위 56개를 지원하려고 치른 값입니다. 그 값은 한 칸에 명령 네 개이고, 번호를 붙이면 대부분 사라집니다. 필요한 우선순위의 수는 [1-03](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms)처럼 서로 다른 주기의 수로 정합니다.
 
-## 재현 — 실제 list API와 선택 방향
+다음 편은 시간을 기다리는 task를 모아 두는 blocked list를 다룹니다.
 
-다음은 V11.2.0의 `list.c`를 링크하는 작은 **정책 모델**입니다. 실제 kernel의 `vTaskSwitchContext` 전체가 아닙니다. priority 7 두 개·3·idle 0을 넣고, 높은 priority 선택과 같은 priority 회전·제거 뒤 fallback을 검사합니다.
+## 재현: 커널을 PC에서 돌리기
 
-```c title="priority-probe.c"
-_Static_assert(sizeof(unsigned) == 4, "32-bit unsigned required");
-unsigned highest_priority(unsigned bitmap) {
-    if (bitmap == 0) return 32; // 없는 priority: __builtin_clz(0)을 피함
-    return 31u - (unsigned)__builtin_clz(bitmap);
-}
-```
+파일 두 개를 만들고 FreeRTOS V11.2.0의 소스와 함께 컴파일합니다. 첫 파일은 설정과 포트를 겸합니다. 인터럽트를 막는 매크로는 비워 두고, PendSV가 할 일은 `request_switch()`가 대신합니다. 64비트 PC에서 돌리므로 구조체의 크기는 보드와 다르지만 list의 순서와 건너뛰는 칸 수는 같습니다.
 
-```c title="ready-list-check.c"
+```c title="FreeRTOSConfig.h"
+/* Enough of a config and a port to run tasks.c on a PC. No task code ever runs. */
 #include <assert.h>
 #include <stdint.h>
+#define configUSE_PREEMPTION                     1
+#define configUSE_IDLE_HOOK                      0
+#define configUSE_TICK_HOOK                      0
+#define configUSE_TIMERS                         0
+#define configTICK_RATE_HZ                       1000
+#define configTICK_TYPE_WIDTH_IN_BITS            TICK_TYPE_WIDTH_32_BITS
+#define configMINIMAL_STACK_SIZE                 128
+#define configMAX_TASK_NAME_LEN                  16
+#define configMAX_PRIORITIES                     56
+#define configUSE_PORT_OPTIMISED_TASK_SELECTION  0
+#define configASSERT( x )                        assert( x )
+#define INCLUDE_vTaskDelay                       1
+#define INCLUDE_vTaskSuspend                     1
+
+typedef uintptr_t StackType_t;
+typedef long BaseType_t;
+typedef unsigned long UBaseType_t;
+typedef uint32_t TickType_t;
+#define portMAX_DELAY             0xffffffffUL
+#define portPOINTER_SIZE_TYPE     uintptr_t
+#define portSTACK_GROWTH          ( -1 )
+#define portBYTE_ALIGNMENT        16
+#define portDISABLE_INTERRUPTS()
+#define portENABLE_INTERRUPTS()
+#define portENTER_CRITICAL()
+#define portEXIT_CRITICAL()
+#define portYIELD()               request_switch()
+#define portTASK_FUNCTION_PROTO( f, arg )  void f( void * arg )
+#define portTASK_FUNCTION( f, arg )        void f( void * arg )
+void request_switch( void );
+```
+
+두 번째 파일은 `tasks.c`를 통째로 포함합니다. 그래야 `static`인 ready list를 읽을 수 있습니다.
+
+```c title="ready-probe.c"
 #include <stdio.h>
-#include "FreeRTOS.h"
-#include "list.h"
-unsigned highest_priority(unsigned bitmap);
-typedef struct { unsigned priority; ListItem_t item; } TaskModel;
-static List_t ready[8];
-static unsigned bitmap;
-static void add(TaskModel *task, unsigned priority) {
-    assert(priority < 8);
-    task->priority = priority;
-    vListInitialiseItem(&task->item);
-    listSET_LIST_ITEM_OWNER(&task->item, task);
-    vListInsertEnd(&ready[priority], &task->item);
-    bitmap |= 1u << priority;
-}
-static TaskModel *pick(void) {
-    unsigned generic = 7;
-    while (listLIST_IS_EMPTY(&ready[generic])) {
-        assert(generic > 0); --generic;
+#include <stdlib.h>
+#include "tasks.c"                        /* gives access to the static ready lists */
+
+void *pvPortMalloc( size_t n ) { return calloc( 1, n ); }
+void vPortFree( void *p ) { free( p ); }
+StackType_t *pxPortInitialiseStack( StackType_t *top, TaskFunction_t f, void *arg ) { return top; }
+BaseType_t xPortStartScheduler( void ) { return pdTRUE; }
+void vPortEndScheduler( void ) { }
+static void body( void *arg ) { }
+
+static void show( const char *event )
+{
+    printf( "%-22s run %-8s top %2lu  ready", event, pxCurrentTCB->pcTaskName, uxTopReadyPriority );
+    for( int p = configMAX_PRIORITIES - 1; p >= 0; p-- )
+    {
+        const List_t *l = &pxReadyTasksLists[ p ];
+        if( listLIST_IS_EMPTY( l ) ) continue;
+        printf( "  %d:", p );
+        for( ListItem_t *i = listGET_HEAD_ENTRY( l ); i != listGET_END_MARKER( l ); i = listGET_NEXT( i ) )
+            printf( " %s", ( ( TCB_t * ) listGET_LIST_ITEM_OWNER( i ) )->pcTaskName );
     }
-    assert(highest_priority(bitmap) == generic);
-    TaskModel *out;
-    listGET_OWNER_OF_NEXT_ENTRY(out, &ready[generic]);
-    return out;
+    putchar( '\n' );
 }
-static void remove_task(TaskModel *task) {
-    uxListRemove(&task->item);
-    if (listLIST_IS_EMPTY(&ready[task->priority])) bitmap &= ~(1u << task->priority);
+void request_switch( void )               /* PendSV would do this on a Cortex-M */
+{
+    UBaseType_t before = uxTopReadyPriority;
+    vTaskSwitchContext();
+    printf( "  switch: %lu empty lists skipped\n", before - uxTopReadyPriority );
 }
-int main(void) {
-    assert(highest_priority(0) == 32);
-    assert(highest_priority(1u << 31) == 31);
-    for (unsigned i = 0; i < 8; ++i) vListInitialise(&ready[i]);
-    TaskModel idle, a, b, c;
-    add(&idle, 0); add(&a, 3); add(&b, 7); add(&c, 7);
-    assert(pick() == &b); assert(pick() == &c);
-    remove_task(&b); remove_task(&c);
-    assert(pick() == &a);
-    remove_task(&a); assert(pick() == &idle);
-    puts("PASS actual list API: priority 7/3/0, same-priority rotation, removal");
+static void tick( void ) { if( xTaskIncrementTick() ) request_switch(); }
+
+int main( int argc, char **argv )
+{
+    int top = argc > 1 ? atoi( argv[ 1 ] ) : 48;           /* osPriorityRealtime */
+    xTaskCreate( body, "sensor",  128, NULL, 24, NULL );   /* osPriorityNormal */
+    xTaskCreate( body, "log",     128, NULL, 24, NULL );   /* osPriorityNormal */
+    xTaskCreate( body, "control", 128, NULL, top, NULL );
+    vTaskStartScheduler();
+    show( "start" );
+    vTaskDelay( 2 );       show( "control sleeps 2" );     /* called as control */
+    tick();                show( "tick 1" );
+    tick();                show( "tick 2" );
+    vTaskDelay( 10 );      show( "control sleeps 10" );
+    vTaskDelay( 10 );      show( "sensor sleeps 10" );
+    vTaskDelay( 10 );      show( "log sleeps 10" );
 }
 ```
 
-`priority-probe.c`만 Cortex-M4와 Cortex-M0으로 따로 컴파일해 위의 CLZ 코드 생성을 확인했습니다. 저장소의 `scripts/verify-rtos-scheduler-list-examples.mjs`(`FREERTOS_KERNEL_DIR`=V11.2.0)가 두 파일을 본문에서 추출해 실제 `list.c`와 링크하고, `PASS actual list API: priority 7/3/0, same-priority rotation, removal`을 출력합니다.
+```bash
+git clone --depth 1 -b V11.2.0 https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+clang -std=c11 -I. -IFreeRTOS-Kernel/include -IFreeRTOS-Kernel \
+    ready-probe.c FreeRTOS-Kernel/list.c -o ready-probe
+./ready-probe
+./ready-probe 26
+```
 
-## 1차 자료와 재현 범위
+`vTaskDelay()`는 부른 쪽이 누구인지 묻지 않고 `pxCurrentTCB`를 재웁니다. 그래서 `main()`에서 불러도 지금 "돌고 있는" task가 잠든 것과 같은 일이 커널 안에서 일어납니다. task의 스택과 레지스터는 바꾸지 않으므로 전환에 걸리는 시간은 이 방법으로 알 수 없습니다.
 
-- [FreeRTOS V11.2.0 tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c): generic 선택(L194), delayed list(L476, L4767), event list 삽입(L5317, L1940)
-- [list.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/list.c), [ARM_CM3/portmacro.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/portmacro.h) L141-L170, ARM_CM23 `portmacrocommon.h` L559
-- Zephyr v3.7.0 `kernel/Kconfig`, Linux v6.5/v6.6/v6.12 `kernel/sched/fair.c`·`sched.h`·`sched-eevdf.rst`
+## 1차 자료
 
-CLZ·code size·M0 빌드 결과는 arm-none-eabi-gcc 16.2.0으로 컴파일해 얻었습니다. Linux와 Zephyr scheduler는 실행하지 않았습니다.
+- [FreeRTOS V11.2.0 `tasks.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c): generic 선택(L194), ready list(L475), 대기 list 삽입(L5317)
+- [`ARM_CM4F/portmacro.h`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/portmacro.h) L144-L172: bitmap 선택과 32개 제한
+- [CMSIS-FreeRTOS v11.2.0 `freertos_os2.h`](https://github.com/ARM-software/CMSIS-FreeRTOS/blob/v11.2.0/CMSIS/RTOS2/FreeRTOS/Include/freertos_os2.h): 56개 요구
+- [RT-Thread v5.1.0 `scheduler_up.c`](https://github.com/RT-Thread/rt-thread/blob/v5.1.0/src/scheduler_up.c), [Zephyr v3.7.0 `kernel/Kconfig`](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/kernel/Kconfig)
 
 ## 관련 항목
 
-- [1-02: Task와 Thread 개념](/blog/embedded/rtos/practical-internals/part1-02-task-thread)
-- [2-02: Blocked List 자료구조](/blog/embedded/rtos/practical-internals/part2-02-blocked-list)
-- [2-03: Scheduler 알고리즘 구현](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm)
-- [2-04: Context Switch 원리](/blog/embedded/rtos/practical-internals/part2-04-context-switch)
+- [1-02: Task와 Thread 개념](/blog/embedded/rtos/practical-internals/part1-02-task-thread) — list의 고리 두 개를 담은 TCB
+- [2-02: Blocked List 자료구조](/blog/embedded/rtos/practical-internals/part2-02-blocked-list) — ready list에서 빠진 task가 가는 곳
+- [2-03: Scheduler 알고리즘 구현](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm) — 이 글의 선택을 부르는 `vTaskSwitchContext()` 전체
+- [2-04: Context Switch 원리](/blog/embedded/rtos/practical-internals/part2-04-context-switch) — 고른 task로 레지스터를 바꾸는 단계

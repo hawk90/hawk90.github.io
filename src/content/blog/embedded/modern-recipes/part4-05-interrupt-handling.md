@@ -133,7 +133,7 @@ void EXTI15_10_IRQHandler(void) {
 }
 ```
 
-EXTI의 PR은 1을 써서 지웁니다. HAL v1.8.3의 `__HAL_GPIO_EXTI_CLEAR_IT(__EXTI_LINE__)`도 `(EXTI->PR = (__EXTI_LINE__))`입니다.
+EXTI의 PR은 1을 써서 지웁니다. HAL v1.8.6의 `__HAL_GPIO_EXTI_CLEAR_IT(__EXTI_LINE__)`도 `(EXTI->PR = (__EXTI_LINE__))`입니다.
 
 ### 2. TIM2 periodic interrupt
 
@@ -164,7 +164,7 @@ void TIM2_IRQHandler(void) {
 }
 ```
 
-UIF 지우기는 `SR &= ~TIM_SR_UIF`가 아니라 `SR = ~TIM_SR_UIF`로 씁니다. HAL v1.8.3 `stm32f4xx_hal_tim.h`의 `__HAL_TIM_CLEAR_IT()`가 `((__HANDLE__)->Instance->SR = ~(__INTERRUPT__))`입니다. `&=`는 SR을 읽고 다시 쓰므로, 읽은 뒤 쓰기 전에 다른 flag가 서면 그 flag가 읽은 값(0)으로 덮여 함께 지워집니다. [4-02](/blog/embedded/modern-recipes/part4-02-mmio-access)의 read-modify-write 경합과 같은 구조입니다.
+UIF 지우기는 `SR &= ~TIM_SR_UIF`가 아니라 `SR = ~TIM_SR_UIF`로 씁니다. HAL v1.8.6 `stm32f4xx_hal_tim.h`의 `__HAL_TIM_CLEAR_IT()`가 `((__HANDLE__)->Instance->SR = ~(__INTERRUPT__))`입니다. `&=`는 SR을 읽고 다시 쓰므로, 읽은 뒤 쓰기 전에 다른 flag가 서면 그 flag가 읽은 값(0)으로 덮여 함께 지워집니다. [4-02](/blog/embedded/modern-recipes/part4-02-mmio-access)의 read-modify-write 경합과 같은 구조입니다.
 
 ### 3. ISR이 깨우는 WFE loop
 
@@ -402,4 +402,5 @@ DDI 0403E.b B1.5.6의 exception entry 의사코드에서 `CONTROL.FPCA == '1'`�
 - [Part 2-04: Cortex-M 예외 처리](/blog/embedded/modern-recipes/part2-04-cortex-m-exceptions)
 - [Part 4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)
 - [Part 4-06: SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer)
+- [Part 10-07: 인터럽트 디버깅](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) — 인터럽트가 안 들어오거나, 두 번 들어오거나, 가끔 빠질 때
 - [Practical RTOS Internals 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos)

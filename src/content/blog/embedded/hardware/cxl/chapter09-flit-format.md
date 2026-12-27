@@ -585,7 +585,7 @@ FEC는 묶음마다 1바이트까지만 고칩니다. 그보다 많이 손상되
 - [Ch 5: CXL 4.0의 핵심 새 기능](/blog/embedded/hardware/cxl/chapter05-cxl-4-features) — 128 GT/s와 Bundled Port
 - [PCIe Ch 8: Data Link Layer](/blog/embedded/hardware/pcie/chapter08-dllp) — CXL.io 256B flit의 배치와 재전송 번호
 - [3-12: CXL.mem 지연·대역폭 실측](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency) — flit을 포함한 전체 경로의 측정값
-- [3-11: CXL Interconnect 분석](/blog/embedded/performance-engineering/part3-11-cxl-interconnect) — 오버헤드를 빼기 전의 링크 전송률과 CXL.cache 흐름
+- [3-11: CXL Interconnect 분석](/blog/embedded/performance-engineering/part3-11-cxl-interconnect) — 오버헤드를 빼기 전과 뺀 뒤의 링크 대역폭, 복사와 CXL.cache 가운데 고르기
 - [HBM·GDDR 심화 Ch 4: GDDR6·GDDR6X·GDDR7](/blog/embedded/hardware/hbm/chapter04-gddr) — PAM4가 오류에 약한 이유
 
 ## 시리즈 자료 출처 안내

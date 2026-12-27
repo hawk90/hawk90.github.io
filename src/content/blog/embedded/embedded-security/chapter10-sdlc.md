@@ -2,7 +2,7 @@
 title: "임베디드 보안 개발 라이프사이클 — Secure SDLC 적용"
 slug: "embedded/embedded-security/chapter10-sdlc"
 date: 2026-05-21T09:10:00
-description: "Threat model에서 SBOM·빌드 출처·사고 대응까지, 임베디드 release의 보안 증거를 연결합니다."
+description: "라이브러리 취약점 하나가 공개됐을 때 출고한 네 버전 중 무엇이 걸리는지 가립니다. 버전 번호가 틀리는 이유, SBOM과 바이너리를 묶는 출고 검사, VEX 판정과 24시간 안의 담당을 개발 단계마다 남길 기록으로 정리합니다."
 tags: [SDLC, SDL, SBOM, threat-modeling, supply-chain]
 series: "Embedded Security"
 seriesOrder: 10
@@ -12,113 +12,230 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"보안은 *마지막에 검사하는 항목*이 아니라 *처음부터 끝까지 따라가는 프로세스*입니다."** — 출시 직전의 pen test 한 번은 설계에서 정한 key 구조나 update 경로를 바꾸기에 너무 늦습니다. 보안은 요구사항·설계·구현·검증·배포·운영의 *모든 단계*에 분산됩니다.
+> **취약점이 공개된 날 아침에 답할 수 있는지는 출고하던 날 정해집니다.** 이 글은 일부러 네 번 출고한 온도계 펌웨어를 놓고 "어느 버전이 걸리나"를 버전 번호, 서명, 심볼, 재빌드, 공격 입력의 다섯 가지로 물어봅니다. 버전 번호는 넷 중 셋을 틀립니다. 그다음 답을 가른 기록이 개발의 어느 단계에서 나왔어야 하는지 거슬러 올라갑니다.
 
-앞 장의 기술을 개발·운영 절차에 연결하는 장입니다. 앞에서 다룬 *기술적 도구*들이 *어떤 프로세스 안에서 쓰여야 의미가 있는지*를 정리합니다. 같은 secure boot, 같은 OTA, 같은 TLS라도 *threat model 없이 만든 것*과 *threat model을 따라 만든 것*은 보안 수준이 다릅니다.
+## 화요일 아침의 질문
 
-이 장에서는 Microsoft SDL을 뼈대로, OWASP IoT Top 10과 SAMM을 보조 참고로 두고, *임베디드에 특화된* 보안 SDLC를 그립니다. 이후 Ch 11~13에서는 PCIe·CXL 장치의 신뢰 경계로 범위를 넓힙니다.
+온도계 TH-1을 팔기 시작한 지 석 달이 지났습니다. 설정 데이터를 읽는 데 쓰는 라이브러리 `tlv`에 권고문이 올라왔습니다. "2.3.1보다 낮은 버전은 이름 길이를 확인하지 않는다." 영업 담당자가 묻습니다. "우리 제품도 해당되나요? 고객에게 뭐라고 답하죠?"
 
-## 보안 SDLC의 7단계
+앞의 아홉 장에서 시큐어 부트와 키 저장, OTA, TLS를 하나씩 봤지만 이 질문에 답하는 기술은 그 안에 없습니다. 답은 **출고할 때 무엇을 기록해 두었는가**에 있습니다. 소프트웨어를 기획부터 지원 종료까지 다루는 절차를 SDLC(Software Development Life Cycle, 소프트웨어 개발 수명주기)라고 하고, 그 단계마다 보안 활동과 기록을 넣은 것을 보안 SDLC라고 부릅니다. 절차 이름부터 외우면 문서만 늘어나기 쉬우므로, 이 글은 순서를 뒤집어 질문 하나에서 출발합니다.
 
-다음은 이 글에서 산출물을 정리하기 위한 일곱 단계입니다. [Microsoft SDL practices](https://www.microsoft.com/en-us/securityengineering/sdl/practices)의 10개 practice(2026-11-16 확인)를 그대로 옮긴 것이 아니라, 이 장의 설명을 위해 산출물 기준으로 나눈 것입니다.
+**출고한 네 버전 가운데 이 취약점에 걸리는 것은 무엇이고, 그 답을 하루 안에 내려면 각 단계에서 무엇을 남겼어야 할까요?**
 
-| 단계 | 산출물 | 다음 단계에 넘길 조건 |
-|------|------|------|
-| Training | 역할별 훈련·과제 결과 | 실제 결함·권한·보고 절차를 설명 가능 |
-| Requirements | 적용성·보안 요구·수락 기준 | 제품 경계·실패 조건이 명시됨 |
-| Design | 위협·trust boundary·대안 | 설계 결정과 잔여 위험의 담당자가 있음 |
-| Implementation | 코드·build 설정·review | 경고·검사 제외 사유를 추적 가능 |
-| Verification | 정상·변조·실패·복구 시험 | 환경·입력·결과와 미실행 범위를 구분 |
-| Release | artifact·SBOM·provenance·서명 정책 | 실제 배포 bytes와 증거가 연결됨 |
-| Response | 취약점 판정·보고·patch·지원 종료 | 현장 version·담당자·기한을 찾을 수 있음 |
+TH-1은 [Ch 8](/blog/embedded/embedded-security/chapter08-iot-standards)의 온도계에서 이름과 판매 조건만 빌렸습니다. `tlv` 라이브러리와 권고문은 이 글을 위해 만든 가상의 것이고, 코드와 출력은 실제로 돌린 것입니다.
 
-## 1. Training — 팀 역량
+## 네 번의 출고
 
-코딩 결함과 설계·배포·운영 실패를 함께 다룹니다. `strcpy`, `memcpy`의 잘못된 사용, `system(user_input)`, 평문 비교, 부족한 입력 검증. 이 모든 것이 *코드를 쓴 엔지니어가 그 위험을 몰랐을 때* 들어갑니다.
+`tlv`는 태그 1바이트, 길이 1바이트, 값으로 이어진 데이터를 읽습니다. 태그 1은 기기 이름입니다. 2.3.0의 문제는 이 함수에 있습니다.
 
-| 역할 | 최소 training |
-|------|--------------|
-| 모든 엔지니어 | OWASP Top 10, CWE Top 25, secure coding 기본 |
-| Architect | Threat modeling (STRIDE/DREAD), 표준 (Ch 8) |
-| Implementation lead | Static analysis tooling, supply chain |
-| QA / Test lead | Fuzzing, pen test methodology |
-| Operations | Vuln disclosure, incident response |
-
-교육 기록에는 이수 시간보다 역할별 과제와, 실제로 발견된 결함이 다음 교육 주제로 이어졌는지를 남깁니다.
-
-## 2. Requirements — 보안 요구의 명시
-
-[Ch 8 표준](/blog/embedded/embedded-security/chapter08-iot-standards)에서 본 ETSI/NIST/CRA 요구를 *제품 요구사항*에 명시적으로 들이는 단계입니다.
-
-| 요구 예 | 수락 기준 예 | 일반화하면 안 되는 것 |
-|------|------|------|
-| 허용된 update만 설치 | 다른 key·제품·변조·정책상 구버전 거부 | hash 일치만으로 서명 인증 |
-| 통신 상대 확인 | trust anchor·이름·유효기간·폐기/교체 시험 | TLS1.3·pinning이면 모든 제품 요구 충족 |
-| 제한된 interface 접근 | 역할별 허용·거부·재등록 시험 | 특정 보안 chip 사용이 곧 인증 |
-| 상태 관찰 | 필요한 event·접근 주체·보존 정책 | NIST가 모든 제품에 30일 보존 강제 |
-| 취약점 대응 | 지원 기간·보고 조건·대리 담당자 | 모든 CVE를 인지 후24시간 보고 |
-| 배포 component 추적 | 해당 build의 SBOM·누락 검토 | 생성 성공만으로 완전한 inventory |
-
-이 표는 제품 요구 예이며 ETSI/NIST/CRA 조문을 그대로 옮긴 규칙이 아닙니다. [Ch 8](/blog/embedded/embedded-security/chapter08-iot-standards)에서 적용 범위와 기한을 확인하고, 요구마다 설계·시험·운영 증거를 연결합니다.
-
-## 3. Design — Threat Modeling 재방문
-
-[Ch 1: Threat Model](/blog/embedded/embedded-security/chapter01-threat-model)에서 다룬 STRIDE를 *설계 산출물 옆에* 두는 단계입니다.
-
-위협 분류 자체는 [Ch 1](/blog/embedded/embedded-security/chapter01-threat-model)에 둡니다. 여기서는 OTA data flow의 신뢰 경계, 검증 key의 소유자, counter commit 시점, fallback 조건, 지원 종료 후 동작을 설계 결정으로 남깁니다. Mitigation 칸이 채워져 있어도 구현·시험·운영 책임이 없으면 검증된 결정이 아닙니다.
-
-예를 들어 signing key를 바꿀 때 구버전 bootloader가 새 이미지를 수락하는지, 폐기된 key가 남는지와 복구 경로를 함께 검토합니다. TLS 인증서 교체와 firmware signing key 교체를 같은 절차로 묶지 않습니다.
-
-## 4. Implementation — secure coding + 자동 검사
-
-### 언어 표준 + static analysis
-
-제품 언어·규격·실제 결함 유형에 맞춰 규칙과 분석기를 선택합니다.
-
-| 종류 | 예 |
-|------|------|
-| 코딩 규칙 | MISRA C / MISRA C++, CERT C / CERT C++ |
-| 오픈소스 정적 분석 | Clang-Tidy, Clang Static Analyzer, cppcheck, semgrep |
-| 상용 정적 분석 | Coverity, CodeSonar, Klocwork, Polyspace |
-
-검사기 수를 늘리기보다 차단할 규칙·예외 승인·오탐 처리와 새 결함의 추적을 정의합니다.
-
-### Compiler hardening
-
-Hardening flag는 compiler·linker·libc·CPU가 모두 지원해야 효과가 있습니다. Linux userspace 예를 Debian 13 arm64 VM(GCC 14.2.0, glibc 2.41)에서 직접 확인했습니다. PIE·RELRO·`_FORTIFY_SOURCE`는 OS loader와 libc가 필요하므로 bare-metal MCU에는 그대로 옮겨지지 않습니다.
-
-| 보호·옵션 | 전제·한계 |
-|------|------|
-| `-Wall -Wextra -Wformat=2` 등 | compiler별 지원·경고 정책, 전체 보안 증명 아님 |
-| `-fstack-protector-strong` | compiler 선택 함수와 guard/runtime 지원, 모든 overflow 차단 아님 |
-| `_FORTIFY_SOURCE` | libc·compiler·최적화·object-size 정보에 의존 |
-| `-fPIE -pie`, RELRO/NOW/noexecstack | 주로 OS/ELF loader·linker 조건, MCU MPU 설정과 별도 |
-| `-fcf-protection` | [GCC x86 GNU/Linux CET 구현](https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html), Arm BTI flag가 아님 |
-| `-mbranch-protection` | [GCC13.4 AArch64 옵션](https://gcc.gnu.org/onlinedocs/gcc-13.4.0/gcc/AArch64-Options.html), CPU·toolchain 조건 확인 |
-
-8 B stack 배열에 인자를 `memcpy`·`strcpy`하는 작은 program을 두 가지로 빌드했습니다.
-
-```bash
-gcc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
-  -Wl,-z,relro,-z,now -Wl,-z,noexecstack -mbranch-protection=standard h.c -o hard
-gcc -O2 -fno-stack-protector -U_FORTIFY_SOURCE -no-pie -Wl,-z,norelro h.c -o soft
+```c title="tlv/2.3.0/tlv_name.c"
+#include <stddef.h>
+#include <string.h>
+int tlv_name(const unsigned char *in, size_t n, char *out, size_t capacity)
+{
+    (void)capacity;                         /* the bug: never compared with the length */
+    if (n < 2 || in[0] != 1 || (size_t)in[1] + 2 > n)
+        return -1;
+    memcpy(out, in + 2, in[1]);
+    return 0;
+}
 ```
 
-`readelf`와 `nm -D`로 본 결과입니다.
+받는 쪽의 크기 `capacity`를 인자로 받고도 비교하지 않습니다. TH-1은 이름을 16바이트 배열에 받고, 바로 뒤에 관리자 여부를 나타내는 `admin`을 두었습니다.
 
-| 항목 | `soft` | `hard` |
+```c title="th1.c (일부)"
+struct settings { char name[16]; unsigned char admin; char reserved[47]; };
+```
+
+17바이트짜리 이름을 보내면 마지막 바이트가 `admin`을 덮습니다. 4바이트 이름과 17바이트 이름을 차례로 넣어 봅니다.
+
+```bash
+releases/1.1.0/th1 normal.tlv
+releases/1.1.0/th1 long.tlv
+```
+
+```text
+records=1 admin=0
+records=1 admin=1
+```
+
+프로그램은 죽지 않고 조용히 관리자 권한이 켜졌습니다. 이제 출고 기록입니다.
+
+| 버전 | 개발 기록에 적힌 것 |
+|------|------|
+| 1.0.0 | `tlv` 2.3.0. 이름 설정 기능(`SETUP_NAME`)은 아직 끔 |
+| 1.1.0 | `tlv` 2.3.0. 이름 설정 기능을 켬 |
+| 1.2.0 | 시험하다가 긴 이름 문제를 찾아 직접 고침. 버전은 `2.3.0+th1`로 적음 |
+| 1.3.0 | `tlv`를 정식 버전 2.3.1로 올림 |
+
+1.0.0과 1.1.0, 1.3.0은 같은 빌드 PC `pc-a`에서, 1.2.0은 `pc-b`에서 만들었습니다. 버전마다 부품 목록인 SBOM(Software Bill of Materials)을 만들고, 그 안에 바이너리의 SHA-256을 적어 회사 키로 서명했습니다. [전체 코드](#전체-코드)의 `release.sh`가 이 일을 합니다.
+
+## 버전 번호는 셋을 틀립니다
+
+권고문의 "2.3.1보다 낮은 버전"을 SBOM의 버전과 비교하면 답이 바로 나옵니다. 1.0.0, 1.1.0, 1.2.0은 해당되고 1.3.0은 안전합니다. 이 답이 맞는지 바이너리에도 물어봅니다. `check.py`는 버전마다 다섯 가지를 봅니다.
+
+| 열 | 묻는 것 |
+|------|------|
+| `version` | SBOM의 버전이 권고문의 범위에 드는가 |
+| `signature` | SBOM의 서명이 맞고, 바이너리의 해시가 SBOM에 적힌 값과 같은가 |
+| `tlv_name` | 바이너리에 문제의 함수가 들어 있는가 |
+| `rebuild` | 적힌 버전의 소스를 빈 폴더에서 다시 빌드하면 같은 파일이 나오는가 |
+| `long.tlv` | 17바이트 이름을 넣으면 어떻게 되는가 |
+
+```bash
+./check.py; echo "exit $?"
+```
+
+```text
+release  tlv        version   signature  tlv_name  rebuild    long.tlv
+1.0.0    2.3.0      affected  ok         no        same       records=1 admin=0
+1.1.0    2.3.0      affected  ok         yes       same       records=1 admin=1
+1.2.0    2.3.0+th1  affected  ok         yes       same       rejected
+1.3.0    2.3.1      ok        ok         yes       DIFFERENT  records=1 admin=1
+exit 1
+```
+
+버전 번호의 답과 실제가 이렇게 갈립니다.
+
+| 버전 | 버전 번호의 답 | 실제 | 왜 다른가 |
+|------|------|------|------|
+| 1.0.0 | 해당 | 영향 없음 | 문제의 함수가 이미지에 들어가지 않음 |
+| 1.1.0 | 해당 | **취약** | 일치 |
+| 1.2.0 | 해당 | 고쳐짐 | 수정만 옮겨 심어 번호가 2.3.0에 머묾 |
+| 1.3.0 | 안전 | **취약** | SBOM에는 2.3.1, 바이너리에는 2.3.0의 코드 |
+
+1.0.0과 1.2.0은 헛걸음으로 끝나는 오답입니다. 필요 없는 업데이트를 서두르거나 고객을 놀라게 하지만, 조사하면 밝혀집니다. 위험한 쪽은 1.3.0입니다. "안전"이라는 답은 조사를 끝내 버리기 때문입니다.
+
+### 1.3.0에서 무슨 일이 있었나
+
+`pc-a`에 남은 오브젝트 파일과 2.3.1 소스의 날짜를 비교합니다. 이 명령은 macOS의 것이고, Linux에서는 `ls -l --time-style=full-iso`로 봅니다.
+
+```bash
+ls -lT cache/pc-a/tlv_name.o tlv/2.3.1/tlv_name.c
+cmp releases/1.1.0/th1 releases/1.3.0/th1 && echo same
+```
+
+```text
+-rw-r--r--@ 1 hawk  wheel  616 12월 27 13:40:24 2026 cache/pc-a/tlv_name.o
+-rw-r--r--@ 1 hawk  wheel  260 11월 20 09:00:00 2026 tlv/2.3.1/tlv_name.c
+same
+```
+
+`make`는 소스가 오브젝트보다 새로울 때만 다시 컴파일합니다. 배포 묶음을 풀면 소스 파일에는 배포한 날의 날짜가 남습니다. 2.3.1의 소스는 11월 20일 것이고, `pc-a`의 `tlv_name.o`는 그 뒤에 2.3.0으로 만든 것입니다. `make`가 보기에는 새로 할 일이 없습니다. 그래서 1.1.0과 1.3.0은 **한 바이트도 다르지 않은 같은 파일**이 되었습니다.
+
+![1.1.0과 1.3.0의 빌드 비교. 1.1.0에서는 tlv 2.3.0 소스를 컴파일한 tlv_name.o가 링크된다. 1.3.0에서는 소스가 2.3.1로 바뀌었지만 컴파일을 건너뛰어 pc-a에 남은 2.3.0 오브젝트가 링크되고, SBOM에는 빌드할 때 지정한 버전인 2.3.1이 적힌다](/images/blog/embedded-security/diagrams/ch10-stale-object.svg)
+
+`release.sh`는 빌드할 때 받은 버전 인자를 SBOM에 그대로 적었을 뿐이고, 컴파일이 실제로 일어났는지는 보지 않았습니다. 문제는 **SBOM과 바이너리가 서로 다른 것을 보고 만들어졌다**는 데 있습니다. 서명도 `ok`입니다. 서명은 이 파일을 우리가 내보냈고 그 뒤로 바뀌지 않았다는 것만 말합니다. 잘못 만든 파일에 서명해도 서명은 맞습니다.
+
+반대로 `rebuild` 열은 취약점을 전혀 모르는데도 1.3.0만 `DIFFERENT`로 골라냈습니다. 이 검사는 1.3.0을 출고하던 날에도 돌릴 수 있었습니다.
+
+### CVE / CWE / OSV — 추적
+
+실제 제품에서는 권고문을 한 장씩 읽을 수 없으므로 데이터베이스에 묻습니다. 이름이 비슷해서 헷갈리지만 하는 일이 다릅니다.
+
+| 이름 | 하는 일 |
+|------|------|
+| CVE(Common Vulnerabilities and Exposures) | 공개된 취약점 하나에 붙는 번호 |
+| CWE(Common Weakness Enumeration) | 약점의 종류. `tlv_name`은 크기를 확인하지 않는 복사 |
+| [NVD](https://nvd.nist.gov/) | CVE에 점수와 영향받는 버전 등을 덧붙인 미국 NIST의 데이터베이스 |
+| [OSV.dev](https://osv.dev/) | 패키지 이름과 버전으로 물으면 해당하는 항목을 돌려줌 |
+
+여기서도 버전을 어떻게 적느냐가 답을 바꿉니다. [Ch 8](/blog/embedded/embedded-security/chapter08-iot-standards)의 이미지에 들어 있던 Debian 13의 glibc를 [OSV의 조회 API](https://google.github.io/osv.dev/post-v1-query/)에 세 가지로 물었습니다. 원래 버전만 적은 것, BusyBox에 정적으로 링크된 것(`deb13u4`), 이미지의 `libc.so.6`(`deb13u6`)입니다.
+
+```bash
+./osv.sh 2.41 2.41-12+deb13u4 2.41-12+deb13u6
+```
+
+```text
+2.41               45
+2.41-12+deb13u4    34
+2.41-12+deb13u6    11
+```
+
+2026-12-27의 결과이고, 데이터베이스가 바뀌면 숫자도 바뀝니다. SBOM에 `2.41`이라고만 적었다면 이미 고친 `deb13u6`에도 34건이 더 따라붙습니다. 1.2.0과 같은 오답입니다. 배포판은 원래 버전을 그대로 둔 채 수정만 옮겨 심고 뒤의 숫자를 올리므로, **SBOM에는 배포판 버전을 끝까지** 적습니다. `deb13u4`와 `deb13u6`의 차이 23건은 보안 공지(DSA) 1건과 CVE 22건이고, 이 22라는 수는 Ch 8이 패키지의 변경 기록에서 센 것과 같습니다.
+
+남은 11건도 곧바로 "취약"은 아닙니다. 그 함수를 부르는지, 밖에서 입력을 넣을 수 있는지를 가려야 합니다. 조회 결과는 답이 아니라 **조사할 목록**입니다.
+
+## 판정을 적어 둡니다 — VEX
+
+네 버전의 답을 메신저에 남기면 다음 달에 누군가 같은 조사를 다시 합니다. VEX(Vulnerability Exploitability eXchange)는 "이 제품은 이 취약점에 영향이 있는가"를 정해진 값으로 적는 형식입니다. [CycloneDX 1.6의 스키마](https://github.com/CycloneDX/specification/blob/1.6/schema/bom-1.6.schema.json)를 쓰면 네 버전은 이렇게 적힙니다.
+
+| 버전 | `state` | 근거로 남길 것 | 다시 판단할 때 |
+|------|------|------|------|
+| 1.0.0 | `not_affected`, 이유는 `code_not_present` | 빌드 옵션, 심볼, 재빌드 일치 | 기능을 켤 때 |
+| 1.1.0 | `exploitable` | `long.tlv`의 결과 | 업데이트를 내보냈을 때 |
+| 1.2.0 | `resolved` | 고친 내용(diff), `long.tlv` 거부 | `tlv`를 바꿀 때 |
+| 1.3.0 | `exploitable` | 1.1.0과 같은 파일이라는 비교 결과 | 업데이트를 내보냈을 때 |
+
+아직 모를 때 쓰는 값은 `in_triage`(조사 중)입니다. 모르면서 `not_affected`로 적으면 1.3.0처럼 조사가 끝나 버립니다. 스키마의 설명은 `not_affected`에 이유를 함께 적으라고 하므로, 이유 칸을 채울 수 없으면 아직 `in_triage`입니다. 이유는 정해진 아홉 가지 가운데서 고릅니다. 코드가 없으면 `code_not_present`, 들어 있지만 실행될 길이 없으면 `code_not_reachable`, 특정 설정에서만 취약하면 `requires_configuration`입니다. 1.2.0의 `resolved`는, 고친 내용(diff)을 SBOM의 그 부품에 `pedigree`로 넣었다면 `resolved_with_pedigree`로 적습니다. 1.0.0의 기록은 이렇게 나옵니다.
+
+```bash
+./vex.py 1.0.0 not_affected code_not_present \
+    "SETUP_NAME is off; tlv_name is not linked; clean rebuild is identical"
+```
+
+```json
+{
+ "id": "EXAMPLE-2027-001",
+ "analysis": {
+  "state": "not_affected",
+  "detail": "SETUP_NAME is off; tlv_name is not linked; clean rebuild is identical",
+  "justification": "code_not_present"
+ },
+ "affects": [
+  {
+   "ref": "TH-1@1.0.0"
+  }
+ ]
+}
+```
+
+`vex.py`는 사람이 정한 값을 형식에 맞춰 쓰기만 합니다. 위 출력은 파일의 취약점 항목만 보여 줍니다. 만든 SBOM과 이 VEX 파일은 위 스키마로 검증했습니다. 고객이 받은 버전과 대조할 수 있도록 VEX도 버전마다 따로 두고, 판정이 바뀌면 고쳐서 다시 냅니다.
+
+## 24시간 안에 누가 정하나
+
+EU의 CRA(Cyber Resilience Act)는 제품의 취약점이 **실제로 악용되고 있음**을 알게 되면 24시간 안에 조기 경고를 내라고 합니다. 권고문이 나왔다는 것만으로는 보고 대상이 아닙니다. 심각한 사고까지 포함한 조건과 기한, 보고받는 곳은 [Ch 8](/blog/embedded/embedded-security/chapter08-iot-standards#판-뒤에-도는-시계--cra-보고)에 있습니다. 여기서는 그 시간 안에 사람이 움직일 순서를 정합니다. 아래 시간과 역할은 이 글이 정한 예이므로 회사에 맞게 바꿉니다.
+
+| 신고 뒤 | 할 일 | 결정하는 사람 | 없으면 |
+|------|------|------|------|
+| 1시간 | 받은 시각을 적고 담당자를 정함 | 보안 담당 | 당번 개발자 |
+| 4시간 | SBOM으로 후보 버전을 고르고, 바이너리로 확인 | 펌웨어 책임자 | 빌드 담당 |
+| 8시간 | 악용된 증거가 있는지 판단하고 그 시각을 적음 | 보안 담당과 법무 | 제품 책임자 |
+| 12시간 | 임시 조치를 정함(이름 설정 기능 끄기 등) | 제품 책임자 | 펌웨어 책임자 |
+| 20시간 | 보고 대상이면 조기 경고를 냄 | 미리 지정한 보고 담당 | 지정한 대리인 |
+
+표에서 자주 비는 곳은 마지막 열입니다. 휴가 기간에 신고가 오는 경우, 라이브러리 관리자가 답하지 않는 경우, 어느 버전인지 모르는 경우를 넣고 한 번 연습해 보면 빈칸이 드러납니다. 4시간 줄은 `check.py` 같은 도구가 이미 있고 **출고한 바이너리와 그 소스를 보관하고 있을 때**만 지킬 수 있습니다.
+
+신고가 우리에게 도착하는 길도 있어야 합니다. [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116.html)의 `security.txt`는 웹 사이트의 `/.well-known/security.txt`에 연락처를 두는 형식이고, `Contact`와 `Expires`가 꼭 있어야 합니다. `Expires`는 이 날짜가 지나면 내용을 믿지 말라는 표시이고, 1년을 넘기지 않기를 권합니다(2.5.5절). 갱신할 담당자도 정해 둡니다. 아래의 주소는 예시용 도메인입니다.
+
+```text title="security.txt"
+Contact: mailto:security@example.com
+Policy: https://example.com/security/policy
+Preferred-Languages: en, ko
+Expires: 2027-06-30T23:59:59Z
+```
+
+## 일곱 단계에서 남겼어야 할 것
+
+이제 거꾸로 갑니다. 화요일 아침에 쓴 기록이 각각 어느 단계에서 나오는지 표로 모았습니다. 단계는 [Microsoft SDL(Security Development Lifecycle)](https://www.microsoft.com/en-us/securityengineering/sdl/practices)의 열 가지 실천 항목을 참고해 이 글에서 일곱으로 묶은 것입니다. 미국 NIST의 [SSDF(Secure Software Development Framework)](https://csrc.nist.gov/pubs/sp/800/218/final)도 비슷한 활동을 다르게 묶습니다. 이름보다 마지막 열이 중요합니다.
+
+| 단계 | TH-1이 남길 것 | 없으면 화요일에 생기는 일 |
 |------|------|------|
-| ELF type | `EXEC` | `DYN` (Position-Independent Executable) |
-| `GNU_RELRO` segment | 없음 | 있음 |
-| Dynamic flags | 없음 | `BIND_NOW`, `FLAGS_1: NOW PIE` |
-| libc import | `memcpy`, `strcpy` | `__memcpy_chk`, `__strcpy_chk`, `__stack_chk_fail`, `__stack_chk_guard` |
-| GNU property note | 없음 | `AArch64 feature: BTI, PAC` |
+| 교육 | 지난 결함과 그 원인을 적은 목록 | 1.2.0에서 고친 실수를 다른 코드에서 되풀이 |
+| 요구 | "배열보다 긴 이름은 거부한다"와 그 시험 | 무엇이 정상 동작인지부터 논쟁 |
+| 설계 | 설정 데이터가 외부 입력이라는 위협 모델 | 밖에서 닿을 수 있는지 다시 조사 |
+| 구현 | 쓴 라이브러리의 버전과 직접 고친 내용 | 1.2.0을 취약하다고 오판 |
+| 검증 | `long.tlv`와 기대 결과 | 고쳤는지 확인할 방법이 없음 |
+| 출고 | 바이너리, SBOM, 서명, 빌드 환경, 재빌드 결과 | 1.3.0을 안전하다고 오판 |
+| 대응 | VEX, 담당자와 대리인, 지원 종료일 | 판정이 메신저에만 남음 |
 
-24 B 인자를 넣으면 `hard`는 두 경로 모두 `*** buffer overflow detected ***: terminated`를 찍고 SIGABRT(exit 134)로 멈췄습니다. 같은 입력으로 `soft f`(`memcpy` 경로)를 돌리면 오류 없이 exit 0으로 끝났습니다. Stack을 덮어쓰고도 정상 종료한 것입니다. 이 program에서 overflow를 잡은 것은 stack protector가 아니라 `_FORTIFY_SOURCE`입니다. Compiler가 `small`의 크기 8을 알기 때문에 `memcpy`·`strcpy`를 크기 검사가 붙은 `__*_chk`로 바꿨습니다. 크기를 compile 시점에 모르는 pointer에는 이 검사가 붙지 않습니다([glibc fortification](https://sourceware.org/glibc/manual/latest/html_node/Source-Fortification.html)). 같은 VM에서 `gcc -fcf-protection`은 `‘-fcf-protection=full’ is not supported for this target`로 실패했습니다. x86 CET 옵션이고, AArch64에서 대응하는 것은 위 property note에 찍힌 `-mbranch-protection`입니다.
+### 요구와 설계 — 판정할 수 있는 문장으로
 
-### Buffer 계약을 함수 경계에 표현
+"입력을 검증한다"는 요구는 통과했는지 알 수 없습니다. "15바이트를 넘는 이름은 거부하고 설정을 바꾸지 않는다"는 `long.tlv` 하나로 어긴 것을 잡을 수 있습니다. 위협을 찾고 분류하는 방법은 [Ch 1](/blog/embedded/embedded-security/chapter01-threat-model)에 있습니다. 설계 문서에는 어떤 데이터가 신뢰 경계를 넘는지와 함께, 검증 키를 누가 가지고 있고 언제 바꾸는지, 업데이트가 실패하면 어디로 돌아가는지도 적습니다. TLS 인증서와 펌웨어 서명 키는 바꾸는 절차가 다르므로 항목을 나눕니다.
 
-함수 parameter의 `sizeof(dst)`는 호출자의 배열 크기가 아닙니다. 다음 함수는 유효한 source bytes와 destination 용량을 전달받는 예입니다. 두 영역은 겹치지 않고 각 크기만큼 접근 가능한 object라는 전제가 필요합니다. NUL 종료 문자열이나 비밀 비교 함수가 아닙니다.
+### 구현 — 크기를 받았으면 비교합니다
+
+2.3.1은 이름의 길이가 `capacity`보다 작은지 확인합니다. 버퍼를 복사하는 코드가 여러 곳이라면 비교를 한 함수에 모으는 편이 낫습니다.
 
 ```c title="copy-bytes.c"
 #include <stddef.h>
@@ -135,131 +252,323 @@ int copy_bytes(void *dst, size_t capacity, const void *src, size_t length)
 }
 ```
 
-이 함수를 글에서 그대로 추출해 macOS Apple clang 21.0.0의 ASan·UBSan으로 시험했습니다. 용량 0~16 B와 길이 0~32 B의 561개 조합에서, 앞뒤 2 B guard를 둔 buffer로 반환값·복사 내용·경계 밖 byte를 검사했습니다. 결과는 `cases=561 fails=0`이었고 sanitizer 경고는 없었습니다. `NULL` destination이나 source에 길이 4를 주면 `-1`, 둘 다 `NULL`이고 길이 0이면 `0`이었습니다. Caller가 `capacity`를 실제보다 크게 넘기거나 두 영역이 겹치는 경우는 이 함수가 알아낼 수 없습니다.
+용량과 길이를 각각 0~32바이트로 바꿔 가며 1,089개 조합을 넣고 앞뒤의 여유 바이트까지 확인했을 때, 용량을 넘는 복사는 모두 `-1`로 끝났고 경계 밖은 바뀌지 않았습니다. 이 함수는 바이트 수만 봅니다. 16바이트 배열에 16바이트를 넣으면 받아 줍니다. 이름처럼 끝에 0이 필요한 문자열이라면 `capacity - 1`을 넘겨야 2.3.1과 같이 15바이트까지만 들어갑니다. 호출하는 쪽이 `capacity`를 실제보다 크게 넘기는 것은 알 수 없고, 두 영역이 겹치지 않아야 합니다.
 
-## 5. Verification — 다층 검증
+### 검증 — 도구가 조용하다고 안전하지 않습니다
 
-| 활동 | 도구 / 산출물 |
-|------|------------|
-| Code review | PR 단위, security checklist |
-| Static analysis | CI에서 자동, 새 결함 zero policy |
-| Unit test (security cases) | gtest / Unity / CMock |
-| Fuzzing | AFL++, libFuzzer, boofuzz |
-| Pen test | 외부 또는 내부 red team |
-| Side-channel test | ChipWhisperer 기본 측정 ([Ch 7](/blog/embedded/embedded-security/chapter07-side-channel)) |
-| Firmware analysis | binwalk + Ghidra 자체 점검 ([Ch 9](/blog/embedded/embedded-security/chapter09-firmware-analysis)) |
+컴파일러의 보호 옵션과 검사 도구가 이 결함을 잡는지 2.3.0으로 확인했습니다(Apple clang, macOS).
 
-검증 범위는 threat model과 변경 영향으로 정합니다. Pen test 기간·finding 수에 보편적인 기본값을 두지 않습니다. OTA는 서명 검증 성공만 보지 않고 [Ch 6](/blog/embedded/embedded-security/chapter06-ota-update)의 실패 시험(변조, 옛 버전, 다른 제품용, 전원 차단, 복구)을 나눠 돌립니다.
-
-OWASP IoT Top10(2018)은 조사 주제를 정리하는 참고 목록이며 각 항목을 한 번씩 실행했다고 표준 적합성이나 보안 범위가 완성되지는 않습니다. Test plan에 관찰 결과와 장비·운영 조건이 빠진 항목을 따로 표시합니다.
-
-## 6. Release — SBOM + final review
-
-### Software Bill of Materials (SBOM)
-
-SBOM은 component identity·version·관계와 배포 artifact를 연결해야 합니다. SPDX와 CycloneDX가 대표 형식이며, 만든 도구의 schema version을 함께 기록해야 받는 쪽 도구가 읽을 수 있습니다.
-
-Yocto 5.0은 `create-spdx` class를 기본으로 켭니다([`defaultsetup.conf`](https://git.openembedded.org/openembedded-core/tree/meta/conf/distro/defaultsetup.conf?h=yocto-5.0.17#n17)의 `INHERIT_DISTRO`). [5.0.6 문서](https://docs.yoctoproject.org/5.0.6/dev-manual/sbom.html)는 직접 상속해야 한다고 적지만, 같은 5.0.6 소스에도 이미 켜져 있습니다.
-
-이후 image build가 image·recipe SPDX JSON과 index 등을 만듭니다. 단일 deploy directory에 scanner를 돌린 것과 recipe dependency·변경 source가 포함된 build-time SBOM을 같다고 보지 않습니다. Buildroot의 `make legal-info`는 license/source 관련 산출물이며 취약점·모든 runtime component를 완전하게 식별하는 SBOM의 동의어가 아닙니다.
-
-이 작업에서는 Yocto image build·scanner 실행·실제 SBOM schema 검증을 하지 않았습니다. 실제 release에서는 정적 library·vendor blob·변형 package·제외 항목을 검토하고 SBOM hash와 배포 image hash를 release manifest에 연결합니다.
-
-### VEX (Vulnerability Exploitability eXchange)
-
-[CycloneDX VEX](https://cyclonedx.org/capabilities/vex/)는 제품 안에서 취약 component가 실제로 악용 가능한지를 표현합니다. [CycloneDX 1.6 JSON schema](https://github.com/CycloneDX/specification/blob/1.6/schema/bom-1.6.schema.json)의 `impactAnalysisState`는 `resolved`·`resolved_with_pedigree`·`exploitable`·`in_triage`·`false_positive`·`not_affected` 여섯 값이고, `not_affected`의 근거는 `impactAnalysisJustification`의 `code_not_present`·`code_not_reachable`·`requires_configuration`·`requires_dependency`·`requires_environment`·`protected_by_compiler`·`protected_at_runtime`·`protected_at_perimeter`·`protected_by_mitigating_control` 중에서 고릅니다. 아래 표는 각 판단을 schema 값에 대응시킨 것입니다.
-
-| 영향 판단 | CycloneDX 1.6 값 | 남길 증거 | 다시 판단할 조건 |
-|------|------|------|------|
-| 취약 코드가 build에 없음 | `not_affected` + `code_not_present` | build flag·link map·source 대응 | toolchain·구성 변경 |
-| 취약 코드에 도달 불가 | `not_affected` + `code_not_reachable` | 호출·입력·권한 경계와 시험 | 기능·interface·권한 변경 |
-| 특정 설정에서만 취약 | `not_affected` + `requires_configuration` | 출하 설정과 변경 가능 여부 | 설정 노출·기본값 변경 |
-| 조사 중 | `in_triage` | version·재현 시도·담당자 | 새 악용 정보 |
-| 영향 있음 | `exploitable` | version·완화·patch 계획 | patch 배포 |
-
-VEX가 CRA 보고 대상 판단을 자동으로 대신하거나 법적 의무를 면제하지는 않습니다.
-
-### Supply chain — provenance와 artifact 서명을 구분
-
-[SLSA 1.0 Build track](https://slsa.dev/spec/v1.0/levels)은 L0~L3를 정의합니다. 0.1 판의 Level 1~4 표와는 다른 체계입니다. 1.0 문서의 요약표는 다음과 같습니다.
-
-| 수준 | 요구 | 막으려는 것 |
+| 빌드 | 입력 | 결과 |
 |------|------|------|
-| Build L0 | 없음 | — |
-| Build L1 | package가 어떻게 빌드됐는지 보여 주는 provenance | 실수, 문서화 |
-| Build L2 | hosted build platform이 생성한 서명된 provenance | build 뒤의 변조 |
-| Build L3 | 강화된(hardened) build platform | build 중의 변조 |
+| `-D_FORTIFY_SOURCE=2 -fstack-protector-all` | `long.tlv` | `admin=1`, 조용히 끝남 |
+| `-fsanitize=address,undefined` | `long.tlv` | `admin=1`, 경고 없음 |
+| `-fsanitize=address,undefined` | 100바이트 이름 | `stack-buffer-overflow` |
 
-Artifact 서명만으로 provenance의 정확성·builder 격리·해당 SLSA 수준이 증명되지 않습니다. Sigstore keyless 서명은 서명자의 OIDC identity로 발급한 인증서를 씁니다. 그래서 [cosign 검증 문서](https://docs.sigstore.dev/cosign/verifying/verify/)의 keyless 예는 `--certificate-identity`와 `--certificate-oidc-issuer`를 함께 주어, 누가 어느 issuer로 서명했는지까지 맞아야 통과하게 합니다. 여기서는 cosign 실행이나 SLSA 평가를 수행하지 않았습니다.
+`_FORTIFY_SOURCE`는 컴파일러가 받는 배열의 크기를 알 때만 `memcpy`에 검사를 붙입니다. `tlv_name`은 포인터만 받으므로 크기를 모르고, 그런 호출은 그대로 둡니다([glibc 문서](https://sourceware.org/glibc/manual/latest/html_node/Source-Fortification.html)). 크기를 아는 경우에는 잡습니다. 같은 함수 안의 `char small[16]`에 복사하는 작은 프로그램을 같은 옵션으로 빌드하니, 호출이 검사가 붙은 `__memcpy_chk`로 바뀌었고 17바이트를 넣자 복사하는 자리에서 멈췄습니다. 메모리 오류를 찾는 도구인 ASan(AddressSanitizer)은 변수의 바깥쪽을 감시합니다. `name`과 `admin`은 한 구조체 안에 있어서, [구조체 안에서 넘친 것](https://github.com/google/sanitizers/wiki/AddressSanitizerIntraObjectOverflow)은 놓칩니다. 100바이트처럼 구조체 밖까지 나가야 보입니다.
 
-## 7. Response — 운영 단계의 보안
+그래서 시험에는 "죽지 않았다"가 아니라 "거부했고 `admin`이 그대로다"라는 **기대 결과**가 필요합니다. 입력을 자동으로 만들어 넣는 퍼징(fuzzing)도 마찬가지입니다. 이런 옵션이 쓸모없다는 뜻은 아닙니다. 다만 CPU를 가리는 것도 있어서, `-fcf-protection`은 [x86 전용](https://gcc.gnu.org/onlinedocs/gcc/Instrumentation-Options.html)이고 Arm에는 듣지 않습니다. 양산 이미지에 실제로 들어갔는지 확인하는 방법은 [Buildroot Ch 18](/blog/embedded/buildroot/chapter18-security-cve#hardening-flags)에 있습니다. 코드 리뷰와 정적 분석, 외부 침투 시험도 이 단계에 들어가고, 완성된 이미지에서 비밀이 새는지 보는 자체 점검은 [Ch 9](/blog/embedded/embedded-security/chapter09-firmware-analysis)에서 했습니다.
 
-### Vulnerability disclosure
+### 대응 — 언제까지 책임지나
 
-[Ch 8](/blog/embedded/embedded-security/chapter08-iot-standards)의 적용 제도에 맞춰 연락 경로, 수신 확인·상태 안내, coordinated disclosure와 보고 책임을 정합니다. 90일을 모든 사건의 공개·patch 의무 기한으로 두지 않습니다.
+지원을 끝내는 날과 마지막 업데이트, 그 뒤에 사용자가 할 일을 출고 전에 정합니다. 라이브러리의 지원이 먼저 끝나도 고객에게 약속한 제품의 지원 기간은 줄지 않습니다. 관리자가 사라진 라이브러리는 1.2.0처럼 우리가 직접 고치게 되므로, 고친 내용을 남기는 습관이 이때 쓰입니다.
 
-[RFC 9116](https://www.rfc-editor.org/rfc/rfc9116.html)의 HTTPS `/.well-known/security.txt`는 보안 연락처를 찾는 형식입니다. §2.5.3의 `Contact`와 §2.5.5의 `Expires`는 반드시 있어야 하고, `Expires`는 한 번만 쓰며 1년 이내로 두기를 권장합니다. Email은 `mailto:` URI로 씁니다. 다음은 예약 domain을 쓴 서식 예로, 운영 중인 endpoint가 아닙니다.
+## 출고 전에 막습니다
 
-`security.txt` 예:
+1.3.0은 어떻게 했어야 할까요. 새 폴더에서 빌드하고, 출고 전에 같은 검사를 통과시킵니다. `check.py`는 서명이 틀리거나, 다시 빌드한 결과가 다르거나, 공격 입력이 통하면 `1`로 끝나므로 CI(Continuous Integration, 변경할 때마다 자동으로 빌드하고 시험하는 서버)에서 그대로 멈춤 조건이 됩니다.
 
-```text
-Contact: mailto:security@example.com
-Encryption: https://example.com/pgp-key.txt
-Acknowledgments: https://example.com/security/hall-of-fame
-Preferred-Languages: en, ko
-Policy: https://example.com/security/policy
-Expires: 2027-06-30T23:59:59Z
+```bash
+./release.sh 1.4.0 2.3.1 new-1.4.0 -DSETUP_NAME
+./check.py 1.4.0; echo "exit $?"
 ```
 
-### Incident response — 24시간 보고
+```text
+release  tlv        version   signature  tlv_name  rebuild    long.tlv
+1.4.0    2.3.1      ok        ok         yes       same       rejected
+exit 0
+```
 
-[CRA 공식 보고 안내](https://digital-strategy.ec.europa.eu/en/policies/cra-reporting)에 따라 실제 악용 취약점·심각한 incident, 인지 시점과 early warning·후속·최종 보고를 구분합니다. 2026-09-11 적용, 24/72시간 및 최종 보고 기한은 [Ch 8의 표](/blog/embedded/embedded-security/chapter08-iot-standards)와 함께 확인합니다. 내부 회의나 ticket 생성 시점으로 법적 인지 시계를 늦추지 않습니다.
+검사가 정말 거부하는지도 봐야 합니다. 1.4.0을 세 가지로 망가뜨려 넣었습니다.
 
-Tabletop exercise에는 담당자 부재·영향 version 불명·component 공급자 미응답·patch 전 악용 조건을 넣습니다. 산출물은 최초 인지 근거, 보고 대상 판단, 다음 마감, 사용자 완화책, 담당자와 실제 전달 기록입니다. 리허설 시각과 실제 사고 대응 결과를 혼동하지 않습니다.
+| 바꾼 것 | 결과 |
+|------|------|
+| 바이너리 끝에 1바이트를 붙임 | `signature BAD`, `rebuild DIFFERENT` |
+| `strip`으로 심볼을 지움 | `signature BAD`, `tlv_name stripped`, `rebuild DIFFERENT` |
+| 다른 최적화 옵션으로 컴파일한 오브젝트가 캐시에 남음 | 서명은 `ok`, `rebuild DIFFERENT` |
 
-### CVE / CWE / OSV — 추적
+세 번째가 1.3.0과 같은 종류입니다. 이번에는 취약하지 않은데도 거부합니다. 기록과 실제가 다르면 취약한지와 관계없이 멈추는 것이 이 검사의 역할입니다.
 
-| 데이터베이스 | 용도 |
-|------------|------|
-| CVE (cve.org) | 공개 취약점 ID |
-| NVD | CVE + CVSS 점수 + CWE 매핑 |
-| OSV.dev | 오픈소스 패키지 단위 vuln |
-| GitHub Advisory DB | GitHub 호스팅 프로젝트 |
-| CWE | 취약점 약점 유형 분류 |
+### 서명과 빌드 기록은 다릅니다
 
-SBOM과 advisory를 연결할 때 component 이름만 grep하면 backport를 놓칩니다. 같은 Debian 13 VM의 `openssl`은 `3.5.7-1~deb13u3`이었고, 그 `changelog.Debian`의 맨 위 항목(trixie-security)은 upstream version을 3.5.7로 둔 채 Debian revision `~deb13u3`에 CVE 수정 여러 건을 담았습니다. Component version을 `3.5.7`로만 기록한 SBOM으로는 이 수정이 들어갔는지 알 수 없으므로, SBOM에는 배포판 package version 전체를 남깁니다. Scanner 결과는 triage 후보로 다루고 오탐·누락을 기록합니다.
+서명 말고 "이 파일이 어떤 소스에서, 어느 빌드 시스템에서 나왔다"를 적은 기록이 따로 있습니다. 이것을 출처 증명(provenance)이라고 합니다. [SLSA 1.2의 Build track](https://slsa.dev/spec/v1.2/build-track-basics)은 이 기록을 얼마나 믿을 수 있는지를 단계로 나눕니다.
 
-### Sunset — 지원 종료
+| 단계 | 요구 | 막으려는 것 |
+|------|------|------|
+| L1 | 어떻게 빌드했는지 적은 출처 증명이 있음 | 실수, 기록 누락 |
+| L2 | 호스팅된 빌드 시스템이 서명한 출처 증명을 만듦 | 빌드한 뒤의 변조 |
+| L3 | 빌드 시스템 자체를 강화함 | 빌드하는 도중의 변조 |
 
-지원 기간·종료일·사용자 통지·마지막 release·대체 조치를 정합니다. CRA는 종료일을 월·연까지 구매 시점에 표시하도록 요구합니다([Ch 8](/blog/embedded/embedded-security/chapter08-iot-standards)). 공급자 component의 지원이 끝나도 그 component를 넣은 제품의 지원 책임은 제조사에 남습니다.
+출처 증명이 있다는 것만으로 1.3.0의 실수가 사라지지는 않습니다. 빌드가 오래된 캐시를 썼다면 출처 증명에는 2.3.1 소스가 적히고 바이너리에는 2.3.0이 들어갈 수 있습니다. 빈 폴더에서 빌드하거나, 다시 빌드해 비교하는 일이 따로 필요합니다. Sigstore의 cosign으로 서명을 확인할 때는 [검증 문서](https://docs.sigstore.dev/cosign/verifying/verify/)의 예처럼 `--certificate-identity`와 `--certificate-oidc-issuer`로 누가 서명했는지까지 지정합니다. 이 글에서 cosign은 실행하지 않았습니다.
 
-## 이 장의 증거를 다음 장에 연결
+## 이 검사가 못 보는 것
 
-Ch 11~13의 IDE·SPDM·TEE 기능도 같은 산출물 관계를 갖습니다. 장치 인증서가 유효한지, 측정 reference가 맞는지, IDE가 실제 활성인지, 실패 후 메모리 재사용이 허용되는지에 각각 다른 증거와 담당자가 필요합니다. 보안 기능 목록이 채워졌다는 이유로 하나의 통합 성공 판정을 내리지 않습니다.
+다섯 열도 각자 틀릴 수 있습니다.
 
-## 자주 하는 실수
+- **심볼이 없다고 코드가 없는 것은 아닙니다.** 2.3.0을 `clang -O2 -flto`로 빌드하면 `tlv_name`이 `nm`에서 사라지는데, `long.tlv`의 결과는 그대로 `admin=1`입니다. 1.0.0을 `code_not_present`로 적을 수 있었던 까닭은 링크 시점 최적화(LTO)를 쓰지 않았고, 빌드 옵션과 재빌드 결과가 함께 있었기 때문입니다.
+- **공격 입력 하나는 그 입력만 말합니다.** `rejected`는 17바이트 이름을 거부했다는 뜻입니다. 권고문에 다른 경로가 있으면 입력을 더 만듭니다.
+- **재빌드가 같다는 것은 우리가 보관한 소스로 만들었다는 뜻입니다.** 그 소스가 정말 2.3.2인지는 말하지 않습니다. 2.3.0의 소스를 `tlv/2.3.2` 폴더에 넣고 출고해 보니 버전은 `ok`, 서명은 `ok`, 재빌드는 `same`이었고 `long.tlv`만 `admin=1`로 걸렸습니다. 소스를 받을 때 배포 묶음의 해시를 배포처가 공개한 값과 비교하고, 그 해시를 출고 기록에 남깁니다.
+- **재빌드가 같으려면 조건이 같아야 합니다.** 컴파일러 버전이나 옵션이 바뀌면 멀쩡한 파일도 `DIFFERENT`가 됩니다. 그래서 빌드 환경을 함께 보관합니다. 이미지 전체를 똑같이 다시 만드는 방법은 [BSP Ch 20](/blog/embedded/bsp/chapter20-production)에 있습니다.
+- **소스가 없는 부품이 있습니다.** 칩 제조사가 라이브러리 파일만 준다면 재빌드로 비교할 수 없습니다. 받은 파일의 해시를 적고, 취약점이 나왔을 때 누구에게 물을지 계약에 적어 둡니다.
+- **이미지는 프로그램 하나가 아닙니다.** 부트로더, 커널, 스크립트까지 SBOM에 있는지는 [Ch 8의 검사](/blog/embedded/embedded-security/chapter08-iot-standards#출고-이미지에-직접-물어보기)처럼 이미지의 파일을 세어 확인합니다.
 
-요구사항에 구현 제품명만 쓰거나 검사 성공을 전체 제품 보안으로 확대하지 않습니다. 릴리스마다 SBOM·build 출처·서명 대상과 실제 배포 bytes의 연결을 확인하고, 취약점 연락 경로의 부재·인계·지연도 시험합니다.
+모든 취약점에 다섯 가지를 다 할 시간은 없습니다. 먼저 SBOM으로 후보를 고르고, 밖에서 닿을 수 있는 부품부터 바이너리로 확인합니다. 후보에서 빠진 버전도 인터넷에 노출된 기능이라면 공격 입력을 한 번 넣어 봅니다. 출고 때 재빌드를 비교하지 않았다면 1.3.0은 그렇게 해야 드러납니다.
 
-해외 공급망 고객의 계약 요구와 자사 제품에 직접 적용되는 법적 의무는 구분합니다. CRA는 제조사의 국적이 아니라 제품이 EU 시장에 제공되는지로 적용이 정해집니다.
+## 증상에서 원인으로
+
+| 증상 | 먼저 의심할 것 | 확인 방법 |
+|------|------|------|
+| 스캐너가 이미 고친 취약점을 계속 알림 | 수정만 옮겨 심어 버전이 그대로 | 패키지 버전을 끝까지 적었는지, 고친 내용이 있는지 |
+| 올렸는데 공격 입력이 여전히 통함 | 오래된 오브젝트나 정적 라이브러리 | 빈 폴더에서 빌드해 `cmp` |
+| 두 버전의 해시가 같음 | 변경이 빌드에 들어가지 않음 | 빌드 로그에 그 파일의 컴파일이 있는지 |
+| 재빌드가 늘 다름 | 날짜, 경로, 컴파일러 버전이 섞임 | 같은 PC에서 두 번 빌드해 비교 |
+| 서명은 맞는데 SBOM이 의심스러움 | SBOM에 버전 인자만 옮겨 적음 | 적힌 버전의 소스로 재빌드해 비교 |
+| 어느 버전이 나갔는지 모름 | 출고한 파일을 보관하지 않음 | 기기에서 읽은 버전과 라인 기록 |
 
 ## 정리
 
-각 단계의 입력·판정·산출물을 release 식별자로 연결해야 다음 담당자가 같은 결론을 검토할 수 있습니다. 이 장에서 실행한 것은 `copy_bytes()`의 561개 경계 조합 시험과 Debian 13 arm64의 hardening flag 비교입니다. Hardening을 켠 binary는 8 B buffer overflow를 `_FORTIFY_SOURCE`로 잡아 멈췄고, 끈 binary는 조용히 exit 0으로 끝났습니다. SBOM·서명 배포·규제 보고 절차는 실행하지 않았습니다.
+- 처음 질문의 답은 **1.1.0과 1.3.0**입니다. 버전 번호만 보면 1.0.0, 1.1.0, 1.2.0이라고 답하게 되고, 넷 가운데 셋을 틀립니다.
+- SBOM은 후보를 고르는 목록입니다. SBOM이 바이너리와 다른 것을 보고 만들어졌다면 "안전"이라는 답도 틀립니다.
+- 서명은 누가 내보냈는지를 말하고, 재빌드 비교는 보관한 소스에서 만들어졌는지를 말합니다. 1.3.0의 서명은 맞았습니다.
+- 재빌드 비교는 취약점을 몰라도 출고하는 날 돌릴 수 있습니다. 고친 결함의 공격 입력은 다음 출고부터 시험에 넣습니다.
+- 판정은 근거와 함께 VEX로 남기고, 모르면 `in_triage`로 둡니다. 24시간 표에는 담당자가 없을 때의 대리인까지 적습니다.
 
-다음 편은 [Ch 11: PCIe·CXL IDE](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)입니다.
+다음은 [Ch 11: PCIe·CXL IDE](/blog/embedded/embedded-security/chapter11-pcie-cxl-ide)입니다. 지금까지는 장치 하나를 지켰습니다. 이제 장치와 장치를 잇는 링크에서 무엇이 보이고 무엇을 가릴 수 있는지 봅니다.
+
+## 근거 자료
+
+- [CycloneDX 1.6 스키마](https://github.com/CycloneDX/specification/blob/1.6/schema/bom-1.6.schema.json)의 `impactAnalysisState`와 `impactAnalysisJustification`: VEX의 값
+- [SLSA 1.2 Build: Track Basics](https://slsa.dev/spec/v1.2/build-track-basics): 출처 증명의 단계
+- [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116.html) 2.5.3절과 2.5.5절: `Contact`와 `Expires`
+- [OSV `POST /v1/query`](https://google.github.io/osv.dev/post-v1-query/): 패키지와 버전으로 묻는 방법
+- [Microsoft SDL Practices](https://www.microsoft.com/en-us/securityengineering/sdl/practices), [NIST SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final): 단계별 활동
+
+## 전체 코드
+
+`bash`, `make`, C 컴파일러, Python 3, OpenSSL 3 이상이 있으면 됩니다. 아래 다섯 파일을 한 폴더에 두고 순서대로 실행합니다. 본문의 출력은 Apple Silicon macOS의 Apple clang, GNU Make 3.81, OpenSSL 4.1.1에서 얻었습니다. `setup.sh`가 만드는 `release.key`는 암호 없이 폴더에 놓이는 시험용 키입니다. 제품의 서명 키는 [BSP Ch 20](/blog/embedded/bsp/chapter20-production#서명-키를-꺼낼-수-없게-둔다)처럼 파일로 꺼낼 수 없는 곳에 둡니다.
+
+```bash
+chmod +x *.sh *.py && ./setup.sh .
+./release.sh 1.0.0 2.3.0     pc-a
+./release.sh 1.1.0 2.3.0     pc-a -DSETUP_NAME
+./release.sh 1.2.0 2.3.0+th1 pc-b -DSETUP_NAME
+./release.sh 1.3.0 2.3.1     pc-a -DSETUP_NAME
+./check.py
+```
+
+<details>
+<summary>setup.sh — 라이브러리 세 버전, 펌웨어 소스, Makefile, 시험 입력, 서명 키</summary>
+
+```bash title="setup.sh"
+#!/bin/bash
+# usage: setup.sh DIR    write the example library, the firmware source and the Makefile into DIR
+set -eu
+mkdir -p "$1" && cd "$1"
+for v in 2.3.0 2.3.0+th1 2.3.1; do mkdir -p "tlv/$v"; done
+
+# a record is: tag (1 byte), length (1 byte), value. tag 1 = device name
+cat > tlv/2.3.0/tlv_count.c <<'C'
+#include <stddef.h>
+int tlv_count(const unsigned char *in, size_t n)
+{
+    int records = 0;
+    for (size_t at = 0; at + 2 <= n && at + 2 + in[at + 1] <= n; at += 2 + in[at + 1])
+        records++;
+    return records;
+}
+C
+cat > tlv/2.3.0/tlv_name.c <<'C'
+#include <stddef.h>
+#include <string.h>
+int tlv_name(const unsigned char *in, size_t n, char *out, size_t capacity)
+{
+    (void)capacity;                         /* the bug: never compared with the length */
+    if (n < 2 || in[0] != 1 || (size_t)in[1] + 2 > n)
+        return -1;
+    memcpy(out, in + 2, in[1]);
+    return 0;
+}
+C
+for v in 2.3.0+th1 2.3.1; do
+    cp tlv/2.3.0/tlv_count.c "tlv/$v/"
+    sed -e '/(void)capacity/d' -e 's/ > n)/ > n || in[1] >= capacity)/' \
+        tlv/2.3.0/tlv_name.c > "tlv/$v/tlv_name.c"
+done
+# like tar: the unpacked source keeps the date on which upstream released it
+touch -t 202611200900 tlv/2.3.1/*.c
+
+cat > th1.c <<'C'
+#include <stdio.h>
+#include <string.h>
+int tlv_count(const unsigned char *in, size_t n);
+int tlv_name(const unsigned char *in, size_t n, char *out, size_t capacity);
+struct settings { char name[16]; unsigned char admin; char reserved[47]; };
+
+int main(int argc, char **argv)
+{
+    unsigned char in[256];
+    struct settings s = {0};
+    FILE *f = argc == 2 ? fopen(argv[1], "rb") : NULL;
+    if (!f)
+        return 2;
+    size_t n = fread(in, 1, sizeof in, f);
+    fclose(f);
+#ifdef SETUP_NAME
+    if (tlv_name(in, n, s.name, sizeof s.name) != 0) {
+        puts("rejected");
+        return 1;
+    }
+#endif
+    printf("records=%d admin=%d\n", tlv_count(in, n), s.admin);
+    return 0;
+}
+C
+cat > Makefile <<'M'
+# usage: make B=builddir TLV=2.3.0 [DEF=-DSETUP_NAME]
+CFLAGS = -O2 -Wall -Wextra
+$(B)/th1: th1.c $(B)/libtlv.a
+	$(CC) $(CFLAGS) $(DEF) -o $@ th1.c $(B)/libtlv.a
+$(B)/libtlv.a: $(B)/tlv_count.o $(B)/tlv_name.o
+	rm -f $@ && $(AR) rcs $@ $^
+$(B)/%.o: tlv/$(TLV)/%.c
+	$(CC) $(CFLAGS) -c -o $@ $<
+M
+# normal.tlv: a 4-byte name.  long.tlv: a 17-byte name whose last byte is 1
+printf '\001\004hall' > normal.tlv
+printf '\001\021aaaaaaaaaaaaaaaa\001' > long.tlv
+openssl genpkey -algorithm ed25519 -out release.key 2> /dev/null
+openssl pkey -in release.key -pubout -out release.pub
+```
+
+</details>
+
+<details>
+<summary>release.sh — 빌드하고 SBOM을 만들어 서명</summary>
+
+```bash title="release.sh"
+#!/bin/bash
+# usage: release.sh VERSION TLV BUILDER [DEF]    build, write the SBOM and sign
+# BUILDER is the build machine: its object files stay there between releases
+set -eu
+v=$1 tlv=$2 builder=$3 def=${4-} out=releases/$1
+mkdir -p "$out" "cache/$builder"
+rm -f "cache/$builder/th1"
+make -s B="cache/$builder" TLV="$tlv" DEF="$def"
+cp "cache/$builder/th1" "$out/th1"
+python3 - "$out" "$v" "$tlv" "$def" <<'P'
+import hashlib, json, pathlib, sys
+out, version, tlv, define = sys.argv[1:]
+digest = hashlib.sha256(pathlib.Path(out, "th1").read_bytes()).hexdigest()
+sbom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+        "metadata": {"component": {"type": "firmware", "name": "TH-1", "version": version,
+                                   "hashes": [{"alg": "SHA-256", "content": digest}],
+                                   "properties": [{"name": "th1:define", "value": define}]}},
+        "components": [{"type": "library", "name": "tlv", "version": tlv}]}
+pathlib.Path(out, "sbom.json").write_text(json.dumps(sbom, indent=1) + "\n")
+P
+openssl pkeyutl -sign -rawin -inkey release.key -in "$out/sbom.json" -out "$out/sbom.sig"
+```
+
+</details>
+
+<details>
+<summary>check.py — 다섯 가지 검사</summary>
+
+```python title="check.py"
+#!/usr/bin/env python3
+# usage: check.py [VERSION...]    ask five questions about each release; exit 1 if one must not ship
+import hashlib, json, pathlib, subprocess, sys, tempfile
+
+FIXED_IN = (2, 3, 1)                       # what the advisory says
+
+def run(*command):
+    return subprocess.run(command, capture_output=True, text=True)
+
+def by_version(tlv):
+    return "affected" if tuple(map(int, tlv.split("+")[0].split("."))) < FIXED_IN else "ok"
+
+def signature(d):
+    r = run("openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", "release.pub",
+            "-in", f"{d}/sbom.json", "-sigfile", f"{d}/sbom.sig")
+    digest = hashlib.sha256((d / "th1").read_bytes()).hexdigest()
+    listed = json.loads((d / "sbom.json").read_text())["metadata"]["component"]["hashes"][0]["content"]
+    return "ok" if r.returncode == 0 and digest == listed else "BAD"
+
+def linked(d):
+    names = [line.split()[-1].lstrip("_") for line in run("nm", str(d / "th1")).stdout.splitlines()]
+    if "main" not in names:
+        return "stripped"                  # no symbols: absence proves nothing
+    return "yes" if "tlv_name" in names else "no"
+
+def rebuilt(d, tlv, define):
+    with tempfile.TemporaryDirectory(dir=".") as empty:
+        r = run("make", "-s", f"B={empty}", f"TLV={tlv}", f"DEF={define}")
+        same = r.returncode == 0 and (pathlib.Path(empty, "th1").read_bytes() == (d / "th1").read_bytes())
+    return "same" if same else "DIFFERENT"
+
+def attack(d):
+    r = run(str(d / "th1"), "long.tlv")
+    return r.stdout.strip() or f"exit {r.returncode}"
+
+bad = False
+wanted = sys.argv[1:] or sorted(d.name for d in pathlib.Path("releases").iterdir())
+print(f"{'release':8} {'tlv':10} {'version':9} {'signature':10} {'tlv_name':9} {'rebuild':10} long.tlv")
+for d in (pathlib.Path("releases", version) for version in wanted):
+    sbom = json.loads((d / "sbom.json").read_text())
+    tlv = sbom["components"][0]["version"]
+    define = sbom["metadata"]["component"]["properties"][0]["value"]
+    row = [by_version(tlv), signature(d), linked(d), rebuilt(d, tlv, define), attack(d)]
+    bad |= row[1] != "ok" or row[3] != "same" or "admin=0" not in row[4] and row[4] != "rejected"
+    print(f"{d.name:8} {tlv:10} {row[0]:9} {row[1]:10} {row[2]:9} {row[3]:10} {row[4]}")
+sys.exit(bad)
+```
+
+</details>
+
+<details>
+<summary>vex.py와 osv.sh — 판정 기록과 데이터베이스 조회</summary>
+
+```python title="vex.py"
+#!/usr/bin/env python3
+# usage: vex.py VERSION STATE JUSTIFICATION|- DETAIL    write releases/VERSION/vex.json; a person decides STATE
+import json, pathlib, sys
+version, state, why, detail = sys.argv[1:]
+ref = f"TH-1@{version}"
+analysis = {"state": state, "detail": detail}
+if state == "not_affected":
+    analysis["justification"] = why
+vex = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+       "metadata": {"component": {"type": "firmware", "name": "TH-1", "version": version, "bom-ref": ref}},
+       "vulnerabilities": [{"id": "EXAMPLE-2027-001", "analysis": analysis, "affects": [{"ref": ref}]}]}
+text = json.dumps(vex, indent=1)
+pathlib.Path("releases", version, "vex.json").write_text(text + "\n")
+print(json.dumps(vex["vulnerabilities"][0], indent=1))
+```
+
+```bash title="osv.sh"
+#!/bin/bash
+# usage: osv.sh VERSION...    count the OSV entries for Debian 13's glibc at each version
+for v in "$@"; do
+    curl -s -d '{"package":{"ecosystem":"Debian:13","name":"glibc"},"version":"'"$v"'"}' \
+        https://api.osv.dev/v1/query > osv.json
+    printf '%-18s %d\n' "$v" "$(python3 -c 'import json; print(len(json.load(open("osv.json"))["vulns"]))')"
+done
+```
+
+</details>
 
 ## 관련 항목
 
-- [Ch 1: Threat Model](/blog/embedded/embedded-security/chapter01-threat-model)
-- [Ch 8: IoT 표준](/blog/embedded/embedded-security/chapter08-iot-standards)
-- [Ch 9: 펌웨어 분석 / 리버싱](/blog/embedded/embedded-security/chapter09-firmware-analysis)
-- [Practical RTOS Internals — TrustZone & TF-M](/blog/embedded/rtos/practical-internals/part4-11-trustzone-tfm)
-- [원문 — Microsoft Security Development Lifecycle](https://www.microsoft.com/en-us/securityengineering/sdl)
-- [원문 — OWASP SAMM](https://owaspsamm.org/)
-- [원문 — OWASP IoT Top 10](https://owasp.org/www-project-internet-of-things/)
-- [원문 — CycloneDX](https://cyclonedx.org/)
-- [원문 — SPDX](https://spdx.dev/)
-- [원문 — SLSA](https://slsa.dev/)
-- [원문 — Sigstore](https://www.sigstore.dev/)
-- [원문 — OSV.dev](https://osv.dev/)
+- [Ch 1: 위협 모델](/blog/embedded/embedded-security/chapter01-threat-model) — 외부 입력과 신뢰 경계를 찾는 방법
+- [Ch 6: OTA 업데이트](/blog/embedded/embedded-security/chapter06-ota-update) — 고친 버전을 안전하게 내보내고 되돌리는 순서
+- [Ch 8: IoT 표준과 인증](/blog/embedded/embedded-security/chapter08-iot-standards) — 보고 기한과 출고 이미지 검사
+- [Buildroot Ch 18: 보안과 CVE](/blog/embedded/buildroot/chapter18-security-cve) — SBOM 생성과 CVE 대조를 실제 빌드에서 실행
+- [BSP Ch 20: 양산](/blog/embedded/bsp/chapter20-production) — 이미지 전체의 재현 빌드와 보드별 출고 기록

@@ -113,7 +113,7 @@ int_task: EXC_RETURN=0xfffffffd FP frame=no   stacked PC=0x464 xPSR=0x1000000  c
 fp_task : EXC_RETURN=0xffffffed FP frame=yes  stacked PC=0x49e xPSR=0x1000000  context=51 words (204 bytes)
 ```
 
-생성 직후 frame에는 초기값이 그대로 있습니다. EXC_RETURN 0xFFFFFFFD, PC는 `int_task`의 주소(0x44c, `nm` 기준 0x44c~0x46d)에서 bit 0을 지운 값, xPSR 0x01000000, R0는 인자 0입니다. 실행 중 저장된 frame에서는 `fp_task`만 EXC_RETURN이 0xFFFFFFED로 bit 4가 0이었습니다. 이 가정대로 offset을 잡자 두 task 모두 stacked PC가 자기 함수 안(`int_task` 0x464, `fp_task` 0x49e, `nm` 기준 0x470~0x4af)을 가리키고 xPSR의 T bit가 서 있었습니다. 레이아웃 계산이 맞다는 뜻입니다. 이 offset에 DDI 0403E.b B1.5.7의 FP 확장 18 word를 더하면 정수 task 17 word, FP task 51 word입니다. 하드웨어 FP 확장 18 word 자체는 이 실험에서 따로 확인하지 않았습니다.
+생성 직후 frame에는 초기값이 그대로 있습니다. EXC_RETURN 0xFFFFFFFD, PC는 `int_task`의 주소(0x44c, `nm` 기준 0x44c~0x46d)에서 bit 0을 지운 값, xPSR 0x01000000, R0는 인자 0입니다. 실행 중 저장된 frame에서는 `fp_task`만 EXC_RETURN이 0xFFFFFFED로 bit 4가 0이었습니다. 이 가정대로 offset을 잡자 두 task 모두 stacked PC가 자기 함수 안(`int_task` 0x464, `fp_task` 0x49e, `nm` 기준 0x470~0x4af)을 가리키고 xPSR의 T bit가 서 있었습니다. 레이아웃 계산이 맞다는 뜻입니다. 이 offset에 DDI 0403E.e B1.5.7의 FP 확장 18 word를 더하면 정수 task 17 word, FP task 51 word입니다. 하드웨어 FP 확장 18 word 자체는 이 실험에서 따로 확인하지 않았습니다.
 
 ## Cooperative vs Preemptive
 
@@ -142,13 +142,13 @@ FreeRTOS에서 configUSE_PREEMPTION은 자동 선점 정책을 선택합니다. 
 | 태스크 실행 중 호출·지역 변수 | 1-02 실험: `uint32_t buf[128]` 하나로 143 word |
 | handler와 중첩 IRQ | MSP 쪽 |
 
-HW FP 추가분 18 word는 S0–S15 16개, FPSCR, reserved 1개입니다(DDI 0403E.b B1.5.7 Figure B1-4, FPSCR offset 0x60, reserved 0x64). 첫 예외 프레임은 태스크 PSP를 차지하지만, handler 진입 뒤 중첩되는 예외는 MSP를 씁니다.
+HW FP 추가분 18 word는 S0–S15 16개, FPSCR, reserved 1개입니다(DDI 0403E.e B1.5.7 Figure B1-4, FPSCR offset 0x60, reserved 0x64). 첫 예외 프레임은 태스크 PSP를 차지하지만, handler 진입 뒤 중첩되는 예외는 MSP를 씁니다.
 
 그래서 task stack 크기는 "실행 중 최대 사용량 + 51 word(FP task) 또는 17 word"입니다. 실행 중 최대 사용량은 watermark로 관찰하되, 한 번 실행한 watermark는 실행하지 않은 경로를 담지 못합니다(1-02).
 
 ## FPU — Lazy stacking
 
-Cortex-M4F의 FP context 관리는 FPCCR 설정, CONTROL.FPCA 및 예외 프레임 형식에 연관됩니다. Lazy stacking에서는 예외 진입 때 S0–S15·FPSCR 자리만 잡아 두고 실제 저장은 handler가 FP 명령을 처음 쓸 때로 미룹니다(DDI 0403E.b B1.5.7 "FP lazy context save"). 자리는 잡히므로 위 51 word는 lazy stacking에서도 그대로입니다.
+Cortex-M4F의 FP context 관리는 FPCCR 설정, CONTROL.FPCA 및 예외 프레임 형식에 연관됩니다. Lazy stacking에서는 예외 진입 때 S0–S15·FPSCR 자리만 잡아 두고 실제 저장은 handler가 FP 명령을 처음 쓸 때로 미룹니다(DDI 0403E.e B1.5.7 "FP lazy context save"). 자리는 잡히므로 위 51 word는 lazy stacking에서도 그대로입니다.
 
 ARM_CM4F PendSV는 **EXC_RETURN bit 4**로 확장 프레임 여부를 판단하여 S16–S31을 조건부 저장합니다(`tst r14, #0x10`, [`ARM_CM4F/port.c` L516-L518](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c#L516-L518)). 위 실험의 0xFFFFFFFD(bit 4 = 1)와 0xFFFFFFED(bit 4 = 0)가 그 비트입니다. FP를 쓰지 않는 태스크도 이 `tst`와 조건 분기는 거칩니다.
 
@@ -183,7 +183,7 @@ MMU가 있는 시스템에서는 주소 공간도 context의 일부입니다. �
 ## 근거 자료
 
 - [FreeRTOS V11.2.0 ARM_CM4F port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c): 초기 프레임(L213-L226)·PendSV(L516-L540)·SVC.
-- ARM DDI 0403E.b B1.5.6·B1.5.7(예외 frame, FP frame), Arm 100166_0001_04_en(Cortex-M4 TRM r0p1) 3.9.2(진입·복귀 cycle).
+- ARM DDI 0403E.e B1.5.6·B1.5.7(예외 frame, FP frame), Arm 100166_0001_04_en(Cortex-M4 TRM r0p1) 3.9.2(진입·복귀 cycle).
 - QEMU 실험: `frames.c`, FreeRTOS V11.2.0 `ARM_CM4F` + `heap_4`, arm-none-eabi-gcc 16.2.0, QEMU 11.1.3 `mps2-an386 -icount shift=5`.
 - [Arm AAPCS32 2025Q1](https://github.com/ARM-software/abi-aa/blob/2025Q1/aapcs32/aapcs32.rst): 함수 호출의 레지스터 보존 계약.
 - [RISC-V Machine-Level ISA 1.13](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html): trap 진입과 CSR.

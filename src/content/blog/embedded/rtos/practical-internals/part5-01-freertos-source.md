@@ -136,7 +136,7 @@ task 하나가 만들어져 처음 실행되기까지 지나가는 함수들입�
 
 `Queue_t`의 `u`는 queue용 `QueuePointers_t`(`pcTail`, `pcReadFrom`)와 semaphore용 `SemaphoreData_t`(mutex holder, recursive count)의 union입니다(`queue.c:68-72`, `:103-140`). 같은 구조체 하나가 쓰임에 따라 둘 중 하나로 해석됩니다.
 
-binary semaphore는 item size 0, 길이 1인 queue이고, counting semaphore는 길이가 최대 count인 queue입니다. mutex는 여기에 holder 기록과 priority inheritance 경로가 붙습니다(3-05). send·receive가 block하는 경로는 scheduler suspend, queue lock, 조건 재검사, timeout 계산, event list 등록, yield가 한 loop에 묶여 있어서 짧게 요약하면 빠지는 단계가 생깁니다. [Queue 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl)에서 QEMU 실행과 함께 따라갔습니다.
+binary semaphore는 item size 0, 길이 1인 queue이고, counting semaphore는 길이가 최대 count인 queue입니다. mutex는 여기에 holder 기록과 priority inheritance 경로가 붙습니다(3-05). send·receive가 block하는 경로는 scheduler suspend, queue lock, 조건 재검사, timeout 계산, event list 등록, yield가 한 loop에 묶여 있어서 짧게 요약하면 빠지는 단계가 생깁니다. 이 순서는 [3-02](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl)에서 semaphore로 따라갔고, 그동안 두 대기 목록과 lock 값이 어떻게 바뀌는지는 [3-07](/blog/embedded/rtos/practical-internals/part3-07-queue-impl)에서 PC 실행으로 찍어 봤습니다.
 
 ## port.c — 아키텍처 경계
 

@@ -2,7 +2,7 @@
 title: "GDB 원격 디버깅 — OpenOCD·J-Link·target remote 구성"
 slug: "embedded/modern-recipes/part10-03-gdb-remote-debug"
 date: 2026-04-19T09:02:00
-description: "OpenOCD·pyOCD로 GDB를 target에 붙이는 법을 각 도구 문서로 정리하고, QEMU gdbstub + LLDB로 메모리 오염 watchpoint 세션을 실제로 돌리며, .gdbinit·RTOS awareness·SWO·SVD·최적화와 breakpoint의 함정을 짚습니다."
+description: "변수 값이 엉뚱하게 바뀔 때 GDB를 보드에 붙이고 watchpoint로 쓴 코드를 찾습니다. 멈춘 줄이 범인이 아닌 이유, 자주 쓰이는 변수를 좁히는 법, watchpoint가 걸리지 않을 때 확인할 것과 OpenOCD·pyOCD·SWO 설정을 다룹니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 113
 tags: [recipes, debugging, gdb, openocd]
@@ -11,24 +11,30 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"GDB 원격 디버깅은 *target 옆의 gdbserver*에 host gdb를 붙여, 메모리·레지스터·breakpoint를 그대로 다루는 방식입니다."** OpenOCD나 pyOCD가 gdbserver 역할을 합니다.
+> **"값이 언제 망가졌는지 모르겠으면, 그 주소에 쓰는 순간 멈추게 합니다."** GDB를 보드에 붙이고 watchpoint를 걸면 됩니다. 다만 쓴 명령을 지나서 멈추고, DMA처럼 코어가 아닌 장치가 쓴 것은 잡히지 않을 수 있습니다.
 
 ## 어떤 상황에서 쓰나
 
-JTAG/SWD가 달린 MCU에 IDE 없이 붙거나, 같은 디버그 절차를 스크립트로 반복하고 싶을 때 씁니다. 아래 VS Code 확장 cortex-debug도 `servertype`으로 OpenOCD·pyOCD·J-Link 등의 GDB 서버를 띄우고 GDB를 거쳐 target에 붙습니다(확장 문서 *debug_attributes*).
+접속자 수를 세는 `user_count`가 5였는데 어느 순간 1879048197이 되어 있습니다. 이 변수를 고치는 코드를 모두 찾아 읽어 봐도 이런 값을 넣는 곳은 없습니다. 범인은 이 변수의 이름조차 쓰지 않는 코드일 가능성이 큽니다. 코드를 검색해서는 찾기 어렵습니다.
 
-기존 실행 로그는 Mac의 LLDB와 QEMU 세션입니다. 이번 보강에서는 Linux guest의 GDB로도 RSP·watchpoint를 확인하며 두 실행을 구분합니다. 실제 probe·board의 debug/flash/trace 동작과 OpenOCD 설정 해석·pyOCD API 검사·QEMU 세션은 서로 다른 검증 범위입니다.
+이 글은 IDE 없이 GDB를 STM32F407 보드에 붙이고, **이 변수에 쓴 명령을 찾는 데까지** 갑니다. 뒤쪽에는 붙인 다음에 더할 설정을 모았습니다. 프로브가 아예 붙지 않는다면 [10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)를 먼저 봅니다.
 
-## 핵심 개념
+범인을 찾는 과정은 QEMU에서 실행했습니다. QEMU도 OpenOCD처럼 GDB 서버 역할을 할 수 있습니다. 이 과정에서는 GDB 대신 LLDB를 붙였고 명령을 나란히 적었습니다. 프로브와 보드가 필요한 설정은 각 도구의 문서를 따랐습니다.
 
-연결은 세 단계입니다. target(MCU)과 OpenOCD 사이는 JTAG/SWD, OpenOCD와 host의 GDB 사이는 TCP 위의 GDB remote serial protocol입니다. OpenOCD 설명서 *Server Configuration*에 따르면 GDB 포트 기본값은 3333입니다. GDB는 메모리 읽기·breakpoint·step을 RSP 패킷으로 보내고, OpenOCD가 이를 디버그 포트 접근으로 바꿉니다. 같은 패킷을 QEMU의 `-gdb` 옵션이 받을 수도 있어서, 아래 실행 예는 OpenOCD 자리에 QEMU를 두었습니다.
+## 핵심 개념 — 누가 멈춰 주는가
 
-## OpenOCD 시작
+GDB는 보드에 직접 닿지 못합니다. GDB가 "이 주소에 쓰면 멈춰 달라"고 TCP로 요청하면, OpenOCD가 이를 SWD(Serial Wire Debug) 신호로 바꿔 칩 안의 비교기에 주소를 써 넣습니다. GDB와 서버가 주고받는 규약을 RSP(Remote Serial Protocol)라고 합니다.
 
-OpenOCD는 프로브(`interface/`)와 칩(`target/`) 설정 파일을 조합해 실행합니다.
+![GDB는 TCP 3333으로 OpenOCD에, OpenOCD는 SWD로 Cortex-M4에 연결됨. 코어 안의 DWT 비교기는 코어가 SRAM의 user_count에 쓰는 주소를 비교함. DMA의 쓰기는 코어 밖에서 SRAM으로 바로 가서 DWT를 지나지 않을 것으로 추론됨](/images/blog/modern-recipes/diagrams/part10-03-watch-path.svg)
+
+비교기는 DWT(Data Watchpoint and Trace)라는 코어 안의 장치에 있습니다. 코어가 접근하는 주소를 하드웨어가 비교하므로 평소 실행은 느려지지 않습니다. 대신 개수가 정해져 있습니다. Cortex-M4는 칩에 따라 **네 개이거나 한 개**입니다. 그림 아래쪽의 DMA는 코어를 거치지 않고 메모리에 씁니다. 이 차이는 [범인이 안 잡힐 때](#범인이-안-잡힐-때) 다시 봅니다.
+
+## GDB를 붙입니다
+
+OpenOCD에는 프로브(`interface/`)와 칩(`target/`)의 설정 파일을 하나씩 줍니다.
 
 ```bash
-# STM32F4 Discovery (ST-Link v2)
+# STM32F4 Discovery (ST-Link)
 openocd -f interface/stlink.cfg -f target/stm32f4x.cfg
 
 # Raspberry Pi Pico
@@ -38,46 +44,40 @@ openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg
 openocd -f interface/jlink.cfg -f target/nrf52.cfg
 ```
 
-OpenOCD는 서버를 열 때 v0.12.0 `src/server/server.c` 297행의 `LOG_INFO("Listening on port %hu for %s connections", ...)`으로 포트를 알립니다. 기본 포트는 GDB 3333, Tcl 6666, telnet 4444입니다(*Server Configuration*). 이 줄이 나오지 않으면 GDB를 붙이기 전에 OpenOCD 쪽 오류부터 봅니다.
+`Listening on port 3333 for gdb connections`가 나오면 다른 터미널에서 붙입니다. 이 줄이 없으면 GDB가 아니라 OpenOCD의 오류부터 봅니다.
 
-## GDB로 연결
-
-```bash
-arm-none-eabi-gdb firmware.elf
-
+```text
+$ arm-none-eabi-gdb firmware.elf
 (gdb) target extended-remote :3333
 (gdb) monitor reset halt
-(gdb) info registers
-(gdb) x/4wx 0x20000000
+(gdb) compare-sections -r
 (gdb) continue
 ```
 
-`monitor` 뒤 문자열은 접속한 server가 해석합니다. OpenOCD의 `reset halt`와 QEMU의 `system_reset`은 같은 명령이 아닙니다. 연결을 확인한 뒤 의도적으로 firmware를 바꾸려는 경우에만 `load`를 따로 실행합니다. 그 외는 일반 gdb 명령입니다. `load`는 ELF의 로드 대상 section을 ELF에 적힌 주소에 씁니다(GDB 설명서 *Target Commands*). OpenOCD가 memory map으로 flash 영역을 알려 주면 그 부분은 flash에 기록됩니다(OpenOCD *GDB and OpenOCD*).
+`monitor` 뒤의 문장은 GDB가 해석하지 않고 서버에 그대로 넘깁니다. `reset halt`는 OpenOCD의 명령이라 다른 서버에서는 다를 수 있습니다. 나머지는 GDB의 명령입니다.
 
-## 핵심 명령 모음
+`compare-sections -r`은 ELF의 읽기 전용 내용과 칩의 Flash가 같은지 비교합니다. 새로 빌드하고 굽지 않았다면 여기서 `MIS-MATCHED`가 나옵니다. 이 상태로 디버깅하면 변수의 주소도 줄 번호도 모두 다른 펌웨어의 것입니다.
 
-GDB 명령 요약입니다. 오른쪽 열은 같은 일을 하는 LLDB 명령입니다.
+> ⚠️ `load`는 ELF를 칩의 Flash에 굽는 명령입니다. 문제가 재현되는 펌웨어를 지우지 않도록, 새로 굽기로 정했을 때만 실행합니다.
 
-| GDB | 하는 일 | LLDB |
-| --- | --- | --- |
-| `break main` / `break uart.c:42` | 함수·줄에 breakpoint | `breakpoint set -n main` / `breakpoint set -f uart.c -l 42` |
-| `watch g_counter` | 값이 바뀌는 쓰기에서 정지 | `watchpoint set expression -w modify -- &g_counter` |
-| `rwatch` / `awatch` | 읽기 / 읽기·쓰기 watchpoint | `-w read` / `-w read_write` |
-| `step` / `next` / `stepi` / `nexti` | 줄·명령 단위 실행 | `step` / `next` / `si` / `ni` |
-| `print/x g_status` | 16진 출력 | `p/x g_status` |
-| `x/16x 0x20000000` | 메모리 dump | `memory read -s4 -fx -c16 0x20000000` |
-| `info registers` | 레지스터 | `register read` |
-| `backtrace` / `frame 3` | 호출 스택 | `bt` / `frame select 3` |
+### pyOCD를 쓸 때
 
+pyOCD도 같은 포트에 GDB 서버를 엽니다. 서버만 바뀌고 `target extended-remote :3333`은 그대로입니다. STM32F407은 pyOCD 0.36.0에 내장되어 있지 않아 칩 정보를 먼저 설치합니다.
 
-`step`은 함수 안으로 들어가고 `next`는 호출을 한 줄로 넘깁니다. `stepi`/`nexti`는 명령 단위입니다.
+```bash
+pip install pyocd
+pyocd pack find stm32f407           # exact part names
+pyocd pack install stm32f407vg
+pyocd gdbserver --target stm32f407vg
+```
 
-## Watchpoint — 메모리 오염 잡기
+Python에서 프로브를 직접 다루려면 [pyOCD의 API 예제](https://github.com/pyocd/pyOCD/blob/v0.36.0/docs/api_examples.md)를 봅니다. J-Link GDB Server로 붙는 방법과 RSP 패킷은 [GDB 원격 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging)에 있습니다.
 
-8바이트 버퍼 바로 뒤에 카운터가 있고, 길이 검사 없는 복사가 그 카운터를 덮는 프로그램을 만들어 돌렸습니다.
+## 범인을 찾습니다
 
-```c
-// watch_bug.c — intentionally invalid subobject indexing, for debugger demonstration
+처음의 증상을 작은 프로그램으로 만들었습니다. 8바이트 버퍼 바로 뒤에 `user_count`가 있고, 복사 함수는 길이를 확인하지 않습니다.
+
+```c title="wp.c"
 #include <stdint.h>
 #include <stddef.h>
 void pr(const char *, ...);
@@ -102,24 +102,9 @@ int main(void) {
 }
 ```
 
-위 코드는 C에서 undefined behavior인 배열 경계 초과의 실패 예제입니다. Struct의 실제 배치·compiler·최적화에 따라 결과가 달라지므로 아래 값을 보편적인 C 동작으로 기대하지 않습니다. 올바른 경로는 길이를 검사한 뒤 복사합니다.
+그냥 실행하면 `user_count = 1879048197 (0x70000005)`가 나옵니다. 배열의 끝을 넘어 쓰는 것은 C에서 정의되지 않은 동작입니다. 컴파일러나 최적화 수준이 달라지면 결과도 달라질 수 있습니다.
 
-```c
-// watch_fixed.c — reject oversize input before reading or writing
-#include <stdbool.h>
-#include <stdint.h>
-#include <stddef.h>
-#include <string.h>
-struct session { uint8_t rx_buf[8]; uint32_t user_count; };
-struct session g_sess = { .user_count = 5 };
-bool process_input(const uint8_t *data, size_t len) {
-    if (len > sizeof g_sess.rx_buf || (data == NULL && len != 0)) return false;
-    if (len != 0) memcpy(g_sess.rx_buf, data, len);
-    return true;
-}
-```
-
-기존 semihosting 출력 하네스(1-03에서 쓴 `pr()`·startup)로 `-O0` 빌드해 QEMU 11.1.3 `netduinoplus2`에서 그냥 돌리면 `user_count = 1879048197 (0x70000005)`가 찍힙니다. 이번에는 `-S -gdb tcp:127.0.0.1:3342`로 QEMU를 멈춘 채 띄우고 LLDB(lldb-2103.0.34.407)를 붙여 watchpoint를 걸었습니다.
+부팅 코드와 출력 함수 `pr()`을 더해 `-O0`으로 빌드했습니다. 필요한 파일은 [이 절의 끝](#실험에-쓸-파일)에 있습니다. QEMU 11.1.3을 멈춘 채로 띄우고 LLDB(lldb-2103.0.34.407)를 붙여 `user_count`의 4바이트에 watchpoint를 겁니다.
 
 ```bash
 qemu-system-arm -M netduinoplus2 -nographic -semihosting-config enable=on,target=native \
@@ -130,7 +115,7 @@ lldb --batch -o "target create wp.elf" -o "gdb-remote 3342" \
   -o "continue" -o "frame variable i" -o "continue" -o "frame variable i" -o "bt"
 ```
 
-출력에서 각 정지의 값 변화와 위치만 추렸습니다.
+출력에서 값과 위치만 추렸습니다.
 
 ```text
 old value: 0x00000000
@@ -151,99 +136,338 @@ new value: 0x70000005
 (int) i = 11
 ```
 
-세 가지가 보입니다. 첫 정지는 버그가 아니라 startup 코드가 `.data` 초깃값 5를 복사하는 순간입니다. 두 번째부터는 `len=12`로 불린 `process_input`이 i = 8~11에서 카운터 바이트를 하나씩 덮는데, 0x05·0x00·0x00을 쓰는 세 번은 값이 그대로라 old와 new가 같습니다. LLDB의 `-w write`는 값과 상관없이 *쓰기*마다 멈추므로 이 세 번도 잡힙니다. 마지막 0x70이 들어간 순간 값이 0x70000005가 되고, `bt`는 `main`의 두 번째 호출(wp.c:19)을 가리킵니다. 정지 PC 0x08000372는 `strb r2, [r3, #0]`(0x08000370) 바로 다음 명령이므로, QEMU는 쓰기가 끝난 다음 명령에서 멈춥니다.
-
-GDB의 `watch`는 이와 다릅니다. GDB 16.3 설명서는 `watch`가 식에 값이 쓰이고 *그 값이 바뀔 때* 멈춘다고 적습니다. LLDB에서 같은 동작인 `-w modify`로 다시 돌리면 `.data` 초기화 다음 정지가 곧바로 i = 11, `old value: 0x00000005` → `new value: 0x70000005`입니다. 같은 값을 덮어쓰는 세 번은 건너뜁니다. 값이 그대로인 쓰기까지 잡아야 하는지에 따라 둘을 고릅니다.
-
-하드웨어 watchpoint 수는 칩마다 고정되어 있습니다. Cortex-M4 TRM(DDI 0439B) 8장은 debug 옵션으로 breakpoint unit(literal comparator 2개 + instruction comparator 6개, 또는 instruction comparator 2개)과 watchpoint unit(watchpoint 1개 또는 4개)을 둘 수 있다고 적습니다. 그래서 같은 M4라도 칩에 따라 watchpoint가 1개뿐일 수 있습니다. GDB에 이 한도를 알려 주는 설정은 아래 「Hardware breakpoint 부족」에 있습니다.
-
-일반 GDB `watch`의 값 변경 의미와 실제 RSP watchpoint 종류는 [GDB 공식 설명](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html)을 확인합니다. QEMU가 제공하는 comparator 개수·정지 시점이 실물 DWT/FPB의 제한까지 재현한다고 가정하지 않습니다.
-
-## .gdbinit으로 반복 작업 자동화
-
-GDB는 시작할 때 홈 디렉터리의 `~/.gdbinit`과 현재 디렉터리의 `.gdbinit`을 읽습니다. 다만 GDB 16.3 설명서 *Init File in the Current Directory*에 따르면 현재 디렉터리의 `.gdbinit`은 `auto-load safe-path`에 그 디렉터리가 들어 있어야 읽힙니다. 프로젝트 `.gdbinit`이 무시되면 `add-auto-load-safe-path /path/to/project`를 `~/.gdbinit`에 넣습니다.
+보드에서 GDB로 할 때는 다음 순서입니다. GDB 매뉴얼을 따라 적은 것이고, 이 순서로 실행한 출력은 아닙니다.
 
 ```text
-# ~/.gdbinit
-set history save on
-set history size 10000
-set print pretty on
-set print array on
+(gdb) break main
+(gdb) continue
+(gdb) watch g_sess.user_count
+(gdb) continue
+(gdb) x/8i $pc-12
+(gdb) backtrace
+```
+
+### 첫 번째 정지는 범인이 아닙니다
+
+0이 5로 바뀐 것은 startup 코드가 전역 변수의 초깃값을 복사한 순간입니다. 리셋 직후에 watchpoint를 걸면 이런 정상적인 쓰기부터 잡힙니다. `main`에 breakpoint를 걸고 그곳까지 간 다음 watchpoint를 걸면 건너뜁니다.
+
+### 값이 그대로인 쓰기가 세 번 있습니다
+
+두 번째부터는 `len=12`로 불린 `process_input()`입니다. `i`가 8, 9, 10일 때 쓴 바이트는 0x05, 0x00, 0x00입니다. 원래 값과 같아서 `user_count`는 5 그대로입니다. `i`가 11일 때 0x70이 들어가며 값이 튑니다. 값만 지켜봤다면 넘침이 11에서 시작된 것으로 보이지만, 실제로는 **8부터 이미 남의 자리에 쓰고 있었습니다.**
+
+LLDB의 `-w write`는 값과 상관없이 쓸 때마다 멈춥니다. **GDB의 `watch`는 값이 바뀌었을 때만 멈춥니다.** LLDB의 `-w modify`가 이와 같고, 이것으로 다시 실행하니 초기화 다음 정지가 곧바로 `i = 11`이었습니다. GDB에서 값이 같은 쓰기까지 보려면 읽기와 쓰기에 모두 멈추는 `awatch`를 씁니다.
+
+### 멈춘 곳은 쓴 명령보다 뒤입니다
+
+출력에는 `wp.c:12:31`에서 멈췄다고 나옵니다. 12행 31열은 `for` 문의 `i++`입니다. 여기서 `user_count`에 쓸 리는 없습니다. 멈춘 주소 바로 앞의 명령을 보면 답이 나옵니다.
+
+```text
+ 8000370:	strb	r2, [r3, #0]      # wp.c:13  g_sess.rx_buf[i] = data[i]
+ 8000372:	ldr	r3, [r7, #12]     # wp.c:12  i++   <- stopped here
+```
+
+watchpoint는 쓰기가 끝난 뒤에 걸립니다. ARMv7-M 구조는 멈춘 위치가 **쓴 명령보다 뒤**라고만 정하고, 몇 명령 뒤인지는 칩에 맡깁니다. 여기에 GDB가 멈춘 뒤 한 명령을 더 실행해서 [두 명령 뒤가 보이는 경우](https://interrupt.nordicsemi.com/blog/cortex-m-watchpoints)도 있습니다. 쓰기 바로 다음에 함수가 끝나면 호출한 쪽의 줄이 나올 수도 있습니다. 그래서 줄 번호를 믿기 전에 `x/8i $pc-12`로 앞의 명령들을 펼쳐 `str` 계열을 찾습니다. Thumb 명령은 2바이트와 4바이트가 섞여 있어 시작 주소가 어긋나면 첫 줄이 이상하게 풀립니다. 이때는 함수 전체를 `disassemble`로 봅니다.
+
+### 부른 쪽까지 올라갑니다
+
+`bt`의 두 번째 줄은 `main()`의 19행, `process_input(pkt, 12)`였습니다. 버퍼는 8바이트인데 12를 넘겼습니다. 고칠 곳은 `user_count`가 아니라 길이를 확인하지 않은 복사입니다.
+
+```c
+#include <stdbool.h>
+#include <string.h>
+
+bool process_input(const uint8_t *data, size_t len)
+{
+    if (len > sizeof g_sess.rx_buf || (data == NULL && len != 0)) return false;
+    if (len != 0) memcpy(g_sess.rx_buf, data, len);
+    return true;
+}
+```
+
+고친 뒤에는 같은 입력으로 watchpoint를 다시 겁니다. 초기화 말고는 멈추지 않아야 합니다.
+
+### 실험에 쓸 파일
+
+`wp.c`를 QEMU에서 돌리려면 부팅 코드, 출력 함수, 링커 스크립트가 더 필요합니다. 아래 세 파일이면 빌드됩니다. 위 출력을 만든 파일과 똑같지는 않아서 주소와 `startup.c`의 줄 번호는 다르게 나옵니다. 이 묶음은 빌드까지만 확인했습니다.
+
+<details>
+<summary><code>startup.c</code>, <code>sh.c</code>, <code>link.ld</code> — 부팅, 출력, 메모리 배치</summary>
+
+```c title="startup.c"
+#include <stdint.h>
+extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
+int main(void);
+void sh_exit(int code);
+
+void Reset_Handler(void)
+{
+    uint32_t *s = &_sidata;
+    for (uint32_t *d = &_sdata; d < &_edata; ) *d++ = *s++;
+    for (uint32_t *d = &_sbss; d < &_ebss; ) *d++ = 0;
+    sh_exit(main());
+}
+
+void Default_Handler(void) { for (;;) { } }
+#define WEAK __attribute__((weak, alias("Default_Handler")))
+void HardFault_Handler(void) WEAK;
+void EXTI0_IRQHandler(void) WEAK;
+void EXTI1_IRQHandler(void) WEAK;
+
+__attribute__((section(".vectors"), used))
+void (*const vectors[16 + 8])(void) = {
+    [0] = (void (*)(void))&_estack,
+    [1] = Reset_Handler,
+    [2] = Default_Handler,
+    [3] = HardFault_Handler,
+    [4 ... 21] = Default_Handler,
+    [16 + 6] = EXTI0_IRQHandler,      /* IRQ 6 on STM32F4 */
+    [16 + 7] = EXTI1_IRQHandler,
+};
+```
+
+`sh.c`는 semihosting을 씁니다. 펌웨어가 `bkpt 0xab`에서 멈추면 QEMU나 디버거가 대신 글자를 찍어 주는 방식입니다.
+
+```c title="sh.c"
+#include <stdarg.h>
+#include <stdint.h>
+
+/* Semihosting: the debugger or QEMU serves the request at BKPT 0xAB. */
+static int sh(int op, const void *arg)
+{
+    register int r0 __asm("r0") = op;
+    register const void *r1 __asm("r1") = arg;
+    __asm volatile("bkpt 0xab" : "+r"(r0) : "r"(r1) : "memory");
+    return r0;
+}
+
+void sh_exit(int code)
+{
+    uint32_t arg[2] = { 0x20026u, (uint32_t)code };   /* ADP_Stopped_ApplicationExit */
+    sh(0x20, arg);                                    /* SYS_EXIT_EXTENDED */
+    for (;;) { }
+}
+
+/* %d, %u and %x, with optional zero padding such as %08x */
+void pr(const char *f, ...)
+{
+    char out[256];
+    unsigned n = 0;
+    va_list ap;
+    va_start(ap, f);
+    for (; *f && n < sizeof out - 1; f++) {
+        if (*f != '%') { out[n++] = *f; continue; }
+        unsigned width = 0;
+        while (*++f >= '0' && *f <= '9') width = width * 10 + (unsigned)(*f - '0');
+        unsigned x = va_arg(ap, unsigned), base = *f == 'x' ? 16 : 10, k = 0;
+        char tmp[16];
+        if (*f == 'd' && (int)x < 0) { out[n++] = '-'; x = 0u - x; }
+        do { tmp[k++] = "0123456789abcdef"[x % base]; x /= base; } while (x);
+        while (k < width && k < sizeof tmp) tmp[k++] = '0';
+        while (k && n < sizeof out - 1) out[n++] = tmp[--k];
+    }
+    out[n] = 0;
+    va_end(ap);
+    sh(0x04, out);                                    /* SYS_WRITE0 */
+}
+```
+
+```text
+ENTRY(Reset_Handler)
+MEMORY
+{
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 1M     /* mps2-an386: 0x00000000 */
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
+}
+SECTIONS
+{
+    .text : { KEEP(*(.vectors)) *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
+    .data : { . = ALIGN(4); _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
+    _sidata = LOADADDR(.data);
+    .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
+    .noinit (NOLOAD) : { . = ALIGN(4); *(.noinit*) } > RAM
+    __ram_start__ = ORIGIN(RAM);
+    __ram_end__ = ORIGIN(RAM) + LENGTH(RAM);
+    _estack = __ram_end__;
+}
+```
+
+</details>
+
+```bash
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O0 -g -ffreestanding -nostdlib -Wall \
+  -T link.ld startup.c sh.c wp.c -lgcc -o wp.elf
+```
+
+## 정상적으로도 자주 바뀌는 변수라면
+
+실제 `user_count`는 접속할 때마다 바뀝니다. 그때마다 멈추면 범인까지 가기 어렵습니다. 말이 안 되는 값을 조건으로 겁니다.
+
+```text
+(gdb) watch g_sess.user_count if g_sess.user_count > 1000
+```
+
+어떤 값이 이상한지 모르면 멈추지 말고 기록하게 합니다. 멈출 때마다 위치와 값을 찍고 계속 실행합니다.
+
+```text
+(gdb) watch g_sess.user_count
+(gdb) commands
+> silent
+> printf "pc=0x%08x lr=0x%08x count=%u\n", $pc, $lr, g_sess.user_count
+> continue
+> end
+```
+
+나온 `pc`는 `arm-none-eabi-addr2line -f -e firmware.elf <주소>`로 함수 이름을 찾습니다. `pc`는 쓴 명령보다 뒤이므로, 함수의 끝에서 썼다면 부른 쪽의 이름이 나올 수 있습니다. `lr`은 부른 쪽을 짐작하는 단서입니다. 그 함수가 다른 함수를 부른 뒤라면 `lr`이 바뀌어 있으므로, 정확히 보려면 `commands`에 `backtrace`를 넣습니다. 정상적인 쓰기와 다른 함수가 섞여 있는지 봅니다.
+
+두 방법 모두 **코어를 쓰기마다 멈췄다가 다시 돌립니다.** 비교기는 주소만 보고, 조건은 멈춘 뒤 GDB가 계산하기 때문입니다. 초당 수천 번 바뀌는 변수라면 실행이 눈에 띄게 느려지고, 타이밍에 따라 생기는 버그는 사라질 수도 있습니다. 그럴 때는 `watch` 대신 [10-08](/blog/embedded/modern-recipes/part10-08-memory-corruption)의 방법으로 **같은 구조체 안에서** 버퍼와 변수 사이에 감시값을 두고 어느 구간에서 깨지는지 좁힙니다.
+
+## 범인이 안 잡힐 때
+
+값은 바뀌었는데 watchpoint가 한 번도 걸리지 않았다면 다음 순서로 봅니다.
+
+| 확인할 것 | 보는 방법 | 원인 |
+| --- | --- | --- |
+| 정말 하드웨어 watchpoint인가 | `watch`의 답이 `Hardware watchpoint 2:`인지 | `Hardware`가 없으면 GDB가 한 명령씩 실행하며 비교함. 수백 배 느림 |
+| 등록에 성공했나 | `continue` 뒤 `Could not insert` 경고 | 비교기를 다 썼거나, 감시할 크기가 2의 거듭제곱이 아니거나, 주소가 그 크기로 정렬되지 않음 |
+| 주소가 맞나 | `compare-sections -r`, `print &g_sess.user_count` | 칩의 펌웨어와 ELF가 다름 |
+| 지역 변수인가 | `Watchpoint 2 deleted` 메시지 | 함수가 끝나며 함께 지워짐. `watch -l`로 주소에 검. 주소만 안다면 `watch *(unsigned int *)0x20001234` |
+| DMA가 쓰는가 | 근처에 DMA 버퍼가 있는지 | 비교기는 코어 안에 있어 DMA의 쓰기는 못 볼 것으로 추정 |
+
+마지막 줄이 가장 헷갈립니다. DWT는 코어가 실행한 명령의 접근을 비교합니다. STM32F407의 DMA는 코어와 나란히 버스에 붙은 별도의 장치라서, DMA가 버퍼의 끝을 넘어 `user_count`를 덮으면 watchpoint는 조용한데 값만 바뀔 것입니다. 이것은 Arm의 DWT 설명과 STM32F407의 버스 구조를 합쳐 추론한 것이며, 보드에서 재 본 결과는 아닙니다.
+
+앞의 네 줄을 모두 확인했는데도 조용하다면 이것이 단서가 됩니다. **코어가 쓴 것이 아닐 가능성이 크므로** ELF의 심볼 표에서 바로 앞에 어떤 버퍼가 있는지 찾습니다. 심볼 표에는 구조체의 멤버가 나오지 않으므로 `user_count`가 아니라 구조체 변수 `g_sess`로 찾습니다. 구조체 안의 순서는 GDB의 `ptype /o struct session`으로 봅니다.
+
+```bash
+arm-none-eabi-nm -n firmware.elf | grep -B3 -A1 g_sess
+```
+
+앞에 DMA 버퍼가 있으면 그 스트림을 잠시 꺼 봅니다. 값이 더는 망가지지 않으면 전송 개수와 데이터 폭을 버퍼의 크기와 대조합니다. 폭이 32비트인데 개수에 바이트 수를 넣으면 네 배를 씁니다. DMA 설정은 [4-10](/blog/embedded/modern-recipes/part4-10-dma-basics)에 있습니다.
+
+칩의 비교기 개수는 OpenOCD가 붙을 때 `target has 6 breakpoints, 4 watchpoints`처럼 알려 줍니다. GDB는 이 수를 스스로 알지 못하므로, 로그에 나온 값을 적어 줍니다.
+
+```text
+(gdb) set remote hardware-breakpoint-limit 6
+(gdb) set remote hardware-watchpoint-limit 4
+```
+
+breakpoint도 Flash에서는 하드웨어를 씁니다. Cortex-M4의 명령 비교기는 여섯 개이거나 두 개라서, 안 쓰는 breakpoint를 지우지 않으면 새 것을 걸지 못합니다.
+
+## 멈추고 싶은 줄에 안 멈출 때
+
+`-O2`로 빌드하면 소스에는 있는데 명령은 없는 줄이 생깁니다. 다음 함수를 `arm-none-eabi-gcc` 16.2.0으로 빌드해 줄마다 명령이 있는지 봤습니다.
+
+```c title="opt.c"
+unsigned compute(unsigned x) {
+    unsigned a = x * 2u;
+    unsigned b = a + 1u;
+    return b;
+}
+```
+
+```text
+$ arm-none-eabi-objdump -d -l opt_O2.o
+opt.c:2
+   0:	lsls	r0, r0, #1
+opt.c:5
+   2:	adds	r0, #1
+   4:	bx	lr
+```
+
+`-O0`에서는 다섯 줄 모두 명령이 있지만 `-O2`에는 2행과 5행뿐입니다. `-Og`도 이 함수에서는 같았습니다. 3행에 breakpoint를 걸면 디버거마다 다르게 답합니다. GDB 15.2는 3행에 걸었다고 하지만 주소는 2행의 0x0입니다. LLDB는 명령이 있는 다음 줄인 5행으로 옮깁니다. 어느 쪽도 고장은 아니지만, 멈췄을 때 `b`가 계산된 뒤라고 믿으면 안 됩니다.
+
+줄이 어느 주소에 해당하는지는 GDB의 `info line opt.c:3`으로 확인합니다. 명령이 없는 줄이면 `contains no code`라고 알려 줍니다. 한 줄씩 따라가야 한다면 그 파일만 `-O0`으로 빌드합니다. 다만 최적화를 끄면 변수의 배치와 타이밍이 바뀌어 증상이 사라질 수 있습니다. watchpoint는 줄이 아니라 주소를 보므로 **문제가 재현되는 `-O2` 빌드에 그대로** 쓸 수 있습니다.
+
+## 자주 쓰는 명령
+
+위에서 쓴 것까지 포함해 GDB와 LLDB의 명령을 나란히 적었습니다.
+
+| GDB | 하는 일 | LLDB |
+| --- | --- | --- |
+| `break main` / `break uart.c:42` | 함수·줄에 breakpoint | `breakpoint set -n main` / `breakpoint set -f uart.c -l 42` |
+| `watch g_counter` | 값이 바뀌는 쓰기에서 정지 | `watchpoint set expression -w modify -- &g_counter` |
+| `rwatch` / `awatch` | 읽기 / 읽기·쓰기 watchpoint | `-w read` / `-w read_write` |
+| `step` / `next` / `stepi` / `nexti` | 줄·명령 단위 실행 | `step` / `next` / `si` / `ni` |
+| `print/x g_status` | 16진 출력 | `p/x g_status` |
+| `x/16x 0x20000000` | 메모리 dump | `memory read -s4 -fx -c16 0x20000000` |
+| `info registers` | 레지스터 | `register read` |
+| `backtrace` / `frame 3` | 호출 스택 | `bt` / `frame select 3` |
+
+`step`은 부르는 함수 안으로 들어가고, `next`는 함수 호출을 한 줄로 지나갑니다. `stepi`와 `nexti`는 명령 하나씩 움직입니다.
+
+`backtrace`가 엉뚱한 주소를 보이거나 중간에 끊기면 스택이 덮였을 수 있습니다. GDB는 스택에 저장된 복귀 주소를 따라 올라가기 때문입니다. 스택의 끝을 지키는 방법은 [10-08](/blog/embedded/modern-recipes/part10-08-memory-corruption)에 있습니다.
+
+## 붙인 다음에 더할 것
+
+모두 필요한 설정은 아닙니다. 지금 불편한 것부터 골라 더합니다.
+
+### 매번 치는 명령은 `.gdbinit`에
+
+`.gdbinit`은 GDB가 시작할 때 읽는 파일입니다. 여러 명령을 `define`으로 묶어 이름을 붙일 수 있습니다.
+
+```text
 set confirm off
+set print pretty on
+set history save on
 
 define connect_target
     target extended-remote :3333
     monitor reset halt
+    compare-sections -r
 end
 
 define dump_regs
-    printf "PSR  = 0x%08x\n", $xPSR
+    printf "PC   = 0x%08x\n", $pc
+    printf "LR   = 0x%08x\n", $lr
     printf "MSP  = 0x%08x\n", $msp
     printf "PSP  = 0x%08x\n", $psp
-    printf "PC   = 0x%08x\n", $pc
-    printf "CFSR = 0x%08x\n", *(uint32_t*)0xE000ED28
+    printf "CFSR = 0x%08x\n", *(unsigned int *)0xE000ED28
 end
 ```
 
-`connect_target`은 연결과 halt까지만 합니다. Firmware 변경과 실행 재개는 별도 명령으로 결정합니다. 검증 스크립트에서는 사용자 전역 .gdbinit을 변경하지 않고 `gdb -nx -batch -x commands.gdb`처럼 명시 파일을 사용합니다. `dump_regs`의 0xE000ED28은 CFSR(Configurable Fault Status Register) 주소이고, 해석은 [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에 있습니다. `$xPSR`·`$msp`·`$psp` 같은 레지스터 이름은 GDB 서버가 보내는 target description에 그 이름으로 있어야 씁니다. OpenOCD v0.12.0은 `src/target/armv7m.c`에서 이 레지스터를 `xPSR`로 부르고, GDB는 이름의 대소문자를 구분합니다. 이후 master는 같은 파일에서 `xpsr`로 바꿨으므로, 사용하는 OpenOCD의 target description 이름을 확인합니다.
+`connect_target`에는 `load`를 넣지 않았습니다. 붙을 때마다 펌웨어를 덮어쓰지 않기 위해서입니다. CFSR(Configurable Fault Status Register)은 HardFault의 원인을 담는 레지스터이고 읽는 법은 [10-04](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에 있습니다.
 
-## RTOS Awareness
+프로젝트 폴더에 둔 `.gdbinit`은 그냥은 읽히지 않습니다. 홈 폴더의 `~/.gdbinit`에 `add-auto-load-safe-path /path/to/project`를 넣어 허용합니다. `dump_regs`에 상태 레지스터도 넣으려면 이름을 확인합니다. OpenOCD 0.12.0에서는 `$xPSR`이고 그 뒤의 개발 버전에서는 `$xpsr`입니다. GDB는 대소문자를 구분합니다.
 
-OpenOCD 설명서 20.6절 *RTOS Support*에 따르면 OpenOCD는 RTOS의 task를 GDB thread로 보여 줄 수 있고, 기본은 꺼져 있어 target에 `-rtos`를 줘야 켜집니다.
+### RTOS의 태스크를 스레드로
+
+RTOS를 쓰면 `backtrace`는 지금 실행 중인 태스크만 보여 줍니다. OpenOCD에 다음 설정을 더하면 모든 태스크가 스레드로 보입니다. 기본은 꺼져 있습니다.
 
 ```text
-# OpenOCD 설정에 추가 (auto면 자동 탐지)
-$_TARGETNAME configure -rtos FreeRTOS
+$_TARGETNAME configure -rtos auto
 ```
 
-같은 절이 적는 지원 목록은 eCos, ThreadX, FreeRTOS, linux, ChibiOS, embKernel, mqx, uCOS-III, nuttx, RIOT, hwthread, Zephyr, rtkernel입니다. OpenOCD가 RTOS를 찾으려면 그 RTOS가 정해진 심볼(FreeRTOS라면 task 목록 변수들)을 export해야 하고, 목록은 같은 절에 있습니다. 켜진 뒤에는 GDB의 `info threads`로 task 목록을, `thread N` + `backtrace`로 각 task의 스택을 봅니다.
+`info threads`로 태스크를 보고, `thread 3`과 `backtrace`로 그 태스크가 어디서 기다리는지 봅니다. FreeRTOS라면 정해진 심볼이 ELF에 있어야 합니다. 필요한 심볼과 안 될 때 볼 곳은 [Embedded Debugging 7장](/blog/tools/debugging/embedded/chapter07-rtos-troubleshooting)에 있습니다.
 
-## pyOCD — Python 친화 대안
+### 주변장치 레지스터를 이름으로
+
+SVD(System View Description)는 칩의 레지스터 이름과 주소를 적은 파일입니다. GDB에서는 [PyCortexMDebug](https://github.com/bnahill/PyCortexMDebug)로 읽습니다. 이 확장은 Python을 지원하는 GDB가 필요합니다.
+
+```text
+(gdb) source /path/to/gdb.py
+(gdb) svd_load STM32F407.svd
+(gdb) svd USART1 SR
+```
+
+읽기만 해도 값이 바뀌는 레지스터에 주의합니다. USART의 `DR`을 디버거로 읽으면 펌웨어가 읽을 바이트를 가져가 버립니다.
+
+### 멈추지 않고 출력 보기
+
+SWO(Serial Wire Output)는 핀 하나로 로그를 내보내는 기능입니다. OpenOCD에서는 이 신호를 만드는 TPIU(Trace Port Interface Unit)를 설정합니다.
 
 ```bash
-pip install pyocd
-pyocd pack install stm32f407vg      # 내장 target이 아니면 CMSIS-Pack 설치
-pyocd gdbserver --target stm32f407vg
-
-# 별도 터미널
-arm-none-eabi-gdb firmware.elf
-(gdb) target extended-remote :3333
-```
-
-pyOCD v0.36.0의 내장 target 목록에 STM32F407이 없으므로, 문서 *target_support.md*대로 `pyocd pack install`로 그 부품의 CMSIS-Pack을 먼저 설치합니다. 정확한 target 이름은 `pyocd pack find stm32f407`로 확인합니다. pyOCD는 같은 기능을 Python API로도 제공합니다.
-
-pyOCD v0.36.0 `docs/api_examples.md`의 예를 줄인 것입니다. flash 쓰기는 `FileProgrammer`가 하며 ELF는 section 주소를 포함합니다. Raw .bin은 loader의 default와 target map에 의존하므로 사용할 때 base_address를 명시·확인합니다. 아래 기본 경로는 firmware를 쓰거나 자동 resume하지 않습니다.
-
-```python
-from pyocd.core.helpers import ConnectHelper
-from pyocd.flash.file_programmer import FileProgrammer
-
-session = ConnectHelper.session_with_chosen_probe()
-if session is None:
-    raise RuntimeError("no debug probe selected")
-with session:
-    target = session.board.target
-    target.reset_and_halt()
-    print("pc: 0x%X" % target.read_core_register("pc"))
-    # Explicit programming, when intended: FileProgrammer(session).program("firmware.elf")
-```
-
-## SWO / RTT viewer 통합
-
-OpenOCD v0.12의 SWO 설정은 `tpiu` 객체로 합니다. 설명서 16.6.3절의 STM32L152 예를 STM32F4에 맞게 옮기면 다음과 같습니다. `-traceclk`는 필수이고 Cortex-M3/M4에서는 보통 HCLK와 같으며, `-output :port`를 주면 OpenOCD가 그 TCP 포트로 trace를 내보냅니다. ITM stimulus port 0은 target을 만들 때 자동으로 켜집니다(16.6.4절 `itm port`).
-
-```bash
-openocd -f interface/stlink.cfg -c "transport select swd" -f target/stm32f4x.cfg \
+openocd -f interface/stlink.cfg -c "transport select hla_swd" -f target/stm32f4x.cfg \
   -c "stm32f4x.tpiu configure -protocol uart -output :3344" \
   -c "stm32f4x.tpiu configure -traceclk 168000000 -pin-freq 2000000" \
   -c "stm32f4x.tpiu enable"
 ```
 
-`-traceclk 168000000`은 1-02의 168 MHz 설정을 가정한 값입니다. 받은 바이트는 ITM 패킷이므로 그대로 텍스트가 아닙니다. 설명서의 예는 `itmdump`로 디코드합니다. SEGGER J-Link를 쓴다면 RTT가 SWO 핀 없이 RAM 버퍼로 같은 일을 하고, J-Link RTT Client가 그 출력을 받습니다. SEGGER *J-Link RTT Client* 문서에 따르면 이 클라이언트는 J-Link Commander나 J-Link GDB Server처럼 debug 연결을 열고 있는 도구가 있어야 동작합니다.
+펌웨어는 CMSIS의 `ITM_SendChar()`로 글자를 씁니다. 이 함수가 쓰는 ITM(Instrumentation Trace Macrocell) 0번 포트는 OpenOCD가 자동으로 켭니다. `-traceclk`에는 실제 코어 클록을 넣습니다. 위 값은 168 MHz로 설정한 경우입니다. 다르면 전송 속도가 어긋나 글자가 깨집니다. 3344번 포트로 나오는 바이트는 ITM 패킷이므로 `itmdump`로 풀어야 글자가 됩니다.
 
-## VS Code 통합
+J-Link가 있다면 RTT(Real-Time Transfer)도 쓸 수 있습니다. 핀을 쓰지 않고 RAM의 버퍼를 프로브가 읽어 갑니다. 방법별 차이는 [Embedded Debugging 6장](/blog/tools/debugging/embedded/chapter06-trace)에서 비교합니다.
 
-`.vscode/launch.json`:
+### VS Code에서
+
+cortex-debug 확장은 OpenOCD와 GDB를 대신 띄워 줍니다. 설정은 터미널에서 쓴 것과 같습니다.
 
 ```json
 {
@@ -263,24 +487,18 @@ openocd -f interface/stlink.cfg -c "transport select swd" -f target/stm32f4x.cfg
 }
 ```
 
-`servertype`은 jlink·openocd·pyocd·stlink·qemu 등 GDB 서버 종류, `configFiles`는 OpenOCD `-f` 파일, `executable`은 심볼을 읽을 ELF입니다. `svdFile`은 cortex-debug 문서에 따르면 `mcu-debug.peripheral-viewer` 확장의 XPERIPHERALS 창이 쓰는 SVD 파일입니다(*debug_attributes.md*).
+`servertype`에 `pyocd`나 `jlink`를 넣어 서버를 바꿀 수 있습니다. `svdFile`은 레지스터 창이 읽는 파일입니다. 터미널에서는 되는데 편집기에서 안 되는 경우는 [GDB 프런트엔드 비교](/blog/tools/debugging/gdb-extension/chapter06-frontends)에서 가립니다.
 
-## SVD로 peripheral 보기
+### 굽고 확인하기를 스크립트로
 
-GDB 안에서는 PyCortexMDebug가 같은 일을 합니다. 저장소 README에 따르면 `svd_load`로 SVD를 읽고, `svd 주변장치`로 그 주변장치의 레지스터를, `svd 주변장치 레지스터`로 필드를 출력합니다.
+버그를 고친 뒤에는 같은 시험을 자동으로 반복합니다. 아래 스크립트는 OpenOCD가 준비될 때까지 기다리고, 코어를 멈추고 펌웨어를 굽습니다. 그다음 UART에 쌓인 글자를 버리고 리셋합니다. 새 펌웨어가 `ALL PASS` 한 줄을 내보내야 성공입니다.
 
-```text
-(gdb) source /path/to/gdb.py
-(gdb) svd_load STM32F407.svd
-(gdb) svd USART1
-(gdb) svd USART1 SR
-```
+순서와 명령을 넘기는 방식이 모두 중요합니다. UART를 먼저 비우면 아직 돌고 있던 옛 펌웨어의 `ALL PASS`를 새 결과로 착각합니다. GDB 명령을 `-ex`로 여러 개 넘기면 `load`가 실패해도 다음 명령으로 넘어가고, 마지막 명령이 성공하면 종료 코드는 0입니다. 그래서 명령을 파일에 적어 `-x`로 넘깁니다. 이때는 첫 오류에서 멈춥니다.
 
-주소를 외우는 대신 레지스터와 필드 이름으로 읽게 됩니다. 실행하지 않았으므로 출력은 싣지 않았습니다.
+> ⚠️ 이 스크립트는 연결된 보드의 Flash를 덮어씁니다. 보드가 여러 개라면 프로브와 포트를 구분해 지정합니다.
 
-## CI에서 자동 flash·테스트
-
-PySerial로 UART를 먼저 열고 과거 출력은 지운 뒤, server readiness와 GDB 종료 코드를 확인하는 예제입니다. 이 스크립트의 flash 경로는 지정 ELF를 실제 target에 쓰는 절차이며, 보드 외 검증에서는 독립 stub process와 PTY로 정상·server 실패·GDB 실패·잘못된 marker를 검사합니다.
+<details>
+<summary><code>flash_and_test.py</code> — 굽기, 출력 수집, 판정, 정리</summary>
 
 ```python
 # flash_and_test.py — bounded readiness/capture; pyserial required
@@ -304,7 +522,6 @@ if not pathlib.Path(a.elf).is_file():
 stop = threading.Event()
 lines = []
 with tempfile.TemporaryDirectory() as directory, (pathlib.Path(directory)/"server.log").open("w") as log, serial.Serial(a.port, 115200, timeout=0.1) as uart:
-    uart.reset_input_buffer()                 # discard old run output before reset
     server = subprocess.Popen([a.openocd, "-f", "interface/stlink.cfg", "-f", "target/stm32f4x.cfg"],
                               stdout=log, stderr=subprocess.STDOUT)
     reader = None
@@ -335,12 +552,16 @@ with tempfile.TemporaryDirectory() as directory, (pathlib.Path(directory)/"serve
                         lines.append(line)
                         if line in ("ALL PASS", "ALL FAIL"):
                             return
+        def run_gdb(name, *commands):             # -x stops at the first failing command
+            script = pathlib.Path(directory)/name
+            script.write_text("\n".join(("set remotetimeout 5",
+                "target extended-remote 127.0.0.1:3333") + commands + ("disconnect",)) + "\n")
+            subprocess.run([a.gdb, "-nx", "-batch", "-x", str(script)], check=True, timeout=20)
+        run_gdb("flash.gdb", "monitor reset halt", "load " + str(pathlib.Path(a.elf).resolve()))
+        uart.reset_input_buffer()             # core is halted: drop what the old firmware sent
         reader = threading.Thread(target=capture)
-        reader.start()                        # capture before firmware is reset and run
-        subprocess.run([a.gdb, "-nx", "-batch", "-ex", "set remotetimeout 5",
-            "-ex", "target extended-remote 127.0.0.1:3333", "-ex", "monitor reset halt",
-            "-ex", "load " + str(pathlib.Path(a.elf).resolve()),
-            "-ex", "monitor reset run", "-ex", "disconnect"], check=True, timeout=20)
+        reader.start()                        # capture before the new firmware runs
+        run_gdb("run.gdb", "monitor reset run")
         reader.join(timeout=31)
         if reader.is_alive() or "ALL PASS" not in lines or "ALL FAIL" in lines:
             raise RuntimeError("missing or failed test result: " + repr(lines))
@@ -356,71 +577,35 @@ with tempfile.TemporaryDirectory() as directory, (pathlib.Path(directory)/"serve
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
+
 ```
 
-기존 `timeout cat`은 marker를 받아도 계속 대기하고, `grep ALL PASS`는 다른 문자열의 부분 일치나 과거 출력에도 통과할 수 있었습니다. Capture·timeout·reader thread 오류는 실패로 처리하고 OpenOCD 정리는 finally에서 수행합니다. 단일 세션용이며 병행 CI는 고유 port/device를 배정해야 합니다.
+</details>
 
-## 자주 보는 함정
-
-> Optimized 코드에 source-level breakpoint
-
-```c
-unsigned compute(unsigned x) {
-    unsigned a = (unsigned)x * 2u;       // 2행: -O2에서도 명령 있음 (lsls)
-    unsigned b = a + 1u;       // 3행: -O2·-Og에서 주소 없음
-    return b;            // 4행: 주소 없음
-}
+```bash
+python3 flash_and_test.py --port /dev/ttyUSB0 --elf build/firmware.elf
 ```
 
-이 함수를 `arm-none-eabi-gcc` 16.2.0 `-mcpu=cortex-m4 -mthumb -g`로 세 번 빌드해, `objdump -d -l`로 줄 번호에 붙은 명령을 봤습니다.
-
-```text
-== -O0
-opt.c:1
-opt.c:2
-opt.c:3
-opt.c:4
-opt.c:5
-== -O2
-opt.c:2
-   0:	lsls	r0, r0, #1
-opt.c:5
-   2:	adds	r0, #1
-   4:	bx	lr
-```
-
-`-O0`에서는 다섯 줄 모두 명령이 있습니다. `-O2`에서는 2행과 5행에만 명령이 있고, 3·4행에는 주소가 없습니다. `-Og`도 이 함수에서는 `-O2`와 같은 두 줄만 남았습니다. LLDB에서 `-O2` 빌드의 3행이나 4행에 breakpoint를 걸면 5행(`compute + 2`)에 걸립니다. 줄과 주소의 대응은 GDB의 `info line`, LLDB의 `image lookup -f opt.c -l 3`으로 확인하고, 모든 줄에서 멈춰야 하면 그 파일만 `-O0`으로 빌드합니다.
-
-> Hardware breakpoint 부족
-
-위 Cortex-M4 TRM대로 FPB의 instruction comparator는 6개 또는 2개입니다. OpenOCD 설명서 *GDB and OpenOCD*는 OpenOCD가 target 메모리 맵을 GDB에 알려 주면 GDB가 flash 영역에 hardware breakpoint를 기본으로 쓴다고 적으므로, flash 코드에서 동시에 걸 수 있는 breakpoint 수는 이 comparator 수가 정합니다. 같은 문서는 Cortex-M3 예로 GDB에 `set remote hardware-breakpoint-limit 6`과 `set remote hardware-watchpoint-limit 4`를 알려 주는 설정을 보입니다. 칩의 실제 개수에 맞춰 이 값을 고칩니다.
-
-> Watchpoint를 변수가 아닌 *주소*로 걸어야 할 때
-
-```text
-(gdb) watch *(uint32_t*)0x20001234
-```
-
-GDB 16.3 설명서는 지역 변수에 건 watchpoint를 그 블록을 벗어날 때 자동으로 지운다고 적습니다. 함수가 끝난 뒤에도 그 메모리를 지켜봐야 하면 `watch -l`로 주소를 지켜보거나 위처럼 주소로 겁니다.
-
-> Stack overflow로 backtrace 망가짐
-
-backtrace는 stack에 저장된 복귀 주소와 프레임 정보를 따라가므로, 그 영역이 덮이면 엉뚱한 주소가 나오거나 중간에 끊깁니다. 이때는 stack 끝에 MPU guard를 두어 덮이는 순간 fault가 나게 하는 방법이 [10-08: 메모리 오염 진단](/blog/embedded/modern-recipes/part10-08-memory-corruption)에 있습니다.
+실패로 처리하는 경우는 네 가지입니다. OpenOCD가 먼저 죽거나, GDB가 오류로 끝나거나, `ALL FAIL`이 나오거나, 30초 안에 결과가 없을 때입니다. 굽기 실패는 GDB 오류에 들어갑니다. 진짜 Arm GDB 15.2와 가짜 OpenOCD로 성공, 네 가지 실패, 굽기 실패, 옛 펌웨어가 `ALL PASS`를 보낸 경우를 돌렸고, 성공만 0으로 끝났습니다. 실제 보드로는 돌리지 않았습니다.
 
 ## 정리
 
-- OpenOCD·pyOCD가 gdbserver, GDB가 client이고, gdbserver가 JTAG/SWD로 target과 통신합니다.
-- `target extended-remote :3333`로 붙고, `monitor`로 OpenOCD 명령을 내립니다.
-- LLDB `-w write`는 값이 같아도 쓰기마다 멈추고(네 번), GDB `watch`와 같은 LLDB `-w modify`는 값이 바뀐 i = 11에서만 멈췄습니다(QEMU 실행). 실물 Cortex-M4의 watchpoint 수는 해당 칩의 구현을 확인해야 합니다.
-- 프로젝트 `.gdbinit`은 `auto-load safe-path`에 등록해야 읽힙니다.
-- OpenOCD는 `-rtos`를 줘야 RTOS task를 thread로 보여 줍니다.
-- SVD로 peripheral register를 이름으로 읽습니다(cortex-debug, PyCortexMDebug).
-- `-O2`·`-Og`에서는 주소가 없는 줄이 생깁니다. 모든 줄에서 멈춰야 하면 그 파일을 `-O0`으로 빌드합니다.
+- 범인을 모르는 값의 변화는 코드 검색보다 watchpoint가 빠릅니다. 이름을 쓰지 않고 덮는 코드도 잡습니다.
+- 멈춘 줄이 아니라 그 앞의 저장 명령을 봅니다. 그다음 `backtrace`로 잘못된 인자를 넘긴 곳까지 올라갑니다.
+- 자주 바뀌는 변수에는 조건을 겁니다. 쓰기마다 코어가 멈추므로 타이밍 버그에는 맞지 않습니다.
+- 값은 바뀌는데 watchpoint가 조용하면 ELF가 맞는지 확인하고, 맞으면 DMA를 의심합니다.
 
-다음 편은 **하드폴트 분석**입니다.
+다음 편은 [하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)입니다. 덮인 값이 포인터였다면 엉뚱한 주소에 접근해 HardFault로 끝납니다. 그때 남은 기록에서 시작하는 방법을 다룹니다.
+
+## 참고 자료
+
+- [GDB: Setting Watchpoints](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html) — `watch`가 멈추는 조건, 소프트웨어 watchpoint, 지역 변수
+- [OpenOCD User's Guide](https://openocd.org/doc/html/GDB-and-OpenOCD.html) 0.12.0 — GDB와 연결, 비교기 개수, RTOS 지원
+- [Armv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/latest/) DDI 0403E.b C1.8.1 — watchpoint에서 멈추는 위치
+- [Cortex-M4 Technical Reference Manual](https://developer.arm.com/documentation/ddi0439/latest/) DDI 0439 8장 — breakpoint와 watchpoint의 개수
 
 ## 관련 항목
 
-- [10-04: 하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)
-- [10-08: 메모리 오염 진단](/blog/embedded/modern-recipes/part10-08-memory-corruption)
-- [10-11: 로깅 시스템 설계](/blog/embedded/modern-recipes/part10-11-logging-system)
+- [10-02: JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) — OpenOCD가 칩을 찾지 못하는 경우
+- [10-08: 메모리 오염 진단](/blog/embedded/modern-recipes/part10-08-memory-corruption) — 디버거 없이 덮어쓰기를 잡는 방법
+- [GDB의 breakpoint와 watchpoint](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints) — 하드웨어와 소프트웨어 방식의 속도 차이

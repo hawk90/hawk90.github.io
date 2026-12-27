@@ -253,7 +253,7 @@ SECTIONS
 }
 ```
 
-위 script를 그대로 `stm32f4.ld`로 저장하고, 앞 절의 `copy_data`·`zero_bss`를 부르는 `Reset_Handler`와 아래 `main`으로 빌드했습니다. 출력은 [2-03](/blog/embedded/modern-recipes/part2-03-arm-registers)의 semihosting `puthex`로 냅니다.
+위 script를 그대로 `stm32f4.ld`로 저장하고, 앞 절의 `copy_data`·`zero_bss`를 부르는 `Reset_Handler`와 아래 `main`으로 빌드했습니다. `puthex`는 이름과 32-bit 값을 16진수로 찍는 보조 함수이고, 글자는 [2-03](/blog/embedded/modern-recipes/part2-03-arm-registers)의 semihosting `puts_`로 내보냅니다.
 
 ```c
 uint32_t initialized = 0xCAFEF00D;     /* .data */

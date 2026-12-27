@@ -1,0 +1,28 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  box/.style={cls, minimum width=34mm, minimum height=13mm, align=center},
+  gone/.style={box, dashed, draw=focusc, text=focusc}
+]
+\node[head] at (-1.9,1.5) {이 장의 덤프: 메모리가 올라온 적이 없음};
+\node[box]  (n1) at (0,0)    {노드 1\\[2pt]페이지 0};
+\node[gone] (r1) at (4.6,0)  {region\\[2pt]없음};
+\node[box]  (e1) at (9.2,0)  {decoder2.0\\[2pt]DPA 예약만 남음};
+\node[box]  (m1) at (13.8,0) {mem0\\[2pt]드라이버 붙어 있음};
+\node[head] at (-1.9,-2.2) {쓰던 장치가 빠진 직후: 소스로 예상한 모습};
+\node[box]  (n2) at (0,-3.7)    {노드 1\\[2pt]페이지 수 그대로};
+\node[box]  (r2) at (4.6,-3.7)  {region0\\[2pt]target이 줄어듦};
+\node[gone] (e2) at (9.2,-3.7)  {endpoint decoder\\[2pt]없음 (reset 뒤 다시 생김)};
+\node[box]  (m2) at (13.8,-3.7) {mem0\\[2pt]드라이버 떨어짐};
+\foreach \a/\b in {n1/r1,r1/e1,n2/r2,r2/e2,e2/m2} \draw[dashed, draw=focusc] (\a) -- (\b);
+\draw (e1) -- (m1);
+\end{tikzpicture}
+\end{document}

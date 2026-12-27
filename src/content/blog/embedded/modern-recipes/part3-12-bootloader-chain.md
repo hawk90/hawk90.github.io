@@ -2,7 +2,7 @@
 title: "임베디드 Bootloader 체인 — BootROM·SPL·U-Boot·Kernel·Secure Boot"
 slug: "embedded/modern-recipes/part3-12-bootloader-chain"
 date: 2026-04-12T09:34:00
-description: "Cortex-A 부팅 단계. BootROM → SPL → U-Boot → Linux. Secure boot, FIT image, A/B."
+description: "파티션을 만들고 나서 부팅하지 않는 i.MX8M Mini 보드로 BootROM·SPL·U-Boot가 SD 카드의 어디에서 다음 단계를 찾는지 따라가고, 마지막 콘솔 줄로 확인할 위치를 고릅니다. FIT 서명, secure boot, A/B 업데이트의 역할도 정리합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 34
 tags: [recipes, bootloader, u-boot, secure-boot, spl]
@@ -12,42 +12,46 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"부팅은 점진적 환경 확장입니다."** 작은 ROM에서 출발해 전체 OS까지 확장합니다.
+> **부팅의 각 단계는 저장 장치의 정해진 위치에서 다음 단계를 읽습니다.** 보드가 부팅 도중 멈추면 마지막으로 나온 줄로 단계를 정하고, 그 단계가 읽으려던 위치의 내용을 확인합니다.
 
-## Cortex-A 부팅 단계
+## 어떤 상황에서 쓰나
 
-부트 체인을 그림으로 보면 다음과 같습니다.
+NXP i.MX8M Mini EVK(이하 i.MX8MM)를 SD 카드로 부팅하려고 합니다. U-Boot 문서대로 카드에 `flash.bin`을 썼고 보드가 켜졌습니다. 그다음 kernel을 넣으려고 같은 카드에 파티션을 만들고 포맷했더니 더는 부팅하지 않습니다. `flash.bin`이 있는 자리는 건드린 적이 없고 파티션 도구도 문제가 없다고 합니다.
 
-![Bootloader chain — BootROM에서 init까지](/images/blog/modern-recipes/diagrams/part1-05-bootloader-chain.svg)
+무엇이 깨졌는지 알려면 단계마다 카드의 어디를 읽는지 알아야 합니다. 이 글은 이 카드를 따라가며 위치를 계산하고, 덮인 부분을 찾아냅니다. 뒤에서는 같은 순서 위에 놓이는 FIT 서명, secure boot, A/B 업데이트가 각각 무엇을 막아 주는지 봅니다. 소스는 U-Boot v2024.04이고, 1 KB는 1,024 byte입니다.
 
-U-Boot v2024.04 `doc/develop/spl.rst`는 자기 단계를 TPL → VPL → SPL → U-Boot proper로 나누고, 앞의 셋은 선택 사항이라고 적습니다("While many boards use SPL, less use TPL"). 그 앞에 칩의 BootROM이, 뒤에 kernel이 옵니다.
+## 각 단계는 다음 단계를 어디서 읽나
 
-| 단계 | 크기 근거 | 실행 위치 | 주 역할 |
-| --- | --- | --- | --- |
-| 1. BootROM | 칩 mask ROM, 변경 불가 | on-chip | 부트 매체 선택, 다음 단계 헤더 확인·로드 |
-| 2. SPL | `CONFIG_SPL_MAX_SIZE` 기본값: i.MX8MM `0x27000`, Allwinner(`SUNXI_SRAM_ADDRESS` 0x10000/0x20000, H616 제외) `0x7fa0`, i.MX6(OCRAM 256 KB 아님) `0x10000` | on-chip SRAM | DRAM 초기화, U-Boot proper(또는 TF-A) 로드 |
-| 3. U-Boot proper | `qemu_arm64` 빌드의 `u-boot.bin` 1,047,344 byte | DRAM | env·script·shell, kernel·DTB·initrd 로드 후 점프 |
-| 4. Linux kernel | — | DRAM | DTB 파싱, driver init, init 시작 |
-| 5. systemd / busybox init | — | rootfs mount 후 | 응용 시작 |
+![BootROM은 SD 카드의 33 KB에서 SPL을, SPL은 384 KB에서 BL31과 U-Boot가 든 u-boot.itb를, U-Boot는 첫 파티션에서 kernel과 DTB를 읽는다. 환경 변수는 4 MB에 있다.](/images/blog/modern-recipes/diagrams/part1-05-bootloader-chain.svg)
 
-SPL 크기 값은 `common/spl/Kconfig`의 `config SPL_MAX_SIZE` 기본값 목록에서 그대로 옮겼습니다. 같은 "SPL"이라도 칩의 SRAM에 맞춰 i.MX8MM과 Allwinner의 한도가 다섯 배 가까이 차이 납니다.
+부팅이 여러 단계로 나뉘는 이유는 처음에 DRAM을 쓸 수 없기 때문입니다. DRAM은 보드에 달린 부품에 맞게 컨트롤러를 설정하고 신호 타이밍을 맞춘 뒤에야 읽고 쓸 수 있습니다. 전원이 들어온 직후에는 칩 안의 작은 메모리만 쓸 수 있어서 U-Boot 전체를 올릴 수 없습니다. 그래서 작은 프로그램이 먼저 DRAM을 켜고 큰 프로그램을 읽습니다.
 
-## BootROM
-
-BootROM은 칩에 구워진 mask ROM이라 고칠 수 없습니다. strap pin이나 fuse로 부트 매체(SD·eMMC·NOR·USB/UART recovery)를 고르고, 그 매체의 정해진 위치에서 다음 단계를 찾습니다. 위치는 칩마다 다르고, U-Boot의 보드 문서가 `dd` 명령으로 그 위치를 적어 둡니다.
-
-| SoC | U-Boot v2024.04 문서 | 쓰는 위치 |
+| 단계 | 하는 일 | 다음 단계를 읽는 곳 |
 | --- | --- | --- |
-| i.MX6 (SabreSD) | `doc/board/nxp/mx6sabresd.rst` | `SPL`을 `bs=1K seek=1`(1 KiB), `u-boot-dtb.img`를 `seek=69` |
-| i.MX8MM EVK | `doc/board/nxp/imx8mm_evk.rst:51` | `flash.bin`을 `bs=1024 seek=33`(33 KiB) |
-| i.MX8QXP MEK | `doc/board/nxp/imx8qxp_mek.rst:62` | `flash.bin`을 `bs=1024 seek=32` |
-| Allwinner | `doc/board/allwinner/sunxi.rst:122` | `bs=1k seek=8`(8 KiB). H3 이후 SoC는 128 KiB도 본다 |
+| BootROM | 부팅할 장치를 고르고 SPL을 칩 안 메모리에 올림 | SD 카드의 33 KB |
+| SPL(Secondary Program Loader) | DRAM을 켜고 `u-boot.itb`를 읽음 | 섹터 0x300 |
+| TF-A(Trusted Firmware-A) BL31 | 가장 높은 권한(EL3)에 남아 전원 관리 같은 요청을 처리 | 읽지 않음. SPL이 함께 올린 U-Boot로 넘어감 |
+| U-Boot | kernel과 DTB(Device Tree Blob)를 읽고 실행 | 명령과 환경 변수가 정한 파티션 |
+| Linux kernel | 드라이버를 올리고 root 파일시스템의 init을 실행 | `root=`가 가리키는 장치 |
 
-secure boot가 켜져 있으면 BootROM은 로드한 이미지의 서명도 확인합니다. 이 부분은 아래 Secure Boot 절에서 다룹니다.
+BootROM과 SPL이 읽는 두 위치는 파일 이름이 아니라 숫자입니다. 파일시스템도 파티션 표도 보지 않습니다.
 
-## SPL (Secondary Program Loader)
+### BootROM: 칩이 정한 위치
 
-`doc/develop/spl.rst`는 SPL을 "Sets up SDRAM and loads U-Boot proper"라고 정의합니다. 실제 보드 코드를 보면 그 순서가 그대로 보입니다. 아래는 v2024.04 `board/freescale/imx8mm_evk/spl.c`의 `board_init_f()`에서 오류 처리와 clock 장치 조회(`uclass_get_device_by_name(UCLASS_CLK, ...)`)를 빼고 줄였습니다.
+BootROM은 칩을 만들 때 넣은 코드라 고칠 수 없습니다. 보드의 스위치나 칩 안의 fuse(한 번만 쓸 수 있는 비트)로 부팅 장치를 고르고, 그 장치의 정해진 위치를 읽습니다. 위치는 칩마다 다르며 U-Boot의 보드 문서에 `dd` 명령으로 적혀 있습니다.
+
+| SoC | U-Boot 문서 | 쓰는 위치 |
+| --- | --- | --- |
+| i.MX8MM EVK | `doc/board/nxp/imx8mm_evk.rst:51` | `flash.bin`을 33 KB에 |
+| i.MX8QXP MEK | `doc/board/nxp/imx8qxp_mek.rst` | `flash.bin`을 32 KB에 |
+| i.MX6 SabreSD | `doc/board/nxp/mx6sabresd.rst` | `SPL`을 1 KB에, `u-boot-dtb.img`를 69 KB에 |
+| Allwinner | `doc/board/allwinner/sunxi.rst` | 8 KB에. H3 이후 칩은 128 KB도 확인 |
+
+### SPL: 빌드 설정이 정한 위치
+
+SPL은 칩 안 메모리에 들어가야 하므로 크기가 제한됩니다. U-Boot의 `CONFIG_SPL_MAX_SIZE` 기본값은 i.MX8MM이 0x27000(156 KB), 칩 안 메모리가 작은 Allwinner 칩 상당수가 0x7FA0(32 KB보다 조금 작음)입니다(`common/spl/Kconfig:77`).
+
+보드 코드의 순서를 보면 SPL의 역할이 드러납니다. `board/freescale/imx8mm_evk/spl.c`의 `board_init_f()`에서 오류 처리와 clock 장치 조회를 뺐습니다. 볼 곳은 콘솔이 켜지는 위치입니다.
 
 ```c
 void board_init_f(ulong dummy)
@@ -55,21 +59,148 @@ void board_init_f(ulong dummy)
 	arch_cpu_init();
 	init_uart_clk(1);
 	timer_init();
-	memset(__bss_start, 0, __bss_end - __bss_start);   /* BSS clear */
-	spl_early_init();                                   /* DM, DT */
-	preloader_console_init();                           /* SPL 배너 */
+	memset(__bss_start, 0, __bss_end - __bss_start);   /* clear BSS */
+	spl_early_init();                                   /* driver model, DT */
+	preloader_console_init();                           /* first console output */
 	enable_tzc380();
 	power_init_board();                                 /* PMIC */
-	spl_dram_init();                                    /* ddr_init(&dram_timing) */
-	board_init_r(NULL, 0);
+	spl_dram_init();                                    /* DRAM works from here */
+	board_init_r(NULL, 0);                              /* load the next stage */
 }
 ```
 
-다음 단계 로드는 공통 코드인 `common/spl/spl.c`의 `board_init_r()`가 합니다. `board_boot_order()`로 부트 장치 목록을 받아 `boot_from_devices()`로 차례로 시도하고, 모두 실패하면 `failed to boot from all boot devices`를 찍고 멈춥니다. 성공하면 이미지 종류(`IH_OS_U_BOOT`, `IH_OS_ARM_TRUSTED_FIRMWARE`, `IH_OS_TEE`, `IH_OS_LINUX` 등)에 따라 점프 함수를 고릅니다. 앞 표의 `SPL_MAX_SIZE`는 Kconfig help대로 BSS를 뺀 SPL 이미지(text, data, rodata, linker list)가 넘지 말아야 하는 한도이고, 링커가 검사합니다.
+`preloader_console_init()`보다 앞에서 멈추면 아무 글자도 나오지 않습니다. `board_init_r()`는 부팅 장치마다 `Trying to boot from MMC1` 같은 줄을 찍고 섹터 0x300을 읽습니다. 이 값은 `imx8mm_evk_defconfig`의 `CONFIG_SYS_MMCSD_RAW_MODE_U_BOOT_SECTOR`입니다.
 
-## U-Boot Proper
+두 위치는 서로 맞아야 합니다. `flash.bin` 안에서 `u-boot.itb`는 0x57C00에 놓이므로(`arch/arm/dts/imx8mm-u-boot.dtsi`) 카드에서의 위치는 다음과 같습니다.
 
-U-Boot v2024.04를 `qemu_arm64_defconfig`로 빌드해 QEMU 11.1.3 `virt`(Cortex-A57, 1 GiB)에서 띄우고, 자동 부팅을 멈춘 뒤 기본 환경을 봤습니다.
+```text
+33 KB           0x08400
++ flash.bin 안  0x57C00
+= 카드의 위치   0x60000   (384 KB)
+/ 512 byte      0x300     (SPL이 읽는 섹터)
+```
+
+`flash.bin`을 33 KB가 아닌 곳에 쓰면 BootROM부터 실패합니다. SPL과 `u-boot.itb`를 따로 쓰면서 0x57C00에 33 KB를 더하지 않으면 SPL까지만 실행됩니다.
+
+## 멈춘 카드에서 덮인 곳 찾기
+
+이제 카드로 돌아갑니다. `flash.bin`의 끝이 어디인지 계산해 봅니다. [Bootloader 28장](/blog/embedded/bootloader/chapter28-flash-layout)의 빌드에서 이 파일은 1,085,600 byte입니다. BL31을 넣지 않은 빌드이므로 실제로 부팅하는 파일은 이보다 큽니다.
+
+```text
+flash.bin 끝 = 33 x 1,024 + 1,085,600 = 1,119,392 byte
+1 MB         =                          1,048,576 byte
+```
+
+`flash.bin`은 1 MB를 70,816 byte 넘어갑니다. 그런데 파티션 도구는 시작 위치를 정해 주지 않으면 보통 1 MB, 곧 섹터 2048에서 첫 파티션을 시작합니다. util-linux v2.40의 fdisk도 기본값이 1 MB입니다(`libfdisk/src/alignment.c`).
+
+카드 대신 64 MB 파일로 같은 순서를 실행해 봤습니다. `flash.bin`은 크기와 `u-boot.itb`의 처음 4 byte만 위 빌드와 같게 만들고 나머지는 임의의 값으로 채운 파일입니다. `sgdisk`의 `1:0:+32M`에서 0은 시작 위치를 도구에 맡긴다는 뜻입니다.
+
+```bash
+truncate -s 64M sd.img
+dd if=flash.bin of=sd.img bs=1024 seek=33 conv=notrunc
+sgdisk -n 1:0:+32M -t 1:8300 sd.img
+mkfs.vfat --offset 2048 sd.img 32768
+```
+
+먼저 파티션 표를 확인하고, SPL이 읽는 섹터 0x300(768)의 앞부분을 봅니다.
+
+```bash
+sgdisk -p sd.img | tail -1
+sgdisk -v sd.img
+dd if=sd.img bs=512 skip=768 count=1 2>/dev/null | xxd | head -1
+```
+
+```text
+   1            2048           67583   32.0 MiB    8300  
+
+No problems found. 65469 free sectors (32.0 MiB) available in 2
+segments, the largest of which is 63455 (31.0 MiB) in size.
+00000000: d00d feed d942 e118 247b 44d2 4e60 31b3  .....B..${D.N`1.
+```
+
+둘 다 정상으로 보입니다. `sgdisk`는 파티션끼리 겹치는지만 볼 뿐, 파티션 밖에 `flash.bin`이 있다는 것을 모릅니다. `d00dfeed`는 `u-boot.itb`의 시작 표시이고, 앞부분은 실제로 멀쩡합니다. 원본 파일과 끝까지 비교해야 차이가 나옵니다.
+
+```bash
+dd if=sd.img bs=1024 skip=33 2>/dev/null | cmp -n "$(wc -c < flash.bin)" - flash.bin
+```
+
+```text
+stdin flash.bin differ: char 1014785, line 4088
+```
+
+`cmp`는 1부터 세므로 앞의 1,014,784 byte는 같습니다. 여기에 33 KB를 더하면 정확히 1 MB입니다. `mkfs`가 `u-boot.itb`의 뒷부분을 덮었습니다.
+
+이 카드로 켜면 BootROM과 SPL은 자기 자리를 그대로 읽으므로 SPL 배너까지는 나옵니다. SPL이 손상을 알려 주리라고 기대할 수는 없습니다. SPL은 `CONFIG_SPL_FIT_SIGNATURE`가 켜졌을 때만 이미지의 hash를 확인하는데(`common/spl/spl_fit.c`), 이 보드의 defconfig에는 이 설정이 없습니다. 그래서 깨진 내용을 올리고 그대로 넘어갑니다.
+
+마지막 줄은 `Trying to boot from MMC1`일 가능성이 큽니다. `u-boot.itb`에는 U-Boot, BL31, DTB가 이 순서로 들어 있고(`arch/arm/dts/imx8mm-u-boot.dtsi`), 덮이기 시작한 곳은 그 안의 655,360 byte입니다. 뒤쪽의 BL31이 덮였다면 U-Boot보다 먼저 실행되는 코드가 깨진 것이라 다음 배너가 나오지 않습니다. 정확히 어디가 덮이는지는 U-Boot의 크기, 곧 빌드에 따라 다릅니다.
+
+### 파티션은 8 MB부터
+
+`flash.bin`을 다시 쓰는 것으로는 해결되지 않습니다. 이번에는 `flash.bin`이 파일시스템의 앞부분을 덮습니다. 파티션의 시작을 옮겨야 합니다.
+
+2 MB로 옮기면 `flash.bin`은 피하지만 다음 문제가 남습니다. 이 보드의 U-Boot는 환경 변수를 카드의 4 MB(`CONFIG_ENV_OFFSET=0x400000`)에 저장하므로, 나중에 `saveenv`를 실행하는 순간 파티션 안을 덮습니다. 두 영역을 모두 피하는 위치로 8 MB를 고릅니다. Buildroot 2024.02의 [i.MX8 카드 설정](https://github.com/buildroot/buildroot/blob/2024.02/board/freescale/common/imx/genimage.cfg.template_imx8)도 첫 파티션을 8 MB에 둡니다.
+
+```bash
+sgdisk -d 1 -n 1:16384:+32M -t 1:8300 sd.img
+dd if=flash.bin of=sd.img bs=1024 seek=33 conv=notrunc
+mkfs.vfat --offset 16384 sd.img 32768
+```
+
+이미 쓰던 카드라면 파티션 안의 파일을 먼저 백업합니다. 시작 위치를 바꾸면 기존 파일시스템은 읽을 수 없습니다. `-d 1`은 1 MB에서 시작하는 옛 파티션을 지웁니다. 이것을 빼면 `Could not create partition 1 from 16384 to 81919`라며 실패하고 표는 그대로 남습니다. 파티션을 옮겨도 이미 덮인 부분은 돌아오지 않으므로 `flash.bin`도 다시 씁니다.
+
+확인은 두 가지를 함께 합니다. `cmp`만 보면 파티션이 아직 1 MB에 있어도 `flash.bin`을 막 다시 쓴 직후에는 통과합니다.
+
+```bash
+sgdisk -p sd.img | tail -1
+dd if=sd.img bs=1024 skip=33 2>/dev/null | cmp -n "$(wc -c < flash.bin)" - flash.bin
+```
+
+```text
+   1           16384           81919   32.0 MiB    8300  
+```
+
+시작 섹터가 16384이고 `cmp`는 아무것도 출력하지 않았습니다.
+
+## 마지막 줄로 확인할 위치 고르기
+
+같은 방법을 다른 증상에도 씁니다. USB-UART를 연결해 전원을 켜기 전부터 로그를 저장합니다. `-L`은 화면을 파일로도 남기는 옵션입니다.
+
+```bash
+screen -L /dev/ttyUSB0 115200
+```
+
+| 마지막으로 나온 것 | 멈춘 곳 | 먼저 확인할 것 |
+| --- | --- | --- |
+| 아무것도 없음 | BootROM이 SPL을 못 찾았거나 SPL이 콘솔을 켜기 전 | 부팅 스위치, 카드의 33 KB |
+| `U-Boot SPL ...` 배너 | PMIC(전원 관리 칩)나 DRAM 초기화 | DRAM 설정, 전원 |
+| `Trying to boot from MMC1` | `u-boot.itb`를 읽는 중이거나 BL31로 넘어간 직후 | 카드의 384 KB부터 `flash.bin`과 비교 |
+| `SPL: failed to boot from all boot devices` | 어느 장치에서도 다음 단계를 읽지 못했거나, `u-boot.itb`의 앞부분(FIT 헤더)이 깨짐 | 카드 접촉, 부팅 장치, 카드의 384 KB |
+| `u-boot=>` 프롬프트 | U-Boot는 정상. kernel을 못 읽음 | 파티션 번호, 파일 이름, `bootcmd` |
+
+33 KB의 첫 네 byte는 `d1 00 20 41`이어야 합니다. 시작이 0xD1, 넷째가 0x41인 BootROM용 헤더입니다([Bootloader 23장](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)의 빌드에서 확인한 값). `dd`의 `skip=33`으로 읽어 확인합니다.
+
+셋째와 넷째 줄은 헷갈리기 쉽습니다. 384 KB에 엉뚱한 내용이 있어도 `failed to boot`가 나온다는 보장은 없습니다. `CONFIG_SPL_RAW_IMAGE_SUPPORT`의 기본값이 이 보드에서는 `y`라서, SPL은 시작 표시가 없는 내용을 헤더 없는 U-Boot로 여기고 실행합니다(`common/spl/spl.c`의 `spl_parse_image_header()`). 이때는 `Trying to boot` 뒤가 조용할 수 있습니다.
+
+BL31 이후부터 root 파일시스템까지 줄마다 멈춘 구간은 [7-01](/blog/embedded/modern-recipes/part7-01-linux-boot-flow)의 표에 있습니다.
+
+### 콘솔이 없을 때는 JTAG로
+
+아무것도 나오지 않는다면 SPL의 첫 명령까지 오는지 디버거로 봅니다. 주소는 `CONFIG_SPL_TEXT_BASE`이고 i.MX8MM은 0x7E1000입니다.
+
+```text
+(gdb) target remote :3333
+(gdb) monitor reset halt
+(gdb) hbreak *0x7E1000
+(gdb) continue
+```
+
+`monitor reset halt`를 빼면 안 됩니다. 이미 켜져 있던 보드는 SPL의 입구를 지난 뒤라 `hbreak`에 걸리지 않고, 멀쩡한 33 KB를 의심하게 됩니다. OpenOCD가 `ran after reset and before halt`라고 경고하면 reset과 정지 사이에 코어가 이미 달린 것입니다(`src/target/aarch64.c`). 이때도 입구를 지났을 수 있으므로 멈추지 않았다는 결과를 믿지 않습니다.
+
+`break`가 아니라 `hbreak`인 이유가 있습니다. `break`는 메모리의 명령을 바꿔 놓는 방식인데, BootROM이 그 뒤에 SPL을 같은 주소에 올리면 바꿔 놓은 명령이 지워집니다. 멈추면 BootROM은 일을 마친 것이고, 위 경고 없이 reset했는데도 멈추지 않으면 카드의 33 KB와 부팅 스위치를 봅니다. 연결 자체가 안 되면 [10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)를 먼저 봅니다.
+
+## U-Boot가 kernel을 실행하기까지
+
+U-Boot부터는 위치가 환경 변수에 있어 다시 빌드하지 않고 바꿀 수 있습니다. 아래는 `qemu_arm64_defconfig`로 빌드한 U-Boot를 QEMU 11.1.3 `virt`(Cortex-A57, 1 GB)에서 실행하고 자동 부팅을 멈춘 뒤 본 값입니다. 주소는 보드마다 다릅니다.
 
 ```text
 Hit any key to stop autoboot:  2  0
@@ -81,42 +212,41 @@ fdt_addr=0x40000000
 ramdisk_addr_r=0x44000000
 ```
 
-`bootcmd`는 자동 실행 명령이고, `bootdelay` 초 동안 키 입력이 없으면 실행됩니다. 이 빌드의 기본값은 예전 `distro_bootcmd` 스크립트가 아니라 standard boot의 `bootflow scan -lb`입니다. 주소는 QEMU 보드의 `board/emulation/qemu-arm/qemu-arm.env`에서 오므로 실제 보드에서는 값이 다릅니다. 손으로 kernel을 띄울 때는 이 변수를 그대로 씁니다.
+`bootdelay`초 안에 키를 누르지 않으면 `bootcmd`를 실행합니다. `bootflow scan -lb`는 장치를 차례로 살펴 부팅할 수 있는 것을 찾는 명령입니다. 자동 부팅이 실패하면 같은 일을 손으로 해 봅니다. kernel을 읽고, 명령줄을 정하고, kernel과 DTB의 주소를 넘깁니다.
 
-```bash
+```text
 => setenv bootargs "console=ttyAMA0 root=/dev/vda2"
 => load virtio 0:1 ${kernel_addr_r} Image
 => booti ${kernel_addr_r} - ${fdt_addr}
 ```
 
-환경 변수와 `bootflow`는 [Bootloader 13장](/blog/embedded/bootloader/chapter13-env-bootcmd)과 [14장](/blog/embedded/bootloader/chapter14-bootflow-bootmeth)이 실제 부팅 로그로 다룹니다.
+`load`에서 실패하면 파티션이나 파일 이름 문제이고, `booti` 뒤에서 멈추면 DTB나 `bootargs`를 봅니다. 가운데 `-`는 initrd가 없다는 뜻입니다. `bootflow`가 장치를 고르는 순서는 [Bootloader 14장](/blog/embedded/bootloader/chapter14-bootflow-bootmeth)에 있습니다.
 
-## FIT Image — 통합 부트 이미지
+## FIT Image — 함께 읽고 함께 확인하기
 
-FIT(Flattened Image Tree)은 한 파일에 kernel·DTB·initrd와 각각의 hash·서명을 담는 형식입니다. 다음 `.its`는 kernel에 SHA-256 hash와 RSA-2048 서명 노드를 둡니다. `algo = "sha256,rsa2048"`와 `key-name-hint`는 `doc/usage/fit/signature.rst`의 예와 같은 속성입니다.
+kernel과 DTB를 따로 읽으면 버전이 섞일 수 있습니다. FIT(Flattened Image Tree)은 여러 이미지와 그 조합을 파일 하나에 담습니다. 앞에서 본 `u-boot.itb`도 BL31, U-Boot, DTB를 담은 FIT입니다. i.MX8MM의 kernel용 FIT은 이렇게 적습니다. 볼 곳은 서명의 위치입니다. 이미지가 아니라 `conf-1`에 있습니다. `load`와 `entry`는 DRAM 안의 예시 주소이며, FIT 파일을 읽어 둔 자리와 겹치지 않아야 합니다.
 
 ```dts
 /dts-v1/;
 / {
-    description = "ARM kernel image";
+    description = "kernel and DTB";
     images {
         kernel {
-            data = /incbin/("./zImage");
+            data = /incbin/("./Image");
             type = "kernel";
-            arch = "arm";
+            arch = "arm64";
             os = "linux";
             compression = "none";
-            load = <0x82000000>;
-            entry = <0x82000000>;
+            load = <0x44000000>;
+            entry = <0x44000000>;
             hash-1 { algo = "sha256"; };
-            signature-1 {
-                algo = "sha256,rsa2048";
-                key-name-hint = "dev";
-            };
         };
         fdt {
             data = /incbin/("./board.dtb");
             type = "flat_dt";
+            arch = "arm64";
+            compression = "none";
+            hash-1 { algo = "sha256"; };
         };
     };
     configurations {
@@ -124,76 +254,48 @@ FIT(Flattened Image Tree)은 한 파일에 kernel·DTB·initrd와 각각의 hash
         conf-1 {
             kernel = "kernel";
             fdt = "fdt";
+            signature-1 {
+                algo = "sha256,rsa2048";
+                key-name-hint = "dev";
+                sign-images = "kernel", "fdt";
+            };
         };
     };
 };
 ```
 
-서명은 `mkimage -f fit.its` 만으로 생기지 않습니다. `signature.rst`의 절차는 키 디렉터리(`-k`)로 서명하고, 공개키를 U-Boot의 control DTB에 넣고(`-K control.dtb`), 키를 `required`로 표시(`-r`)하는 세 단계입니다.
+이미지마다 따로 서명하면 새 kernel과 옛 DTB처럼 각각은 정상인 이미지를 섞어도 통과합니다. U-Boot의 `doc/usage/fit/signature.rst`는 이것을 mix and match 공격이라고 부르고, 조합을 적은 configuration에 서명하라고 합니다.
 
 ```bash
-mkdir keys
-openssl genpkey -algorithm RSA -out keys/dev.key -pkeyopt rsa_keygen_bits:2048
-openssl req -batch -new -x509 -key keys/dev.key -out keys/dev.crt -subj /CN=dev
 mkimage -f fit.its -K control.dtb -k keys -r image.fit
 ```
 
-위 `.its`를 v2024.04로 빌드한 `tools/mkimage`에 그대로 넣어 봤습니다(`zImage`는 4 KiB 임의 데이터, `control.dtb`는 빌드 산출물의 DTB). 서명이 붙었다는 줄과 control DTB에 들어간 공개키 노드는 이렇습니다.
-
-```text
-  Hash algo:    sha256
-  Sign algo:    sha256,rsa2048:dev
-```
-
-```text
-	signature {
-
-		key-dev {
-			required = "image";
-```
-
-`key-name-hint = "dev"`가 키 파일 `keys/dev.key`/`dev.crt`를 고르고, 서명 노드가 image 아래 있으므로 `required = "image"`가 됐습니다.
-
-같은 문서는 이미지만 서명하면 서명된 이미지를 다른 구성으로 섞는 "mix and match" 공격과 옛 이미지로 바꾸는 roll-back 공격을 막지 못한다고 설명하고, 서명을 configuration 노드에 두라고 합니다. 실제 `.itb`의 hash 노드를 dump해서 맞춰 보는 과정은 [Bootloader 15장](/blog/embedded/bootloader/chapter15-fit-image)에 있습니다.
+`-k`는 개인키가 있는 디렉터리, `-K`는 공개키를 넣을 U-Boot의 DTB입니다. `-r`은 공개키를 필수로 표시하는 옵션입니다. 빠뜨리면 서명 없는 FIT도 부팅합니다. 키를 만드는 명령과 서명이 없거나 다른 키로 서명한 FIT을 부팅한 결과는 [Bootloader 16장](/blog/embedded/bootloader/chapter16-verified-boot)에 있습니다.
 
 ## Secure Boot
 
-secure boot는 각 단계가 다음 단계의 서명을 확인하는 사슬입니다. 첫 고리는 바꿀 수 없는 곳에 있어야 하므로 공개키 hash를 eFuse/OTP에 굽습니다.
+FIT 서명은 U-Boot가 kernel을 확인하는 방법입니다. 공격자가 U-Boot 자체를 바꾸면 소용이 없으므로 U-Boot는 SPL이, SPL은 BootROM이 확인해야 합니다. 이렇게 앞 단계가 다음 단계를 확인하는 구성이 secure boot입니다.
 
-| 단계 | 무엇을 검증하나 | 신뢰의 근거 |
+| 확인하는 쪽 | 확인하는 대상 | 기준이 되는 키 |
 | --- | --- | --- |
-| BootROM | SPL(또는 BL2) 서명 | eFuse의 공개키 hash (i.MX는 `SRK_HASH`) |
-| SPL / BL2 | 다음 단계 이미지 | 앞 단계가 검증한 자기 코드에 든 키 |
-| U-Boot | FIT 구성의 kernel·DTB 서명 | control DTB에 넣은 `required` 공개키 |
+| BootROM | SPL | fuse에 넣은 공개키 hash |
+| SPL | `u-boot.itb`(BL31, U-Boot) | i.MX8MM은 BootROM의 확인 기능을 다시 호출 |
+| U-Boot | FIT의 kernel, DTB | U-Boot의 DTB에 넣은 필수 공개키 |
 
-U-Boot의 i.MX HAB 가이드(`doc/imx/habv4/guides/mx6_mx7_secure_boot.txt` 1.5절)는 SRK hash를 fuse에 구울 때 "An error in SRK Hash results in a part that does not boot"라고 경고합니다. 1.7절은 서명된 이미지가 HAB event 없이 부팅되는 것을 확인한 뒤에야 `SEC_CONFIG[1]` fuse로 칩을 닫으라고 하고, 닫은 뒤에는 "the chip does not load an image that has not been signed using the correct PKI tree"라고 적습니다. kernel 이후의 고리(module 서명, rootfs 검증)와 QEMU에서 고리를 하나 끊어 보는 실험은 [Bootloader 27장](/blog/embedded/bootloader/chapter27-chain-of-trust)이 다룹니다.
-
-### TF-A (Trusted Firmware-A)
-
-TF-A v2.15.0 `docs/design/firmware-design.rst`는 AArch64 cold boot를 다섯 단계로 나눕니다.
-
-| 단계 | 문서의 이름 | 비고 |
-| --- | --- | --- |
-| BL1 | AP Trusted ROM | |
-| BL2 | Trusted Boot Firmware | BL31·BL32·BL33 이미지 로드 |
-| BL31 | EL3 Runtime Software | secure monitor, PSCI |
-| BL32 | Secure-EL1 Payload | 문서에 "(optional)". OP-TEE 등 |
-| BL33 | Non-trusted Firmware | U-Boot나 UEFI |
-
-AArch32에서는 BL31이 없고 BL32가 EL3 Runtime Software 역할을 맡는 네 단계입니다. DRAM 초기화를 BL2가 하는지는 플랫폼 몫입니다. STM32MP1의 U-Boot 문서는 "TF-A (BL2) initialize the DDR and loads the next stage binaries from a FIP file"이라고 적습니다. QEMU에서 BL1부터 BL33까지 실제로 넘어가는 로그는 [Bootloader 25장](/blog/embedded/bootloader/chapter25-tfa-optee)에 있습니다.
+i.MX8MM에서 BootROM의 확인 기능은 HAB(High Assurance Boot)이고, fuse에 넣는 값은 최상위 공개키의 hash인 SRK(Super Root Key) hash입니다. `CONFIG_IMX_HAB`를 켜고 빌드하면 SPL은 `u-boot.itb`를 읽은 뒤 HAB 함수를 불러 확인합니다(`doc/imx/habv4/guides/mx8m_spl_secure_boot.txt`). 셋 중 하나라도 빠지면 그 아래 단계의 확인은 의미가 없습니다. 고리를 하나 끊어 본 실험은 [Bootloader 27장](/blog/embedded/bootloader/chapter27-chain-of-trust)에 있습니다.
 
 ## A/B Boot — 안전 업데이트
 
-A/B 업데이트는 kernel·rootfs를 두 벌(`boot_a`/`boot_b`, `root_a`/`root_b`) 두고, 현재 슬롯을 환경 변수에 기록합니다. 부팅 시도 횟수는 U-Boot의 `CONFIG_BOOTCOUNT_LIMIT`가 세는데, 어디에 저장하는지는 backend가 정합니다. `drivers/bootcount/Kconfig`의 기본값 `BOOTCOUNT_GENERIC`은 `SYS_BOOTCOUNT_ADDR` 메모리에, `BOOTCOUNT_ENV`는 환경 변수에 둡니다. `doc/README.bootcount`와 소스의 규칙은 이렇습니다.
+앞의 문제는 카드를 PC에 꽂아 고칠 수 있었습니다. 현장에 나간 장비는 그럴 수 없으므로 kernel과 root 파일시스템을 A와 B 두 벌 두고, 새 버전이 부팅하지 못하면 이전 것으로 돌아갑니다. U-Boot는 `CONFIG_BOOTCOUNT_LIMIT`로 부팅 횟수를 셉니다(`doc/README.bootcount`).
 
-- 부팅할 때마다 `bootcount`가 1씩 늘고, `include/bootcount.h`의 `bootcount_error()`는 `bootlimit && bootcount > bootlimit`이면 `bootcmd` 대신 `altbootcmd`를 실행합니다.
-- `bootlimit`이 없으면 이 기능은 꺼집니다. `altbootcmd`가 없으면 U-Boot는 shell에 머뭅니다.
-- 부팅이 성공하면 `bootcount`를 0으로 되돌리는 것은 "some application code (typically a Linux application)"의 책임입니다.
-- 환경 backend(`bootcount_env.c`)는 `upgrade_available`이 1일 때만 `bootcount`를 읽고 저장합니다. 0이면 횟수가 쌓이지 않으므로, 업데이트 직후에만 1로 켜 둡니다.
+- 부팅할 때마다 `bootcount`가 1 늘고, `bootlimit`을 넘으면 `bootcmd` 대신 `altbootcmd`를 실행합니다. `altbootcmd`가 없으면 이전 버전으로 돌아가지 않고 U-Boot 프롬프트에 머뭅니다.
+- `bootlimit`을 정하지 않으면 이 기능은 꺼져 있습니다.
+- 부팅에 성공했을 때 `bootcount`를 0으로 돌리는 일은 Linux 쪽 프로그램이 해야 합니다.
+- 횟수를 환경 변수에 저장하면(`CONFIG_BOOTCOUNT_ENV`) `upgrade_available`이 1일 때만 저장합니다. 업데이트 직후에만 1로 둡니다.
 
-슬롯 전환 자체는 직접 짜야 합니다. `qemu_arm64_defconfig`에 `CONFIG_BOOTCOUNT_LIMIT=y`, `CONFIG_BOOTCOUNT_ENV=y`를 더해 빌드하고, 환경이 저장되는 두 번째 flash를 `-drive if=pflash,unit=1,format=raw,file=env.img`(64 MiB 빈 파일)로 붙여 돌렸습니다. kernel 대신 `echo`로 슬롯만 표시합니다.
+어느 쪽으로 부팅할지 바꾸는 일은 `altbootcmd`에 직접 적습니다. 다음은 `qemu_arm64_defconfig`에 위 두 설정을 더한 U-Boot에서 kernel 대신 `echo`로 A와 B를 표시한 예입니다. 환경 변수를 저장하도록 QEMU에 두 번째 flash(`-drive if=pflash,unit=1,format=raw,file=env.img`)를 붙였습니다.
 
-```bash
+```text
 => setenv slot a
 => setenv boot_a 'echo booting slot A'
 => setenv boot_b 'echo booting slot B'
@@ -205,7 +307,7 @@ A/B 업데이트는 kernel·rootfs를 두 벌(`boot_a`/`boot_b`, `root_a`/`root_
 => reset
 ```
 
-`echo`는 Linux까지 가지 못한 부팅이므로 아무도 `bootcount`를 0으로 돌려놓지 않습니다. `reset`을 반복한 로그에서 해당 줄만 뽑았습니다.
+Linux까지 가지 않으므로 `bootcount`를 0으로 돌릴 프로그램이 없습니다. 부팅이 계속 실패하는 상황과 같습니다. `reset`을 반복한 로그에서 해당 줄만 뽑았습니다.
 
 ```text
 booting slot A
@@ -215,80 +317,59 @@ Saving Environment to Flash... Un-Protected 2 sectors
 booting slot B
 ```
 
-`saveenv`를 한 부팅이 이미 `bootcount=1`이었으므로 그 뒤 두 번(2, 3)은 슬롯 A로 갔고, 세 번째 `reset`에서 4가 되어 `altbootcmd`로 넘어갔습니다. `altbootcmd`가 `upgrade_available=0`을 저장했기 때문에 그다음 부팅부터는 횟수가 쌓이지 않고 슬롯 B로만 갑니다. A/B 파티션만으로는 rollback이 되지 않고, OS 쪽의 성공 표시까지 갖춰야 합니다. RAUC 같은 도구와의 연동은 [Bootloader 17장](/blog/embedded/bootloader/chapter17-ab-update)에 있습니다.
+`saveenv`를 실행한 부팅이 첫 번째였으므로 A는 두 번 더 시도했고, 네 번째에 B로 넘어갔습니다. 반대로 정상 부팅한 뒤에도 `bootcount`를 0으로 돌리지 않으면 멀쩡한 새 버전이 버려집니다. 이 처리를 업데이트 도구 RAUC에 맡기는 방법은 [Bootloader 17장](/blog/embedded/bootloader/chapter17-ab-update)에 있습니다.
 
-## STM32MP1 부팅 예
+## 다른 칩으로 옮길 때
 
-U-Boot `doc/board/st/stm32mp1.rst`의 "Boot Sequences" 절은 두 체인을 적습니다.
+단계의 이름과 파일 구성은 칩마다 다릅니다. TF-A v2.15.0 문서(`docs/design/firmware-design.rst`)의 이름에 맞춰 보면 비교하기 쉽습니다.
 
-| 체인 | FSBL (embedded RAM) | SSBL (DDR) | secure monitor |
+| TF-A의 이름 | 역할 | i.MX8MM | STM32MP1(Trusted 구성) |
 | --- | --- | --- | --- |
-| Trusted (권장) | TF-A BL2 | U-Boot (BL33) | SPMin 또는 OP-TEE |
-| Basic (STM32MP15x만) | U-Boot SPL | U-Boot | U-Boot의 PSCI |
+| BL1 | 칩의 첫 코드 | BootROM | BootROM |
+| BL2 | DRAM을 켜고 나머지를 읽음 | U-Boot SPL | TF-A BL2 |
+| BL31 | EL3에 남는 코드 | TF-A BL31 | 없음(32-bit 칩) |
+| BL32 | 보안 OS, 선택 사항 | 이 구성에는 없음 | OP-TEE나 SP_MIN |
+| BL33 | 일반 부트로더 | U-Boot | U-Boot |
 
-문서는 Trusted 체인이 STM32MP13x에서 지원되는 유일한 체인이라고 하고, Basic 체인에 대해서는 "SPL has limited security initialization"이라고 적습니다. GPT에는 `fsbl1`·`fsbl2` 파티션을 각각 256 KiB 이상으로 두는데, 문서는 두 파티션이 같은 내용이고 FSBL 업데이트를 fail-safe로 하려고 둔다고 설명합니다.
+STM32MP1의 BL2는 섹터 번호가 아니라 `fip`라는 이름의 파티션에서 다음 단계를 찾습니다. FIP(Firmware Image Package)는 TF-A가 쓰는 묶음 파일입니다. BL2 자신은 `fsbl1`과 `fsbl2` 두 파티션에 같은 내용으로 넣어 업데이트 중 하나가 깨져도 부팅하게 합니다. SPL로 시작하는 Basic 구성도 STM32MP15x에 남아 있지만, 문서는 ST가 제품용으로 지원하지 않는다고 경고합니다(`doc/board/st/stm32mp1.rst`).
 
-## i.MX8QXP 부팅
+이름이 비슷한 칩도 그대로 옮길 수 없습니다. i.MX8QXP의 `flash.bin`에는 전원과 clock을 관리하는 별도 코어용 firmware(`scfw_tcm.bin`)와 보안 코어용 파일(`ahab-container.img`)이 더 필요합니다(`doc/board/nxp/imx8qxp_mek.rst`). 새 보드에서는 그 보드의 U-Boot 문서에서 `flash.bin`에 들어가는 파일과 `dd` 위치를 먼저 확인하고, defconfig에서 SPL이 읽는 위치와 환경 변수의 위치를 찾습니다.
 
-i.MX8QXP의 `flash.bin`에는 Cortex-A용 코드만 들어가지 않습니다. `doc/board/nxp/imx8qxp_mek.rst`의 Quick Start는 BL31 빌드, `scfw_tcm.bin`과 `ahab-container.img` 받기, U-Boot 빌드 순서이고, 두 파일은 NXP 배포본의 `imx-sc-firmware-1.2.7.1/mx8qx-mek-scfw-tcm.bin`(System Controller Firmware)과 `imx-seco-2.3.1/firmware/seco/mx8qx-ahab-container.img`입니다. AHAB 가이드(`doc/imx/ahab/guides/mx8_mx8x_encrypted_boot.txt`)는 "AHAB is able to decrypt image containers by calling SECO authentication"이라고 적어, container 복호화에 SECO의 인증 함수를 쓴다는 것을 보여 줍니다. 같은 i.MX8 계열이라도 `imx8mm_evk.rst`의 Quick Start에는 이 두 파일이 없고 BL31과 DDR firmware만 있습니다.
+## 자주 보는 함정
 
-## 부팅 디버깅
+> ⚠️ 다른 칩의 `dd` 명령을 가져다 쓰기
 
-### UART 부트 로그 캡처
+`seek=8`은 Allwinner의 위치입니다. i.MX8MM 카드에 쓰면 BootROM이 33 KB에서 SPL을 찾지 못합니다. 게다가 8 KB는 GPT(GUID Partition Table) 파티션 표가 쓰는 자리라 표도 깨집니다.
 
-```bash
-screen /dev/ttyUSB0 115200 -L
-```
+> ⚠️ `dd`의 대상 장치를 확인하지 않기
 
-각 단계는 자기 배너를 찍습니다. QEMU의 U-Boot proper는 `U-Boot 2024.04 (...)`, `DRAM:  1 GiB`, `Hit any key to stop autoboot:` 순으로 찍었습니다. SPL은 `preloader_console_init()`에서 serial을 초기화한 뒤 `CONFIG_SPL_BANNER_PRINT`가 켜져 있으면 `U-Boot SPL <버전> (<날짜>)` 배너를 찍고, 모든 장치에서 로드에 실패하면 앞서 본 `failed to boot from all boot devices`를 찍습니다. 마지막으로 보인 배너가 멈춘 단계를 가리킵니다. SPL 배너조차 없으면 SPL이 실행되지 않았거나 그 전의 UART 초기화에서 멈췄다고 봅니다.
+`/dev/sdX`를 잘못 적으면 PC의 디스크를 덮어쓰고, 되돌릴 수 없습니다. 카드를 꽂기 전과 후에 `lsblk`를 실행해 새로 생긴 장치와 크기를 확인합니다.
 
-### JTAG로 stage별 break
+> ⚠️ console 이름을 다른 보드에서 복사하기
 
-```bash
-(gdb) target remote :3333
-(gdb) break *0x7E1000   # i.MX8MM SPL entry (CONFIG_SPL_TEXT_BASE)
-(gdb) continue
-```
+`Starting kernel ...` 뒤가 조용하면 kernel이 멈춘 것이 아니라 다른 UART에 찍고 있을 수 있습니다. QEMU `virt`의 UART는 PL011이고 Linux v6.12의 드라이버(`drivers/tty/serial/amba-pl011.c`)는 장치 이름을 `ttyAMA`로 등록합니다. `console=ttyS0`가 아니라 `console=ttyAMA0`이어야 합니다. i.MX8MM EVK는 `console=ttymxc1,115200`입니다(`include/configs/imx8mm_evk.h`). 다른 보드라면 U-Boot에서 `fdt addr`로 DTB의 주소를 정하고 `fdt print /chosen`을 실행해 `stdout-path`가 어느 UART를 가리키는지 봅니다. QEMU `virt`에서는 `/pl011@9000000`입니다.
 
-break 주소는 그 보드의 `CONFIG_SPL_TEXT_BASE`입니다. `imx8mm_evk_defconfig`는 `0x7E1000`, `stm32mp15_basic_defconfig`는 `0x2FFC2500`입니다. OpenOCD·J-Link 연결 문제는 [JTAG·SWD 편](/blog/embedded/modern-recipes/part10-02-jtag-swd)에서 다룹니다.
+> ⚠️ 서명을 확인하기 전에 fuse로 잠그기
 
-## 자주 하는 실수
-
-> ⚠️ Boot partition offset 잘못
-
-```bash
-dd if=flash.bin of=/dev/sdX bs=1k seek=8    # Allwinner 위치. i.MX8MM이면 BootROM이 못 찾는다
-```
-
-위의 BootROM 표처럼 offset은 칩마다 다릅니다. i.MX6은 1 KiB, i.MX8MM은 33 KiB, Allwinner는 8 KiB입니다. 그 보드의 U-Boot 문서에 적힌 `dd` 명령을 그대로 씁니다.
-
-> ⚠️ console 이름 잘못
-
-```bash
-setenv bootargs "console=ttyS0,115200 root=/dev/vda2"   # QEMU virt의 UART는 PL011
-```
-
-QEMU `virt`의 DTB에서 `fdt print /chosen`을 하면 `stdout-path = "/pl011@9000000"`이 나옵니다. Linux v6.12의 PL011 driver(`drivers/tty/serial/amba-pl011.c`)는 장치 이름을 `.dev_name = "ttyAMA"`로 등록하므로 이 보드의 console은 `ttyAMA0`입니다.
-
-> ⚠️ Secure boot key를 잘못 구움
-
-앞의 HAB 가이드가 경고하듯 SRK hash를 틀리게 구우면 그 칩은 부팅하지 않습니다. 가이드 1.6·1.7절의 순서대로, 서명한 이미지가 `hab_status`에서 HAB event 없이 부팅하는 것을 확인한 뒤 마지막에 `SEC_CONFIG[1]`을 굽습니다.
+SRK hash를 틀리게 구우면 부팅하지 않는 칩이 되고, fuse는 되돌릴 수 없습니다. 서명한 이미지를 부팅해 `hab_status`에 오류 기록(HAB event)이 없는지 확인한 다음에 서명 확인을 강제하는 fuse를 굽습니다(`doc/imx/habv4/guides/mx6_mx7_secure_boot.txt` 1.5~1.7절).
 
 ## 정리
 
-- 부팅은 **BootROM → (TPL) → SPL → U-Boot → Kernel** 순서이고, U-Boot 문서상 TPL·VPL·SPL은 선택 단계입니다.
-- SPL은 DRAM 초기화와 다음 단계 로드를 맡고, 크기 한도는 칩 SRAM에 맞춘 `CONFIG_SPL_MAX_SIZE`입니다.
-- BootROM이 이미지를 찾는 위치는 칩마다 다르고, U-Boot 보드 문서의 `dd` 명령이 정답입니다.
-- **FIT image**의 서명은 configuration에 두고, 공개키를 control DTB에 `required`로 넣어야 검증이 강제됩니다.
-- **A/B boot**는 `bootcount`/`bootlimit`/`altbootcmd`(환경 backend면 `upgrade_available`까지)와 OS 쪽의 성공 표시가 함께 있어야 rollback이 됩니다.
-- TF-A는 AArch64에서 BL1·BL2·BL31·(BL32)·BL33의 다섯 단계를 정의합니다.
+- BootROM과 SPL은 파일이 아니라 숫자로 다음 단계를 찾습니다. i.MX8MM의 SD 카드에서는 33 KB와 384 KB입니다.
+- 첫 파티션은 `flash.bin`의 끝과 환경 변수를 모두 피해야 합니다. 도구의 기본값인 1 MB는 이 카드에서 `flash.bin`과 겹칩니다.
+- 멈추면 마지막 줄로 단계를 정하고, 그 단계가 읽는 위치를 원본 파일과 끝까지 비교합니다. 시작 표시만 보면 놓칠 수 있습니다.
+- FIT 서명은 configuration에 하고 `-r`로 필수 키로 표시합니다. U-Boot 자체는 BootROM과 SPL이 확인해야 합니다.
+- A/B 업데이트는 두 벌의 파티션, 부팅 횟수, Linux 쪽의 성공 표시가 모두 있어야 이전 버전으로 돌아갑니다.
 
-다음 편부터 Part 4로 넘어가 **첫 bare-metal 프로그램**을 Linker script와 startup 코드부터 만듭니다.
+## 다음 편
+
+[4-01: 첫 bare-metal 프로그램](/blog/embedded/modern-recipes/part4-01-first-baremetal)에서는 Cortex-M으로 돌아갑니다. 내장 flash에서 바로 실행하므로 이 글의 SPL 같은 단계가 필요 없고, vector table과 startup 코드만으로 `main`까지 갑니다.
 
 ## 관련 항목
 
-- [Part 4-01: 첫 bare-metal 프로그램](/blog/embedded/modern-recipes/part4-01-first-baremetal)
-- [Part 7-03: Device Tree 실전](/blog/embedded/modern-recipes/part7-03-device-tree-basics)
-- [Part 10-02: JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd)
-- [Bootloader 4장: Arm 임베디드 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages)
-- [Bootloader 24장: SPL·TPL 내부 해부](/blog/embedded/bootloader/chapter24-spl-deep)
+- [7-01: i.MX8M Mini EVK Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) — 같은 보드에서 BL31부터 root 파일시스템까지 이어지는 과정
+- [7-02: U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage) — 환경 변수, 스크립트, 네트워크 부팅
+- [7-03: Device Tree 실전](/blog/embedded/modern-recipes/part7-03-device-tree-basics) — U-Boot가 kernel에 넘기는 DTB의 내용
+- [Bootloader 4장: Arm 임베디드 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages) — TF-A로 시작하는 구성과 SPL로 시작하는 구성의 비교
+- [Bootloader 24장: SPL·TPL 내부](/blog/embedded/bootloader/chapter24-spl-deep) — SPL의 메모리 배치와 DRAM을 켠 뒤의 과정
+- [Bootloader 28장: Flash Layout](/blog/embedded/bootloader/chapter28-flash-layout) — GPT와 `flash.bin`이 겹치는 경우와 카드 전체의 위치표

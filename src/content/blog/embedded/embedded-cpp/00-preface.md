@@ -109,7 +109,7 @@ RAII(Resource Acquisition Is Initialization)는 자원의 획득·해제를 객�
 | 3-06 | [임베디드 에러 처리 정책 — 에러 분류표·재시도 예산·실패 맥락·Crash 기록](/blog/embedded/embedded-cpp/part3-06-error-handling-patterns) |
 | 3-07 | [std::expected 분석 — C++23 결과 타입과 에러 전파](/blog/embedded/embedded-cpp/part3-07-expected) |
 | 3-08 | [No-RTTI C++ 설계 — dynamic_cast 제거와 정적 타입 분기](/blog/embedded/embedded-cpp/part3-08-no-rtti-design) |
-| 3-09 | [임베디드 스마트 포인터 선택 — unique·shared·custom 비교](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice) |
+| 3-09 | [임베디드 스마트 포인터 선택 — 버퍼를 언제까지 살려 둘까](/blog/embedded/embedded-cpp/part3-09-smart-pointer-choice) |
 | 3-10 | [임베디드 C++ 소유권 모델 — single·shared·borrow 패턴](/blog/embedded/embedded-cpp/part3-10-ownership-model) |
 
 ### Part 4: 자료구조와 상태 모델 (8편)

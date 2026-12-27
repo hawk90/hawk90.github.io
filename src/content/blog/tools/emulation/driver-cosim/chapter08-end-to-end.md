@@ -267,7 +267,7 @@ cosim의 근본 제약은 RTL이 cycle 단위로 계산된다는 점입니다. �
 | 32-bit counter, trace 없음 | 16.6~19.6 Mcycle/s | 3장 |
 | 32-bit counter, VCD trace | 2.80~2.94 Mcycle/s | 3장 |
 | Aristos-1 축소판, C++ BFM으로 scratch write/read 반복 | 3.62 / 3.82 / 5.18 Mcycle/s (3회) | 이 장 |
-| SystemC TLM register write | 36.3 M transaction/s | 5장 |
+| SystemC TLM register 접근, quantum 1 μs(다른 작업이 도는 상태) | 29.5~31.6 M 접근/s | 5장 |
 | 상용 simulator | 측정하지 않음 | — |
 
 축소판은 AXI-Lite slave RTL과 C++ BFM handshake가 들어간 다른 구성이라 counter보다 느렸습니다(원인별 분해는 측정하지 않았습니다). 이 수치로 시나리오의 자리를 대략 정할 수 있습니다. 1 GHz로 도는 hardware의 1초는 10억 cycle이고, 이 축소판 속도(약 4 Mcycle/s)로도 250초가 걸립니다.

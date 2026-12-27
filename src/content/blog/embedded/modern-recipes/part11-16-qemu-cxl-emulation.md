@@ -22,7 +22,7 @@ QEMU는 그 문턱을 없애 줍니다. Linux guest 입장에서는 `lspci`에�
 
 이 글의 명령은 macOS(Apple M2 Pro)의 QEMU 11.1.3에서 Debian 13 `generic-amd64` guest(kernel 6.12.116, `cxl` 81)로 끝까지 돌렸습니다. macOS에는 KVM이 없어 `-enable-kvm` 대신 TCG를 썼고, guest uptime 기준 27초쯤에 cloud-init까지 끝났습니다. arm64 guest(`-M virt,cxl=on`)로도 시험한 결과는 아래 함정 절에 적었습니다.
 
-이 글은 *환경을 세우는 레시피*입니다. QEMU의 CXL 지원 범위와 내부 동작, CEDT 테이블 구조, 4.0 기능의 구현 현황은 [CXL 4.0 Internals Ch 12](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에서 다룹니다.
+이 글은 *환경을 세우는 레시피*입니다. QEMU의 CXL 지원 범위, 메모리가 안 보일 때 멈춘 단계를 찾는 방법, QEMU 결과를 실제 장치에 어디까지 적용할지는 [CXL 4.0 Internals Ch 12](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에서 다룹니다.
 
 ## 준비물
 
@@ -155,7 +155,7 @@ region을 만들자 커널이 dax device를 이미 `system-ram`으로 online해 
 
 `Size of a CXL fixed memory window must be a multiple of 256MiB`와 `CXL host bridges present, but cxl=off`는 QEMU 11.1.3에서 직접 재현한 문구입니다.
 
-arm64에서도 시험했습니다. QEMU 문서의 arm/virt 예(`-M virt,gic-version=3,cxl=on` + `pxb-cxl` + `cxl-rp` + `cxl-type3`)는 TCG(`-cpu max`)에서 Debian arm64 guest가 부팅해 `mem0`까지 등록됐지만, macOS의 HVF(`-accel hvf`)에서는 150초 동안 serial에 firmware 출력이 한 줄도 없었습니다(같은 image를 CXL 없이 HVF로 띄우면 16초 만에 login까지 갔습니다). region commit은 arm64 6.12 guest에서도 같은 `Failed to synchronize CPU cache state`로 실패했습니다. 그 커널 설정에는 `ARCH_HAS_CPU_CACHE_INVALIDATE_MEMREGION`이 없고, Linux 7.4-rc3의 `arch/arm64/Kconfig`는 이를 select합니다. 위의 x86 `cpu_cache_has_invalidate_memregion()` 본문도 7.4-rc3 소스에서 옮긴 것이고, 6.12 guest의 동작(hypervisor bit가 있으면 실패, 숨기면 성공)과 맞았습니다.
+arm64에서도 시험했습니다. QEMU 문서의 arm/virt 예(`-M virt,gic-version=3,cxl=on` + `pxb-cxl` + `cxl-rp` + `cxl-type3`)는 TCG(`-cpu max`)에서 Debian arm64 guest가 부팅해 `mem0`까지 등록됐지만, macOS의 HVF(`-accel hvf`)에서는 150초 동안 serial에 firmware 출력이 한 줄도 없었습니다(같은 image를 CXL 없이 HVF로 띄우면 16초 만에 login까지 갔습니다). region commit은 arm64 6.12 guest에서도 같은 `Failed to synchronize CPU cache state`로 실패했습니다. 그 커널 설정에는 `ARCH_HAS_CPU_CACHE_INVALIDATE_MEMREGION`이 없고, Linux 7.4-rc3의 `arch/arm64/Kconfig`는 이를 select합니다. 다만 캐시를 비우는 하드웨어의 드라이버가 등록되어야 동작하므로, 7.4의 VM에서도 commit은 계속 실패합니다(`lib/cache_maint.c`의 주석). 위의 x86 `cpu_cache_has_invalidate_memregion()` 본문도 7.4-rc3 소스에서 옮긴 것이고, 6.12 guest의 동작(hypervisor bit가 있으면 실패, 숨기면 성공)과 맞았습니다.
 
 ## 커널 모듈을 고쳐 가며 쓰기
 
@@ -182,7 +182,7 @@ QEMU가 흉내 내지 못하는 영역이 있습니다. 아래에 해당하는 �
 - **Type 1·Type 2 accelerator 경로** — QEMU에 해당 디바이스 모델이 없습니다.
 - **RAS 운영 시나리오** — 오류·poison은 QMP `cxl-inject-*`, Dynamic Capacity는 `cxl-add-dynamic-capacity`·`cxl-release-dynamic-capacity`로 *직접 주입*해야 생깁니다.
 
-지원 범위 매트릭스, 정밀 시뮬레이터·FPGA와의 비교, CXL 4.0 기능의 QEMU 구현 현황은 [CXL 4.0 Internals Ch 12](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에 정리돼 있습니다.
+QEMU의 지원 범위와, QEMU에서 통과한 결과 가운데 실제 장치에서 다시 확인할 것은 [CXL 4.0 Internals Ch 12](/blog/embedded/hardware/cxl/chapter12-qemu-emulation)에 정리돼 있습니다.
 
 ## 정리
 
@@ -193,13 +193,13 @@ QEMU가 흉내 내지 못하는 영역이 있습니다. 아래에 해당하는 �
 - 자주 걸리는 지점은 q35 미사용, `memdev=` 사용, FMW 크기, guest 커널 6.3 미만입니다.
 - mock 토폴로지는 `tools/testing/cxl/`의 `cxl_test`로, `modprobe cxl_test`로 QEMU 없이 올립니다.
 
-다음 편은 [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) — `drivers/cxl/` 디렉터리의 코드를 진입점부터 sysfs까지 분해합니다.
+다음 편은 [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) — 카드는 보이는데 메모리가 늘지 않을 때 멈춘 층을 찾고, 나중에 뺄 수 있게 올립니다.
 
 ## 관련 항목
 
 - [11-15 PCIe에서 CXL로](/blog/embedded/modern-recipes/part11-15-pcie-to-cxl)
 - [11-17 Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) (다음 편)
-- [CXL 4.0 Internals Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation) — 지원 범위·CEDT 구조·4.0 기능 현황
+- [CXL 4.0 Internals Ch 12: QEMU CXL 에뮬레이션](/blog/embedded/hardware/cxl/chapter12-qemu-emulation) — 지원 범위, 단계별 진단, 실제 장치에서 다시 확인할 것
 - [Bootloader Internals Ch 35: EFI·UEFI에서 CXL 초기화](/blog/embedded/bootloader/chapter35-uefi-cxl-init) — CEDT 생성
 - [Kernel Debugging Ch 8: CXL 커널 드라이버 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)
 - [QEMU CXL 문서](https://qemu.readthedocs.io/en/latest/system/devices/cxl.html)

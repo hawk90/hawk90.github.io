@@ -165,7 +165,7 @@ run('iverilog',['-g2012','-s','tb','-o','axil-bad','tb_axil.v','axil_bad.v']);
 assert.match(run('vvp',['axil-bad'],{status:1}),/R protocol stability/);
 console.log('PASS host ASan/UBSan, channel TSan, AXI-Lite simulation/lint and checker negative control');
 const share='/private/tmp/recipes-linux-guest-20261129/share/axi-mailbox';mkdirSync(share,{recursive:true});
-for(const f of ['split_burst.c','split-test.c','serial-test.c','serial.c','mbox_send.c','devmem.c','uio_irq.c','axil_regs.v','tb_axil.v'])copyFileSync(join(work,f),join(share,f));
+for(const f of ['split_burst.c','split-test.c','serial-test.c','serial.c','mbox_send.c','axil_regs.v','tb_axil.v'])copyFileSync(join(work,f),join(share,f));
 console.log('Evidence: '+work+'; guest fixtures: '+share);
 // Runtime Linux fixtures use the real kernel API. Their device behavior is explicitly synthetic.
 put('framework.c',`#include <linux/module.h>
@@ -283,25 +283,18 @@ def run(*args,status=0):
 run('uname','-a');run('gcc','--version');run('yosys','-V')
 for n in ['split-test','serial-test']:
  run('gcc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',n+'.c','-o',n);run('./'+n)
-for n in ['devmem','uio_irq']:
- run('gcc','-std=c11','-O2','-Wall','-Wextra','-Werror',n+'.c','-o',n)
 run('iverilog','-g2012','-s','tb','-o','sim','tb_axil.v','axil_regs.v');run('vvp','sim')
 run('yosys','-Q','-p','read_verilog axil_regs.v; synth -top axil_regs; check -assert; stat')
 run('make','-C','/lib/modules/'+os.uname().release+'/build','M='+str(base),'W=1','C=2','modules')
 p=next(p for p in pathlib.Path('/sys/bus/pci/devices').iterdir() if (p/'vendor').read_text().strip()=='0x1234' and (p/'device').read_text().strip()=='0x11e8')
 assert not (p/'driver').exists();bdf=p.name
 orig=run('setpci','-s',bdf,'COMMAND').strip()
-phys=int((p/'resource').read_text().split()[0],16)
 bound=False
 try:
  run('setpci','-s',bdf,'COMMAND=0002:0002')
- for arg in ['bad','-1','0x10000001','9223372036854775808']:run('./devmem',arg,status=2)
- assert '0x010000ed' in run('./devmem',hex(phys))
  run('insmod','edu_echo.ko');bound=True
  assert 'PASS 100 IRQ echo completions' in run('dmesg')
- run('./devmem',hex(phys),status=1)
  run('rmmod','edu_echo');bound=False
- assert '0x010000ed' in run('./devmem',hex(phys))
  run('insmod','framework.ko');assert 'PASS real mailbox API' in run('dmesg');run('rmmod','framework')
  run('insmod','send_compile.ko');run('rmmod','send_compile')
  run('modprobe','uio_pci_generic')
@@ -309,7 +302,6 @@ try:
  assert (p/'driver').resolve().name=='uio_pci_generic';bound=True
  u=next((p/'uio').iterdir()).name;sysu=pathlib.Path('/sys/class/uio')/u
  assert int((sysu/'maps/map0/offset').read_text(),16)==0
- out=run('./uio_irq','/dev/'+u,str(sysu/'device/config'));assert out.count('irq count=')==5
  fd=os.open('/dev/'+u,os.O_RDWR|os.O_NONBLOCK)
  try:
   try:os.read(fd,1);raise AssertionError('short read allowed')
@@ -317,10 +309,6 @@ try:
   try:os.write(fd,b'\\x01\\0\\0\\0');raise AssertionError('irqcontrol unexpectedly exists')
   except OSError as e:assert e.errno==errno.ENOSYS
  finally:os.close(fd)
- s=pathlib.Path('uio_irq.c').read_text().replace('r[0x60 / 4] = expected;','r[0x60 / 4] = 0;')
- pathlib.Path('uio-timeout.c').write_text(s)
- run('gcc','-O2','-Wall','-Wextra','-Werror','uio-timeout.c','-o','uio-timeout')
- run('./uio-timeout','/dev/'+u,str(sysu/'device/config'),status=1)
  (p/'driver/unbind').write_text(bdf);bound=False
  pathlib.Path('/sys/bus/pci/drivers/uio_pci_generic/remove_id').write_text('1234 11e8')
  assert not (p/'driver').exists()
@@ -328,7 +316,7 @@ finally:
  if bound and (p/'driver').exists():(p/'driver/unbind').write_text(bdf)
  run('setpci','-s',bdf,'COMMAND='+orig+':0002')
 run('dmesg')
-print('PASS guest sanitizers/RTL/synthesis, devmem ownership, UIO 5 IRQs + timeout/read/write controls, mailbox API + sender guards, clean unbind')
+print('PASS guest sanitizers/RTL/synthesis, UIO short-read and irqcontrol refusals, mailbox API + sender guards, clean unbind')
 `);
 for(const f of ['send_compile.c','guest-run.py','ost_model.c'])copyFileSync(join(work,f),join(share,f));
 

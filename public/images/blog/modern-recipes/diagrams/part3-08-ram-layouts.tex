@@ -1,0 +1,59 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  adr/.style={font=\ttfamily\footnotesize, text=mutec, anchor=west},
+  txt/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\bfseries\small, text=inkc},
+  down/.style={-{Stealth[length=2.4mm]}, line width=0.9pt, draw=edgec}
+]
+% addresses: arm-none-eabi-nm on logger-0, logger-124 (top.ld) and bottom.ld with a 1 KB stack
+% low SP: _estack - 1576 (top.ld), _estack - 1048 where flush_log stops (bottom.ld); heights are not to scale
+\newcommand{\bx}[6]{\filldraw[fill=#1fill, draw=#1bord, line width=0.5pt] (#2,#4) rectangle (#3,#5); \node[txt] at ({(#2+#3)/2},{(#4+#5)/2}) {#6};}
+
+% 1. before the buffer
+\node[head] at (1.6,8.8) {버퍼 추가 전};
+\bx{abs}{0}{3.2}{6.7}{8.2}{stack 1,576 B}
+\bx{node}{0}{3.2}{3.0}{6.7}{빈 공간}
+\bx{cli}{0}{3.2}{2.1}{3.0}{heap 512 B}
+\bx{neut}{0}{3.2}{1.0}{2.1}{.data, .bss}
+\node[adr] at (3.25,8.2) {0x20020000};
+\node[adr] at (3.25,6.7) {0x2001F9D8};
+\node[adr] at (3.25,3.0) {0x20000A10};
+\node[adr] at (3.25,2.1) {0x20000810};
+\node[adr] at (3.25,1.0) {0x20000000};
+\draw[down] (-0.35,8.2) -- (-0.35,6.7);
+
+% 2. after the buffer
+\node[head] at (8.0,8.8) {124 KB 버퍼 추가};
+\bx{abs}{6.4}{9.6}{6.9}{8.2}{stack 1,520 B}
+\bx{warn}{6.4}{9.6}{6.2}{6.9}{겹침 56 B}
+\bx{cli}{6.4}{9.6}{5.3}{6.2}{heap 456 B}
+\bx{neut}{6.4}{9.6}{1.0}{5.3}{.data, .bss\\[2pt](새 버퍼 포함)}
+\node[adr] at (9.65,8.2) {0x20020000};
+\node[adr] at (9.65,6.9) {0x2001FA10};
+\node[adr] at (9.65,6.2) {0x2001F9D8};
+\node[adr] at (9.65,5.3) {0x2001F810};
+\node[adr] at (9.65,1.0) {0x20000000};
+\draw[down] (6.05,8.2) -- (6.05,6.2);
+
+% 3. stack at the bottom
+\node[head] at (14.4,8.8) {stack을 맨 아래로};
+\bx{node}{12.8}{16.0}{7.4}{8.2}{빈 공간}
+\bx{cli}{12.8}{16.0}{6.5}{7.4}{heap 512 B}
+\bx{neut}{12.8}{16.0}{2.2}{6.5}{.data, .bss\\[2pt](새 버퍼 포함)}
+\bx{abs}{12.8}{16.0}{1.0}{2.2}{stack 1,024 B}
+\filldraw[fill=warnfill, draw=warnbord, dashed, line width=0.5pt] (12.8,0.1) rectangle (16.0,1.0);
+\node[txt] at (14.4,0.55) {RAM 밖 24 B};
+\node[adr] at (16.05,8.2) {0x20020000};
+\node[adr] at (16.05,2.2) {0x20000400};
+\node[adr] at (16.05,1.0) {0x20000000};
+\node[adr] at (16.05,0.1) {0x1FFFFFE8};
+\draw[down] (12.45,2.2) -- (12.45,0.1);
+\end{tikzpicture}
+\end{document}

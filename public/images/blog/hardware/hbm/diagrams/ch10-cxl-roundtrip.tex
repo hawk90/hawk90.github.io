@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  unit/.style={rounded corners=2pt,draw=#1bord,fill=#1fill,line width=.65pt,
+               minimum width=24mm,minimum height=20mm,align=center},
+  req/.style={draw=absbord,line width=1pt,-{Stealth[length=2.5mm]}},
+  rep/.style={draw=impbord,line width=1pt,-{Stealth[length=2.5mm]}},
+  pathlabel/.style={font=\sffamily\small,text=inkc},
+  title/.style={font=\sffamily\bfseries,text=inkc,anchor=west}]
+\node[title] at (-1.2,1.6) {카드에 바로 연결};
+\node[unit=neut] (h1) at (0,0) {CPU와\\[2pt]호스트 포트};
+\node[unit=hi] (m1) at (10,0) {컨트롤러와\\[2pt]DRAM};
+\draw[req] (1.21,0.35) -- (8.79,0.35) node[midway,above,pathlabel] {읽기 요청 \texttt{MemRd}};
+\draw[rep] (8.79,-0.35) -- (1.21,-0.35) node[midway,below,pathlabel] {응답 \texttt{MemData} + 64 B};
+\node[title] at (-1.2,-2) {스위치 한 대를 거쳐 연결};
+\node[unit=neut] (h2) at (0,-3.6) {CPU와\\[2pt]호스트 포트};
+\node[unit=hi] (m2) at (10,-3.6) {컨트롤러와\\[2pt]DRAM};
+\node[unit=prp] (sw) at (5,-3.6) {스위치};
+\foreach \a/\b in {1.21/3.79,6.21/8.79}{
+  \draw[req] (\a,-3.25) -- (\b,-3.25) node[midway,above,pathlabel] {요청};
+  \draw[rep] (\b,-3.95) -- (\a,-3.95) node[midway,below,pathlabel] {응답};
+}
+\node[pathlabel] at (5,-5.25) {한 번 읽을 때 요청과 응답이 같은 스위치를 한 번씩 통과합니다.};
+\end{tikzpicture}
+\end{document}

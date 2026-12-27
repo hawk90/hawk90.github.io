@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=absfill, rounded corners=2pt, text width=2.7cm, minimum height=1.3cm, align=center, inner sep=4pt},
+  pr/.style={draw=okbord, fill=okfill, rounded corners=2pt, text width=2.7cm, minimum height=1.6cm, align=center, inner sep=4pt, font=\sffamily\footnotesize},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, anchor=east},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=mutec}
+]
+\foreach \i/\n/\p in {
+  0/SPL/{ROM이 이미지를\\[2pt]읽음, 콘솔 동작},
+  1/BL31/{SPL이 이미지를\\[2pt]모두 읽음},
+  2/U-Boot/{DRAM 동작,\\[2pt]U-Boot 실행},
+  3/커널/{\texttt{Image}와\\[2pt]DTB를 읽음},
+  4/init/{저장 장치와\\[2pt]파일 시스템 동작}} {
+  \node[box] (b\i) at (\i*3.6, 0) {\textbf{\n}};
+  \node[pr]  (p\i) at (\i*3.6, -2.4) {\p};
+  \draw[arr] (b\i) -- (p\i);
+}
+\foreach \i/\j in {0/1, 1/2, 2/3, 3/4} { \draw[arr] (b\i) -- (b\j); }
+\node[lab] at (-1.8, 0) {첫 줄이 보이면};
+\node[lab] at (-1.8, -2.4) {이미 된 일};
+\end{tikzpicture}
+\end{document}

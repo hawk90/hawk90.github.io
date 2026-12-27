@@ -77,6 +77,8 @@ ACME 카메라 보드의 베이스는 `imx8mp_evk`입니다. 실제로 복사해
 
 `make acme_cam_defconfig` 뒤 `.config`에는 `CONFIG_SYS_VENDOR="acme"`, `CONFIG_SYS_BOARD="cam"`, `CONFIG_SYS_CONFIG_NAME="acme_cam"`이 들어갑니다.
 
+이 복사본은 이름만 바뀌었고 하드웨어 값은 아직 EVK의 것입니다. 아래의 빌드 결과도 이 상태에서 나왔습니다. 실제 `acme/cam`은 콘솔이 UART3, 이더넷이 EQOS 하나, DRAM이 2 GB이므로 부팅하기 전에 `acme-cam.dts`를 [Ch 3](/blog/embedded/bsp/chapter03-device-tree-design)의 예제처럼 고칩니다. `acme_cam.h`에서도 `PHYS_SDRAM_SIZE`를 `0x80000000`으로 바꾸고 `PHYS_SDRAM_2`와 `PHYS_SDRAM_2_SIZE`를 지웁니다. 남겨 두면 U-Boot는 없는 DRAM까지 있다고 봅니다.
+
 `-u-boot.dtsi`를 빼먹은 첫 빌드는 SPL과 U-Boot 바이너리까지 만든 뒤 마지막 패키징에서 멈췄습니다.
 
 ```text
@@ -200,7 +202,7 @@ JTAG이 있으면 SPL 시작 주소(0x920000)에 break를 걸어 PC가 닿는지
 - `stdout-path`가 가리키는 UART와 회로도의 디버그 헤더가 같은지
 - USB-TTL 어댑터의 baud rate (`CONFIG_BAUDRATE` 기본값 115200)
 
-더 앞에서 문자를 보고 싶으면 `DEBUG_UART_MXC` 기반 debug UART를 켭니다(Ch 2). driver model 없이 `CONFIG_DEBUG_UART_BASE` 주소에 직접 씁니다.
+더 앞에서 문자를 보고 싶으면 `DEBUG_UART_MXC` 기반 debug UART를 켭니다(Ch 2). driver model 없이 `CONFIG_DEBUG_UART_BASE` 주소에 직접 씁니다. 이 UART는 `board_init_f()`의 `init_uart_clk()`보다 먼저 시작하므로, 클록과 핀은 `CONFIG_DEBUG_UART_BOARD_INIT=y`와 `board_debug_uart_init()`으로 따로 켭니다.
 
 ### 단계 3: 배너는 뜨는데 *DDR training 실패*
 
@@ -241,7 +243,7 @@ EVK의 SPL은 MMC 드라이버로 `u-boot.itb`를 읽지 않습니다. `spl.c:27
 
 ## U-Boot 환경 설정
 
-부팅 흐름은 *환경 변수*로 정합니다. v2024.04에서 기본 환경을 정하는 방법은 두 가지입니다. `doc/usage/environment.rst:24-36, 90-99`에 따르면 `board/<vendor>/<board>/<CONFIG_ENV_SOURCE_FILE>.env` 텍스트 파일이 우선이고, 없으면 예전 방식인 `CFG_EXTRA_ENV_SETTINGS` 매크로를 씁니다(옛 이름 `CONFIG_EXTRA_ENV_SETTINGS`는 `CFG_`로 바뀌었습니다). EVK는 후자입니다. `include/configs/imx8mp_evk.h:29-41`의 일부입니다.
+부팅 흐름은 *환경 변수*로 정합니다. v2024.04에서 기본 환경을 정하는 방법은 두 가지입니다. `doc/usage/environment.rst:24-36, 90-99`에 따르면 `board/<vendor>/<board>/<CONFIG_ENV_SOURCE_FILE>.env` 텍스트 파일과, 예전 방식인 `CFG_EXTRA_ENV_SETTINGS` 매크로입니다(옛 이름 `CONFIG_EXTRA_ENV_SETTINGS`는 `CFG_`로 바뀌었습니다). 둘 다 있으면 하나만 고르지 않습니다. `include/env_default.h:115-121`은 `.env`의 내용 뒤에 매크로의 내용을 이어 붙이므로, 새로 옮길 때는 같은 변수를 양쪽에 두지 않습니다. EVK는 후자입니다. `include/configs/imx8mp_evk.h:29-41`의 일부입니다.
 
 ```c
 #define CFG_EXTRA_ENV_SETTINGS		\
@@ -323,7 +325,7 @@ i.MX 8M Plus SD 부팅은 32 KB입니다(`imx8mp_evk.rst:55`). 다른 SoC의 값
 
 ### 콘솔 UART가 단계마다 다름
 
-SPL의 `init_uart_clk()` 인자, DT의 `stdout-path`, 환경의 `console=ttymxcN`, debug UART 주소가 모두 같은 UART를 가리켜야 합니다. EVK는 넷 다 UART2입니다(`init_uart_clk(1)`, `&uart2`, `ttymxc1`, `0x30890000`).
+SPL의 `init_uart_clk()` 인자, DT의 `stdout-path`, 환경의 `console=ttymxcN`, debug UART 주소가 모두 같은 UART를 가리켜야 합니다. EVK는 넷 다 UART2입니다(`init_uart_clk(1)`, `&uart2`, `ttymxc1`, `0x30890000`). 콘솔이 UART3인 보드라면 넷을 모두 `init_uart_clk(2)`, `&uart3`, `ttymxc2`, `0x30880000`으로 바꿉니다.
 
 ### `saveenv`를 안 함
 
@@ -345,7 +347,7 @@ DT `ethernet-phy@N`의 `reg`가 보드의 PHY strap 주소와 다르면 link가 
 
 ## 다음 편
 
-[Ch 7 — TF-A와 TrustZone 통합](/blog/embedded/bsp/chapter07-tfa-trustzone)에서는 TF-A를 사용하는 보드의 firmware 단계와 U-Boot BL33 handoff를 다룹니다. TF-A 사용 여부와 역할은 SoC·boot chain 및 firmware 구성에서 확인합니다.
+[Ch 7 — TF-A와 TrustZone 통합](/blog/embedded/bsp/chapter07-tfa-trustzone)에서는 이 보드에 빠져 있는 `bl31.bin`을 만듭니다. EVK용 BL31에서 무엇을 바꾸는지 정하고, 바꾼 값이 파일에 들어갔는지 확인합니다.
 
 ## 관련 항목
 

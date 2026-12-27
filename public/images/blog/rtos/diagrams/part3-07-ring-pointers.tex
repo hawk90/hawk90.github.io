@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Values and indices are the ones queue-view.c prints.
+\begin{tikzpicture}[blog,
+  slt/.style={line width=0.5pt, minimum width=9mm, minimum height=9mm, inner sep=0pt, font=\sffamily\small},
+  live/.style={slt, draw=impbord, fill=impfill, text=inkc},
+  nxt/.style={slt, draw=hibord, fill=hifill, text=inkc, font=\sffamily\bfseries\small},
+  old/.style={slt, draw=neutbord, fill=neutfill, text=edgesc},
+  hdr/.style={font=\sffamily\bfseries\footnotesize, text=inkc},
+  ptr/.style={font=\sffamily\footnotesize},
+  arr/.style={-{Stealth[length=2mm]}, line width=0.7pt}
+]
+\newcommand{\ring}[6]{% x title s0 s1 s2 count ; each s is style/value
+  \node[hdr] at (#1+1,2.75) {#2};
+  \foreach \s/\v [count=\i from 0] in {#3,#4,#5} {\node[\s] at (#1+\i,0) {\v};}
+  \node[ptr, text=mutec] at (#1+1,-2.35) {항목 #6개};}
+\newcommand{\rd}[1]{\draw[arr, draw=absbord] (#1,1.35) -- (#1,0.55); \node[ptr, text=absbord] at (#1,1.65) {read};}
+\newcommand{\wt}[1]{\draw[arr, draw=prpbord] (#1,-1.35) -- (#1,-0.55); \node[ptr, text=prpbord] at (#1,-1.65) {write};}
+
+\ring{0}{만든 직후}{old/}{old/}{old/}{0}              \rd{2}    \wt{0}
+\ring{4}{1, 2, 3 보냄}{nxt/1}{live/2}{live/3}{3}      \rd{6}    \wt{4}
+\ring{8}{1을 받음}{old/1}{nxt/2}{live/3}{2}           \rd{8}    \wt{8}
+\ring{12}{9를 맨 앞에 보냄}{nxt/9}{live/2}{live/3}{3} \rd{14}   \wt{12}
+\end{tikzpicture}
+\end{document}

@@ -665,7 +665,7 @@ bias는 기억하는 방법이고 BISnp는 거두는 길입니다. HDM-DB 장치
 - [Ch 8: CXL.mem](/blog/embedded/hardware/cxl/chapter08-cxl-mem) — `MemRd`·`Cmp`·`MemData`가 오가는 채널과 decoder의 주소 계산
 - [Ch 11: Linux drivers/cxl/ 분석](/blog/embedded/hardware/cxl/chapter11-linux-driver) — decoder가 commit되기까지의 드라이버 순서
 - [Cache Coherency 프로토콜](/blog/embedded/performance-engineering/part4-09-cache-coherency) — CPU 코어끼리 같은 문제를 푸는 방법
-- [HBM·GDDR 심화 Ch 10: CXL.mem 프로토콜 분해](/blog/embedded/hardware/hbm/chapter10-cxl-mem-protocol) — bias를 메모리 성능의 눈으로 본 설명
+- [HBM·GDDR 심화 Ch 10: CXL.mem 프로토콜 분해](/blog/embedded/hardware/hbm/chapter10-cxl-mem-protocol) — 지연 시간과 대역폭에서 필요한 동시 요청 수를 구하는 계산
 
 ## 시리즈 자료 출처 안내
 

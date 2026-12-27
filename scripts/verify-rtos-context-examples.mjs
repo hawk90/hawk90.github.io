@@ -14,24 +14,7 @@ for(const name of ['part2-04-context-switch.md','part2-05-cortex-m-context.md','
 function run(cmd,args,expected=0){const r=spawnSync(cmd,args,{cwd:work,encoding:'utf8',timeout:30000});const out=(r.stdout??'')+(r.stderr??'');console.log(`$ ${cmd} ${args.join(' ')}\n${out}status=${r.status}`);if(r.error)throw r.error;if(expected===0)assert.equal(r.status,0);else assert.notEqual(r.status,0);return out;}
 console.log('Workspace: '+work);const cc=join(llvm,'clang');run(cc,['--version']);
 const arm=['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-mfpu=fpv4-sp-d16','-mfloat-abi=softfp'];
-run(cc,[...arm,'-c','request-pendsv.S','-o','yield.o']);
 run(cc,[...arm,'-std=c11','-ffreestanding','-Werror','-c','priority-encoding.c','-o','priority.o']);
-run(cc,['--target=arm-none-eabi','-mcpu=cortex-m0','-mthumb','-c','m0-register-roundtrip.S','-o','m0.o']);
-// Interpret only the source fence's small register-transfer instruction subset.
-// This is a host semantic model, not ARM execution or a complete ISR model.
-const m0=readFileSync(join(work,'m0-register-roundtrip.S'),'utf8');
-for(let sample=0;sample<32;sample++){
- const regs=Array.from({length:16},(_,i)=>1000*sample+i*37);regs[0]=0x1000;const original=[...regs],mem=new Map();
- for(const raw of m0.split('\n')){const line=raw.trim();let m;
-  if((m=/^(stmia|ldmia) r0!, \{r4-r7\}$/.exec(line))){for(let r=4;r<=7;r++){if(m[1]==='stmia')mem.set(regs[0],regs[r]);else {assert.ok(mem.has(regs[0]));regs[r]=mem.get(regs[0]);}regs[0]+=4;}}
-  else if((m=/^mov r(\d+), r(\d+)$/.exec(line)))regs[+m[1]]=regs[+m[2]];
-  else if((m=/^subs r0, #(\d+)$/.exec(line)))regs[0]-=+m[1];
-  else if(line&&!line.startsWith('.')&&!line.endsWith(':')&&line!=='bx lr')throw Error('Unmodeled M0: '+line);
- }
- for(let r=4;r<=11;r++)assert.equal(regs[r],original[r]);
- for(let r=4;r<=11;r++)assert.equal(mem.get(0x1000+(r-4)*4),original[r]);
-}
-console.log('PASS M0 source-fence transfer model: all R4-R11 saved distinctly and restored, 32 samples.');
 run(cc,['--target=riscv32-unknown-elf','-march=rv32i_zicsr','-mabi=ilp32','-c','rv32-trap.S','-o','rv32.o']);
 const rv=readFileSync(join(work,'rv32-trap.S'),'utf8');
 function modelRv(source){
@@ -75,5 +58,13 @@ writeFileSync(join(work,'FreeRTOSConfig.h'),`#define configUSE_PREEMPTION 1
 `);
 run(cc,[...arm,'-O2','-ffreestanding','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/ARM_CM4F'),'-c',join(kernel,'portable/GCC/ARM_CM4F/port.c'),'-o','m4f.o']);
 const m4=run(join(llvm,'llvm-objdump'),['-d','m4f.o']);assert.match(m4,/stmdb[^\n]*r4[^\n]*r11[^\n]*lr/);assert.match(m4,/ldm[^\n]*r4[^\n]*r11[^\n]*lr/);assert.match(m4,/vstmdb/);assert.match(m4,/vldm/);
+// 2-05 compares where each port keeps EXC_RETURN.
+const objects=(name,cpu,file)=>{run(cc,['--target=arm-none-eabi','-mthumb',...cpu,'-O2','-ffreestanding','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/'+name),'-c',join(kernel,'portable/GCC',name,file),'-o',name+'.o']);return run(join(llvm,'llvm-objdump'),['-d',name+'.o']);};
+const cm3=objects('ARM_CM3',['-mcpu=cortex-m4','-mfpu=fpv4-sp-d16','-mfloat-abi=hard'],'port.c');assert.match(cm3,/stmdb\s+r0!, \{r4, r5, r6, r7, r8, r9, r10, r11\}/);assert.match(cm3,/push\.w\s+\{r3, lr\}[\s\S]*pop\.w\s+\{r3, lr\}/);assert.doesNotMatch(cm3,/vstmdb/);
+const cm0=objects('ARM_CM0',['-mcpu=cortex-m0','-DconfigENABLE_MPU=0'],'portasm.c');
+// Order matters: r4-r7 are saved before they carry r8-r11, and restored after.
+const cm0Order=[/subs\s+r0, #0x24/,/mov\s+r3, lr/,/stm\s+r0!, \{r3, r4, r5, r6, r7\}/,/mov\s+r4, r8/,/mov\s+r5, r9/,/mov\s+r6, r10/,/mov\s+r7, r11/,/stm\s+r0!, \{r4, r5, r6, r7\}/,/\tbl\t/,/adds\s+r0, #0x14/,/ldm\s+r0!, \{r4, r5, r6, r7\}/,/mov\s+r8, r4/,/mov\s+r9, r5/,/mov\s+r10, r6/,/mov\s+r11, r7/,/msr\s+psp, r0/,/subs\s+r0, #0x24/,/ldm\s+r0!, \{r3, r4, r5, r6, r7\}/,/bx\s+r3/];
+let cm0Rest=cm0.split('<PendSV_Handler>:')[1];assert.ok(cm0Rest);
+for(const step of cm0Order){const hit=step.exec(cm0Rest);assert.ok(hit,'CM0 PendSV order: '+step);cm0Rest=cm0Rest.slice(hit.index+hit[0].length);}
 assert.equal((8+9)*4,68);assert.equal((18+16)*4,136);assert.equal((8+9+18+16)*4,204);
-console.log('PASS actual V11.2.0 CM4F and CA9 port object assembly; AArch64 TLBI accepted and AArch32 rejected. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, page-table maintenance, board latency and WCET NOT RUN.');
+console.log('PASS actual V11.2.0 port objects: CM4F saves r4-r11 with EXC_RETURN, and s16-s31; CM3 built hard-float for Cortex-M4 saves r4-r11 only and keeps EXC_RETURN on MSP; CM0 PendSV saves and restores EXC_RETURN, r4-r7 and r8-r11 in the order printed in 2-05; CA9 assembles; AArch64 TLBI accepted and AArch32 rejected. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, page-table maintenance, board latency and WCET NOT RUN.');

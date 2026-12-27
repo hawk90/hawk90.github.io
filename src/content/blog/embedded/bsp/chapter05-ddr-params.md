@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 어떤 문제를 푸는가
 
-NXP의 i.MX 8M Plus EVK(평가 보드)는 LPDDR4 6 GB를 씁니다. 새로 받은 보드는 SoC가 같고 DRAM만 4 GB입니다. U-Boot의 EVK 폴더에는 DDR 설정 파일 `lpddr4_timing.c`가 있습니다. 이 파일을 새 보드 폴더에 복사했고, 부팅에도 성공했다고 해 봅시다. 이대로 써도 될까요?
+NXP의 i.MX 8M Plus EVK(평가 보드)는 LPDDR4 6 GB를 씁니다. 새로 받은 보드는 SoC가 같고 DRAM만 4 GB입니다. DRAM이 2 GB여서 [Ch 3](/blog/embedded/bsp/chapter03-device-tree-design)의 `memory` 노드에 영역을 하나만 적은 `acme/cam`과는 다른 보드입니다. U-Boot의 EVK 폴더에는 DDR 설정 파일 `lpddr4_timing.c`가 있습니다. 이 파일을 새 보드 폴더에 복사했고, 부팅에도 성공했다고 해 봅시다. 이대로 써도 될까요?
 
 파일을 열어 봐도 답이 보이지 않습니다. 안에는 이런 줄이 천 개 넘게 있습니다.
 

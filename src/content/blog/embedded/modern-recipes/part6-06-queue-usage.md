@@ -395,7 +395,7 @@ consumer가 멈추면 producer도 큐가 찬 시점에 영원히 멈춥니다. t
 ## 관련 항목
 
 - [PRTOS 1-09: Queues](/blog/embedded/rtos/practical-internals/part1-09-queues) — 큐의 복사 계약과 기본 연산을 정리합니다.
-- [PRTOS 3-07: Queue Implementation](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) — 슬롯·대기 목록이 send와 receive를 처리하는 과정을 따라갑니다.
+- [PRTOS 3-07: Queue 내부 구현 추적](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) — 슬롯·대기 목록이 send와 receive를 처리하는 과정을 따라갑니다.
 - [PRTOS 3-11: Stream/Message Buffer](/blog/embedded/rtos/practical-internals/part3-11-stream-message-buffer) — 레코드 경계와 송수신자 제약이 다른 버퍼를 비교합니다.
 - [9-01: Lock-Free Ring Buffer](/blog/embedded/modern-recipes/part9-01-lock-free-ring) — 한 생산자·한 소비자 구조의 다른 설계를 살펴봅니다.
 - [6-07: Event Group](/blog/embedded/modern-recipes/part6-07-event-group) — 데이터 대신 여러 상태 조건을 함께 기다리는 방법을 다룹니다.

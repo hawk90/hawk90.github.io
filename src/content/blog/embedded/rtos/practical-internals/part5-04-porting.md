@@ -144,7 +144,7 @@ RISC-V에는 PendSV 같은 별도 exception이 없어 interrupt와 exception이 
 
 ## Cortex-A Port — 더 큰 컨텍스트
 
-Cortex-A에는 Cortex-M의 NVIC·SysTick·PendSV가 없어서, port가 interrupt controller(GIC)와 timer를 직접 다뤄야 하고 hardware가 대신 쌓아 주는 exception frame도 없습니다. 5-03에서 돌린 RT-Thread `qemu-vexpress-a9` BSP가 그런 Cortex-A9 port의 예였습니다. 예전 판의 "Cortex-M의 다섯 배 분량" 같은 표현은 근거가 없어 지웠습니다. 이 글에서 Cortex-A FreeRTOS port는 다루지 않았습니다.
+Cortex-A에는 Cortex-M의 NVIC·SysTick·PendSV가 없어서, port가 interrupt controller(GIC)와 timer를 직접 다뤄야 하고 hardware가 대신 쌓아 주는 exception frame도 없습니다. 5-03에서 돌린 RT-Thread `qemu-vexpress-a9` BSP가 그런 Cortex-A9 port의 예였습니다. 이 글에서 Cortex-A FreeRTOS port는 다루지 않았습니다.
 
 ## SMP Port — Per-Core current
 

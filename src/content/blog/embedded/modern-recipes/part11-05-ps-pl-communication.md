@@ -2,7 +2,7 @@
 title: "Zynq PS-PL 통신 — GP·HP·ACP 인터페이스 선택"
 slug: "embedded/modern-recipes/part11-05-ps-pl-communication"
 date: 2026-04-20T09:04:00
-description: "Zynq-7000의 M_AXI_GP·S_AXI_GP·S_AXI_HP·S_AXI_ACP를 UG585 TRM 기준으로 비교하고, Linux에서 PL 레지스터에 접근하는 /dev/mem·UIO·DMA API 경로를 QEMU에서 직접 돌려 봅니다."
+description: "PL이 DDR에 쓴 프레임을 CPU가 읽을 때 옛 값이 섞이는 원인을 캐시 모델로 가르고, 데이터 크기와 속도로 GP·HP·ACP를 고른 뒤 ACP와 device tree 설정이 어긋날 때의 증상까지 확인합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 127
 tags: [recipes, fpga, zynq, ps-pl, axi]
@@ -11,297 +11,397 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Zynq의 GP·HP·ACP는 폭·버퍼·cache coherency가 다른 세 갈래 길입니다."** 레지스터 제어는 GP, DDR 대량 전송은 HP, CPU cache와 공유하는 중간 크기 데이터는 ACP로 보냅니다.
+> **PL이 쓴 프레임에 옛 값이 섞이면 포트를 바꾸기 전에 DMA가 끝난 뒤 캐시를 무효화하는지부터 봅니다.** 큰 프레임은 HP로 보내고 Linux DMA API로 캐시를 맞춥니다. ACP는 L2 캐시보다 훨씬 작은 데이터를 CPU가 곧바로 쓸 때 고릅니다.
 
-## 어떤 상황에서 쓰나
+## 카메라 화면에 지난 프레임이 섞입니다
 
-Zynq처럼 Arm 코어(PS)와 FPGA fabric(PL)이 한 칩에 있으면, 둘이 데이터를 주고받을 때마다 어떤 포트를 쓸지 정해야 합니다. 같은 4 KB를 옮겨도 포트에 따라 거치는 버퍼와 cache가 다르므로, 고르기 전에 각 포트가 무엇에 연결되어 있는지부터 알아야 합니다.
+Zynq-7000 보드에서 카메라 영상을 받습니다. 이 칩에는 Arm 코어가 든 PS(Processing System)와 FPGA인 PL(Programmable Logic)이 함께 있습니다. PL이 1920 × 1080, 픽셀당 4바이트 프레임을 초당 60장씩 DDR 메모리에 쓰고, 인터럽트로 알리면 CPU가 읽어 처리합니다.
 
-비유하면 GP는 사무실 내선 전화, HP는 물류 창고로 바로 가는 화물 도크, ACP는 CPU 책상 옆 공용 서랍입니다. 서랍에 넣으면 CPU가 바로 꺼내 쓰지만, 큰 짐을 넣으면 서랍이 넘칩니다.
+대부분 잘 되는데 가끔 화면 한쪽에 지난 프레임의 조각이 보입니다. PL 쪽 파형을 보면 값은 제대로 나갔습니다. 누군가 "HP 포트 말고 ACP를 쓰면 캐시가 알아서 맞는다"고 합니다. 포트를 바꾸면 될까요?
 
-### 이 글의 출처와 실행 환경
+답하려면 두 가지를 알아야 합니다. 옛 값이 어디에 남아 있는지, 그리고 이만한 데이터를 어느 포트가 감당하는지입니다. 읽는 데는 C 포인터와, CPU가 메모리를 캐시에 복사해 두고 쓴다는 정도만 알면 됩니다.
 
-- Zynq-7000 포트 사양은 AMD **UG585**(Zynq 7000 SoC Technical Reference Manual, v1.15, 2026-02-06 게시)의 "PS–PL AXI Interfaces", "AXI_GP Interfaces", "AXI_HP Interfaces", "AXI_ACP Interface", "ACP Limitations", "PL DMA via …" 절과 System Address Map 표에서 가져왔습니다.
-- **Zynq 보드는 돌리지 않았습니다.** 포트별 throughput 숫자는 출처를 확인할 수 없어 이 글에 싣지 않았습니다.
-- Linux 쪽 접근 방법(`/dev/mem`, UIO, 인터럽트 대기)은 QEMU 11.1.3 `virt` + Debian 13 arm64 guest(커널 `6.12.116+deb13-arm64`)에서 QEMU 교육용 PCI 장치 edu를 PL 주변장치 대신 써서 돌렸습니다. 주소와 버스는 Zynq와 다르고, PCI INTx와 platform IRQ의 enable 절차도 다릅니다. 여기서는 Linux API의 해당 경로만 확인하며 Zynq HP/ACP의 coherency나 버스 동작을 검증한 것은 아닙니다. 시간 측정값은 이 VM의 것이고 Zynq의 값이 아닙니다.
+포트의 사양은 AMD [UG585](https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM)(Zynq 7000 기술 참고 매뉴얼) v1.15, Linux 동작은 6.12 소스에서 확인했습니다. 캐시 실험은 PC에서 돌린 작은 모델입니다. Zynq 보드에서 잰 값은 없습니다.
 
-## 인터페이스 종류
+## PL에서 DDR로 가는 길은 셋입니다
 
-UG585에 따르면 PS 쪽 AXI 인터페이스는 **AXI3** 사양을 따르고, PL과 연결되는 AXI 인터페이스는 9개입니다. AXI3이므로 burst는 최대 16 beat입니다(Arm IHI 0022C 13.1.1).
+![PL에서 DDR로 가는 세 경로. S_AXI_GP는 interconnect를 거친다. S_AXI_ACP는 SCU와 L2 캐시를 거친다. S_AXI_HP는 1 KB FIFO만 거쳐 DDR에 닿으므로 CPU 캐시를 지나지 않는다.](/images/blog/modern-recipes/diagrams/part11-05-port-paths.svg)
 
-| 인터페이스 | Master → Slave | 데이터 폭 | 연결 | 주 용도 |
-|---|---|---|---|---|
-| `M_AXI_GP0`, `GP1` | PS → PL | 32-bit | master interconnect | PL 레지스터 제어 |
-| `S_AXI_GP0`, `GP1` | PL → PS | 32-bit | slave interconnect | PL에서 PS 주변장치·메모리 접근 |
-| `S_AXI_HP0`~`HP3` | PL → PS | 32 또는 64-bit(포트별 설정) | read/write FIFO → DDR 포트 2개 또는 OCM | 대량 DMA |
-| `S_AXI_ACP` | PL → PS | 64-bit | SCU(CPU L1·L2와 연결) | cache coherent 접근 |
+그림에서 볼 것은 CPU 캐시를 지나는지입니다. ACP만 지납니다. 이름의 `S`는 PS가 요청을 받는 쪽(slave)이라는 뜻입니다. 요청은 PL이 냅니다.
 
-각 칸의 근거는 다음과 같습니다.
+| 포트 | 개수 | 요청하는 쪽 | 폭 | 앞의 버퍼 |
+|---|---:|---|---|---|
+| `M_AXI_GP` | 2 | PS | 32비트 | 없음 |
+| `S_AXI_GP` | 2 | PL | 32비트 | 없음 |
+| `S_AXI_HP` | 4 | PL | 32 또는 64비트 | 읽기와 쓰기에 1 KB씩 |
+| `S_AXI_ACP` | 1 | PL | 64비트 | 없음. SCU에 바로 연결 |
 
-- **AXI_GP**: UG585의 AXI_GP Features 절이 데이터 폭 32, master port issuing capability 8 reads·8 writes, slave port acceptance 8 reads·8 writes를 적습니다. 같은 문서의 Performance 절은 GP가 HP와 달리 FIFO 버퍼 없이 interconnect 포트에 바로 붙어 "general-purpose use only"이고 "not intended to achieve high performance"라고 못 박습니다.
-- **AXI_HP**: Features 절에 32/64-bit 포트별 설정, 읽기·쓰기 각각 1 KB(128 × 64 bit) 데이터 FIFO, PL과 PS 사이 비동기 clock crossing, 14~70개 명령(burst 길이에 따라)의 read acceptance가 있습니다.
-- **AXI_ACP**: "PL DMA via AXI ACP" 절은 ACP가 64-bit이고 SCU에 붙어 CPU L1·L2와 상호작용하므로 cache flush/invalidate를 피할 수 있으며, PL 인터페이스 중 메모리 지연이 가장 낮다고 설명합니다.
+- **GP(General Purpose):** 32비트이고 앞에 버퍼가 없습니다. UG585는 고성능용이 아니라고 적습니다.
+- **HP(High Performance):** 읽기와 쓰기에 1 KB FIFO가 하나씩 있어 긴 전송이 끊기지 않습니다. DDR과 OCM(On-Chip Memory, 칩 안의 256 KB 메모리)에만 닿습니다. CPU 캐시는 지나지 않습니다.
+- **ACP(Accelerator Coherency Port):** SCU(Snoop Control Unit)에 붙습니다. SCU는 두 CPU의 L1 캐시가 같은 주소에 다른 값을 갖지 않게 맞추는 회로입니다. 그래서 PL의 요청도 CPU 캐시와 맞출 수 있습니다. 이렇게 하드웨어가 캐시와 값을 맞춰 주는 접근을 coherent하다고 합니다.
 
-PS가 PL을 보는 주소 창도 정해져 있습니다. UG585 System Address Map 표에서 `M_AXI_GP0`는 `0x4000_0000`~`0x7FFF_FFFF`, `M_AXI_GP1`은 `0x8000_0000`~`0xBFFF_FFFF`입니다. PL에 둔 레지스터 블록의 정확한 주소는 Vivado block design의 Address Editor가 이 창 안에서 배정합니다.
+반대 방향의 길도 있습니다. `M_AXI_GP0`과 `M_AXI_GP1`은 CPU가 PL의 레지스터를 읽고 쓰는 포트입니다. CPU에게는 `0x4000_0000`과 `0x8000_0000`부터 1 GB씩의 주소로 보입니다. "이 주소에 프레임을 써라" 같은 명령은 이 길로 보냅니다. PL 쪽 레지스터는 [11-04](/blog/embedded/modern-recipes/part11-04-axi)의 AXI4-Lite slave로 만듭니다. PS의 포트는 AXI3라서 burst가 16번까지이므로, 사이에 AMD의 AXI interconnect를 넣어 규격을 바꿉니다.
 
-## GP — 레지스터 제어
+## HP에서 틀린 값이 나오는 순서는 넷입니다
 
-CPU가 PL 가속기에 "이 주소의 버퍼를 처리해라"라고 알리는 것은 몇 개의 32-bit 쓰기면 됩니다. UG585의 HP DMA 예시 토폴로지도 PL IP를 "저속 control 인터페이스 + 고성능 burst 인터페이스"로 나누고, control 쪽에 `M_AXI_GP`를 쓰는 구성을 그립니다. 상태는 PL→PS 인터럽트로 알릴 수 있다고 덧붙입니다.
+HP로 들어온 값은 DDR에만 써집니다. CPU 캐시에 같은 주소의 옛 복사본이 있으면 CPU는 그것을 읽습니다. 이 복사본을 버려 다음에 DDR에서 다시 읽게 하는 일이 무효화(invalidate)입니다. 그런데 한 번 무효화해도 문제가 남는 경우가 있습니다. DDR 한 페이지와 캐시 하나로 된 모델로 하나씩 만들어 봤습니다. 캐시는 줄(cache line) 단위로 값을 담고, 한 줄은 Zynq-7000과 같은 32바이트입니다. PL은 버퍼 256 word(한 word는 4바이트)를 새 값으로 쓰고, CPU가 읽은 값과 DDR에 남은 값이 몇 word나 틀렸는지 셉니다.
 
-PL 쪽 레지스터 블록은 [앞 편의 AXI4-Lite slave](/blog/embedded/modern-recipes/part11-04-axi)를 AXI interconnect의 AXI3→AXI4-Lite protocol conversion과 주소 decoding을 거쳐 연결할 수 있습니다. 그 글에서 시뮬레이션한 `axil_regs.v`가 `M_AXI_GP0` 뒤에 붙는 형태입니다.
+```text
+$ cc -std=c11 -O1 cache_model.c -o cache_model && ./cache_model
+wrong words out of 256                       CPU      DDR
+1 HP, no cache maintenance                   256        0
+2 HP, invalidate before the DMA only           8        0
+3 HP, invalidate before and after              0        0
+4 HP, buffer cleared, invalidate after only   32       32
+5 HP, before and after, shared first line      4        4
+6 ACP coherent, no maintenance                 0        0
+7 ACP coherent into L2, invalidate after     256      256
+```
 
-## HP — DDR 대량 전송
+두 열을 함께 보는 것이 요령입니다. DDR이 맞으면 CPU가 옛 복사본을 본 것이고, DDR까지 틀리면 PL이 쓴 값이 사라진 것입니다. 이 구분은 DDR을 따로 들여다볼 수 있는 모델 안에서만 바로 됩니다. 보드에서 CPU로 읽은 값은 캐시를 거친 값이므로, DDR을 보려면 PL이 다시 읽어 비교하게 합니다.
 
-HP 포트는 PL master가 DDR이나 OCM을 직접 읽고 쓰는 길입니다. UG585에 따르면 HP 포트는 OCM과 DDR 말고 다른 slave에는 접근할 수 없고, 64-bit 포트 4개로 PL 인터페이스 중 가장 큰 총 대역폭을 냅니다. FIFO와 중재 로직 때문에 최소 지연은 다른 인터페이스보다 큽니다.
+**1번, 캐시를 전혀 관리하지 않음.** 지난 프레임을 읽을 때 캐시에 들어온 값을 그대로 다시 읽습니다. 전부 틀립니다. 큰 프레임이라면 그사이 다른 데이터에 밀려난 줄은 맞고 남은 줄만 틀려서, 화면 일부에만 조각이 보입니다.
 
-HP를 잘 쓰기 위한 조건 두 가지가 TRM에 있습니다.
+**2번, DMA 전에만 무효화.** 가장 헷갈리는 경우입니다. CPU가 버퍼 바로 앞의 데이터를 읽자 캐시가 다음 줄까지 미리 가져왔습니다. DMA가 아직 쓰기 전이라 옛 값이 다시 들어왔습니다. 첫 32바이트만 틀립니다. 버퍼를 건드린 코드가 없는데도 생깁니다.
 
-1. **outstanding을 여러 개 띄울 것.** "PL DMA via AXI HP" 절은 HP에 붙은 장치가 HP FIFO를 활용하려면 여러 outstanding transaction을 낼 수 있어야 한다고 적습니다. 효과는 [11-04의 outstanding 모델](/blog/embedded/modern-recipes/part11-04-axi)에서 숫자로 봤습니다.
-2. **HP 포트 2개를 쓸 때는 0과 2(또는 1과 3)를 고를 것.** "Interconnect Throughput Bottlenecks" 절에 따르면 포트 0/1과 2/3은 DDR 컨트롤러 앞에서 쌍으로 중재되므로, 포트 2개만 쓴다면 각 쌍에서 하나씩 쓰는 편이 유리합니다.
+UG585에 따르면 L2의 prefetch는 4 KB 경계를 넘지 않으므로, 페이지 경계에 맞춘 버퍼에서는 덜 나타날 수 있습니다. 그래도 믿을 일은 아닙니다. Linux도 이것을 전제로 합니다. [`dma-mapping.c`](https://github.com/torvalds/linux/blob/v6.12/arch/arm/mm/dma-mapping.c#L100-L104)의 주석은 CPU가 추측해서 미리 읽는다고 보고 무효화를 전송이 끝난 뒤로 미룬다고 적습니다.
 
-HP는 CPU cache를 거치지 않습니다. 그래서 CPU가 cache에 남겨 둔 데이터와 PL이 DDR에 쓴 데이터가 어긋나지 않게 소프트웨어가 cache를 관리해야 합니다(아래 "DMA buffer와 cache" 절).
+**4번, 버퍼를 0으로 지운 뒤 바로 DMA.** 지운 값은 아직 캐시에만 있습니다. DMA 도중 캐시가 자리를 비우려고 그 줄을 DDR에 내보내면, PL이 방금 쓴 값을 0으로 덮습니다. DDR까지 틀렸으므로 나중에 무효화해도 돌아오지 않습니다.
 
-## ACP — cache coherent 접근
+**5번, 버퍼가 줄 중간에서 시작.** 첫 줄을 다른 변수와 나눠 씁니다. DMA 동안 CPU가 그 변수를 고치면 줄 전체가 캐시로 들어왔다가 DDR로 나가면서 PL의 값을 덮습니다. 순서를 다 지켜도 틀립니다.
 
-ACP는 PL master가 CPU와 같은 SCU 경로로 메모리에 접근하는 포트입니다. coherent 속성으로 접근하면 CPU cache와 데이터를 맞춥니다. UG585 [ACP Requests](https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM/ACP-Requests)는 읽기에 ARUSER[0]=1·ARCACHE[1]=1, 쓰기에 AWUSER[0]=1·AWCACHE[1]=1을 요구합니다. ACP에 연결했다는 사실만으로 모든 요청이 coherent해지는 것은 아닙니다. Linux에서는 실제 coherent 경로와 device/DT 설정이 맞아야 하고, driver는 포트 이름과 관계없이 DMA API의 소유권·수명 규칙을 따릅니다.
+3번처럼 DMA 앞뒤로 모두 무효화하고 버퍼를 줄 경계에 맞추면 틀린 값이 없습니다. 6번과 7번은 ACP에서 다시 봅니다. 모델은 캐시가 한 층뿐이고 prefetch도 다음 한 줄만 가져옵니다. 실제 칩에서 몇 word가 틀릴지는 알려 주지 않지만, 어떤 순서가 위험한지는 알려 줍니다.
 
-대신 대가가 있습니다. UG585는 ACP 접근이 APU와 같은 interconnect 경로를 써서 CPU 성능을 떨어뜨릴 수 있고, 크고 coherent한 ACP 전송은 cache thrashing을 일으킬 수 있으므로 "가장 큰 데이터 세트보다 작은 것"에 알맞다고 적습니다. "ACP Limitations" 절은 더 구체적인 제약을 나열합니다.
+## 고치는 것은 포트가 아니라 순서입니다
 
-- coherent 메모리에 대한 exclusive·locked access는 허용되지 않습니다.
-- `AWLEN = 3`, `AWSIZE = 3`(64-bit × 4 beat)이면서 `WSTRB`가 `11111111`이 아닌 쓰기는 지원되지 않고 CPU의 L1 cache line을 망가뜨릴 수 있습니다. 회피책으로 작은 비최적화 접근, 모든 strobe를 켠 read-modify-write, strobe를 끌 필요가 없게 데이터 구조 정렬을 제시합니다.
-- OCM에 ACP로 계속 접근하면 다른 master를 굶길 수 있으므로 burst를 64-bit 8 word보다 작게 조절하라고 권합니다.
-- PCIe처럼 쓰기를 읽기보다 우선하는 블록은 deadlock 가능성 때문에 ACP에 연결하지 말라고 합니다.
+Linux 드라이버에서는 캐시 명령을 직접 부르지 않고 DMA API에 맡깁니다. 버퍼를 누가 쓸 차례인지 알려 주면 API가 필요한 캐시 작업을 합니다. `dma_alloc_noncoherent()`는 CPU가 캐시해서 읽을 수 있고 PL이 보기에 이어진 메모리를 줍니다. 이름의 noncoherent는 동기화를 직접 하라는 뜻입니다.
 
-## 선택 가이드
+이 프레임은 8.3 MB입니다. 32비트 Arm Linux의 페이지 할당기는 기본 설정에서 이어진 메모리를 한 번에 4 MB까지만 주므로, CMA(Contiguous Memory Allocator)로 미리 떼어 둔 영역이 있어야 합니다. 할당이 실패하면 CMA의 크기부터 봅니다. 잡는 법은 [8-04](/blog/embedded/modern-recipes/part8-04-dma-allocator#수-mb짜리-연속-버퍼와-cma)에 있습니다.
 
-UG585의 각 절이 권하는 용도를 한 표로 모으면 다음과 같습니다.
+```c
+dma_addr_t addr;
+void *buf = dma_alloc_noncoherent(dev, SIZE, &addr, DMA_FROM_DEVICE, GFP_KERNEL);
+if (!buf)
+    return -ENOMEM;
 
-| 하려는 일 | 포트 | 근거 |
+for (;;) {
+    dma_sync_single_for_device(dev, addr, SIZE, DMA_FROM_DEVICE);
+    start_pl_dma(addr);                         /* the PL owns the buffer */
+    if (wait_for_frame())                       /* 0: the PL has finished writing */
+        break;
+    dma_sync_single_for_cpu(dev, addr, SIZE, DMA_FROM_DEVICE);
+    process(buf);                               /* the CPU owns the buffer */
+}
+stop_pl_dma();                                  /* no more writes after this */
+dma_free_noncoherent(dev, SIZE, buf, addr, DMA_FROM_DEVICE);
+```
+
+앞 절의 경우와 이렇게 이어집니다. `dma_sync_single_for_device()`가 DMA 전에 버퍼의 줄을 버려 4번을 막습니다. `dma_sync_single_for_cpu()`가 DMA가 끝난 뒤 다시 버려 1번과 2번을 막습니다.
+
+[8-04](/blog/embedded/modern-recipes/part8-04-dma-allocator#소유권을-넘기는-규칙)의 표는 수신 버퍼에서 `for_device` 호출을 생략할 수 있다고 적습니다. 그것은 `dma_map_single()`로 넘긴 버퍼에 CPU가 쓰지 않을 때의 이야기입니다. `dma_alloc_noncoherent()`로 받은 버퍼는 장치에 넘기기 전에 이 호출을 해야 한다고 `dma-api.rst`가 정해 두었습니다.
+
+5번은 API가 막아 주지 못합니다. 위처럼 API로 할당하면 줄을 나눠 쓸 일이 없습니다. 이미 있는 작은 버퍼를 `dma_map_single()`로 넘길 때는 시작과 끝을 줄 경계에 맞추고, 돌려받은 주소를 `dma_mapping_error()`로 확인합니다. 구조체 가운데의 배열이나 스택의 배열은 넘기지 않습니다.
+
+반대로 CPU가 만든 데이터를 PL이 읽을 때는 방향을 `DMA_TO_DEVICE`로 줍니다. 이때 필요한 일은 버리기가 아니라 내보내기입니다. 빠뜨리면 이번에는 PL이 옛 값을 읽습니다.
+
+PL에 넘기는 주소는 `addr`입니다. `virt_to_phys(buf)`로 직접 구하지 않습니다. 장치가 보는 주소와 CPU의 물리 주소가 같다는 보장이 없습니다.
+
+명령이나 상태를 담을 작은 버퍼라면 `dma_alloc_coherent()`가 간단합니다. 앞뒤로 캐시를 동기화하지 않아도 됩니다. HP에 붙은 장치라면 ARM Linux는 이 버퍼를 CPU가 캐시하지 않는 메모리로 잡습니다. 그래서 CPU가 프레임을 통째로 읽기에는 느립니다.
+
+> **함정.** 캐시를 맞춰 주는 것이 순서까지 맞춰 주지는 않습니다. 명령의 내용을 쓰고 "준비됨" 표시를 쓰면 PL에는 표시가 먼저 보일 수 있습니다. 두 쓰기 사이에 `dma_wmb()`를 넣습니다. 반대로 PL이 쓴 결과를 읽을 때는 완료 표시나 인터럽트를 먼저 확인하고, 표시를 메모리에서 읽었다면 `dma_rmb()` 뒤에 내용을 읽습니다.
+
+## 속도와 크기로 포트를 고릅니다
+
+캐시 문제를 고쳤으니 포트를 고릅니다. 이 카메라가 쓰는 양은 1920 × 1080 × 4바이트 × 60 = 498 MB/s입니다. UG585는 방법마다 기대할 수 있는 최대 속도를 적어 놓았습니다. 한 방향의 값이고 포트 클록은 150 MHz입니다. 오른쪽 두 열은 계산했습니다.
+
+| 방법 | UG585의 한 방향 속도 | 498 MB/s가 차지하는 몫 | 이 프레임에 쓴다면 |
+|---|---:|---:|---|
+| CPU가 `M_AXI_GP`로 직접 읽음 | 25 MB/s 미만 | 20배 부족 | 한 장에 0.33초 이상 |
+| PL이 `S_AXI_GP`로 씀 | 600 MB/s | 83% | 여유가 거의 없음 |
+| PL이 `S_AXI_HP` 하나로 씀 | 1,200 MB/s | 41% | 적당 |
+| PL이 `S_AXI_ACP`로 씀 | 1,200 MB/s | 41% | 속도는 되지만 아래 문제 |
+
+600과 1,200은 폭에 클록을 곱한 값이라 실제로는 이보다 낮습니다. 같은 문서의 DDR은 읽기와 쓰기를 합쳐 4,264 MB/s입니다. CPU가 프레임을 한 번 읽기만 해도 DDR에서는 498 MB/s가 더 나갑니다. 여러 포트를 쓸 때는 이 합도 계산합니다.
+
+속도만 보면 HP와 ACP가 같습니다. 갈라지는 것은 크기입니다. 프레임 하나는 8.3 MB이고 L2 캐시는 512 KB입니다. ACP로 들어온 쓰기를 L2에 남기면 한 프레임이 L2 전체를 16번 가까이 갈아 치웁니다. 다른 프로그램이 쓰던 데이터도 함께 밀려납니다. L2에 남기지 않으면 CPU는 어차피 DDR에서 읽습니다. UG585도 프레임 단위 처리에서는 ACP의 장점이 뚜렷하지 않고, 블록 단위의 암호화나 영상 macroblock처럼 중간 크기에 알맞다고 설명합니다.
+
+그래서 질문의 답은 이렇습니다. **이 카메라는 HP에 두고 동기화 순서를 고칩니다.** ACP를 고를 만한 쪽은 PL이 프레임에서 뽑은 수십 KB짜리 결과입니다. L2에 들어가고, CPU가 바로 읽습니다.
+
+| 하려는 일 | 포트 |
+|---|---|
+| CPU가 PL의 레지스터를 읽고 씀 | `M_AXI_GP` |
+| PL이 PS 주변장치에 접근하거나 조금씩 씀 | `S_AXI_GP` |
+| 프레임처럼 L2보다 큰 데이터 | `S_AXI_HP`와 DMA API |
+| L2보다 훨씬 작고 CPU가 바로 쓸 데이터 | `S_AXI_ACP` |
+
+HP를 쓸 때 지킬 것이 둘 있습니다. PL의 DMA는 앞 요청의 응답을 기다리지 않고 다음 요청을 내야 FIFO가 일을 합니다. 차이가 얼마나 큰지는 [11-04의 outstanding 모델](/blog/embedded/modern-recipes/part11-04-axi)에 있습니다. 포트를 둘 쓴다면 HP0과 HP2처럼 고릅니다. HP0과 1, HP2와 3은 DDR 앞에서 한 번 더 경쟁합니다.
+
+## ACP에 연결해도 저절로 맞지 않습니다
+
+ACP로 바꾸기로 했다면 세 곳을 함께 맞춥니다.
+
+**신호.** 쓰기는 `AWUSER[0]`과 `AWCACHE[1]`이, 읽기는 `ARUSER[0]`과 `ARCACHE[1]`이 모두 1이어야 SCU가 L1 캐시와 맞춥니다. 하나라도 0이면 SCU는 L1을 보지 않고 지나갑니다. HP의 1번과 같은 증상이 됩니다.
+
+쓴 값이 L2에 남을지는 `AWCACHE[3:0]`의 나머지 비트가 정합니다. L2 컨트롤러(PL310)의 설명서에 따르면 `AWCACHE[3]`이 write allocate입니다. `AWUSER[0]`이 1일 때 대표적인 두 값은 이렇습니다.
+
+| `AWCACHE[3:0]` | L2의 동작(기본 설정) | DDR |
 |---|---|---|
-| CPU가 PL 레지스터를 읽고 씀 | `M_AXI_GP` | GP는 general-purpose, control 용도 |
-| PL이 PS 주변장치·레지스터를 저속으로 접근 | `S_AXI_GP` | 32-bit라 DMA 용도로는 한계 |
-| PL이 DDR에 프레임 버퍼 같은 대량 데이터를 씀 | `S_AXI_HP` | FIFO 버퍼, 최대 총 대역폭 |
-| CPU가 곧바로 쓸 중간 크기 데이터를 PL이 만듦 | `S_AXI_ACP` | 가장 낮은 메모리 지연, flush 불필요 |
-| 큰 데이터를 coherent하게 주고받음 | `S_AXI_ACP`는 피함 | cache thrashing 경고 |
+| `0011` | L2에 새로 담지 않음 | 바로 최신 |
+| `1111` | 없던 줄이면 L2에 담음 | L2가 내보낼 때까지 옛 값 |
 
-## Linux에서 PL 레지스터에 접근하기
+`0111`처럼 bit 3만 꺼도 이미 L2에 있던 줄에는 L2에만 쓰고 DDR은 나중에 갱신합니다. DDR까지 바로 가야 한다면 `0011`을 씁니다.
 
-PS에서 Linux를 돌린다면 PL 레지스터에 닿는 길은 세 가지입니다. 커널 드라이버를 쓰는 방법은 [11-03](/blog/embedded/modern-recipes/part11-03-pcie-bar)과 같으므로, 여기서는 user space에서 가는 두 방법을 VM에서 돌린 결과로 봅니다.
+**device tree.** Linux는 장치가 어느 포트에 붙었는지 모릅니다. `dma-coherent`라는 속성이 있으면 DMA API가 캐시 작업을 건너뛰고, 없으면 합니다. 하드웨어와 어긋나면 어느 쪽이든 문제가 됩니다.
 
-### /dev/mem
+| 하드웨어 | `dma-coherent` | 결과 |
+|---|---|---|
+| HP | 없음 | 맞음 (3번) |
+| HP, 또는 신호가 0인 ACP | 있음 | 캐시 작업이 사라져 옛 값을 읽음 (1번) |
+| 신호까지 맞춘 ACP | 있음 | 맞음 (6번) |
+| 신호까지 맞춘 ACP, L2에 남기는 쓰기 | 없음 | PL의 값이 사라질 수 있음 (7번) |
 
-물리 주소를 그대로 mmap하는 가장 짧은 길입니다. 디버깅에는 편하지만 커널이 막아 둘 수 있습니다. Debian 6.12 커널은 `CONFIG_STRICT_DEVMEM=y`와 `CONFIG_IO_STRICT_DEVMEM=y`로 빌드되어 있고, `lib/Kconfig.debug`는 `IO_STRICT_DEVMEM`이 켜지면 `/dev/mem`이 `/proc/iomem`에서 *사용 중이 아닌* I/O 메모리만 허용한다고 설명합니다.
+마지막 줄이 뜻밖입니다. PL의 새 값이 L2에만 있고 DDR에는 아직 없는데, Linux가 "DDR이 최신"이라고 믿고 그 줄을 버립니다. 모델의 7번에서 CPU와 DDR이 모두 틀린 까닭입니다. "안전하게 동기화를 한 번 더" 하는 것이 여기서는 데이터를 지웁니다. 드라이버 코드는 바꾸지 않습니다. DMA API 호출은 그대로 두고 device tree로 하드웨어를 사실대로 알립니다.
 
-```c
-// devmem.c — read-only, page-aligned EDU observation in an isolated Linux guest
-#define _FILE_OFFSET_BITS 64
-#include <fcntl.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <errno.h>
-#include <limits.h>
-#include <sys/mman.h>
-#include <unistd.h>
+**쓰기의 모양.** UG585의 "ACP Limitations"에는 피해야 할 것이 있습니다.
 
-int main(int argc, char **argv) {
-    if (argc != 2 || argv[1][0] == '-') return 2;
-    char *end;
-    errno = 0;
-    unsigned long long value = strtoull(argv[1], &end, 0);
-    long page = sysconf(_SC_PAGESIZE);
-    if (errno || !argv[1][0] || *end || value > INT64_MAX ||
-        page <= 0 || value % (unsigned long)page) return 2;
-    int fd = open("/dev/mem", O_RDONLY | O_SYNC);
-    if (fd < 0) { perror("open /dev/mem"); return 1; }
-    volatile uint32_t *r = mmap(NULL, (size_t)page, PROT_READ, MAP_SHARED, fd, (off_t)value);
-    close(fd);
-    if (r == MAP_FAILED) { perror("mmap /dev/mem"); return 1; }
-    printf("0x%llx: id = 0x%08x\n", value, r[0]);
-    munmap((void *)r, (size_t)page);
-    return 0;
-}
-```
+- 64비트 × 4번짜리 쓰기에서 일부 바이트만 쓰면(`WSTRB`가 모두 1이 아니면) CPU의 L1 캐시 줄이 망가질 수 있습니다. 데이터를 32바이트 단위로 맞춰 모든 바이트를 씁니다.
+- coherent 메모리에는 exclusive와 locked 접근을 쓸 수 없습니다.
+- OCM에 쉬지 않고 접근하면 다른 장치가 굶습니다. burst를 64비트 8번보다 짧게 합니다.
+- PCIe처럼 쓰기를 읽기보다 앞세우는 블록은 deadlock이 날 수 있어 붙이지 않습니다.
 
-edu 장치의 BAR0(`0x10000000`)에 대해, 드라이버가 그 영역을 잡기 전과 후를 비교했습니다. 드라이버가 없으면 Memory Space 비트가 꺼져 있으므로([11-03](/blog/embedded/modern-recipes/part11-03-pcie-bar) 참고) 먼저 `setpci`로 켰습니다.
+## 레지스터는 드라이버나 UIO로 엽니다
 
-```text
-$ setpci -s 00:03.0 COMMAND=0002:0002
-$ ./devmem 0x10000000
-0x10000000: id = 0x010000ed
-$ insmod edu_bar.ko && grep -i edu /proc/iomem
-    10000000-100fffff : edu_bar
-$ ./devmem 0x10000000
-mmap /dev/mem: Operation not permitted
-$ rmmod edu_bar && ./devmem 0x10000000
-0x10000000: id = 0x010000ed
-```
+남은 길은 CPU가 PL 레지스터에 명령을 쓰는 `M_AXI_GP`입니다. Linux에서는 세 방법이 있습니다.
 
-커널 드라이버가 `/proc/iomem`에 영역을 등록하는 순간 `/dev/mem` 접근이 막힙니다. 제품 코드가 `/dev/mem`에 기대면 커널 설정이나 드라이버 하나 때문에 동작이 바뀐다는 뜻입니다.
+| 방법 | 언제 |
+|---|---|
+| 커널 드라이버 | DMA를 쓰는 장치. 이 글의 카메라가 여기에 해당 |
+| UIO | 레지스터와 인터럽트만 사용자 프로그램에서 다룰 때 |
+| `/dev/mem` | 보드를 처음 켤 때 레지스터 하나를 확인하는 용도 |
 
-### UIO
+UIO로 인터럽트를 기다리는 프로그램은 [7-11](/blog/embedded/modern-recipes/part7-11-uio-vfio)에서 돌려 봤습니다. platform 장치용 `uio_pdrv_genirq`는 인터럽트가 오면 그 선을 꺼 둡니다. 처리를 마친 프로그램이 `/dev/uio0`에 32비트 값 1을 써야 다음 인터럽트가 옵니다. 이 쓰기를 빼면 인터럽트를 한 번만 받고 멈춥니다.
 
-UIO는 "레지스터 mmap과 인터럽트 대기만 커널이 해 주고 나머지는 user space가 하는" 프레임워크입니다. `/dev/uioN`을 mmap하면 장치 메모리가 보이고, `read()`로 4바이트를 읽으면 이 file descriptor가 마지막으로 확인한 누적 event count와 달라질 때까지 잠들었다가 누적 인터럽트 횟수를 받습니다(`drivers/uio/uio.c`의 `uio_read()`는 `count != sizeof(s32)`이면 거부합니다).
-
-PCI 장치용 `uio_pci_generic`에는 주의할 점이 있습니다. `Documentation/driver-api/uio-howto.rst`에 따르면 이 드라이버는 인터럽트마다 PCI Command 레지스터의 Interrupt Disable 비트를 세우고, user space 드라이버가 기다리기 전에 이 비트를 config space로 직접 풀어야 합니다. `/dev/uio0`에 `write()`로 인터럽트를 다시 여는 방식은 쓸 수 없습니다. `drivers/uio/uio.c`의 `uio_write()`는 드라이버에 `irqcontrol`이 없으면 `-ENOSYS`(Function not implemented)를 돌려주는데, `uio_pci_generic`은 `irqcontrol`을 구현하지 않습니다. 아래는 edu를 한 process가 소유하는 Linux little-endian 관찰 예제입니다. map0가 BAR0이고 offset=0인 것을 먼저 확인하며, Zynq platform UIO에 그대로 적용하지 않습니다. `volatile`은 portable MMIO ordering이나 DMA coherency를 보장하지 않습니다. 각 IRQ를 poll로 최대 1초 기다리고 오류·timeout은 실패로 처리합니다.
-
-```c
-// uio_irq.c — EDU on Linux little-endian; one process owns the device
-#define _POSIX_C_SOURCE 200809L
-#include <fcntl.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <poll.h>
-#include <errno.h>
-#include <unistd.h>
-#include <sys/mman.h>
-
-int main(int argc, char **argv) {
-    if (argc != 3) return 2;  // /dev/uioN and /sys/class/uio/uioN/device/config
-    int uio = open(argv[1], O_RDWR | O_NONBLOCK);
-    int cfg = open(argv[2], O_RDWR);
-    int rc = 1;
-    volatile uint32_t *r = MAP_FAILED;
-    if (uio < 0 || cfg < 0) goto out;
-    r = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, uio, 0);
-    if (r == MAP_FAILED) goto out;
-    r[0x64 / 4] = r[0x24 / 4];  // drain old device cause; not a protocol response
-    (void)r[0x24 / 4];          // posted-write readback
-    uint32_t count;
-    ssize_t drained;
-    do { drained = read(uio, &count, sizeof count); } while (drained == sizeof count);
-    if (drained >= 0 || errno != EAGAIN) goto out;
-    for (unsigned i = 0; i < 5; ++i) {
-        unsigned char command_hi;
-        if (pread(cfg, &command_hi, 1, 5) != 1) goto out;
-        command_hi &= (unsigned char)~0x04u;
-        if (pwrite(cfg, &command_hi, 1, 5) != 1) goto out;
-        uint32_t expected = 1u << i;
-        r[0x60 / 4] = expected;
-        struct pollfd p = { .fd = uio, .events = POLLIN };
-        if (poll(&p, 1, 1000) != 1 || !(p.revents & POLLIN)) goto out;
-        if (read(uio, &count, sizeof count) != sizeof count) goto out;
-        uint32_t status = r[0x24 / 4];
-        r[0x64 / 4] = status;
-        (void)r[0x24 / 4];
-        if (status != expected) goto out;
-        printf("irq count=%u status=0x%x\n", count, status);
-    }
-    rc = 0;
-out:
-    if (r != MAP_FAILED) munmap((void *)r, 4096);
-    if (cfg >= 0) close(cfg);
-    if (uio >= 0) close(uio);
-    return rc;
-}
-```
-
-아래 시간·status 출력은 수정 전 프로그램의 기존 실행 기록입니다. 위 수정 프로그램은 시작 시 잔여 원인을 지우고 1·2·4·8·16의 원인을 차례로 검증하며, 이번 guest에서도 5회 수신과 1초 timeout을 확인했습니다.
-
-`modprobe uio_pci_generic`과 `echo "1234 11e8" > /sys/bus/pci/drivers/uio_pci_generic/new_id`로 edu를 묶은 뒤 돌린 기존 결과입니다.
-
-```text
-$ cat /sys/class/uio/uio0/maps/map0/addr /sys/class/uio/uio0/maps/map0/size
-0x0000000010000000
-0x0000000000100000
-$ ./uio_irq
-irq count=2 status=0x101 raise->wakeup 5.0 us
-irq count=3 status=0x101 raise->wakeup 9.4 us
-irq count=4 status=0x102 raise->wakeup 6.6 us
-irq count=5 status=0x103 raise->wakeup 6.7 us
-irq count=6 status=0x104 raise->wakeup 6.3 us
-$ grep uio /proc/interrupts
- 48:          6          0          0          0     GICv3  38 Level     uio_pci_generic
-```
-
-`map0`이 BAR0 1 MB 그대로입니다. 첫 status `0x101`에는 이번 실행이 올리지 않은 bit `0x001`이 들어 있습니다. edu 문서대로 status는 raise 값의 bitwise OR이므로, 이전 실행에서 ack되지 않은 `0x101`이 남아 있다가 이번에 올린 `0x100`과 OR되어 `0x101`이 된 것입니다. 횟수가 2부터 시작하고 `/proc/interrupts`가 6인 것도 이전 실행의 인터럽트 1회 + 이번 5회로 맞습니다. 이런 잔여 인터럽트를 피하려면 시작할 때 status를 읽어 한 번 ack하고 들어갑니다.
-
-`raise->wakeup` 5~9 µs는 HVF 가속 QEMU VM에서 MMIO 쓰기부터 `read()`가 깨어날 때까지의 시간입니다. 에뮬레이션 비용이 섞인 값이므로 Zynq에서의 인터럽트 지연으로 읽으면 안 됩니다.
-
-### Device tree로 PL 장치를 UIO에 묶기
-
-Zynq의 PL 장치는 PCI가 아니라 device tree의 platform device이므로 `uio_pdrv_genirq`를 씁니다. 여기에도 함정이 있습니다. Linux 6.12 `drivers/uio/uio_pdrv_genirq.c`의 OF match table은 비어 있고, `of_id` 모듈 파라미터로 채우게 되어 있습니다. 즉 `compatible = "generic-uio"`라고 적어도 커널 명령줄이나 모듈 옵션에 `uio_pdrv_genirq.of_id=generic-uio`를 주지 않으면 묶이지 않습니다.
+Zynq의 PL 장치에서 자주 막히는 곳은 device tree입니다.
 
 ```dts
 my_accel@40000000 {
     compatible = "generic-uio";
-    reg = <0x40000000 0x1000>;
+    reg = <0x40000000 0x1000>;          /* inside the M_AXI_GP0 window */
     interrupt-parent = <&intc>;
-    interrupts = <0 29 4>;
+    interrupts = <0 29 4>;              /* SPI 29, level high; from your design */
 };
 ```
 
-이 DTS 조각은 부모 bus의 `#address-cells = <1>`·`#size-cells = <1>`과 해당 GIC binding을 전제로 합니다. 다른 부모 cell 수이면 reg 형식도 달라집니다. `interrupts = <0 29 4>`의 29는 GIC SPI 기준 번호이며 보드 설계에 맞춰 정합니다. `reg`는 `M_AXI_GP0`(`0x4000_0000`~) 또는 `M_AXI_GP1`(`0x8000_0000`~) 창 안의 주소여야 하고, 이 예는 GP0입니다. 또 Debian 13 arm64 커널(6.12.116)은 `# CONFIG_UIO_PDRV_GENIRQ is not set`으로 빌드되어 이 드라이버가 없습니다. 쓰려는 커널에 `CONFIG_UIO_PDRV_GENIRQ`가 켜져 있는지 먼저 확인합니다.
+이렇게 적어도 `/dev/uio0`이 생기지 않을 수 있습니다. 확인할 곳은 둘입니다.
 
-## DMA buffer와 cache
+- 커널에 `CONFIG_UIO_PDRV_GENIRQ`가 켜져 있어야 합니다. 배포판 커널에는 빠져 있기도 합니다.
+- [`uio_pdrv_genirq.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/uio/uio_pdrv_genirq.c#L276-L285)의 `compatible` 목록은 비어 있고 모듈 인자로 채웁니다. 커널 명령줄에 `uio_pdrv_genirq.of_id=generic-uio`를 넣습니다.
 
-HP 포트로 PL이 DDR을 읽고 쓰면 CPU cache와 어긋날 수 있습니다. Linux에서는 이를 arch 내부 함수로 직접 다루지 않고 DMA API로 다룹니다. `Documentation/core-api/dma-api-howto.rst`가 정리한 두 가지 방법은 다음과 같습니다.
+프로그램을 다시 시작할 때는 기다리기 전에 PL의 인터럽트 원인 레지스터를 읽어 지웁니다. 지난 실행이 남긴 원인이 첫 인터럽트에 섞이기 때문입니다. PL이 PCIe 장치로 보이는 보드에서 `uio_pci_generic`을 쓴다면 규칙이 하나 더 있습니다. 이 드라이버는 인터럽트마다 PCI Command 레지스터의 Interrupt Disable 비트를 켭니다. 다시 기다리기 전에 [config space에서 이 비트를 꺼야](https://github.com/torvalds/linux/blob/v6.12/Documentation/driver-api/uio-howto.rst) 하고, `/dev/uioN`에 `write()`하는 방법은 통하지 않습니다.
 
-```c
-/* streaming FROM_DEVICE: buf는 별도로 할당한 DMA 가능한 메모리 */
-dma_addr_t h = dma_map_single(dev, buf, SIZE, DMA_FROM_DEVICE);
-if (dma_mapping_error(dev, h)) return -EIO;
-/* h를 PL에 넘기고, 완료를 확인한 뒤 CPU로 소유권을 넘긴다 */
-dma_sync_single_for_cpu(dev, h, SIZE, DMA_FROM_DEVICE);
-process(buf);
-/* 같은 mapping을 재사용할 때만 다시 장치로 소유권을 넘긴다 */
-dma_sync_single_for_device(dev, h, SIZE, DMA_FROM_DEVICE);
-/* 다음 전송도 완료되고 장치 접근을 중지한 뒤 */
-dma_unmap_single(dev, h, SIZE, DMA_FROM_DEVICE);
+`/dev/mem`은 제품에 쓰지 않습니다. `CONFIG_IO_STRICT_DEVMEM`이 켜진 커널에서는 드라이버가 잡고 있는 영역을 열 수 없습니다. 어제 되던 프로그램이 드라이버 하나를 올리자 멈출 수 있습니다. PL 대신 QEMU의 교육용 PCI 장치 edu를 놓고 확인한 모습입니다(QEMU 11.1.3 `virt`, Debian 13 arm64, 커널 6.12.116).
+
+```text
+$ setpci -s 00:03.0 COMMAND=0002:0002
+$ ./devmem
+0x10000000: id = 0x010000ed
+$ insmod edu_bar.ko && grep -i edu /proc/iomem
+    10000000-100fffff : edu_bar
+$ ./devmem
+mmap /dev/mem: Operation not permitted
+$ rmmod edu_bar && ./devmem
+0x10000000: id = 0x010000ed
 ```
 
-`dma_handle`은 장치가 쓸 주소이고, CPU 물리 주소와 같다는 보장은 없습니다(IOMMU가 있으면 다릅니다). 그래서 `virt_to_phys(buf)`를 PL에 넘기는 코드는 user space에서는 컴파일조차 안 되고, 커널에서도 DMA API가 준 주소를 쓰는 것이 맞습니다. `dma_alloc_coherent()`가 성공한 버퍼에는 streaming sync 대신 coherent 할당 계약을 적용하고, 사용 후 `dma_free_coherent()`로 반환합니다. Coherent 버퍼도 descriptor 필드 공개 순서·device 완료 확인·동시 접근을 자동 해결하지 않습니다. ACP 설계라는 이유로 DMA API 호출을 임의로 생략하지 않습니다.
+`setpci`는 이 장치가 메모리 접근에 응답하게 켜는 명령입니다. `edu_bar.ko`가 영역을 등록하자 같은 프로그램이 거부당하고, 내리면 다시 됩니다.
 
-## 자주 보는 함정
+<details>
+<summary>devmem.c — 위 출력을 만든 프로그램</summary>
 
-> HP로 받은 데이터를 cache 관리 없이 읽음
+인자가 없으면 edu의 BAR0 주소를 엽니다.
 
-```c
-start_pl_dma(h);                     /* PL이 HP로 DDR에 씀 */
-wait_for_completion(&done);
-process(buf);                        /* dma_sync_single_for_cpu() 없이 읽음 */
+```c title="devmem.c"
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+int main(int argc, char **argv)
+{
+	off_t phys = argc > 1 ? strtoull(argv[1], NULL, 0) : 0x10000000;
+	int fd = open("/dev/mem", O_RDWR | O_SYNC);
+	if (fd < 0) { perror("open /dev/mem"); return 1; }
+	volatile uint32_t *regs = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE,
+				       MAP_SHARED, fd, phys);
+	if (regs == MAP_FAILED) { perror("mmap /dev/mem"); return 1; }
+	printf("0x%llx: id = 0x%08x\n", (unsigned long long)phys, regs[0]);
+	return 0;
+}
 ```
 
-CPU가 예전에 읽어 cache에 남은 값을 볼 수 있습니다. streaming 매핑이면 `dma_sync_single_for_cpu()`를 먼저 부릅니다.
+</details>
 
-> ACP에 부분 strobe 쓰기
+## 옛 값이 보일 때 가르는 순서
 
-64-bit × 4 beat 쓰기에서 `WSTRB`를 일부만 켜면 UG585 "ACP Limitations"가 말하는 L1 cache line 손상 조건에 해당합니다. ACP에 붙는 PL master는 strobe를 모두 켠 쓰기만 내도록 설계합니다.
+이미 돌고 있는 시스템이라면 다음 순서로 봅니다. 먼저 PL이 프레임마다 다른 값, 예를 들어 프레임 번호로 버퍼를 채우게 합니다. 틀린 위치가 어디인지 바로 보입니다.
 
-> ACP로 큰 데이터를 계속 흘림
+| 틀린 모양 | 의심할 것 | 확인하는 법 |
+|---|---|---|
+| 버퍼 여기저기, 지난 프레임의 번호 | `for_cpu` 동기화가 없음, 또는 `dma-coherent`가 잘못 붙음 | 드라이버의 호출과 device tree |
+| 첫 32바이트나 앞쪽 몇 줄만 | DMA 전에만 무효화 | `for_cpu`가 완료 인터럽트 뒤에 있는지 |
+| 지난 프레임이 아니라 CPU가 쓴 값(0 등) | DMA 전에 캐시를 비우지 않음 | `for_device` 동기화가 있는지 |
+| 버퍼의 맨 앞이나 맨 뒤만, 32바이트보다 작게 | 줄을 다른 변수와 나눠 씀 | 버퍼 주소와 크기가 32의 배수인지 |
+| 뒷부분이 통째로 지난 프레임 | PL이 아직 쓰는 중인데 읽음 | 마지막 쓰기의 응답(B)을 받은 뒤 인터럽트를 내는지 |
+| ACP로 바꾼 뒤 새로 생김 | 신호와 `dma-coherent`가 어긋남 | 앞 절의 네 줄 표 |
 
-UG585는 크고 coherent한 ACP 전송이 cache thrashing을 일으킬 수 있다고 경고합니다. 큰 데이터는 HP로 보내고 cache는 DMA API로 관리합니다.
+캐시가 원인인지 아직 모르겠다면 버퍼를 `dma_alloc_coherent()`로 바꿔 봅니다. 증상이 사라지면 동기화 순서나 줄 경계 문제입니다. 그대로면 PL이 쓰는 주소나 완료 시점을 봅니다. ACP라면 이 시험의 의미가 달라집니다. `dma-coherent`가 붙은 장치에는 캐시되는 메모리를 주기 때문입니다.
 
-> GP로 대량 데이터를 옮김
+## 모델 전체 코드
 
-```c
-for (int i = 0; i < 1024; i++) regs[i] = data[i];   /* 32-bit 쓰기 1024번 */
+위 출력을 만든 프로그램입니다. `run()`이 한 경우이고, 인자를 바꾸면 자신의 드라이버가 하는 순서를 넣어 볼 수 있습니다.
+
+<details>
+<summary>cache_model.c</summary>
+
+```c title="cache_model.c"
+/* One 4 KB page of DDR and one write-back cache, 32-byte lines like the Zynq-7000. */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { WORDS = 1024, PER_LINE = 8, LINES = WORDS / PER_LINE, SIZE = 256 };
+enum port { HP, ACP, ACP_ALLOC };           /* ACP_ALLOC: the write stays in the cache */
+
+static uint32_t ddr[WORDS];
+static struct { int valid, dirty; uint32_t w[PER_LINE]; } cache[LINES];
+
+static void fill(int line)
+{
+    if (line < LINES && !cache[line].valid) {
+        memcpy(cache[line].w, &ddr[line * PER_LINE], sizeof cache[line].w);
+        cache[line].valid = 1;
+        cache[line].dirty = 0;
+    }
+}
+
+static void write_back_and_drop(int line)
+{
+    if (cache[line].valid && cache[line].dirty)
+        memcpy(&ddr[line * PER_LINE], cache[line].w, sizeof cache[line].w);
+    cache[line].valid = cache[line].dirty = 0;
+}
+
+static uint32_t cpu_read(int i)
+{
+    fill(i / PER_LINE);
+    fill(i / PER_LINE + 1);                 /* prefetch of the next line */
+    return cache[i / PER_LINE].w[i % PER_LINE];
+}
+
+static void cpu_write(int i, uint32_t value)
+{
+    fill(i / PER_LINE);
+    cache[i / PER_LINE].w[i % PER_LINE] = value;
+    cache[i / PER_LINE].dirty = 1;
+}
+
+/* Drop the lines of a buffer. A line shared with other data is written back first. */
+static void invalidate(int start)
+{
+    for (int line = start / PER_LINE; line * PER_LINE < start + SIZE; line++) {
+        int whole = line * PER_LINE >= start && (line + 1) * PER_LINE <= start + SIZE;
+        if (whole)
+            cache[line].valid = cache[line].dirty = 0;
+        else
+            write_back_and_drop(line);
+    }
+}
+
+static void pl_write(enum port port, int i, uint32_t value)
+{
+    if (port == ACP_ALLOC) {
+        cpu_write(i, value);
+        return;
+    }
+    if (port == ACP)
+        write_back_and_drop(i / PER_LINE);
+    ddr[i] = value;
+}
+
+static void run(const char *name, enum port port, int before, int after,
+                int cleared, int start)
+{
+    memset(cache, 0, sizeof cache);
+    for (int i = 0; i < WORDS; i++)
+        ddr[i] = 1000 + i;                  /* the previous frame */
+    for (int i = 0; i < SIZE; i++)
+        cpu_read(start + i);                /* the CPU has already used it once */
+    if (cleared)
+        for (int i = 0; i < SIZE; i++)
+            cpu_write(start + i, 0);
+    if (before)
+        invalidate(start);
+
+    for (int i = 0; i < 512; i++)
+        cpu_read(i);                        /* unrelated table just below the buffer */
+    for (int i = 0; i < SIZE; i++)
+        pl_write(port, start + i, 5000 + i);
+    if (start % PER_LINE)
+        cpu_write(start - 1, 1);            /* a counter that shares the first line */
+    if (cleared)
+        for (int line = 64; line < 96; line += 8)
+            write_back_and_drop(line);      /* the cache needs room */
+
+    if (after)
+        invalidate(start);
+    int cpu = 0, memory = 0;
+    for (int i = 0; i < SIZE; i++)
+        cpu += cpu_read(start + i) != 5000u + i;
+    invalidate(start);
+    for (int i = 0; i < SIZE; i++)
+        memory += ddr[start + i] != 5000u + i;
+    printf("%-44s %3d %8d\n", name, cpu, memory);
+}
+
+int main(void)
+{
+    puts("wrong words out of 256                       CPU      DDR");
+    run("1 HP, no cache maintenance", HP, 0, 0, 0, 512);
+    run("2 HP, invalidate before the DMA only", HP, 1, 0, 0, 512);
+    run("3 HP, invalidate before and after", HP, 1, 1, 0, 512);
+    run("4 HP, buffer cleared, invalidate after only", HP, 0, 1, 1, 512);
+    run("5 HP, before and after, shared first line", HP, 1, 1, 0, 516);
+    run("6 ACP coherent, no maintenance", ACP, 0, 0, 0, 512);
+    run("7 ACP coherent into L2, invalidate after", ACP_ALLOC, 1, 1, 0, 512);
+}
 ```
 
-GP는 FIFO가 없고 고성능 용도가 아니라고 TRM이 명시합니다. 4 KB는 32-bit 단일 쓰기 1,024번이 됩니다. 대량 데이터는 PL DMA + HP로 옮깁니다.
-
-> HP 포트 두 개를 같은 쌍에서 고름
-
-HP0과 HP1처럼 같은 쌍을 쓰면 DDR 앞 중재를 둘이 나눠 갖습니다. UG585에 따르면 HP0과 HP1, HP2와 HP3이 각각 내부 switch를 공유하므로, 두 master는 HP0과 HP2처럼 다른 쌍에 나눕니다.
-
-> 인터럽트를 장치에서 ack하지 않음
-
-위 UIO 실습에서 이전 실행이 ack하지 않은 원인 비트가 다음 실행의 status에 섞였습니다. 인터럽트를 처리했으면 장치 쪽 원인 레지스터를 지우고, UIO라면 Interrupt Disable 비트를 다시 풀어야 다음 인터럽트가 옵니다.
+</details>
 
 ## 정리
 
-- Zynq-7000 PS의 PL AXI 인터페이스 9개는 AXI3 기반이라 burst는 16 beat까지입니다.
-- GP는 32-bit·FIFO 없음으로 control 용도, HP는 32/64-bit·1 KB FIFO로 DDR 대량 전송, ACP는 64-bit·SCU 연결로 coherent 접근입니다(UG585).
-- HP는 outstanding을 여러 개 띄우고, 포트 2개라면 0과 2처럼 쌍을 나눕니다.
-- ACP는 부분 strobe 쓰기, 큰 coherent 전송, OCM 독점에 제약이 있습니다.
-- `/dev/mem`은 드라이버가 잡은 영역에서 막히고(`IO_STRICT_DEVMEM`), `uio_pci_generic`은 Interrupt Disable 비트를 config space로 풀어야 하며, `generic-uio`는 `of_id` 파라미터가 있어야 묶입니다.
-- cache 관리는 DMA API(`dma_alloc_coherent`, `dma_sync_single_for_cpu`)로 합니다.
+- HP로 쓴 값은 DDR에만 갑니다. CPU의 옛 복사본은 드라이버가 버려야 합니다.
+- 무효화는 DMA가 끝난 뒤에도 합니다. 전에만 하면 prefetch가 옛 값을 다시 가져옵니다.
+- 버퍼는 캐시 줄 경계에서 시작하고 끝나게 합니다. DMA API도 이것은 고쳐 주지 못합니다.
+- 필요한 속도로 GP를 거르고, L2 512 KB와 데이터 크기를 견줘 HP와 ACP를 고릅니다.
+- ACP는 신호와 `dma-coherent`를 함께 맞춥니다. 어긋나면 옛 값을 읽거나 새 값을 잃습니다.
 
 다음 편은 **Mailbox Protocol**입니다.
 
+## 참고 자료
+
+- [UG585 v1.15: Zynq 7000 SoC Technical Reference Manual](https://docs.amd.com/r/en-US/ug585-zynq-7000-SoC-TRM) — "Choosing a Programmable Logic Interface"의 비교표, "Theoretical Bandwidth", "ACP Requests"와 "ACP Limitations"
+- [Arm DDI 0246E: PL310 L2 Cache Controller r3p1](https://documentation-service.arm.com/static/5e8e1cc788295d1e18d3619f) — Table 2-14(`AWCACHE`의 뜻), 2.3.2절(shareable 쓰기)
+- [Linux 6.12 `arch/arm/mm/dma-mapping.c`](https://github.com/torvalds/linux/blob/v6.12/arch/arm/mm/dma-mapping.c) — DMA 앞뒤의 캐시 작업
+- [Linux 6.12 `dma-api.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/core-api/dma-api.rst) — 방향의 뜻, 줄 경계를 맞춰야 하는 까닭
+
 ## 관련 항목
 
-- [11-01: FPGA 기초](/blog/embedded/modern-recipes/part11-01-fpga-basics)
-- [11-04: AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi)
-- [11-06: Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox)
-- [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion)
+- [11-04: AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi) — PL 쪽 레지스터 회로와 outstanding, UltraScale+의 포트
+- [11-06: Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox) — 레지스터로 명령과 응답을 주고받는 규칙
+- [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) — 완료를 인터럽트로 받을지 직접 확인할지
+- [8-04: DMA-Friendly Allocator](/blog/embedded/modern-recipes/part8-04-dma-allocator) — 큰 연속 버퍼를 얻는 법과 소유권을 넘기는 규칙
+- [7-11: UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) — 사용자 프로그램에서 레지스터와 인터럽트 다루기
+- [PCIe Ch 11: Linux DMA](/blog/embedded/hardware/pcie/chapter11-linux-dma) — IOMMU가 있는 시스템에서 DMA 주소가 달라지는 모습

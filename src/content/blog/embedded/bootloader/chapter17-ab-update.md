@@ -212,11 +212,11 @@ kernel·DTB·rootfs는 슬롯마다 따로 두지만, 장치 고유 정보와 �
 
 ## 관련 항목
 
-- [Ch 13: U-Boot 환경변수 — env partition과 fw_setenv](/blog/embedded/bootloader/chapter13-env-bootcmd) — `BOOT_ORDER`·`bootcount`가 사는 곳
+- [Ch 13: U-Boot 환경 변수와 bootcmd](/blog/embedded/bootloader/chapter13-env-bootcmd) — `BOOT_ORDER`·`bootcount`가 사는 곳
 - [Ch 16: Verified Boot — RSA 서명과 public key 임베딩](/blog/embedded/bootloader/chapter16-verified-boot)
 - [Ch 18: EFI in U-Boot — bootefi와 EFI loader](/blog/embedded/bootloader/chapter18-efi-in-uboot)
 - [Ch 20: RAUC / SWUpdate — 펌웨어 업데이트 프레임워크](/blog/embedded/bootloader/chapter20-rauc-swupdate) — A/B를 *위 레이어*에서 다루는 도구
-- [Ch 27: Signed A/B — secure boot과 슬롯별 anti-rollback](/blog/embedded/bootloader/chapter27-chain-of-trust) — 슬롯별 서명·counter 관리
+- [Ch 27: Chain of Trust — 다단계 서명 검증의 전체 흐름](/blog/embedded/bootloader/chapter27-chain-of-trust) — 부팅 단계마다 서명을 확인하고, 옛 버전으로 되돌리는 것을 막는 방법
 - [Ch 28: Flash layout과 파티션 사이즈 산정](/blog/embedded/bootloader/chapter28-flash-layout) — boot/rootfs/shared 영역 크기 결정
 - [Buildroot Ch 16: OTA 통합](/blog/embedded/buildroot/chapter16-ota) — Buildroot 측 RAUC·SWUpdate 패키징
 - [원문 — U-Boot doc/README.bootcount](https://docs.u-boot.org/en/v2025.01/api/bootcount.html)

@@ -270,4 +270,4 @@ MEMORY { .sdram : ORIGIN = CONFIG_SPL_BSS_START_ADDR,
 - [Ch 4: 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages)
 - [Ch 7: Driver Model](/blog/embedded/bootloader/chapter07-driver-model)
 - [BSP Ch 6: U-Boot 보드 포팅](/blog/embedded/bsp/chapter06-u-boot-porting)
-- [Buildroot Ch 4: 패키지와 옵션](/blog/embedded/buildroot/chapter04-first-build)
+- [Buildroot Ch 5: 패키지와 옵션](/blog/embedded/buildroot/chapter05-package-system)

@@ -1,0 +1,44 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  stage/.style={draw=absbord, fill=absfill, thick, rounded corners=2pt, minimum width=2.3cm, minimum height=1.0cm, align=center},
+  data/.style={-{Stealth[length=2.4mm]}, thick, draw=edgec},
+  wait/.style={-{Stealth[length=2.4mm]}, very thick, dashed, draw=focusc},
+  why/.style={text=focusc, align=center, font=\sffamily\footnotesize},
+}
+\node[stage] (split) at (0,0) {split};
+\node[stage] (avg) at (6.2,-3.4) {average};
+\node[stage] (sub) at (12.4,0) {subtract};
+% copy FIFO: two slots, both full
+\foreach \i in {0,1}{\node[draw=conbord, fill=confill, thick, minimum width=0.75cm, minimum height=0.75cm] at (5.825+0.75*\i,0) {};}
+\node at (6.2,0.72) {copy: 2칸이 모두 참};
+% to_mean and mean FIFOs
+\foreach \i in {0,1}{\node[draw=nodebord, fill=white, thick, minimum width=0.75cm, minimum height=0.75cm] at (1.9+0.75*\i,-3.4) {};}
+\node at (2.275,-4.15) {to\_mean: 비어 있음};
+\foreach \i in {0,1}{\node[draw=nodebord, fill=white, thick, minimum width=0.75cm, minimum height=0.75cm] at (9.75+0.75*\i,-3.4) {};}
+\node at (10.125,-4.15) {mean: 비어 있음};
+% data paths
+\draw[data] (split.east) -- (5.40,0);
+\draw[data] (7.0,0) -- (sub.west);
+\draw[data] (split.south) |- (1.47,-3.4);
+\draw[data] (3.08,-3.4) -- (avg.west);
+\draw[data] (avg.east) -- (9.32,-3.4);
+\draw[data] (10.93,-3.4) -| (sub.south);
+\draw[data] (-2.6,0) -- node[above] {샘플} (split.west);
+\draw[data] (sub.east) -- node[above] {출력} (15.0,0);
+% waiting cycle
+\draw[wait] (split.north) .. controls (0.6,2.2) and (11.8,2.2) .. (sub.north);
+\node[why] at (6.2,2.05) {copy에 빈칸이 나기를 기다림};
+\draw[wait] (sub.south west) -- (avg.north east);
+\node[why, anchor=east] at (9.0,-1.35) {평균을 기다림};
+\draw[wait] (avg.north west) -- (split.south east);
+\node[why, anchor=west] at (3.3,-1.35) {샘플 64개를 기다림};
+\end{tikzpicture}
+\end{document}

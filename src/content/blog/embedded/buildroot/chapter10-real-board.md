@@ -170,7 +170,7 @@ int main(void)
 }
 ```
 
-LED 경로는 커널 DTS의 LED label에서 정해집니다. 커널 6.18의 `arch/arm/boot/dts/ti/omap/am335x-bone-common.dtsi`에는 `beaglebone:green:heartbeat`·`mmc0`·`usr2`·`usr3` 네 개가 있고, 각각 `linux,default-trigger`가 걸려 있습니다(`usr2`는 `"cpu0"`). 이 글의 이전 판은 DTS에 없는 `usr0`을 썼습니다. `Documentation/ABI/testing/sysfs-class-led`는 brightness에 "Writing 0 to this file clears active trigger"라고 적으므로, 위 코드는 먼저 0을 써서 cpu0 trigger를 떼고 깜빡입니다. 보드가 없어 실제 점멸은 확인하지 못했습니다.
+LED 경로는 커널 DTS의 LED label에서 정해집니다. 커널 6.18의 `arch/arm/boot/dts/ti/omap/am335x-bone-common.dtsi`에는 `beaglebone:green:heartbeat`·`mmc0`·`usr2`·`usr3` 네 개가 있고, 각각 `linux,default-trigger`가 걸려 있습니다(`usr2`는 `"cpu0"`). `usr0`이라는 label은 없으므로 경로에 쓰면 파일을 찾지 못합니다. `Documentation/ABI/testing/sysfs-class-led`는 brightness에 "Writing 0 to this file clears active trigger"라고 적으므로, 위 코드는 먼저 0을 써서 cpu0 trigger를 떼고 깜빡입니다. 보드가 없어 실제 점멸은 확인하지 못했습니다.
 
 `src/Makefile`:
 

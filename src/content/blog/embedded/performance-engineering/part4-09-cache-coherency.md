@@ -138,10 +138,10 @@ C에서는 libnuma의 `numa_alloc_local()`, `numa_alloc_onnode()`, `numa_set_mem
 
 ## CXL — Compute Express Link
 
-CXL은 PCIe 물리 계층 위에서 coherent 접근을 제공하는 interconnect입니다. [CXL 3.1 Specification](https://computeexpresslink.org/) 3.2.1절은 CXL.cache를 "the interactions between the device and host"를 요청·응답·데이터 채널로 정의하는 프로토콜로 설명하고, 3.3.1절은 CXL.mem을 "a transactional interface between the CPU and Memory"로 정의합니다.
+CXL은 PCIe 물리 계층 위에서 coherent 접근을 제공하는 interconnect입니다. 공개 논문 [An Introduction to the Compute Express Link (CXL) Interconnect](https://arxiv.org/abs/2306.11227) 3.1절은 CXL이 CXL.io·CXL.cache·CXL.mem 세 프로토콜을 PCIe 물리 계층 위에서 동적으로 다중화한다고 설명합니다. 이 가운데 아래 두 프로토콜이 이 글의 주제인 cache coherency와 이어집니다.
 
-- **CXL.cache** — 장치가 host 메모리를 coherent하게 cache할 때 쓰는 프로토콜입니다.
-- **CXL.mem** — host CPU가 장치에 붙은 메모리에 접근하는 프로토콜이며, 3.3.1절은 메모리 컨트롤러가 host에 있든, 가속기에 있든, 별도 버퍼 칩에 있든 쓸 수 있다고 적습니다.
+- **CXL.cache** — 장치가 host 메모리를 coherent하게 cache할 때 쓰는 프로토콜입니다. 방향마다 채널 3개를 두며, 장치는 다른 cache와 직접 주고받지 않고 host가 coherence를 추적합니다(같은 논문 3.4절).
+- **CXL.mem** — host CPU가 장치에 붙은 메모리에 접근하는 프로토콜입니다. 메모리 확장 장치와 자체 메모리를 가진 가속기가 모두 쓰며, 메모리 매체의 종류에 묶이지 않습니다(같은 논문 3.5절).
 
 CXL의 타입, 지연, Linux 지원은 [3-11: CXL Interconnect](/blog/embedded/performance-engineering/part3-11-cxl-interconnect)에서 다룹니다.
 

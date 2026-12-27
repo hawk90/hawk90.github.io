@@ -25,7 +25,7 @@ John McCalpin의 STREAM은 네 가지 단순한 루프로 지속 가능한 메�
 | **Add** | `a[i] = b[i] + c[i]` | 24 | 1 |
 | **Triad** | `a[i] = b[i] + q * c[i]` | 24 | 2 |
 
-같은 페이지는 두 가지 규칙을 적습니다. 배열 하나가 실행에 쓰인 last-level cache 합의 4배와 100만 원소 중 큰 쪽 이상이어야 하고, byte는 "사용자가 읽고 쓰라고 요청한 byte"만 셉니다. 즉 store miss 때 하드웨어가 line을 먼저 읽어 오는 write-allocate traffic은 세지 않습니다(1-07의 triad OI 0.167 대 0.125가 이 차이입니다).
+같은 페이지는 두 가지 규칙을 적습니다. 배열 하나가 실행에 쓰인 last-level cache 합의 4배와 100만 원소 중 큰 쪽 이상이어야 하고, byte는 "사용자가 읽고 쓰라고 요청한 byte"만 셉니다. 즉 store miss 때 하드웨어가 line을 먼저 읽어 오는 write-allocate traffic은 세지 않습니다([1-07](/blog/embedded/performance-engineering/part1-07-modeling)에서 `double` Triad의 OI가 1/12에서 1/16로 떨어지는 것이 이 차이입니다).
 
 ## 측정 — M2 Pro와 Debian 게스트
 
@@ -40,7 +40,7 @@ John McCalpin의 STREAM은 네 가지 단순한 루프로 지속 가능한 메�
 | Debian 게스트 (`gcc -O2`, 4 vCPU) | 1 | 51.6 | 50.9 | 72.6 | 73.0 |
 | | 4 | 172.0 | 172.7 | 161.0 | 159.9 |
 
-단위는 GB/s입니다. Apple은 M2 Pro의 unified memory 대역폭을 200 GB/s로 발표했습니다([Apple Newsroom, 2023-01-17](https://www.apple.com/newsroom/2023/01/apple-unveils-m2-pro-and-m2-max-next-generation-chips-for-next-level-workflows/)). thread 4개에서 Copy가 174 GB/s로 발표값의 87%였고, 그 뒤로는 thread를 늘려도 오르지 않았습니다. 1-07의 `mem` 측정에서 thread 2~4개부터 시간이 줄지 않았던 것과 같은 포화입니다. thread 하나로는 Triad가 90 GB/s에 그쳤습니다. 1-07의 bytes-in-flight 식으로 보면 154 GB/s를 2-05에서 잰 120 ns latency로 유지하려면 약 18.5 KB, 128 byte line으로 145개 정도가 동시에 나가 있어야 합니다. thread 하나가 왜 그만큼을 띄우지 못하는지는 이 측정으로 가르지 않았습니다.
+단위는 GB/s입니다. Apple은 M2 Pro의 unified memory 대역폭을 200 GB/s로 발표했습니다([Apple Newsroom, 2023-01-17](https://www.apple.com/newsroom/2023/01/apple-unveils-m2-pro-and-m2-max-next-generation-chips-for-next-level-workflows/)). thread 4개에서 Copy가 174 GB/s로 발표값의 87%였고, 그 뒤로는 thread를 늘려도 오르지 않았습니다. 1-07의 1차 보정이 thread 2개의 31.7 GFLOP/s에서 8개의 38.9 GFLOP/s로 조금밖에 늘지 않은 것과 같은 포화입니다. thread 하나로는 Triad가 90 GB/s에 그쳤습니다. 1-07의 bytes-in-flight 식으로 보면 154 GB/s를 2-05에서 잰 120 ns latency로 유지하려면 약 18.5 KB, 128 byte line으로 145개 정도가 동시에 나가 있어야 합니다. thread 하나가 왜 그만큼을 띄우지 못하는지는 이 측정으로 가르지 않았습니다.
 
 ## 이론치 계산
 

@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 [SPDM 인증 흐름](/blog/embedded/embedded-security/chapter12-spdm-cma)에서는 장치가 제시한 신원·측정값과 호스트의 수락 정책을 구분했습니다. 인증한 장치를 가상 머신에 붙일 때는 설정과 접근 경로도 보호해야 합니다. 호스트를 신뢰하지 않는 모델에서 호스트가 장치 설정이나 메모리 접근 경로를 바꿀 수 있다면, 앞서 확인한 신원만으로 가상 머신의 데이터를 보호했다고 판단할 수 없기 때문입니다.
 
-이번 장의 질문은 **Linux에서 장치의 연결 이름을 읽었을 때 어디까지 확인했다고 말할 수 있는가**입니다. PCI TSM의 읽기 결과를 수집하고, 이름이 보이는 경우·빈 값·파일 없음·읽기 오류를 구분합니다. CXL 메모리의 전체 보안 상태 기계는 [CXL 3.1 보안 편](/blog/embedded/hardware/cxl/chapter14-security)에 맡기고, 이 장은 소프트웨어 관측을 그 상태의 증거로 오인하지 않는 데 집중합니다.
+이번 장의 질문은 **Linux에서 장치의 연결 이름을 읽었을 때 어디까지 확인했다고 말할 수 있는가**입니다. PCI TSM의 읽기 결과를 수집하고, 이름이 보이는 경우·빈 값·파일 없음·읽기 오류를 구분합니다. CXL 메모리의 보안 상태와 그 조회 메시지는 [CXL 3.1 보안 편](/blog/embedded/hardware/cxl/chapter14-security)에 맡기고, 이 장은 소프트웨어 관측을 그 상태의 증거로 오인하지 않는 데 집중합니다.
 
 ## 실행 환경과 장치 관리자의 역할을 나눕니다
 
@@ -163,9 +163,9 @@ node scripts/verify-security-pci-tsm.mjs --capture 0000:5e:00.0
 
 ## CXL 메모리 보호에는 다른 증거가 필요합니다
 
-PCI TSM 이름을 얻었다고 CXL 메모리의 TSP 상태가 정해지지는 않습니다. [CXL 3.1 §11.5.1·§11.5.2](https://computeexpresslink.org/wp-content/uploads/2024/02/CXL-3.1-Specification.pdf)는 TSP의 대상을 호스트의 루트 포트에 직접 연결된 Type 3 메모리 확장 장치로 한정합니다. 3.1의 스위치 뒤 장치나 동시 메모리 공유를 포함하는 것으로 확대하지 않습니다.
+PCI TSM 이름을 얻었다고 CXL 메모리의 TSP 상태가 정해지지는 않습니다. CXL 컨소시엄의 [CXL 3.1 백서](https://computeexpresslink.org/wp-content/uploads/2023/12/CXL_3.1-White-Paper_FINAL.pdf)는 TSP를 호스트에 직접 연결된(direct attached) CXL 메모리 확장 장치를 TVM의 신뢰 경계에 넣는 프로토콜로 소개합니다. 이 설명을 스위치 뒤 장치나 여러 호스트가 공유하는 메모리까지 넓혀 읽지 않습니다.
 
-TSP에는 `CONFIG_UNLOCKED`·`CONFIG_LOCKED`·`ERROR`라는 별도 상태가 있습니다. §11.5.4.8은 설정·잠금과 오류 이후 정리를 다룹니다. 상태 전이·적용 범위·지원 정보와 실제 링크 보호의 구분은 [Ch 14: CXL 3.1 보안 — 지원 정보와 보호 상태 구분](/blog/embedded/hardware/cxl/chapter14-security)에서 이어 읽을 수 있습니다. Linux의 `bound=tsm0`는 이 세 상태를 읽어 주는 인터페이스가 아닙니다.
+TSP에는 PCI TSM의 연결 이름과 별개인 상태가 있습니다. DMTF가 공개한 [libspdm 3.8.0의 `cxl_tsp.h`](https://github.com/DMTF/libspdm/blob/3.8.0/include/industry_standard/cxl_tsp.h#L256-L265)는 설정 조회 응답에 `current_tsp_state` 필드를 두고, 값으로 `CONFIG_UNLOCKED`·`CONFIG_LOCKED`·`ERROR` 세 상태를 정의합니다. 상태를 읽는 메시지·적용 범위·지원 정보와 실제 링크 보호의 구분은 [Ch 14: CXL 3.1 보안 — 지원 정보와 보호 상태 구분](/blog/embedded/hardware/cxl/chapter14-security)에서 이어 읽을 수 있습니다. Linux의 `bound=tsm0`는 이 세 상태를 읽어 주는 인터페이스가 아닙니다.
 
 장치를 재할당하려면 관측 파일의 이름 외에, 어떤 장치·설정·가상 머신에 관한 기록인지와 플랫폼의 실제 운용 상태, 메모리 정리 완료 증거가 필요합니다. 어떤 항목이 비어 있거나 읽히지 않으면 이유를 보존하고, 그 빈칸을 ‘미지원’이나 ‘검증 성공’으로 채우지 않습니다.
 

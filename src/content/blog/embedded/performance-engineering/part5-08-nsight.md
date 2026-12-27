@@ -2,7 +2,7 @@
 title: "NVIDIA Nsight Systems — GPU·NPU 포함 시스템 분석"
 slug: "embedded/performance-engineering/part5-08-nsight"
 date: 2026-04-27T09:07:00
-description: "NVIDIA Nsight Systems로 CPU·GPU·메모리 통합 timeline 분석. Jetson 임베디드 활용."
+description: "Jetson 추론이 목표 프레임 속도에 못 미칠 때 Nsight Systems로 GPU가 쉬는 시간을 재고, CPU·복사·kernel 중 무엇부터 고칠지 정하는 방법입니다."
 series: "Embedded Performance Engineering"
 seriesOrder: 47
 tags: [nsight, gpu, npu, jetson, cuda, nvtx]
@@ -11,230 +11,260 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Nsight Systems는 CPU 스레드, CUDA API 호출, GPU kernel·memcpy, NVTX 구간을 한 timeline에 올려 '어디서 시간이 새는가'를 보여 주는 도구입니다."** 한 kernel이 *왜* 느린지는 Nsight Compute의 몫입니다.
+> **추론이 느리면 GPU 코드를 고치기 전에 GPU가 쉬는 시간부터 봅니다.** Nsight Systems는 CPU와 GPU가 한 일을 같은 시간축에 그려 줍니다. GPU가 오래 쉰다면 그때 CPU가 하던 일을 고치고, 거의 쉬지 않을 때 비로소 GPU 코드를 팝니다.
 
 ## 어떤 문제를 푸는가
 
-자율주행 ECU, 로봇, 스마트 카메라처럼 ARM CPU와 NVIDIA GPU가 같이 들어간 시스템에서는 perf만으로 답이 안 나옵니다. perf는 CPU가 무엇을 했는지는 보여 주지만, CUDA kernel이 언제 GPU에서 돌았는지, GPU가 놀고 있던 시간이 얼마인지, 복사와 연산이 겹쳤는지는 보여 주지 못합니다. 주방에 비유하면 perf는 요리사(CPU) 한 명의 동선만 찍는 카메라이고, Nsight Systems는 요리사와 오븐(GPU)과 배달대(memcpy)를 같은 시계로 찍는 주방 전체 CCTV입니다.
+Jetson 보드에서 카메라 영상을 받아 물체를 찾습니다. 카메라는 1초에 30장을 보내므로 33.3 ms마다 한 장을 끝내야 합니다. 그런데 한 장에 41 ms가 걸립니다. 모델을 줄여야 할까요, 아니면 다른 곳이 문제일까요?
 
-> **메모** 이 글을 쓴 환경(Apple M2 Pro Mac, Debian arm64 VM)에는 NVIDIA GPU가 없어 nsys·ncu·CUDA·Jetson을 실행하지 않았습니다. 옵션과 동작은 [NVIDIA Nsight Systems User Guide](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)(문서 버전 v2026.6), [Nsight Compute CLI](https://docs.nvidia.com/nsight-compute/NsightComputeCli/index.html)·[Profiling Guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html)(v2026.4.0), [CUDA Runtime API](https://docs.nvidia.com/cuda/cuda-runtime-api/stream-sync-behavior.html)(13.5)에서 확인했습니다. 직접 실행한 것은 GPU 없이도 돌아가는 NVTX 부분뿐입니다.
+`perf`로는 답이 나오지 않습니다. CPU가 무엇을 했는지만 보이고 GPU가 언제 일하고 언제 쉬었는지는 보이지 않습니다. 필요한 것은 둘을 나란히 놓은 시간표입니다. NVIDIA의 Nsight Systems가 이 시간표를 만듭니다.
 
-## 설치와 실행
+용어 두 개만 먼저 정리합니다. CUDA는 NVIDIA GPU에서 계산을 돌리는 프로그래밍 환경입니다. 여기서 **kernel은 운영체제의 커널이 아니라 GPU에서 실행하는 함수**를 가리킵니다.
 
-CLI는 `nsys`, GUI 실행 스크립트는 `nsys-ui`입니다. User Guide는 CLI 옵션 표기 규칙을 짧은 옵션은 공백(`-s process-tree`), 긴 옵션은 등호(`--sample=process-tree`)로 정합니다.
+아래 시간은 설명을 위해 정한 예입니다. Jetson에서 잰 값이 아닙니다. 옵션과 도구의 동작은 [Nsight Systems 2026.6 설명서](https://docs.nvidia.com/nsight-systems/UserGuide/index.html)를 따랐습니다.
 
-```bash
-nsys profile -o report ./app                    # report.nsys-rep 생성
-nsys profile --stats=true -o report ./app       # 수집 후 요약 통계
-nsys profile -t cuda,nvtx,osrt -o report ./app  # trace할 API 선택
-```
+| 단계 | 하는 곳 | 시간 |
+|---|---|---:|
+| 전처리 (크기와 색 바꾸기) | CPU | 14 ms |
+| 입력 복사 | GPU | 4 ms |
+| 추론 | GPU | 15 ms |
+| 후처리 (겹친 상자 정리) | CPU | 8 ms |
 
-`--stats=true`는 수집 뒤 SQLite 데이터베이스를 만들어 요약을 찍습니다. User Guide는 수집량이 많으면 이 데이터베이스 생성에 "several minutes"가 걸릴 수 있다고 경고합니다. 이미 만든 보고서에서 표만 뽑을 때는 `nsys stats --report cuda_gpu_kern_sum report.nsys-rep`처럼 따로 돌릴 수 있습니다.
+## 무엇을 빠르게 해도 모자랍니다
 
-보고서(`.nsys-rep`)는 host로 가져와 `nsys-ui`로 엽니다. User Guide는 보고서를 여는 GUI가 그 보고서를 만든 CLI와 같거나 더 새 버전이어야 하고, 새 CLI 보고서를 옛 GUI로 여는 것이 "the common failure mode"라고 적습니다. Jetson의 CLI만 올리고 PC의 GUI를 그대로 두면 이 문제를 만납니다.
+그림의 위쪽이 지금 프로그램입니다. 네 단계를 차례로 하고 다음 프레임으로 넘어갑니다.
 
-## Timeline View
+![두 처리 방식의 CPU와 GPU 시간표. 차례로 처리하면 41 ms마다 한 프레임이 나오고 GPU는 프레임마다 22 ms를 쉼. 앞 프레임의 추론이 끝나기 전에 다음 프레임의 전처리를 시작하면 22 ms마다 한 프레임이 나옴](/images/blog/perf-eng/diagrams/part5-08-frame-overlap.svg)
 
-Timeline에서 가장 먼저 구분할 것은 *CPU 쪽 API 구간*과 *GPU 쪽 실행 구간*입니다. `cudaMemcpyAsync`나 kernel launch 호출이 CPU 행에서 짧게 끝났다고 GPU 작업이 끝난 것이 아닙니다. 호출은 작업을 큐에 넣고 돌아올 뿐이고, 실제 실행은 GPU 행에 따로 그려집니다. 두 행이 어긋나 있으면 그 사이는 큐에서 기다린 시간입니다.
+GPU는 41 ms 가운데 22 ms를 쉽니다. 이 사실을 모르면 가장 긴 추론부터 줄이려 들기 쉽습니다. 바꿨을 때의 결과를 계산해 보면 다음과 같습니다. 마지막 줄을 빼고는 녹화 파일처럼 다음 프레임이 늘 준비돼 있다고 두었습니다.
 
-`-t cuda`의 수집 방식도 GPU 세대에 따라 다릅니다. User Guide는 Blackwell부터 지원 GPU에서 `cuda` 옵션이 기본으로 CUDA hardware trace(HES trace)를 쓰고, 짧은 kernel을 많이 띄우는 워크로드에서 기존 software trace보다 대체로 빠르다고 적습니다. MPS·MIG·vGPU·VM 환경 등에서는 `cuda-sw`로 예전 방식을 강제할 수 있고, 문서 표현으로는 hardware trace를 수집할 수 없으면 software trace로 "may fall back"하며, 실제로 쓴 방식을 Diagnostics Summary에 남깁니다.
+| 바꾼 것 | 다음 프레임까지 | 한 프레임이 끝나기까지 |
+|---|---:|---:|
+| 그대로 | 41 ms | 41 ms |
+| 추론을 두 배 빠르게 | 33.5 ms | 33.5 ms |
+| 전처리를 두 배 빠르게 | 34 ms | 34 ms |
+| CPU와 GPU 일을 겹침 | **22 ms** | 44 ms |
+| 겹침, 카메라가 33.3 ms마다 보냄 | **33.3 ms** | 55.3 ms |
 
-## NVTX Annotation
+추론을 두 배 빠르게 해도 33.3 ms에 들지 못합니다. 그림의 아래쪽처럼 GPU가 앞 프레임을 추론하는 동안 CPU가 다음 프레임을 준비하면, 어느 단계도 빨라지지 않았는데 22 ms마다 한 장이 나옵니다.
 
-GPU 행만 봐서는 어느 kernel이 어느 처리 단계에 속하는지 알기 어렵습니다. NVTX(NVIDIA Tools Extension)는 코드에 구간 이름을 직접 붙이는 API이고, 이 이름이 timeline에 막대로 나옵니다. 책에 붙이는 색인 탭과 같습니다.
+카메라를 연결하면 숫자가 달라집니다. 프레임이 33.3 ms마다 오므로 결과도 그 간격으로 나옵니다. GPU는 프레임마다 19 ms를 일하고 14.3 ms를 쉽니다. **이 14.3 ms는 고칠 것이 아니라 카메라를 기다린 시간입니다.** 목표인 1초 30장은 이미 지켰습니다.
 
-```cpp
+대신 한 프레임이 끝나기까지는 41 ms에서 55.3 ms로 늘었습니다. 한 스레드가 다음 프레임을 받아 전처리한 뒤에야 앞 프레임을 후처리하기 때문입니다(33.3 + 14 + 8). 후처리를 다른 스레드로 옮기면 다음 프레임을 기다리지 않으므로 계산으로는 41 ms로 돌아옵니다.
+
+이 계산은 겹쳐도 각 단계의 시간이 그대로라고 봅니다. Jetson은 CPU와 GPU가 같은 DRAM을 쓰므로 함께 일하면 서로 느려질 수 있습니다. 고친 뒤에 단계별 시간도 다시 잽니다.
+
+그래서 요구가 무엇인지 먼저 확인합니다. **1초에 30장을 처리하는 것이 목표라면 겹치기로 풀립니다. 카메라에 찍힌 뒤 33 ms 안에 반응하는 것이 목표라면 겹쳐도 소용없고** 단계 자체를 줄여야 합니다.
+
+## 단계 이름을 붙여 기록합니다
+
+GPU 행만 보면 어느 kernel이 몇 번째 프레임의 것인지 알 수 없습니다. NVTX(NVIDIA Tools Extension)는 코드의 구간에 이름을 붙이는 라이브러리입니다. 붙인 이름이 시간표에 막대로 나옵니다.
+
+```cpp title="frame.cpp"
 #include <nvtx3/nvToolsExt.h>
+#include <cuda_runtime_api.h>
 
-void process_frame(Frame& f) {
-    nvtxRangePush("process_frame");
-
-    nvtxRangePush("preprocess");
+void submit(Frame& f, cudaStream_t stream) {
+    f.range = nvtxRangeStartA("frame");
+    nvtxRangePushA("preprocess");
     preprocess(f);
     nvtxRangePop();
+    cudaMemcpyAsync(f.device_in, f.host_in, f.bytes, cudaMemcpyHostToDevice, stream);
+    run_model(f, stream);                  // queues kernels and the result copy, returns early
+}
 
-    nvtxRangePush("inference");
-    run_model(f);
+void finish(Frame& f, cudaStream_t stream) {
+    nvtxRangePushA("wait_gpu");
+    cudaStreamSynchronize(stream);
     nvtxRangePop();
-
-    nvtxRangePush("postprocess");
+    nvtxRangePushA("postprocess");
     postprocess(f);
     nvtxRangePop();
-
-    nvtxRangePop();
+    nvtxRangeEnd(f.range);
 }
 ```
 
-NVTX v3는 header-only입니다. [NVTX 헤더](https://github.com/NVIDIA/NVTX/blob/release-v3/c/include/nvtx3/nvToolsExt.h)의 주석은 C/C++에서는 헤더만 include하면 되고 "There is no need to link with a static library"이며 이것이 NVTX v3에서 바뀐 점이라고 적습니다. 그래서 GPU가 없는 이 Mac에서도 그대로 컴파일하고 실행할 수 있었습니다. 도구가 붙지 않았을 때 push/pop 한 쌍의 비용을 1,000만 번 반복으로 재 본 결과입니다(Apple M2 Pro, Apple clang 21.0.0 `-O2`, NVTX `release-v3` @abc6aed8bc34, 다섯 번 실행).
+`run_model` 앞뒤에 "추론"이라는 이름을 붙이지 않은 데는 이유가 있습니다. GPU에 일을 시키는 함수는 큐에 넣기만 하고 바로 돌아옵니다. 여기에 이름을 붙이면 막대는 GPU가 추론을 마칠 때가 아니라 **CPU가 일을 넘긴 때 끝납니다.** 추론 시간은 GPU 행에서 봅니다. CPU가 결과를 기다린 시간은 `wait_gpu`로 따로 보입니다.
+
+`frame`에는 Push와 Pop 대신 Start와 End를 썼습니다. 프레임을 겹치면 1번이 끝나기 전에 2번이 시작됩니다. Push와 Pop은 나중에 연 것을 먼저 닫으므로 이런 구간을 나타낼 수 없습니다.
+
+NVTX는 헤더만 있으면 되고 따로 링크할 라이브러리가 없습니다. 도구를 붙이지 않은 상태에서 Push와 Pop 한 쌍을 1,000만 번 되풀이하는 측정을 다섯 번 했더니 차이의 중앙값이 0.36 ns였습니다(Apple M2 Pro, clang 21.0.0 `-O2`, NVTX `release-v3`의 abc6aed8bc34). Jetson의 값은 아니지만, 프레임마다 몇 번 부르는 정도면 걱정할 크기가 아닙니다. PyTorch라면 `torch.cuda.nvtx.range_push`와 `range_pop`을 쓰거나, 코드를 고치지 않고 nsys에 `--pytorch=autograd-nvtx`를 줍니다.
+
+### 기록하는 명령
+
+프로그램을 시작하고 10초 뒤부터 20초 동안 기록하는 명령입니다.
+
+```bash
+sudo nsys profile --trace=cuda,nvtx,osrt --delay=10 --duration=20 \
+    -o yolo ./inference_app
+```
+
+- `sudo`를 붙인 까닭은 Jetson이 속한 Tegra 계열에서 CUDA 기록에 root 권한이 필요하기 때문입니다([2026.6 릴리스 노트](https://docs.nvidia.com/nsight-systems/ReleaseNotes/index.html)).
+- `osrt`는 CPU 스레드가 `pthread_mutex_lock`이나 `sleep`에서 기다린 시간을 남깁니다. GPU가 쉬는 까닭을 찾을 때 씁니다.
+- `--delay=10`은 모델을 읽는 처음 10초를 건너뜁니다. `--duration=20`이면 500프레임쯤 모입니다.
+- **`--duration`이 끝나면 프로그램도 종료됩니다.** 계속 돌려야 하면 `--kill=none`을 더합니다.
+
+생긴 `yolo.nsys-rep`는 PC로 옮겨 `nsys-ui`로 엽니다. PC의 `nsys-ui`가 보드의 `nsys`보다 오래된 버전이면 제대로 열리지 않을 수 있습니다. 보드만 업데이트했을 때 자주 만나는 문제입니다.
+
+## GPU가 쉴 때 CPU가 무엇을 했는지 셉니다
+
+화면으로는 프레임 몇 개만 볼 수 있습니다. 전체에서도 그런지는 세어 봐야 합니다. Nsight Systems에도 GPU가 쉰 구간을 찾는 `gpu_gaps` 규칙이 있습니다. 하지만 [기본값이 500 ms](https://docs.nvidia.com/nsight-systems/AnalysisGuide/index.html)라서 프레임마다 쉬는 22 ms는 걸리지 않습니다. 기준을 낮추면 구간은 나오지만, 어느 단계 때문인지는 직접 맞춰 봐야 합니다.
+
+다행히 기록은 SQLite 데이터베이스로 바꿀 수 있고 표의 구조도 문서에 있습니다. 아래 코드는 GPU가 복사도 계산도 하지 않은 시간을 모은 뒤 그때 어떤 NVTX 구간이 열려 있었는지 셉니다. 파일을 주지 않으면 앞의 예를 그대로 만들어 계산합니다.
+
+```python title="gpu_idle.py"
+"""Which stage is running while the GPU sits idle?   python3 gpu_idle.py report.sqlite"""
+import sqlite3, sys
+from collections import Counter
+
+def example(overlap):
+    """A made-up recording: 20 frames of 14 ms CPU, 4 ms copy, 15 ms kernel, 8 ms CPU."""
+    db, ms = sqlite3.connect(":memory:"), 1_000_000
+    db.executescript("""CREATE TABLE NVTX_EVENTS (start, end, eventType, text, textId);
+        CREATE TABLE CUPTI_ACTIVITY_KIND_MEMCPY (start, end);
+        CREATE TABLE CUPTI_ACTIVITY_KIND_KERNEL (start, end);
+        CREATE TABLE StringIds (id, value);""")
+    period, post = (22, 36) if overlap else (41, 33)
+    for t in range(0, 20 * period, period):
+        for name, a, b in (("frame", 0, post + 8), ("preprocess", 0, 14), ("postprocess", post, post + 8)):
+            db.execute("INSERT INTO NVTX_EVENTS VALUES (?, ?, 60, ?, NULL)", ((t + a) * ms, (t + b) * ms, name))
+        db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_MEMCPY VALUES (?, ?)", ((t + 14) * ms, (t + 18) * ms))
+        db.execute("INSERT INTO CUPTI_ACTIVITY_KIND_KERNEL VALUES (?, ?)", ((t + 18) * ms, (t + 33) * ms))
+    return db
+
+def report(db):
+    have = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if not {"NVTX_EVENTS", "StringIds"} <= have:
+        sys.exit("no NVTX_EVENTS or StringIds table in this recording")
+    ranges = db.execute("""SELECT COALESCE(e.text, s.value), e.start, e.end FROM NVTX_EVENTS e
+        LEFT JOIN StringIds s ON s.id = e.textId
+        WHERE e.eventType IN (59, 60) AND e.end IS NOT NULL ORDER BY e.start""").fetchall()
+    frames = [(a, b) for name, a, b in ranges if name == "frame"][2:]  # skip warm-up
+    if len(frames) < 2:
+        sys.exit("fewer than 4 ranges named 'frame' in this recording")
+    count, begin, stop = len(frames) - 1, frames[0][0], frames[-1][0]
+
+    idle, cursor = [], begin                     # gaps between pieces of GPU work
+    work = [f"SELECT start, end FROM {table}" for table in     # a table exists only if it has data
+            (f"CUPTI_ACTIVITY_KIND_{kind}" for kind in ("MEMCPY", "MEMSET", "KERNEL", "GRAPH_TRACE"))
+            if table in have]
+    if not work:
+        sys.exit("no GPU work in this recording")
+    for a, b in db.execute(" UNION ALL ".join(work) + " ORDER BY start"):
+        if min(a, stop) > cursor:
+            idle.append((cursor, min(a, stop)))
+        cursor = max(cursor, b)
+    if stop > cursor:
+        idle.append((cursor, stop))
+
+    during = Counter()
+    for name, a, b in ranges:
+        if name != "frame":
+            during[name] += sum(max(0, min(b, y) - max(a, x)) for x, y in idle)
+    total = sum(y - x for x, y in idle)
+    print(f"new frame every {(stop - begin) / count / 1e6:5.1f} ms"
+          f", one frame takes {sum(b - a for a, b in frames[:-1]) / count / 1e6:5.1f} ms"
+          f", GPU idle {total / count / 1e6:5.1f} ms ({total / (stop - begin):.0%})")
+    for name, ns in during.most_common(5):
+        print(f"  idle during {name:<12} {ns / count / 1e6:5.1f} ms per frame")
+
+if len(sys.argv) > 1:
+    report(sqlite3.connect(sys.argv[1]))
+else:
+    report(example(overlap=False))
+    report(example(overlap=True))
+```
 
 ```text
-with push/pop: 1.35 ns/iter, empty loop: 0.31 ns/iter, diff: 1.04 ns
-with push/pop: 0.62 ns/iter, empty loop: 0.31 ns/iter, diff: 0.31 ns
-with push/pop: 0.67 ns/iter, empty loop: 0.31 ns/iter, diff: 0.36 ns
-with push/pop: 0.90 ns/iter, empty loop: 0.31 ns/iter, diff: 0.59 ns
-with push/pop: 0.63 ns/iter, empty loop: 0.33 ns/iter, diff: 0.31 ns
+$ python3 gpu_idle.py
+new frame every  41.0 ms, one frame takes  41.0 ms, GPU idle  22.0 ms (54%)
+  idle during preprocess    14.0 ms per frame
+  idle during postprocess    8.0 ms per frame
+new frame every  22.0 ms, one frame takes  44.0 ms, GPU idle   3.0 ms (14%)
+  idle during preprocess     3.0 ms per frame
+  idle during postprocess    0.0 ms per frame
 ```
 
-차이의 중앙값은 0.36 ns입니다. 바이너리의 미해결 심볼에는 NVTX 함수가 없고 `_dlopen`만 남았습니다. 프로파일러가 붙으면 그때 도구 라이브러리를 불러오는 구조이기 때문입니다. 그래서 NVTX range는 출시 빌드에 남겨 둬도 부담이 작습니다. 도구가 붙었을 때의 비용은 이 측정에 들어 있지 않습니다.
+위 세 줄이 차례로 처리한 경우, 아래 세 줄이 겹친 경우입니다. 손으로 계산한 값과 같습니다. 실제 기록에는 이렇게 씁니다.
 
-색을 지정하려면 attribute 구조체를 씁니다. 아래 필드 이름은 모두 같은 헤더에 정의되어 있습니다(`NVTX_VERSION` = 3, `NVTX_COLOR_ARGB` = 1, `NVTX_MESSAGE_TYPE_ASCII` = 1).
+```bash
+nsys export --type=sqlite yolo.nsys-rep
+python3 gpu_idle.py yolo.sqlite
+```
+
+표 이름을 먼저 확인하는 까닭이 있습니다. 내보낸 데이터베이스에는 [기록이 있는 표만 생깁니다](https://docs.nvidia.com/nsight-systems/AnalysisGuide/index.html). 복사가 한 번도 없던 프로그램이라면 복사 표도 없습니다. NVTX 이름을 하나도 붙이지 않은 기록이라면 `NVTX_EVENTS` 표가 없으므로, 코드는 그 사실을 알리고 끝납니다. 여러 kernel을 묶어 한 번에 실행하는 CUDA graph는 kernel 표가 아니라 `GRAPH_TRACE` 표에 들어갑니다.
+
+단계별 시간을 더해도 `GPU idle`에 못 미치면 나머지는 이름을 붙이지 않은 곳에서 쉰 것입니다. 카메라를 기다리는 곳에도 `wait_camera` 같은 NVTX 이름을 붙이면 고칠 시간과 기다릴 시간이 갈립니다.
+
+이 코드는 GPU가 하나이고 이 프로그램만 쓴다고 봅니다. 이름이 `frame`인 구간이 적어도 네 개 있어야 하고, 처음 두 프레임은 준비 단계로 보고 뺍니다.
+
+## 겹치도록 고칩니다
+
+GPU가 쉬는 시간 대부분이 전처리와 후처리에 몰려 있으니 겹치면 됩니다. 앞의 두 함수를 부르는 순서만 바꿉니다.
 
 ```cpp
-nvtxEventAttributes_t attr = {};
-attr.version = NVTX_VERSION;
-attr.size = NVTX_EVENT_ATTRIB_STRUCT_SIZE;
-attr.colorType = NVTX_COLOR_ARGB;
-attr.color = 0xFFFF0000;
-attr.messageType = NVTX_MESSAGE_TYPE_ASCII;
-attr.message.ascii = "critical";
-nvtxRangePushEx(&attr);
-/* work being annotated */
-nvtxRangePop();
+// Before: the GPU waits for the CPU, then the CPU waits for the GPU.
+submit(frame[n], stream);
+finish(frame[n], stream);
+
+// After: prepare frame n + 1 while the GPU works on frame n.
+submit(frame[n + 1], stream[(n + 1) % 2]);
+finish(frame[n], stream[n % 2]);
 ```
 
-PyTorch는 두 길이 있습니다. 코드에 직접 `torch.cuda.nvtx.range_push(msg)`를 넣거나([PyTorch 2.15 문서](https://docs.pytorch.org/docs/2.15/generated/torch.cuda.nvtx.range_push.html)는 반환값이 시작한 range의 0부터 센 깊이라고 적습니다), nsys에 `--pytorch=autograd-nvtx`를 줍니다. User Guide는 이 옵션이 `torch.autograd.profiler.emit_nvtx(record_shapes=False)`를 켜고 `--trace=nvtx`를 함께 켠다고 설명합니다.
+입력과 출력 버퍼, 모델의 작업 공간은 두 벌이 필요합니다. 한 벌이면 GPU가 읽고 있는 1번 입력을 CPU가 2번 입력으로 덮어씁니다. Stream은 GPU에 넣는 일의 줄입니다. 같은 줄에 넣은 일은 순서대로 실행됩니다. 한 줄만 쓰면 `finish`가 1번을 기다리려다 방금 넣은 2번까지 기다리므로 줄도 둘로 나눕니다. 반복을 시작하기 전에는 첫 프레임을 `submit`해 두고, 끝난 뒤에는 남은 마지막 프레임을 `finish`합니다.
 
-## Nsight Systems vs Nsight Compute
+고쳤는데도 시간표에서 겹치지 않으면 다음을 봅니다.
 
-두 도구는 질문이 다릅니다.
-
-| 도구 | 범위 | 목적 |
+| 시간표에 보이는 것 | 까닭 | 할 일 |
 |---|---|---|
-| Nsight Systems | 시스템 전체 timeline | "어디서 시간이 새는가" |
-| Nsight Compute | kernel 하나의 하드웨어 지표 | "이 kernel은 왜 느린가" |
+| CPU의 `cudaMemcpyAsync` 막대가 김 | 입력 버퍼가 `malloc`으로 잡은 메모리임 | 아래의 pinned 메모리로 바꿈 |
+| 다른 stream인데 GPU 일이 한 줄로 섬 | 중간에 stream을 정하지 않은 호출이 있음 | 모든 호출에 stream을 넘김 |
+| CPU가 mutex나 `sleep`에서 멈춤 | 다른 스레드나 카메라를 기다림 | 기다리는 상대를 먼저 봄 |
+| 실행할 일이 있는데 스레드가 CPU를 못 받음 | 코어를 다른 스레드가 씀 | 우선순위와 코어 배치 ([4-10](/blog/embedded/performance-engineering/part4-10-smp-analysis)) |
+| GPU가 카메라를 기다리는 동안만 쉼 | 카메라 속도를 이미 따라감 | 속도는 그만 고치고, 필요하면 한 프레임의 시간을 줄임 |
+| GPU가 거의 쉬지 않음 | 이제 GPU가 한계임 | kernel을 봄 |
 
-Nsight Systems로 오래 걸리는 kernel을 찾고, 그 kernel만 Nsight Compute로 깊게 봅니다.
+**`malloc`으로 잡은 메모리.** 운영체제가 옮길 수 있는 보통 메모리(pageable)입니다. GPU가 바로 읽어 가지 못해 드라이버가 고정된 메모리로 한 번 옮길 수 있습니다. 이름에 Async가 있어도 그동안 CPU가 기다릴 수 있습니다([CUDA 13.5 문서](https://docs.nvidia.com/cuda/cuda-runtime-api/api-sync-behavior.html)). `cudaMallocHost`로 고정된 메모리(pinned)를 잡으면 이 단계가 없습니다. 이 문제를 찾아 주는 `cuda_memcpy_async` 규칙은 Jetson용인 Embedded Platforms Edition에서 쓸 수 없으니 코드를 직접 봅니다. Jetson은 CPU와 GPU가 같은 DRAM을 쓰므로 복사를 아예 없애는 방법도 있습니다. 메모리 종류마다 캐시 동작이 다르니 [Modern Recipes 12-09](/blog/embedded/modern-recipes/part12-09-jetson)를 보고 고릅니다.
 
-```bash
-# Nsight Compute - 전체 section set
-ncu --set full -o kernel_report ./app
+**Stream을 정하지 않은 호출.** 이런 호출은 기본 stream으로 갑니다. 기본 stream은 다른 stream의 일이 끝나기를 기다렸다가 실행되고, 다른 stream도 그 일이 끝나기를 기다립니다([CUDA 13.5 문서](https://docs.nvidia.com/cuda/cuda-runtime-api/stream-sync-behavior.html)). 라이브러리 안에 한 번만 있어도 겹침이 깨집니다. 다시 컴파일할 수 있으면 nvcc에 `--default-stream per-thread`를 주어 기본 stream의 동작을 바꿉니다. 고칠 수 없는 코드라면 직접 만드는 stream을 `cudaStreamNonBlocking`으로 만들어 이 규칙에서 뺍니다. 그러면 저절로 지켜지던 순서도 사라지므로 필요한 곳은 직접 맞춥니다.
 
-# 이름이 정확히 my_kernel인 kernel만
-ncu -k my_kernel --set full ./app
-```
+## GPU가 쉬지 않으면 Nsight Compute로 넘어갑니다
 
-`--set`을 생략하면 basic set을 모읍니다(CLI 문서). `-k foo`는 이름이 정확히 "foo"인 kernel, `-k regex:foo`는 "foo"를 포함하는 kernel입니다.
+카메라 속도를 따라갔다면 여기서 멈춰도 됩니다. 녹화 파일을 처리하거나 더 빠른 카메라를 쓴다면 계속합니다. 겹친 뒤에는 한 프레임에 CPU가 22 ms, GPU가 19 ms를 씁니다. 여기서 더 줄이려면 아직도 CPU입니다. 추론을 두 배 빠르게 해도 22 ms 그대로입니다. 전처리를 줄여 GPU가 더 긴 쪽이 되었을 때 kernel을 볼 차례가 옵니다.
 
-Nsight Compute는 timeline 도구처럼 가볍지 않습니다. Profiling Guide 2.2.3절에 따르면 GPU가 한 번에 셀 수 있는 하드웨어 counter 수가 제한되어 있어서, 요청한 지표가 많으면 같은 kernel을 여러 번 다시 돌립니다(replay). 기본인 Kernel Replay는 첫 pass 전에 kernel이 접근할 수 있는 GPU 메모리를 저장하고, pass마다 kernel이 쓴 부분을 되돌립니다. 그래서 메모리를 많이 쓰는 kernel일수록 느려집니다. Application Replay는 메모리 저장 대신 애플리케이션 전체를 pass 수만큼 다시 실행하고, 대신 애플리케이션의 kernel 실행이 매번 같아야 결과를 합칠 수 있습니다. 2.2.6절은 하드웨어 지표의 오버헤드는 "very low"이지만 kernel 명령을 고쳐 끼우는 software-patched 지표가 가장 비싸다고 적습니다. `--set full`은 가장 많은 section을 모으므로 pass도 가장 많습니다. `ncu --list-sets`가 set별 지표 수를 보여 주고, CLI 문서는 이 수를 kernel launch당 상대 오버헤드의 추정치로 쓰라고 합니다.
-
-## CUDA Stream Overlap 진단
-
-복사와 연산을 겹치려면 서로 독립인 작업을 다른 stream에 넣어야 합니다. 같은 stream 안의 작업은 넣은 순서대로 하나씩 실행되기 때문입니다.
-
-```cpp
-cudaStream_t s1, s2;
-cudaStreamCreate(&s1);
-cudaStreamCreate(&s2);
-
-cudaMemcpyAsync(d_a, h_a, n, cudaMemcpyHostToDevice, s1);
-kernel<<<grid, block, 0, s1>>>(d_a);     /* copy가 끝난 뒤 같은 stream에서 kernel */
-
-cudaMemcpyAsync(d_b, h_b, n, cudaMemcpyHostToDevice, s2);
-kernel<<<grid, block, 0, s2>>>(d_b);     /* 두 번째 독립 batch */
-```
-
-Nsight Systems timeline에서 두 stream은 별도 행으로 나옵니다. 겹치지 않았다면 먼저 아래 두 문서 규칙을 대조합니다.
-
-첫째는 host 메모리 종류입니다. [CUDA Runtime API의 API synchronization behavior](https://docs.nvidia.com/cuda/cuda-runtime-api/api-sync-behavior.html)는 async 복사에 대해 "device memory와 pageable host memory 사이의 전송은 host 기준으로 동기일 수 있다"고 적고, pageable 메모리를 먼저 pinned 메모리로 옮겨야 하면 driver가 stream과 동기화할 수 있다고 덧붙입니다. `h_a`가 `malloc`으로 잡은 메모리라면 `cudaMemcpyAsync`라는 이름과 달리 CPU가 거기서 기다릴 수 있습니다. `cudaMallocHost`로 잡은 pinned 메모리여야 "fully asynchronous" 경우에 해당합니다.
-
-둘째는 default stream 규칙으로, 아래 함정에서 다룹니다.
-
-## Jetson 임베디드 활용
-
-Jetson과 DRIVE 같은 NVIDIA SoC에서는 GPU 외의 가속기도 보고 싶어집니다. User Guide에서 확인한 범위는 다음과 같습니다.
-
-- `--accelerator-trace=tegra-accelerators`는 GPU 외 하드웨어 엔진 유닛의 workload trace를 모으고 관련 ftrace 이벤트도 켭니다. 단 "Nsight Systems Embedded Platforms Edition only"입니다.
-- 같은 옵션의 `dla` 값은 DLA workload trace를 모으지만 문서상 "only available on Windows on Arm"입니다. Jetson Linux에서 DLA를 볼 때 이 값을 쓰는 것이 아닙니다.
-- SoC Metrics는 aarch64의 Linux·QNX target에서만, 그리고 Orin 이후 아키텍처에서만 됩니다. 지표 목록에는 CPU·GPU의 DRAM read/write throughput과 "DLA0/DLA1 Active"(DLA가 명령을 처리한 cycle 비율)가 있습니다.
-- `--trace` 값 목록에는 `nvvideo`와 `cudla`(cuDLA API)가 있습니다. 이 글의 이전 판에 있던 `nvmedia`는 현재 목록에 없어 뺐습니다.
-
-## Sampling과 OS Trace
-
-Nsight Systems는 CUDA만이 아니라 CPU 샘플링과 스레드 스케줄링도 함께 모읍니다.
+그때 쓰는 도구가 Nsight Compute입니다. Nsight Systems는 어떤 kernel이 언제 돌았는지를, Nsight Compute는 그 kernel 하나가 왜 느린지를 보여 줍니다. 가장 오래 걸리는 kernel의 이름은 `nsys stats`로 찾습니다.
 
 ```bash
-nsys profile --sample=process-tree --cpuctxsw=process-tree \
-    --trace=cuda,nvtx,osrt -o report ./app
+nsys stats --report cuda_gpu_kern_sum yolo.nsys-rep   # longest kernels first
+ncu -k my_kernel -o kernel_report ./inference_app     # only this kernel
 ```
 
-`--sample`은 CPU IP·backtrace 샘플을 어떻게 모을지 정하고, 프로그램을 nsys가 직접 띄우면 기본값이 `process-tree`입니다. `--cpuctxsw`는 OS 스레드 스케줄링을 기록합니다. User Guide는 `--sample=none`으로 샘플링을 꺼도 `--cpuctxsw=none`을 따로 주지 않으면 context switch는 계속 모은다고 적습니다.
+`ncu`로 잰 프로그램의 전체 시간은 프레임 속도로 쓰지 않습니다. GPU가 한 번에 셀 수 있는 값이 정해져 있어서, 나머지를 세려고 같은 kernel을 여러 번 되풀이합니다. 그때마다 GPU 메모리를 저장하고 되돌리기도 합니다([Profiling Guide](https://docs.nvidia.com/nsight-compute/ProfilingGuide/index.html) 2.2.3절). 값을 많이 고를수록 느려지므로 필요한 것만 고릅니다.
 
-| `--trace` 값 | 의미 |
-|---|---|
-| `osrt` | OS runtime library 호출(pthread, sleep 등) |
-| `cuda` | CUDA API와 GPU 작업 |
-| `nvtx` | NVTX range·marker |
-| `cublas`, `cudnn`, `cusolver` | NVIDIA library 호출 |
-| `mpi` | MPI 호출(`--mpi-impl`과 함께) |
-| `openmp` | OpenMP runtime |
+## NPU를 쓰면 GPU 행이 비어 보입니다
 
-User Guide는 OpenACC와 cuXXX 계열 API를 고르면 CUDA trace가 자동으로 같이 켜진다고 적습니다. `cublas`를 켜 두면 GEMM 같은 라이브러리 호출이 timeline에 이름으로 나오므로, 모델의 어느 층이 어떤 cuBLAS 호출로 바뀌었는지 맞춰 볼 수 있습니다.
+Jetson Orin에는 DLA(Deep Learning Accelerator)라는 추론 전용 회로를 넣은 제품이 있습니다. AGX Orin과 Orin NX에는 있고 Orin Nano에는 없습니다([12-09의 표](/blog/embedded/modern-recipes/part12-09-jetson)). 모델을 DLA에서 돌리면 그 일은 GPU 행에 나오지 않습니다. GPU 행이 비었다고 추론이 멈춘 것은 아닙니다.
 
-## 시나리오 — Jetson Orin에서 YOLO 추론 분석
+이때는 `--soc-metrics=true`를 더합니다. Orin부터 쓸 수 있고, 정해진 간격으로 회로마다 바쁜 정도를 잽니다. 두 가지를 봅니다.
 
-Orin에서 카메라 프레임마다 YOLO를 돌리는데 목표 frame rate가 안 나온다고 해 봅시다. 아래는 실행하지 않은 조사 명령이고, 옵션은 모두 User Guide 목록에서 확인했습니다.
+- **DLA0/DLA1 Active**: DLA가 일한 비율입니다. 낮다면 앞에서 본 것과 같은 순서로, 그때 CPU가 무엇을 했는지 찾습니다.
+- **DRAM Read/Write Throughput**: 메모리 대역폭을 쓴 비율입니다. GPU와 DLA를 함께 돌렸더니 둘 다 느려졌다면 이것을 봅니다. 최대치에 가까우면 계산이 아니라 메모리가 모자랍니다.
 
-```bash
-nsys profile -t cuda,nvtx,cudnn,osrt --sample=process-tree \
-    --delay=10 --duration=30 -o yolo ./inference_app
-```
-
-`--delay=10`은 모델 로딩 같은 시작 구간을 건너뛰고, `--duration=30`은 30초만 모읍니다. 주의할 점이 있습니다. User Guide는 `--duration`이 끝나면 "the launched process will be terminated"라고 적습니다. 앱이 계속 돌아야 한다면 `--kill=none`을 함께 줍니다. 보고서를 열면 다음 순서로 봅니다.
-
-1. 프레임 하나를 NVTX range(`preprocess`·`inference`·`postprocess`)로 나눠 어느 단계가 긴지 봅니다.
-2. `inference` 구간 안에서 GPU 행이 비어 있는 곳이 있으면, 같은 시점 CPU 행에서 스레드가 무엇을 하고 있었는지(osrt 호출, CPU 샘플, context switch) 봅니다.
-3. `cudaMemcpyAsync`를 쓰는 곳은 host 버퍼가 `cudaMallocHost`로 잡은 pinned 메모리인지 코드에서 확인합니다.
-4. 고친 뒤에는 같은 입력·batch·warmup으로 frame latency 분포를 다시 모아 비교합니다.
-
-## 자주 보는 함정과 안티패턴
-
-> ⚠️ Default stream만 사용
-
-```cpp
-cudaMemcpy(d_a, h_a, n, cudaMemcpyHostToDevice);  /* default stream */
-kernel<<<g, b>>>(d_b);                            /* default stream */
-```
-
-[Stream synchronization behavior](https://docs.nvidia.com/cuda/cuda-runtime-api/stream-sync-behavior.html) 문서에 따르면 legacy default stream은 같은 context의 다른 모든 stream과 동기화합니다. 예외는 `cudaStreamNonBlocking`으로 만든 stream뿐입니다. 문서의 예는 `k_1`을 stream `s`에, `k_2`를 legacy stream에, `k_3`을 다시 `s`에 넣으면 `k_2`는 `k_1`을, `k_3`은 `k_2`를 기다립니다. 중간에 default stream 호출이 하나 끼면 다른 stream의 overlap이 끊깁니다. nvcc의 `--default-stream per-thread`나 `CUDA_API_PER_THREAD_DEFAULT_STREAM` 매크로로 per-thread default stream을 쓰면 다른 stream과 동기화하지 않지만, 이 stream도 legacy default stream과는 여전히 동기화합니다.
-
-> ⚠️ Pinned memory 없이 Async copy
-
-`malloc`으로 잡은 host 버퍼에 `cudaMemcpyAsync`를 쓰면 위 API synchronization 규칙대로 host 기준 동기일 수 있습니다. host 버퍼가 pinned인지 코드에서 확인하고, 아니라면 `cudaMallocHost`로 바꾼 뒤 다시 기록합니다.
-
-> ⚠️ Profile 시간이 너무 김
-
-```bash
-nsys profile -o long ./app
-```
-
-수집이 길면 보고서도 커지고 `--stats=true`의 데이터베이스 생성도 길어집니다. `-d 30`(`--duration`)으로 30초만 모으거나 `-y 60`(`--delay`)으로 시작 60초 뒤부터 모읍니다. `-d`는 끝날 때 프로그램을 종료시킨다는 점을 기억합니다.
-
-> ⚠️ NVTX 없이 Python ML framework profile
-
-Python 쪽 단계를 timeline에 나누려면 NVTX range를 직접 넣습니다.
-
-```python
-import torch
-torch.cuda.nvtx.range_push("forward")
-y = model(x)
-torch.cuda.nvtx.range_pop()
-```
-
-코드를 고치기 어렵다면 nsys의 `--pytorch=autograd-nvtx`가 autograd 연산마다 range를 자동으로 붙입니다.
+프로그램이 cuDLA API로 DLA에 일을 시킨다면 `--trace`에 `cudla`를 더합니다. 그러면 CPU가 그 API를 부른 때가 시간표에 나옵니다. 비율이 아니라 회로가 일한 구간이 필요하면 `--accelerator-trace=tegra-accelerators`를 씁니다. 같은 옵션에 `dla`라는 값도 있지만 Windows on Arm 전용이라 Jetson에서는 쓸 수 없습니다.
 
 ## 정리
 
-- Nsight Systems는 CPU 스레드·CUDA API·GPU 작업·NVTX를 한 timeline에 정렬합니다. CPU의 API 구간과 GPU의 실행 구간은 다른 행입니다.
-- NVTX v3는 header-only이고, 도구가 붙지 않은 상태의 push/pop 한 쌍은 M2 Pro에서 중앙값 0.36 ns였습니다.
-- Nsight Compute는 counter 제약 때문에 kernel을 replay하며, `--set full`일수록 pass가 늘어납니다.
-- pageable host 메모리의 async 복사와 legacy default stream이 overlap을 깨는 두 가지 대표 규칙입니다.
-- Jetson의 하드웨어 가속기 trace(`tegra-accelerators`)는 Embedded Platforms Edition 전용이고, SoC Metrics는 Orin 이후에서만 됩니다.
-- `--duration`은 수집이 끝나면 대상 프로그램을 종료시킵니다.
+- GPU가 쉬는 시간이 길면 그때 CPU가 하던 일을 고칩니다. GPU가 거의 쉬지 않을 때 kernel을 봅니다.
+- 겹치면 1초에 처리하는 프레임은 늘지만 한 프레임이 끝나는 시간은 오히려 늘 수 있습니다. 목표가 어느 쪽인지 먼저 정합니다.
+- 카메라 속도를 따라간 뒤에 남은 GPU의 쉬는 시간은 고칠 것이 아닙니다.
+- GPU에 일을 시키는 함수에 붙인 이름은 GPU가 일한 시간이 아닙니다.
+- 고친 뒤에는 같은 입력으로 다시 기록해 GPU가 쉬는 시간이 정말 줄었는지 확인합니다.
 
-다음 편은 **Tracy·Hotspot·uftrace** — 가벼운 modern profiler들.
+다음 글에서는 CPU만 쓰는 프로그램에서 더 가볍게 쓸 수 있는 Tracy, Hotspot, uftrace를 다룹니다.
 
 ## 관련 항목
 
-- [5-07: Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)
-- [5-09: Tracy·Hotspot·uftrace](/blog/embedded/performance-engineering/part5-09-tracy-hotspot)
-- [Embedded C++ 2-07: 템플릿 비용](/blog/embedded/embedded-cpp/part2-07-templates-cost)
+- [5-09: Tracy·Hotspot·uftrace](/blog/embedded/performance-engineering/part5-09-tracy-hotspot) — CPU 프로그램에 쓰는 가벼운 프로파일러
+- [Modern Recipes 12-02: Edge 추론 Pipeline 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement) — 단계별 시간과 최악의 지연을 재는 틀
+- [Modern Recipes 12-09: Jetson Orin 실행 경로 선택](/blog/embedded/modern-recipes/part12-09-jetson) — GPU와 DLA 가운데 고르는 법, 공유 메모리

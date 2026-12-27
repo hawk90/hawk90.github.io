@@ -212,15 +212,15 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
-| 6-01 | [RTOS 도입 결정](/blog/embedded/modern-recipes/part6-01-rtos-decision) | super-loop vs RTOS |
-| 6-02 | [Task 설계 패턴](/blog/embedded/modern-recipes/part6-02-task-design) | periodic·event-driven·state machine |
-| 6-03 | [Scheduler 동작 이해](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | preemptive·time-slice·priority |
+| 6-01 | [RTOS 도입 결정](/blog/embedded/modern-recipes/part6-01-rtos-decision) | 기다리는 절차의 수·flash와 RAM 비용·새로 생기는 고장 |
+| 6-02 | [Task 설계 패턴](/blog/embedded/modern-recipes/part6-02-task-design) | 마감에 따른 task 분할·우선순위·stack 크기 |
+| 6-03 | [Scheduler 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | 깨어난 task가 늦게 도는 원인·전환 요청·지연 측정 |
 | 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | binary·counting·알림 포화 |
 | 6-05 | [Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) | priority inheritance·recursive |
 | 6-06 | [Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) | 포인터 큐·풀 크기·반환 책임 |
 | 6-07 | [Event Group](/blog/embedded/modern-recipes/part6-07-event-group) | 놓치는 알림과 헛도는 태스크·상태와 사건 bit |
 | 6-08 | [Software Timer](/blog/embedded/modern-recipes/part6-08-software-timer) | 디바운스·타임아웃·주기 점검·안전한 해제 |
-| 6-09 | [ISR-Safe API](/blog/embedded/modern-recipes/part6-09-isr-api) | reentrant·atomic·defer |
+| 6-09 | [ISR-Safe API](/blog/embedded/modern-recipes/part6-09-isr-api) | ISR과 task의 공유 변수·critical section·처리 미루기 |
 | 6-10 | [Priority Inversion 진단](/blog/embedded/modern-recipes/part6-10-priority-inversion) | 리셋 뒤에 읽는 잠금 기록·우선순위 상속·대기 상한 |
 | 6-11 | [Timer Wheel](/blog/embedded/modern-recipes/part6-11-timer-services) | hashed·hierarchical·O(1) tick |
 | 6-12 | [RTOS 디버깅](/blog/embedded/modern-recipes/part6-12-rtos-debugging) | stack overflow·deadlock·heap |
@@ -277,10 +277,10 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 9-04 | [Hazard Pointer](/blog/embedded/modern-recipes/part9-04-hazard-pointer) | 메모리 회수·ABA 회피 |
 | 9-05 | [Compare-And-Swap 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns) | strong vs weak·exponential backoff |
 | 9-06 | [Atomic operation 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost) | memory order별 비용·LSE 명령어 |
-| 9-07 | [Spinlock vs Mutex 결정](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) | hold time·UP vs SMP·MCS lock |
+| 9-07 | [Spinlock vs Mutex 결정](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) | 인터럽트와 공유하는 잠금·PREEMPT_RT·MCS lock |
 | 9-08 | [ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem) | tagged pointer·hazard pointer |
 | 9-09 | [False sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing) | alignas·padding·per-CPU |
-| 9-10 | [MPMC 큐](/blog/embedded/modern-recipes/part9-10-mpmc-queue) | Vyukov bounded 큐·slot sequence·처리량 비교 |
+| 9-10 | [MPMC 큐](/blog/embedded/modern-recipes/part9-10-mpmc-queue) | mutex 큐와 Vyukov 큐 고르기·칸마다 두는 순번·멈춘 생산자 |
 
 ### Part 10: 디버깅 (12편)
 
@@ -340,7 +340,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 12-07 | [ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime) | EP·CUDA/TensorRT/DML·minimal |
 | 12-08 | [Thermal Management](/blog/embedded/modern-recipes/part12-08-thermal) | 10분 뒤의 처리량·trip point·전력 한도 고르기·nvpmodel·fan |
 | 12-09 | [Jetson](/blog/embedded/modern-recipes/part12-09-jetson) | Orin 가속기 유무·GPU/DLA 비교·공유 메모리 |
-| 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import |
+| 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import·버퍼 반납 시점 |
 | 12-11 | [온디바이스 LLM](/blog/embedded/modern-recipes/part12-11-on-device-llm) | llama.cpp·GGUF·KV cache·MLX |
 | 12-12 | [TF-M·TrustZone](/blog/embedded/modern-recipes/part12-12-tfm-trustzone) | Cortex-M33 secure·PSA·MCUboot |
 | 12-13 | [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread) | IoT 통합·commissioning·multi-fabric |

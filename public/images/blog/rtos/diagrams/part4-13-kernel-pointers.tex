@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  hdr/.style={font=\sffamily\bfseries\small, anchor=west, text=inkc},
+  box/.style={rectangle, rounded corners=2pt, line width=0.5pt, align=center,
+    minimum height=10mm, text width=36mm, inner sep=3pt, font=\sffamily\footnotesize},
+  ker/.style={box, draw=absbord, fill=absfill},
+  mem/.style={box, draw=nodebord, fill=nodefill},
+  ptr/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.6pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, fill=white, inner sep=1.5pt}
+]
+\node[hdr] at (-2.0, 4.6) {커널};
+\node[hdr] at (6.0, 4.6) {SensorWorker 객체 안의 메모리};
+\node[ker] (r) at (0, 3.6) {ready, delayed,\\[2pt]suspended list};
+\node[ker] (h) at (0, 2.0) {bus mutex의\\[2pt]소유자 칸};
+\node[ker] (d) at (0, 0.4) {삭제 대기 list};
+\node[mem] (t) at (8, 2.8) {tcb\_};
+\node[mem] (s) at (8, 0.9) {stack\_};
+\draw[ptr] (r.east) -- node[lab, pos=0.42] {다음에 실행하려고} ([yshift=2.5mm]t.west);
+\draw[ptr] (h.east) -- node[lab, pos=0.42] {우선순위를 빌려주려고} (t.west);
+\draw[ptr] (d.east) -- node[lab, pos=0.42] {idle task가 정리하려고} ([yshift=-2.5mm]t.west);
+\draw[ptr] (t) -- node[lab] {저장한 레지스터} (s);
+\end{tikzpicture}
+\end{document}

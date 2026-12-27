@@ -336,8 +336,8 @@ node cve-diff.mjs previous-pkg-stats.json current-pkg-stats.json
 ## 관련 항목
 
 - [Ch 11: Toolchain 선택 — internal vs external](/blog/embedded/buildroot/chapter11-toolchain) — toolchain 버전이 CVE surface를 결정함
-- [Ch 16: OTA 업데이트 — bundle signing과 rollback](/blog/embedded/buildroot/chapter16-ota) — reproducible build와 signing이 OTA 신뢰의 기반
+- [Ch 16: Buildroot OTA 업데이트 — RAUC와 SWUpdate의 A/B 슬롯 연결](/blog/embedded/buildroot/chapter16-ota) — reproducible build와 signing이 OTA 신뢰의 기반
 - [Ch 17: SDK 생성·배포 — make sdk와 application 워크플로](/blog/embedded/buildroot/chapter17-sdk) — SDK 생성과 application 빌드
-- [Ch 19: CI/CD — Buildroot를 파이프라인에 얹기](/blog/embedded/buildroot/chapter19-cicd) — 빌드와 산출물 자동화
+- [Ch 19: CI/CD 구축 — Container Build와 Cache 공유](/blog/embedded/buildroot/chapter19-cicd) — 취약점 검사를 넣을 매일 밤 작업과 산출물 보관
 - [원문 — Buildroot Manual: package details·legal info](https://buildroot.org/downloads/manual/manual.html)
 - [원문 — Reproducible Builds 프로젝트](https://reproducible-builds.org/)

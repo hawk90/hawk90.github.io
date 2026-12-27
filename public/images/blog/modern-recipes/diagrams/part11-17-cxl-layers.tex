@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  obj/.style={draw=absbord, fill=absfill, thick, rounded corners=2pt, minimum width=4.2cm, minimum height=1.15cm, align=center},
+  src/.style={obj, draw=nodebord, fill=white},
+  num/.style={font=\sffamily\bfseries, anchor=east},
+  flow/.style={-{Stealth[length=2.4mm]}, thick, draw=edgec},
+}
+\node[src] (pci) at (0,0) {PCI 장치\\0000:0d:00.0};
+\node[src] (cedt) at (6.2,0) {펌웨어의 ACPI 표\\CEDT};
+\node[obj] (mem) at (0,-2.1) {mem0};
+\node[obj] (root) at (6.2,-2.1) {root0 (decoder0.0)\\port1 (decoder1.0)};
+\node[obj] (ep) at (3.1,-4.2) {endpoint2\\(decoder2.0 – 2.3)};
+\node[obj] (reg) at (3.1,-6.3) {region0};
+\node[obj] (dax) at (3.1,-8.4) {dax0.0 → NUMA 노드 1};
+\draw[flow] (pci) -- (mem);
+\draw[flow] (cedt) -- (root);
+\draw[flow] (mem.south) -- ++(0,-0.35) -| ([xshift=-1.2cm]ep.north);
+\draw[flow] (root.south) -- ++(0,-0.35) -| ([xshift=1.2cm]ep.north);
+\draw[flow] (ep) -- (reg);
+\draw[flow] (reg) -- (dax);
+\node[num] at (-2.7,0) {1층};
+\node[num] at (-2.7,-2.1) {2층};
+\node[num] at (-2.7,-4.2) {3층};
+\node[num] at (-2.7,-6.3) {4층};
+\node[num] at (-2.7,-8.4) {5층};
+\node[num, anchor=west] at (8.6,-2.1) {3층};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+ box/.style={rectangle,rounded corners=3pt,draw=#1bord,fill=#1fill,
+  minimum height=13mm,minimum width=34mm,align=center,line width=.7pt},
+ link/.style={-{Stealth[length=2.4mm]},draw=edgec,line width=.65pt},
+ stagecaption/.style={font=\sffamily\small\bfseries,anchor=west},
+ edgecaption/.style={font=\sffamily\footnotesize,inner sep=1.5pt,fill=white}]
+\node[stagecaption] at (-1.7,1.22) {① A가 잠금을 쥔 동안 B와 C가 차례로 줄에 섭니다.};
+\node[box=abs] (a) at (0,0) {A · 사용 중};
+\node[box=neut] (b) at (5,0) {B · 대기\\\texttt{locked = true}};
+\node[box=neut] (c) at (10,0) {C · 대기\\\texttt{locked = true}};
+\draw[link] (a) -- node[edgecaption,above]{\texttt{next}} (b);
+\draw[link] (b) -- node[edgecaption,above]{\texttt{next}} (c);
+\draw[link] (12.9,0) node[edgecaption,above]{\texttt{tail}} -- (c);
+\node[stagecaption] at (-1.7,-1.55) {② A가 B의 대기 표시를 지웠지만 B는 아직 CPU를 받지 못했습니다.};
+\node[box=neut] (aa) at (0,-2.85) {A · 반환 완료};
+\node[box=hi] (bb) at (5,-2.85) {B · 실행 대기\\\texttt{locked = false}};
+\node[box=imp] (cc) at (10,-2.85) {C · 계속 확인\\\texttt{locked = true}};
+\draw[link] (bb) -- node[edgecaption,above]{\texttt{next}} (cc);
+\draw[link] (12.9,-2.85) node[edgecaption,above]{\texttt{tail}} -- (cc);
+\draw[link,dashed] (aa.south) -- ++(0,-.45) -| (bb.south);
+\node[edgecaption,anchor=north] at (2.5,-4.1) {A가 B에게 넘김};
+\node[edgecaption,anchor=north] at (10,-4.1) {C는 자기 표시만 읽습니다.};
+\end{tikzpicture}
+\end{document}

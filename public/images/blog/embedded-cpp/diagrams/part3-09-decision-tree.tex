@@ -7,36 +7,20 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-    grow=south,
-    level 1/.style={sibling distance=5.5cm, level distance=1.5cm},
-    level 2/.style={sibling distance=2.2cm, level distance=1.4cm},
-    every node/.style={
-        draw=conbord,
-        fill=confill,
-        rounded corners=3pt,
-        minimum height=0.7cm,
-        font=\sffamily\small,
-        text width=2.4cm,
-        align=center
-    },
-    edge from parent/.style={draw=conbord, thick},
-    root/.style={fill=absfill, draw=absbord, text width=3.5cm},
-    leaf/.style={fill=white, draw=nodebord}
-]
-\node[root] {객체 lifetime을\\누가 관리?}
-    child { node {한 명\\(단일 owner)}
-        child { node[leaf] {일반 객체\\{\tiny\texttt{unique\_ptr<T>}}} }
-        child { node[leaf] {배열\\{\tiny\texttt{unique\_ptr<T[]>}}} }
-        child { node[leaf] {Pool 할당\\{\tiny\texttt{+PoolDeleter}}} }
-    }
-    child { node {여러 명\\(진짜 공유)}
-        child { node[leaf] {정말 필요?\\{\tiny\texttt{shared\_ptr<T>}}} }
-        child { node[leaf] {cycle 방지\\{\tiny\texttt{weak\_ptr<T>}}} }
-    }
-    child { node {안 관리\\(non-owning)}
-        child { node[leaf] {매개변수\\{\tiny\texttt{T\&}, \texttt{const T*}}} }
-        child { node[leaf] {멤버\\{\tiny\texttt{T*}}} }
-        child { node[leaf] {nullable\\{\tiny\texttt{T*}}} }
-    };
+  question/.style={rounded corners=2pt, draw=absbord, fill=absfill, minimum height=10mm, text width=54mm, align=center, line width=.65pt},
+  choice/.style={rounded corners=2pt, draw=#1bord, fill=#1fill, minimum height=12mm, text width=25mm, align=center, font=\sffamily\small, line width=.65pt},
+  branch/.style={draw=edgec, line width=.65pt, -{Stealth[length=2mm]}},
+  yn/.style={fill=white, inner sep=1pt, text=inkc,font=\sffamily\small}]
+\node[question,text width=61mm] (root) at (0,0) {객체의 수명을 책임져야 하나요?};
+\node[question] (own) at (-3.4,-2) {여럿이 각자 필요할 때까지\\[2pt]객체를 살려 둬야 하나요?};
+\node[question] (borrow) at (3.4,-2) {사용할 동안 객체가\\[2pt]살아 있다고 보장되나요?};
+\node[choice=imp] (u) at (-5,-4.45) {단독 소유\\[3pt]\texttt{unique\_ptr}};
+\node[choice=imp] (s) at (-1.8,-4.45) {공유 소유\\[3pt]\texttt{shared\_ptr}};
+\node[choice=cli] (r) at (1.8,-4.45) {빌려 쓰기\\[3pt]\texttt{T\&} 또는 \texttt{T*}};
+\node[choice=cli] (w) at (5,-4.45) {공유 객체 관찰\\[3pt]\texttt{weak\_ptr}};
+\foreach \src/\dst/\label in {root/own/예,root/borrow/아니요,own/u/아니요,own/s/예,borrow/r/예,borrow/w/아니요}{
+  \draw[branch] (\src.south) -- (\dst.north) node[yn,midway] {\label};
+}
+\node[text=inkc,font=\sffamily\small,align=center] at (0,-5.7) {마지막 경로는 이미 \texttt{shared\_ptr}로 관리하며, 사라지면 건너뛸 수 있을 때 씁니다.};
 \end{tikzpicture}
 \end{document}

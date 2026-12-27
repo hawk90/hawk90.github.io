@@ -106,7 +106,7 @@ safe: ISR increments 20000, main took 20000, lost 0
 
 `take_racy()`는 읽은 뒤 0을 쓰기까지의 짧은 구간에 ISR이 들어오면, 그 사이의 증가를 0으로 덮어 버립니다. 데모에서는 이 구간을 일부러 넓혔기 때문에 2만 번 중 1만 번 이상을 잃었고, 실행할 때마다 잃은 수가 달랐습니다(11907, 12731). `take_safe()`처럼 읽기와 0 쓰기를 `__disable_irq()`·`__enable_irq()` 사이에 두면 잃는 것이 없습니다. 실제 코드에서는 구간이 훨씬 짧아 드물게만 잃으므로, 이 데모처럼 정답 카운터를 따로 두고 비교해야 드러납니다.
 
-같은 이유로 "16·32비트 정렬된 쓰기는 atomic"이라는 말도 쓰기 *하나*에 대한 것입니다. ARMv7-M ARM A3.5.3은 byte, halfword 정렬 halfword, word 정렬 word 접근을 single-copy atomic으로 정하고, `LDRD`·`STRD`·`LDM`·`STM`은 word 접근의 연속이라 그 연속 전체는 atomic이 아닐 수 있다고 적습니다. `volatile uint64_t`에 대입하면 실제로 `strd` 하나가 나오지만 이 규칙에 따라 두 word 사이에 예외가 끼어들 수 있습니다.
+같은 이유로 "16·32비트 정렬된 쓰기는 atomic"이라는 말도 쓰기 *하나*에 대한 것입니다. ARMv7-M ARM A3.5.3은 byte, halfword 정렬 halfword, word 정렬 word 접근을 single-copy atomic으로 정하고, `LDRD`·`STRD`·`LDM`·`STM`은 word 접근의 연속이라 그 연속 전체는 atomic이 아닐 수 있다고 적습니다. `volatile uint64_t`에 대입하면 실제로 `strd` 하나가 나오지만 이 규칙에 따라 두 word 사이에 예외가 끼어들 수 있습니다. 이때 ISR이 그 변수를 읽으면 반만 바뀐 값을 봅니다. 거꾸로 main이 `ldrd` 하나로 읽다가 끊기면 명령이 처음부터 다시 실행되어 값이 섞이지 않습니다. 읽기와 쓰기를 나눠 비교한 표와 `ldr` 두 개로 읽을 때의 실험은 [6-09](/blog/embedded/modern-recipes/part6-09-isr-api)에 있습니다.
 
 ```text
 00000000 <set_big>:

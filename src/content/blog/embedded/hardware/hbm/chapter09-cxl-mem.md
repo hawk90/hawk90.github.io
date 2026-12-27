@@ -491,6 +491,8 @@ index    node0 100.0 MB  node1   0.0 MB  not in RAM   0.0 MB
 
 잘못 놓인 페이지를 커널이 고치게 하는 기능도 있습니다. 커널은 두 노드를 빠른 층과 느린 층(memory tier)으로 나눠 둡니다. `demotion_enabled`를 켜면 노드 0의 메모리를 회수할 때 안 쓰는 페이지를 노드 1로 내리고, `numa_balancing`을 2로 두면 자주 읽는 페이지를 노드 0으로 올립니다.
 
+층은 노드 번호가 아니라 추상 거리(abstract distance)라는 값으로 정합니다. CXL 메모리를 일반 메모리로 등록하는 [`dax/kmem` 드라이버](https://github.com/torvalds/linux/blob/v6.12/drivers/dax/kmem.c#L68-L93)는 `mt_calc_adistance()`로 지연과 대역폭에서 계산한 거리를 묻고, 답이 없으면 DRAM의 5배로 둡니다. 거리가 크게 다르면 다른 층이 됩니다. `numactl --hardware`의 `node distances`와는 다른 값입니다.
+
 `demotion_enabled`만 켜고 20초를 더 읽게 했을 때는 색인이 돌아오지 않아 먼 읽기 비율이 33.8%에서 움직이지 않았습니다. 다른 실행에서는 기록 일부만 내려가 25.5%가 33.5%로 오히려 나빠졌습니다. 올리는 기능까지 켜고 기록은 100 MB만 읽게 해서 1분을 지켜봤습니다.
 
 ```text
@@ -555,7 +557,7 @@ index    node0 200.0 MB  node1   0.0 MB  not in RAM   0.0 MB
 | SSD로 내려가는가 | `vmstat 1` | `si`, `so`가 0 |
 | 커널이 옮기는 양 | `grep -E 'pgdemote\|pgpromote' /proc/vmstat` | 시간에 따른 증가량 |
 
-카드를 나중에 떼거나 `devdax`로 바꿀 계획이라면 region을 만들기 전에 `echo online_movable > /sys/devices/system/memory/auto_online_blocks`를 실행합니다. 이 설정은 옮길 수 있는 페이지만 노드 1에 두게 합니다. v6.17의 페이지 할당 문서는 이렇게 하면 CXL 노드에 바로 할당되지 않는다고 적지만, 이 글의 v6.12 게스트에서는 프로그램의 데이터가 그대로 노드 1로 넘쳤습니다. 설정한 뒤 `numastat -p`로 확인합니다.
+카드를 나중에 떼거나 `devdax`로 바꿀 계획이라면 region을 만들기 전에 `echo online_movable > /sys/devices/system/memory/auto_online_blocks`를 실행합니다. 이 설정은 옮길 수 있는 페이지만 노드 1에 두게 합니다. v6.17의 페이지 할당 문서는 이렇게 하면 CXL 노드에 바로 할당되지 않는다고 적지만, 이 글의 v6.12 게스트에서는 프로그램의 데이터가 그대로 노드 1로 넘쳤습니다. 설정한 뒤 `numastat -p`로 확인합니다. GPU가 읽도록 고정(pin)하는 버퍼를 둘 카드라면 이 설정을 쓰지 않습니다. 고정한 페이지는 옮길 수 없어서 노드 1에 남지 못합니다([PE 6-05](/blog/embedded/performance-engineering/part6-05-case-cxl-llm-kv-cache)).
 
  기본 설정으로 프로그램을 몇 번 돌린 게스트에서는 `daxctl reconfigure-device --mode=devdax --force dax0.0`이 `Device or resource busy`로 실패했고, 이 설정을 쓴 게스트에서는 성공했습니다. `--force`는 그 노드의 메모리를 먼저 비우려 하므로, 노드 0에 받을 자리가 있는지 보고 서비스를 멈춘 뒤에 합니다.
 
