@@ -61,18 +61,18 @@ assert.equal(lost.length,8);
 for(const [length,busy,work,got,dropped] of lost){assert.equal(got+dropped,64);const expected=Math.max(0,(busy?busy+1:work===2?32:1)-length);assert.ok(Math.abs(dropped-expected)<=2,`length ${length}: dropped ${dropped}, expected ${expected}`);}
 // Part 3-09: the pair of log functions, driven by tasks and the tick interrupt together.
 for(const file of ['log-api.c','log-test.c'])writeFileSync(join(rx,file),block('part3-09-isr-safe-api.md',file.replace('.','\\.')));
-for(const [flag,second] of [[[],1],[['-DRESET_WOKEN'],0]]){
+for(const [flag,expected] of [[[],/log_put_from_isr = 1, after stat_put_from_isr = 1\nfrom interrupt \d+, uncounted 0\n/],[['-DRESET_WOKEN'],/log_put_from_isr = 1, after stat_put_from_isr = 0\nfrom interrupt \d+, uncounted 0\n/],[['-DFULL'],/^from interrupt \d+, uncounted 0\n/],[['-DFULL','-DNO_GUARD'],/^from interrupt \d+, uncounted [1-9]/]]){
  let r=spawnSync('sh',['build.sh',...flag,'log-test.c','-o','log-test'],{cwd:rx,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);
  r=spawnSync('./log-test',[],{cwd:rx,encoding:'utf8',timeout:60000});console.log(r.stdout+r.stderr);assert.equal(r.status,0);
- assert.match(r.stdout,new RegExp(`log_put_from_isr = 1, after stat_put_from_isr = ${second}\\nmade == received \\+ dropped, dropped > 0`));
+ assert.match(r.stdout,expected);
 }
 // Part 4-05: double return, stale return and the leak report of the buffer pool.
 for(const file of ['pool.c','pool-test.c'])writeFileSync(join(rx,file),block('part4-05-memory-pool.md',file.replace('.','\\.')));
-for(const leak of [0,1]){
- let r=spawnSync('sh',['build.sh',`-DLEAK=${leak}`,'pool-test.c','-o','pool-test'],{cwd:rx,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);
+for(const [flag,stream] of [['-DLEAK=0',/dropped 0 of 300, free now 8/],['-DLEAK=1',/free now 0, lowest 0\n(  block \d: parser, for \d+ ticks\n){8}/],['-DSTALL=12',/dropped [1-9]\d* of 300, free now 8, lowest 0/]]){
+ let r=spawnSync('sh',['build.sh',flag,'pool-test.c','-o','pool-test'],{cwd:rx,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);
  r=spawnSync('./pool-test',[],{cwd:rx,encoding:'utf8',timeout:60000});console.log(r.stdout+r.stderr);assert.equal(r.status,0);
  assert.match(r.stdout,/length 8, 0 other out: second return accepted, then 5 gets, 1 shared\nlength 4, 0 other out: second return refused , then 4 gets, 0 shared\nlength 4, 1 other out: second return accepted, then 4 gets, 1 shared\n/);
- assert.match(r.stdout,/checked: return 1, again 0, a\+1 0, NULL 0\nchecked: late writes seen 1, ninth get NULL\nchecked: stale return while someone else holds it: 1\n/);
- assert.match(r.stdout,leak?/free now 0, lowest 0\n(  block \d: parser, for \d+ ticks\n){8}/:/dropped 0 of 300, free now 8/);
+ assert.match(r.stdout,/checked: return 1, again 0, a\+1 0, NULL 0\nchecked: queued twice: pass 1, put 1, then pass 0\nchecked: late writes seen 1 at block 0 byte 3, ninth get NULL\nchecked: stale return while someone else holds it: 1\n/);
+ assert.match(r.stdout,stream);
 }
-console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Part 3-09 keeps woken and loses no record. Part 4-05 shows the double return and names the leaking stage. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
+console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Part 3-09 keeps woken, and loses counts only without the guard. Part 4-05 refuses the double return in put and pass, names the leaking stage and runs out when the parser is stopped. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
