@@ -14,7 +14,8 @@ const root='src/content/blog/embedded/modern-recipes/';const articles={};
 for(const f of ['part11-04-axi.md','part11-05-ps-pl-communication.md','part11-06-mailbox.md']){
  const s=articles[f]=readFileSync(root+f,'utf8');const old=spawnSync('git',['show','HEAD:'+root+f],{encoding:'utf8'});
  assert.equal(old.status,0);assert.equal(s.split('---')[1],old.stdout.split('---')[1]);
- for(const [,body] of s.matchAll(/^```(?:c|verilog)\n([\s\S]*?)^```/gm)){
+ for(const [,title,body] of s.matchAll(/^```(?:c|verilog|bash)(?: title="([\w.-]+)")?\n([\s\S]*?)^```/gm)){
+  if(title){put(title,body);continue;}
   const n=body.match(/^\/\/ ([\w-]+\.c)/m)?.[1]??(body.match(/module (\w+)/)?.[1]+'.v');
   if(n!=='undefined.v')put(n,body);
  }
@@ -163,6 +164,14 @@ run('verilator',['--lint-only','-Wall','-Wno-UNUSEDSIGNAL','axil_regs.v']);
 put('axil_bad.v',readFileSync(join(work,'axil_regs.v'),'utf8').replace('        end else begin\n            if (s_arvalid',"        end else begin\n            if(s_rvalid && !s_rready) s_rdata <= 32'hbad;\n            if (s_arvalid"));
 run('iverilog',['-g2012','-s','tb','-o','axil-bad','tb_axil.v','axil_bad.v']);
 assert.match(run('vvp',['axil-bad'],{status:1}),/R protocol stability/);
+// Printed programs of 11-04 must give the printed output.
+const shown=text=>assert(articles['part11-04-axi.md'].includes('```text\n'+text+'```'),text);
+run('iverilog',['-g2012','-s','tb','-o','regs','tb_regs.v','axil_regs.v']);
+shown(run('vvp',['-n','regs']).split('\n').filter(l=>/^0x/.test(l)).join('\n')+'\n');
+shown(run('bash',['run.sh']).split('\n').filter(l=>/^( |slave)/.test(l)).join('\n')+'\n');
+run('cc',['-std=c11','-O2','-Wall','-Wextra','-Werror','split_main.c','-o','split']);
+shown(['0x0ff0 64 256','0 4096 256','0 4096 16'].map(a=>run(join(work,'split'),a.split(' '))).join(''));
+run('cc',['-std=c11','-O2','-Wall','-Wextra','-Werror','ost_model.c','-o','ost']);shown(run(join(work,'ost'),[]));
 console.log('PASS host ASan/UBSan, channel TSan, AXI-Lite simulation/lint and checker negative control');
 const share='/private/tmp/recipes-linux-guest-20261129/share/axi-mailbox';mkdirSync(share,{recursive:true});
 for(const f of ['split_burst.c','split-test.c','serial-test.c','serial.c','mbox_send.c','axil_regs.v','tb_axil.v'])copyFileSync(join(work,f),join(share,f));
