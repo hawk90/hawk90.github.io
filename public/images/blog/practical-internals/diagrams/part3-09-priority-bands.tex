@@ -11,7 +11,7 @@
 %     "default priority of zero ... guaranteed to be invalid"
 %   - portNVIC_PENDSV_PRI / portNVIC_SYSTICK_PRI = portMIN_INTERRUPT_PRIORITY (255)
 % portmacro.h: ulPortRaiseBASEPRI / vPortRaiseBASEPRI가 BASEPRI에 configMAX_SYSCALL_INTERRUPT_PRIORITY를 씀
-% 0x50 예시: 글 본문 (priority bit 4개, 논리 threshold 5)
+% 0x50 예시: 글 본문 (우선순위 bit 4개, 논리 경계 5)
 
 \begin{document}
 \input{../../_design.tex}
@@ -26,16 +26,16 @@
 ]
 
 \node[hard] (h) at (0, 4.2)
-  {\textbf{register 값 < threshold}\\[2pt]\footnotesize FreeRTOS API 호출 금지 · BASEPRI critical section이 막지 않음\\[2pt]\footnotesize 설정하지 않은 기본 priority 0도 여기에 속함 (예: \texttt{NVIC\_SetPriority(UART1\_IRQn, 0)})};
+  {\textbf{레지스터 값 < 경계}\\[2pt]\footnotesize FreeRTOS 함수 호출 금지 · BASEPRI critical section이 막지 않음\\[2pt]\footnotesize 설정하지 않은 기본값 0도 여기에 속함 (예: \texttt{NVIC\_SetPriority(UART1\_IRQn, 0)})};
 
 \node[line] (t) at (0, 2.3)
-  {\textbf{threshold = configMAX\_SYSCALL\_INTERRUPT\_PRIORITY}\\[2pt]\footnotesize BASEPRI에 쓰는 encoded 값 (예: priority bit 4개 · 논리 5 → 0x50)};
+  {\textbf{경계 = configMAX\_SYSCALL\_INTERRUPT\_PRIORITY}\\[2pt]\footnotesize BASEPRI에 쓰는 밀어 넣은 값 (예: 우선순위 bit 4개 · 논리 5 → 0x50)};
 
 \node[ok] (k) at (0, 0.4)
-  {\textbf{register 값 ≥ threshold}\\[2pt]\footnotesize \texttt{*FromISR} API 호출 가능 · critical section 동안 mask됨};
+  {\textbf{레지스터 값 ≥ 경계}\\[2pt]\footnotesize \texttt{*FromISR} 함수 호출 가능 · critical section 동안 막힘};
 
 \node[kern] (p) at (0, -1.3)
-  {PendSV · SysTick — port.c가 가장 낮은 priority로 설정};
+  {PendSV · SysTick — port.c가 가장 낮은 우선순위로 설정};
 
 % urgency axis on the left
 \draw[-{Stealth[length=2.6mm]}, draw=edgec, line width=0.6pt] (-6.0, -1.7) -- (-6.0, 5.0);
@@ -43,7 +43,7 @@
 \node[side, anchor=north] at (-6.0, -1.8) {긴급도 낮음};
 
 \node[side, anchor=west] at (-5.2, -2.6)
-  {priority register 값이 작을수록 긴급합니다. threshold와 같은 값도 critical section 동안 mask됩니다.};
+  {우선순위 레지스터 값이 작을수록 긴급합니다. 경계와 같은 값도 critical section 동안 막힙니다.};
 
 \end{tikzpicture}
 \end{document}

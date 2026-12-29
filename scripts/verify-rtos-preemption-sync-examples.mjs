@@ -59,4 +59,11 @@ const lengths=spawnSync('sh',['run.sh'],{cwd:rx,encoding:'utf8',timeout:120000})
 const lost=[...lengths.stdout.matchAll(/^length\s+(\d+)\s+busy\s+(\d+)\s+work (\d)\s+got\s+(\d+)\s+dropped\s+(\d+)/gm)].map(m=>m.slice(1).map(Number));
 assert.equal(lost.length,8);
 for(const [length,busy,work,got,dropped] of lost){assert.equal(got+dropped,64);const expected=Math.max(0,(busy?busy+1:work===2?32:1)-length);assert.ok(Math.abs(dropped-expected)<=2,`length ${length}: dropped ${dropped}, expected ${expected}`);}
-console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
+// Part 3-09: the pair of log functions, driven by tasks and the tick interrupt together.
+for(const file of ['log-api.c','log-test.c'])writeFileSync(join(rx,file),block('part3-09-isr-safe-api.md',file.replace('.','\\.')));
+for(const [flag,second] of [[[],1],[['-DRESET_WOKEN'],0]]){
+ let r=spawnSync('sh',['build.sh',...flag,'log-test.c','-o','log-test'],{cwd:rx,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);
+ r=spawnSync('./log-test',[],{cwd:rx,encoding:'utf8',timeout:60000});console.log(r.stdout+r.stderr);assert.equal(r.status,0);
+ assert.match(r.stdout,new RegExp(`log_put_from_isr = 1, after stat_put_from_isr = ${second}\\nmade == received \\+ dropped, dropped > 0`));
+}
+console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Part 3-09 keeps woken and loses no record. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
