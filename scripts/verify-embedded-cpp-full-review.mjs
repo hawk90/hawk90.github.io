@@ -20,17 +20,15 @@ function run(cmd,args,negative){const p=spawnSync(cmd,args,{cwd:work,encoding:'u
 function check(name,code,{standard='c++17',flags=[]}={}){put(name+'.cpp',code);run(cxx,[`-std=${standard}`,'-Wall','-Wextra','-Werror','-pedantic-errors','-fsanitize=address,undefined','-fno-sanitize-recover=all',...flags,name+'.cpp','-o',name]);run(join(work,name),[]);console.log('PASS '+name);}
 function reject(name,macro,pattern,standard='c++17'){run(cxx,[`-std=${standard}`,'-pedantic-errors','-fsyntax-only','-D'+macro,name+'.cpp'],pattern);}
 console.log('Workspace: '+work);console.log(run(cxx,['--version']).split('\n')[0]);
-const ser=block('part2-03-constexpr-basics.md','void serialize(').split('// 사용')[0];
-check('serialization',`#include <cstdint>\n#include <type_traits>\n#include <cassert>\n${ser}
-int main(){uint8_t a[2]{};serialize(a,uint16_t{0x1234});assert(a[0]==0x12&&a[1]==0x34);uint8_t b[4]{};serialize(b,uint32_t{0xfedcba98});assert(b[0]==0xfe&&b[3]==0x98);
-#ifdef BAD_SIZE
-uint8_t short_buffer[1];serialize(short_buffer,uint16_t{1});
-#endif
-#ifdef BAD_BOOL
-uint8_t boolean[sizeof(bool)];serialize(boolean,true);
+const crcOf=block('part2-03-constexpr-basics.md','std::uint32_t crc_of(').replace(/^#include "crc.h"\n/m,'');
+const crcParts=block('part2-03-constexpr-basics.md','const auto crc_table = make_table();').replace(/^#include "crc.h"\n/m,'');
+check('crc-of',`#include <cassert>\n#include <cstddef>\n#include <cstdint>\n${crcParts}\n${crcOf}
+int main(){const std::array<std::uint8_t,4> buffer{'1','2','3','4'};assert(crc_of(buffer)==0x9be3e0a3u&&crc_of(std::uint32_t{0x34333231})==0x9be3e0a3u);
+#ifdef BAD_ELEMENT
+const std::array<std::uint16_t,2> wide{};crc_of(wide);
 #endif
 }`);
-reject('serialization','BAD_SIZE',/no matching function/);reject('serialization','BAD_BOOL',/unsigned integer except bool required/);
+reject('crc-of','BAD_ELEMENT',/no matching function|cannot initialize/);
 const search=block('part2-04-constexpr-advanced.md','constexpr int binary_search(').split('constexpr std::array<int, 8>')[0];
 check('binary-search',`#include <array>\n#include <limits>\n#include <cstddef>\nusing std::size_t;\n${search}
 constexpr std::array<int,0> empty{};constexpr std::array<int,1> one{7};constexpr std::array<int,5> a{1,3,7,9,11};
