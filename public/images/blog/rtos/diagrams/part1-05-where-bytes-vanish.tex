@@ -1,0 +1,26 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  txt/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  box/.style={rectangle, rounded corners=2pt, line width=0.5pt, minimum height=13mm, inner sep=3pt, align=center, font=\sffamily\footnotesize},
+  go/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt},
+  lose/.style={-{Stealth[length=2.2mm]}, draw=conbord, line width=0.9pt}
+]
+\node[txt] (line) at (0,0) {선로};
+\node[box, draw=clibord, fill=clifill, minimum width=27mm] (reg) at (2.9,0) {수신 레지스터\\[2pt]1칸};
+\node[box, draw=hibord, fill=hifill, minimum width=21mm] (isr) at (6.3,0) {ISR\\[2pt]꺼내서 넣음};
+\node[box, draw=absbord, fill=absfill, minimum width=27mm] (q) at (9.7,0) {queue\\[2pt]정한 칸 수};
+\node[box, draw=impbord, fill=impfill, minimum width=21mm] (task) at (13.1,0) {task\\[2pt]해석하고 실행};
+\draw[go] (line) -- (reg); \draw[go] (reg) -- (isr); \draw[go] (isr) -- (q); \draw[go] (q) -- (task);
+\draw[lose] (reg.south) -- ++(0,-0.95);
+\draw[lose] (q.south) -- ++(0,-0.95);
+\node[txt, text=conbord, anchor=north] at (2.9,-1.65) {① ISR이 한 바이트 시간 안에\\[2pt]들어오지 못하면 잃음};
+\node[txt, text=conbord, anchor=north] at (9.7,-1.65) {② task가 못 꺼내는 동안\\[2pt]다 차면 잃음};
+\end{tikzpicture}
+\end{document}

@@ -50,4 +50,13 @@ const lab6=spawnSync('sh',['run.sh'],{cwd:lab,encoding:'utf8',timeout:240000});c
 const rows=[...lab6.stdout.matchAll(/^([A-F]) .*late\s+(\d+)\s+worst\s+\d+ ticks\s+mixed\s+(\d+)$/gm)].map(m=>({id:m[1],late:+m[2],mixed:+m[3]}));
 assert.equal(rows.map(r=>r.id).join(''),'ABCDEF');
 for(const {id,late,mixed} of rows){if('BDF'.includes(id))assert.equal(mixed,0,id);else assert.ok(mixed>400,id);if(id==='B')assert.ok(late>500);}
-console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
+// Part 1-05: the queue length formula, run with the program and script printed in the post.
+const rx=mkdtempSync(join(tmpdir(),'rtos-rx-length-'));
+writeFileSync(join(rx,'FreeRTOSConfig.h'),block('part3-07-queue-impl.md','FreeRTOSConfig\\.h').replace(/(#define configUSE_TICK_HOOK\s+)0/,'$11'));
+for(const [name,file] of [['part1-06-sync-basics.md','build.sh'],['part1-05-interrupts-rtos.md','rx-length.c'],['part1-05-interrupts-rtos.md','run.sh']])writeFileSync(join(rx,file),block(name,file.replace('.','\\.')));
+symlinkSync(kernel,join(rx,'k'));
+const lengths=spawnSync('sh',['run.sh'],{cwd:rx,encoding:'utf8',timeout:120000});console.log(lengths.stdout+lengths.stderr);assert.equal(lengths.status,0);
+const lost=[...lengths.stdout.matchAll(/^length\s+(\d+)\s+busy\s+(\d+)\s+work (\d)\s+got\s+(\d+)\s+dropped\s+(\d+)/gm)].map(m=>m.slice(1).map(Number));
+assert.equal(lost.length,8);
+for(const [length,busy,work,got,dropped] of lost){assert.equal(got+dropped,64);const expected=Math.max(0,(busy?busy+1:work===2?32:1)-length);assert.ok(Math.abs(dropped-expected)<=2,`length ${length}: dropped ${dropped}, expected ${expected}`);}
+console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
