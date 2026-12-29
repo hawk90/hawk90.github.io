@@ -1,30 +1,52 @@
 #!/usr/bin/env node
+// Extract the files printed in Security Ch 7, run them, and compare with the outputs printed there.
+// usage: PYTHON=<python with numpy and unicorn> [MCUBOOT_FIH=<dir with the two FIH files>] node scripts/verify-leakage-correlation.mjs
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {spawnSync} from 'node:child_process';
-const source=process.env.MBEDTLS_ARTICLE_SOURCE||'/private/tmp/mbedtls-article-validation-2026-10-24';
-const revision=spawnSync('git',['-C',source,'rev-parse','HEAD'],{encoding:'utf8'});
-assert.equal(revision.status,0);assert.equal(revision.stdout.trim(),'c765c831e5c2a0971410692f92f7a81d6ec65ec2');
-const article=readFileSync('src/content/blog/embedded/embedded-security/chapter07-side-channel.md','utf8');
-const block=article.match(/^```js title="leakage-correlation.mjs"\n([\s\S]*?)^```/m);assert.ok(block);
-const {pearson}=await import('data:text/javascript;base64,'+Buffer.from(block[1]).toString('base64'));
-assert.equal(pearson([1,2,3],[2,4,6]),1);
-assert.equal(pearson([1,2,3],[6,4,2]),-1);
-assert.equal(pearson([1,0,-1],[1,-2,1]),0);
-assert.equal(pearson([1,1,1],[2,3,4]),null);
-assert.equal(pearson([1,2,3],[4,4,4]),null);
-for(const [x,y] of [[[],[]],[[1],[2]],[[1,2],[1]],[[NaN,2],[1,2]],[[1,2],[Infinity,2]],[[,2],[1,2]],[null,[1,2]],[new Float64Array([1,2]),[1,2]]])assert.throws(()=>pearson(x,y),TypeError);
-const raw=readFileSync(source+'/library/aes.c','utf8').match(/static const unsigned char FSb\[256\]\s*=\s*\{([\s\S]*?)\};/);assert.ok(raw);
-const sbox=[...raw[1].matchAll(/0x([0-9a-f]{2})/gi)].map(m=>parseInt(m[1],16));assert.equal(sbox.length,256);
-const hw=v=>{let n=0;for(;v;v>>>=1)n+=v&1;return n;};
-const inputs=Array.from({length:512},(_,i)=>(i*73+19)&255);
-const model=k=>inputs.map(p=>hw(sbox[p^k]));
-const trace=model(0x2b).map((v,i)=>v+(((i*37+11)%31)-15)/100);
-function rank(samples){return Array.from({length:256},(_,k)=>({k,r:pearson(model(k),samples)})).sort((a,b)=>Math.abs(b.r)-Math.abs(a.r));}
-const positive=rank(trace),negative=rank(trace.map(v=>-v));
-assert.equal(positive[0].k,0x2b);assert.equal(negative[0].k,0x2b);
-assert.ok(positive[0].r>0.99);assert.ok(negative[0].r< -0.99);
-const misaligned=trace.slice(1).concat(trace[0]);const r=pearson(model(0x2b),misaligned);assert.ok(Math.abs(r)<0.5);
-console.log('PASS: extracted article Pearson function; three algebraic oracles, two constant vectors, eight invalid input cases including sparse array.');
-console.log(`PASS: pinned Mbed TLS3.6.4 AES S-box, 512 synthetic samples, 256 candidates; planted byte 0x2b ranks first for both polarities (r=${positive[0].r.toFixed(6)}); one-sample misalignment r=${r.toFixed(6)}.`);
-console.log('Synthetic statistical check only. No captured traces, ChipWhisperer/EM hardware, key recovery from a device, leakage absence, masking or fault-resistance validation.');
+
+const python = process.env.PYTHON || 'python3';
+const article = readFileSync('src/content/blog/embedded/embedded-security/chapter07-side-channel.md', 'utf8');
+const dir = mkdtempSync(path.join(tmpdir(), 'security-ch07-'));
+const run = (command, args) => {
+  const result = spawnSync(command, args, {cwd: dir, encoding: 'utf8'});
+  assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stderr}`);
+  return result.stdout.trimEnd();
+};
+const printed = output => assert.ok(article.includes('```text\n' + output + '\n```'), `not in the article:\n${output}`);
+
+try {
+  for (const name of ['leak.py', 'boot.c', 'build.sh', 'skip.py']) {
+    const block = article.match(new RegExp('^```\\w+ title="' + name.replace('.', '\\.') + '"\\n([\\s\\S]*?)^```', 'm'));
+    assert.ok(block, `${name} is missing`);
+    writeFileSync(path.join(dir, name), block[1]);
+  }
+  chmodSync(path.join(dir, 'build.sh'), 0o755);
+  if (process.env.MCUBOOT_FIH) {
+    mkdirSync(path.join(dir, 'bootutil'));
+    copyFileSync(path.join(process.env.MCUBOOT_FIH, 'fault_injection_hardening.h'), path.join(dir, 'bootutil/fault_injection_hardening.h'));
+    copyFileSync(path.join(process.env.MCUBOOT_FIH, 'fault_injection_hardening.c'), path.join(dir, 'fault_injection_hardening.c'));
+  }
+  printed(run(python, ['leak.py', 'traces']));
+  const five = run(python, ['leak.py', 'ttest', '5000']), fifty = run(python, ['leak.py', 'ttest', '50000']);
+  const cells = (text, name) => text.split('\n').find(line => line.startsWith(name.padEnd(16))).slice(16).trim().split(/\s+/);
+  for (const name of ['none', 'noise', 'delay', 'shuffle', 'mask', 'mask-reg', 'broken setup']) {
+    const row = article.split('\n').find(line => line.startsWith(`| \`${name}\` | `) && /\d\.\d/.test(line));
+    const values = row.replaceAll('*', '').split('|').slice(2, 5).map(cell => cell.trim());
+    assert.deepEqual(values, [cells(five, name)[0], ...cells(fifty, name)], name);
+  }
+  const levels = {};
+  for (const level of ['-O0', '-O1', '-Os', '-O2', '-O3']) {
+    run('./build.sh', [level]);
+    const output = run(python, ['skip.py', 'boot.elf']);
+    if (level === '-O2') printed(output);
+    for (const line of output.split('\n')) (levels[line.split(' ')[0]] ??= []).push(line.match(/boot +(\d+)/)[1]);
+  }
+  for (const [name, counts] of Object.entries(levels))
+    assert.ok(article.includes(`| \`${name}\` | ${counts.join(' | ')} |`), `${name}: ${counts}`);
+  console.log('PASS: leak.py and skip.py reproduce the printed tables. Simulated traces and an emulated core only: no device was measured.');
+} finally {
+  rmSync(dir, {recursive: true, force: true});
+}
