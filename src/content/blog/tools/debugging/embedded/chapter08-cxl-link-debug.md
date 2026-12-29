@@ -625,7 +625,7 @@ Protocol analyzer는 포트와 디바이스 사이에 끼워 오가는 신호를
 
 ## 다음 장 예고
 
-[Ch 9](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot)에서는 링크와 등록이 모두 정상인 디바이스의 안쪽을 봅니다. 이벤트 기록과 poison list(손상된 주소 목록)를 QEMU에서 직접 주입하며 추적합니다.
+[Ch 9](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot)에서는 링크와 등록이 모두 정상인 디바이스의 안쪽을 봅니다. 디바이스에서 오류가 났다는데 이벤트 로그가 비었을 때, 기록이 어디에서 사라졌는지 찾습니다.
 
 ## 관련 항목
 

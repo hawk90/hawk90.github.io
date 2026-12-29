@@ -530,4 +530,4 @@ main(sys.argv[1])
 - [Ch 4: eBPF·bpftrace로 커널 디버깅](/blog/tools/debugging/kernel/chapter04-ebpf-kernel): kprobe와 kretprobe를 짝지어 쓰는 법
 - [CXL Ch 6: CXL.io](/blog/embedded/hardware/cxl/chapter06-cxl-io): 장치의 레지스터 위치를 직접 읽어 `ENODEV`의 원인 찾기
 - [Modern Embedded Recipes 11-17: Linux CXL 드라이버 분석](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver): 드라이버 전체의 짧은 지도
-- [Embedded Debugging Ch 9: CXL 디바이스 트러블슈팅](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot): 링크와 펌웨어까지 포함한 층별 점검
+- [Embedded Debugging Ch 9: CXL 디바이스 트러블슈팅](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot): 오류가 났는데 이벤트 로그가 비었을 때 막힌 곳 찾기

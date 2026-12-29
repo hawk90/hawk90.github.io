@@ -235,7 +235,7 @@ libcxl: cxl_cmd_validate: mem0: Get Health Info: in: 0, out 18, flags: 00000000
 libcxl: cxl_cmd_submit: mem0: got SEND cmd: in: 0, out: 18, retval: -25, status: 0
 ```
 
-`retval: -25`는 `-ENOTTY`입니다. [CXL 시리즈 Ch 15](/blog/embedded/hardware/cxl/chapter15-ras-performance)가 arm64 게스트에서 본 것과 같은 결과로, QEMU 11.1.3이 이 명령을 구현하지 않아 커널이 거부했습니다. 진단 스크립트는 필드가 *없는* 것을 오류 0개로 해석하면 안 됩니다. `volatile_errors`가 0인 장치와 그 값을 보고하지 않는 장치는 다릅니다.
+`retval: -25`는 `-ENOTTY`입니다. [CXL 시리즈 Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver)이 arm64 게스트에서 본 것과 같은 결과로, QEMU 11.1.3이 이 명령을 구현하지 않아 커널이 거부했습니다. 진단 스크립트는 필드가 *없는* 것을 오류 0개로 해석하면 안 됩니다. `volatile_errors`가 0인 장치와 그 값을 보고하지 않는 장치는 다릅니다.
 
 ## Poison list — cxl list -L
 
@@ -365,7 +365,7 @@ v6.12 `drivers/cxl/core/region.c`(226~243행)의 `cxl_region_invalidate_memregio
 | QMP event 주입이 "Parameter 'sub-type' is missing" | QEMU 11.1.3의 두 event 명령은 `sub-type`이 필수 |
 | QEMU가 "Only PCI/PCIe bridges can be plugged into pxb-cxl" | `pxb-cxl` 뒤의 일반 PCI 장치를 `bus=pcie.0`으로 명시 |
 
-장치 자체의 이상(link training, AER, 펌웨어)은 [Embedded Debugging Ch 9: CXL 디바이스 트러블슈팅](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot#자주-만나는-함정)에서 다룹니다.
+링크가 올라오지 않는 문제는 [Embedded Debugging Ch 8](/blog/tools/debugging/embedded/chapter08-cxl-link-debug)에서, 오류가 났는데 이벤트 로그가 빈 문제는 [Ch 9](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot)에서 다룹니다.
 
 ## 정리
 
