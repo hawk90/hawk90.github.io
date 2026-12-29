@@ -1,0 +1,34 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문 app.cpp를 Arm GNU Toolchain 14.2.Rel1, full newlib으로 링크한 pr.map을 why.py와 members.py로 읽은 값
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  b/.style={rectangle, rounded corners=2pt, line width=0.5pt, minimum height=8mm, minimum width=34mm, font=\sffamily\small},
+  mine/.style={b, draw=clibord, fill=clifill},
+  lib/.style={b, draw=absbord, fill=absfill},
+  big/.style={b, draw=warnbord, fill=warnfill},
+  go/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=0.9pt}
+]
+\node[h] at (-1.7,1.0) {오브젝트};
+\node[h] at (2.6,1.0) {크기(바이트)};
+\node[h] at (5.4,1.0) {다음 오브젝트를 부른 이유};
+\node[mine] (a) at (0,0)    {app.o};
+\node[lib]  (b) at (0,-1.4) {functexcept.o};
+\node[lib]  (c) at (0,-2.8) {eh\_alloc.o};
+\node[lib]  (d) at (0,-4.2) {eh\_terminate.o};
+\node[lib]  (e) at (0,-5.6) {vterminate.o};
+\node[big]  (f) at (0,-7.0) {cp-demangle.o};
+\foreach \u/\v in {a/b,b/c,c/d,d/e,e/f} \draw[go] (\u) -- (\v);
+\foreach \y/\n in {0/272,-1.4/280,-2.8/556,-4.2/188,-5.6/324} \node[t, anchor=east] at (4.3,\y) {\n};
+\node[t, anchor=east, text=warnbord, font=\sffamily\bfseries\small] at (4.3,-7.0) {30{,}608};
+\foreach \y/\n in {0/{at()의 범위 밖 처리},-1.4/{던질 예외 객체를 할당},-2.8/{할당에 실패하면 종료},-4.2/{종료할 때 메시지 출력},-5.6/{메시지에 넣을 타입 이름 해석}}
+  \node[t, anchor=west] at (5.4,\y) {\n};
+\end{tikzpicture}
+\end{document}
