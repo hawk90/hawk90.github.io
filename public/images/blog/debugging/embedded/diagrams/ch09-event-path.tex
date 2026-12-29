@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  box/.style={cls, minimum width=32mm, minimum height=13mm, align=center},
+  gate/.style={hi, minimum width=32mm, minimum height=13mm, align=center}
+]
+\node[box] (log) at (0,0)     {Event Log\\[2pt]디바이스 안};
+\node[box] (drv) at (5.6,0)   {CXL 드라이버\\[2pt]읽고 지움};
+\node[box] (tp)  at (11.2,0)  {tracepoint};
+\node[box] (mon) at (16.8,0)  {cxl monitor\\[2pt]로그 파일};
+\draw[arr] (log) -- node[small, above] {인터럽트} (drv);
+\draw[arr] (drv) -- (tp);
+\draw[arr] (tp) -- (mon);
+\node[gate] (g1) at (0,-3)    {1. 펌웨어가 맡음\\[2pt]드라이버는 손 뗌};
+\node[gate] (g2) at (5.6,-3)  {2. 인터럽트 없음\\[2pt]읽을 때를 모름};
+\node[gate] (g3) at (11.2,-3) {3. 듣는 쪽이 없음\\[2pt]지우고 끝};
+\node[gate] (g4) at (16.8,-3) {4. 출력이 딴 곳\\[2pt]또는 대기 중};
+\draw[arr, dashed] (g1) -- (log);
+\draw[arr, dashed] (g2) -- (drv);
+\draw[arr, dashed] (g3) -- (tp);
+\draw[arr, dashed] (g4) -- (mon);
+\node[box] (poi) at (5.6,3)   {Poison List\\[2pt]시키면 읽음};
+\draw[arr] (poi) -| (tp);
+\end{tikzpicture}
+\end{document}

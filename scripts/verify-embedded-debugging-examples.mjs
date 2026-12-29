@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -50,6 +50,23 @@ function check(block, articlePath) {
             const result = run(process.execPath, [file], temp);
             assert.equal(result.status, 0, `${block.title}: ${result.stderr || result.error || result.stdout}`);
             return { mode: 'node-execute', output: result.stdout.trim() };
+        }
+        if (block.language === 'python' && block.title === 'cxl_event_path.py') {
+            // Model tree: the OS owns errors, the device signalled, nobody records.
+            const host = join(temp, 'sys/devices/0000:0d:00.0');
+            const tracing = join(temp, 'sys/kernel/tracing/events/cxl');
+            for (const dir of [join(host, 'mem0'), join(temp, 'sys/bus/cxl/devices'), join(temp, 'proc'), tracing]) mkdirSync(dir, { recursive: true });
+            symlinkSync(join(host, 'mem0'), join(temp, 'sys/bus/cxl/devices/mem0'));
+            writeFileSync(join(temp, 'proc/interrupts'), ' 60: 3 0 ITS-PCIe-MSIX-0000:0d:00.0 0 Edge 0000:0d:00.0\n');
+            writeFileSync(join(tracing, 'enable'), '0\n');
+            const boot = join(temp, 'boot.txt');
+            writeFileSync(boot, 'acpi ACPI0016:00: _OSC: OS now controls [CXLMemErrorReporting]\n');
+            const file = join(temp, block.title);
+            writeFileSync(file, block.source);
+            const result = run('python3', ['-I', file, boot, temp], temp);
+            assert.equal(result.status, 0, result.stderr || result.error);
+            assert(readFileSync(articlePath, 'utf8').includes(`\`\`\`text\n${result.stdout}\`\`\``), `${block.title}: printed output differs\n${result.stdout}`);
+            return { mode: 'python-model-tree', output: result.stdout.trim() };
         }
         if (block.language === 'tcl') {
             const wrapper = `
