@@ -39,7 +39,7 @@ writeFileSync(join(work,'FreeRTOSConfig.h'),`#ifndef FREERTOS_CONFIG_H
 #endif
 `);
 function run(cmd,args,fail){const r=spawnSync(cmd,args,{cwd:work,encoding:'utf8',timeout:30000});const out=(r.stdout??'')+(r.stderr??'');console.log(`$ ${cmd} ${args.join(' ')}\n${out}status=${r.status}`);if(r.error)throw r.error;if(fail){assert.notEqual(r.status,0);assert.match(out,fail);}else assert.equal(r.status,0);return out;}
-console.log('Workspace: '+work);run(cc,['--version']);run(process.execPath,['period-budget.mjs']);run(process.execPath,['rm-response.mjs']);
+console.log('Workspace: '+work);run(cc,['--version']);assert.match(run(process.execPath,['response.mjs']),/A loop, in order +formula 10\.8 ms +worst seen 10\.7 ms[^]*E, plus the same call +formula  1\.8 ms +worst seen  1\.8 ms/);run(process.execPath,['rm-response.mjs']);
 const flags=['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-std=c11','-ffreestanding','-Wall','-Wextra','-Werror','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/ARM_CM4F')];
 run(cc,[...flags,'-c','pid-task.c','-o','pid-task.o']);
 run(cc,[...flags,'-DREQUIRE_ONE_MS','-c','task-api-check.c','-o','api1khz.o']);
