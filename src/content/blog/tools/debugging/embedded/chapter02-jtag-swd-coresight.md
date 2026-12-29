@@ -2,7 +2,7 @@
 title: "JTAG·SWD·CoreSight 분석 — ARM 디버그 인터페이스 비교"
 slug: "tools/debugging/embedded/chapter02-jtag-swd-coresight"
 date: 2026-05-26T09:02:00
-description: "TAP 상태 머신, SWD 패킷, ARM CoreSight (DAP/FPB/DWT/ITM/ETM) 회로 구조."
+description: "GDB의 하드웨어 브레이크포인트 요청 하나가 JTAG·SWD 선을 지나 칩의 FPB 레지스터 쓰기가 되기까지 따라가고, 연결이 끊긴 층을 OpenOCD 메시지로 나눕니다."
 tags: [jtag, swd, coresight, arm, embedded]
 series: "Embedded Debugging"
 seriesOrder: 2
@@ -10,201 +10,304 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-RSP는 *위쪽 프로토콜*입니다. 그 아래에서는 실제로 전선 네다섯 가닥(JTAG) 또는 두 가닥(SWD)이 칩 안의 디버그 회로를 두드립니다. 이 장은 그 논리 계층을 다룹니다. TAP 상태 머신, SWD 패킷 형식, 그리고 칩 안에 무엇이 들어 있는지를 정한 ARM **CoreSight** 블록입니다.
+[1장](/blog/tools/debugging/embedded/chapter01-rsp-protocol)에서 GDB는 `Z1,8000128,2`라는 패킷으로 "0x08000128에 하드웨어 브레이크포인트를 걸라"고 요청했습니다. 그런데 칩은 GDB의 패킷을 모릅니다. 칩으로 들어가는 것은 네 가닥(JTAG) 또는 두 가닥(SWD)의 선뿐입니다.
 
-이걸 이해하고 나면 1장에서 본 `Z1,8000128,2` 한 줄이 어떤 레지스터 쓰기로 바뀌는지 따라갈 수 있습니다.
+이 장은 그 요청 하나를 칩 안의 레지스터까지 따라갑니다. 길을 알고 나면 연결이 안 될 때 "디버거가 안 붙는다"가 아니라 어느 층에서 끊겼는지를 말할 수 있습니다.
 
-## 이 장의 근거
+:::tldr
+OpenOCD는 `Z1` 하나를 레지스터 쓰기 몇 번으로 바꿉니다. 쓰기는 선(JTAG·SWD), DP(Debug Port), AP(Access Port)를 차례로 지나 FPB(Flash Patch and Breakpoint)라는 비교기에 닿습니다. 층마다 끊겼을 때 남는 메시지가 다르므로, 마지막으로 성공한 줄을 보면 다음에 볼 곳이 정해집니다.
+:::
 
-이 장은 하드웨어 프로브와 보드 없이 썼습니다. 그래서 수치와 비트 배치는 모두 1차 문서에서 가져왔고, 직접 돌린 것은 QEMU에서 읽은 레지스터 값과 작은 디코딩 검사뿐입니다.
+## 요청 하나가 지나는 길
 
-| 근거 | 쓴 곳 |
-|------|-------|
-| Arm IHI 0031G, *Arm Debug Interface Architecture Specification ADIv5.0 to ADIv5.2* | JTAG-DP·SW-DP·DP 레지스터·MEM-AP·SWJ 전환 |
-| Arm DDI 0439B, *Cortex-M4 Technical Reference Manual* (r0p0) | FPB·DWT 비교기 수, ROM table 주소 |
-| CMSIS 5.9.0 `core_cm4.h` | 레지스터 주소와 비트 위치 |
-| OpenOCD 소스(2026-11 main)와 `doc/openocd.texi` | 로그 형식·명령 문법 |
-| QEMU 11.1.3 `netduinoplus2` + GDB 16.3 | 에뮬레이터가 무엇을 흉내 내지 *않는지* |
+![Z1 요청이 GDB, OpenOCD, JTAG 또는 SWD 선, DP, MEM-AP를 지나 FPB 비교기 0의 값 48000129가 되는 경로. 오른쪽에는 선, DP, AP, FPB에서 끊겼을 때의 증상이 적혀 있음](/images/blog/debugging/embedded/diagrams/ch02-z1-through-layers.svg)
 
-## 왜 알아야 하나
+위에서 아래로 읽습니다. 가운데는 같은 요청이 각 층에서 어떤 모습인지, 오른쪽은 그 층에서 끊기면 무엇이 보이는지입니다. 칩 안의 세 칸이 이 장에서 새로 나오는 이름입니다.
 
-- 프로브가 붙지 않을 때 어느 계층에서 끊겼는지 나눌 수 있습니다. IDCODE가 안 읽히는지, DP는 되는데 AP 접근이 실패하는지, 코어 halt만 안 되는지가 서로 다른 문제입니다.
-- 새 칩이 어떤 디버그 자원(BP·watchpoint 개수, ETM 유무)을 가졌는지 레지스터로 직접 확인할 수 있습니다.
-- 칩 벤더의 디버그 장(章)과 Arm 명세를 읽을 수 있게 됩니다.
+- **DP**는 선의 반대쪽 끝입니다. 디버그 회로의 전원을 요청하고, 어느 AP와 이야기할지 고릅니다.
+- **AP**는 DP 뒤에 달린 출입문입니다. 이 장에서 쓰는 MEM-AP는 "이 주소에 이 값을 써라"를 칩 내부 버스의 접근으로 바꿉니다. DP와 AP를 묶어 DAP(Debug Access Port)라고 부릅니다.
+- **FPB**는 코어 옆에 있는 주소 비교기입니다. 코어가 비교기에 적힌 주소의 명령을 가져오면 멈추게 합니다.
 
-## JTAG — IEEE 1149.1
+FPB처럼 디버그와 추적(trace)을 맡는 Arm의 회로 묶음을 CoreSight라고 합니다.
 
-JTAG의 표준 이름은 IEEE 1149.1 *Standard Test Access Port and Boundary Scan Architecture*입니다(ADIv5 참고 문헌 목록의 표기). 이름 그대로 boundary scan을 위한 TAP 구조이고, ADIv5 B3장은 Arm JTAG-DP가 이 IEEE 1149.1 TAP을 바탕으로 한다고 적습니다.
+## `Z1`이 레지스터 쓰기로 바뀌는 순간
 
-### 핀
+보드에서는 선 위로 무엇이 지나갔는지 보기 어렵습니다. 그래서 칩 쪽을 작은 프로그램으로 바꿨습니다. OpenOCD 0.12.0은 `remote_bitbang` 드라이버로 핀 상태를 TCP로 주고받을 수 있습니다. `fakechip.py`는 그 신호를 받아 JTAG 상태 머신, DP, AP, 레지스터 몇 개를 흉내 내고, DP와 AP에 들어온 접근을 전부 기록합니다. GDB 대신 `z1.py`가 1장의 형식으로 패킷을 보냅니다. 코드는 [끝부분](#실험-코드)에 있습니다.
 
-ADIv5 B3.2.2(Table B3-2)가 정한 JTAG-DP 신호입니다.
+```bash
+python3 z1.py Z1,8000128,2 Z1,800012a,2 z1,8000128,2
+```
 
-| 핀 | 방향 | 의미 |
+```text
+Z1,8000128,2 -> OK
+    DP write SELECT    00000000
+    AP write TAR       e0002008
+    AP write DRW       48000129
+    DP read  CTRL/STAT f0000000
+    DP read  RDBUFF    f0000000
+    AP write TAR       e0002000
+    AP write DRW       00000003
+    DP read  CTRL/STAT f0000000
+    DP read  RDBUFF    f0000000
+    AP write TAR       e0002000
+    AP read  DRW       00000261
+    DP read  RDBUFF    00000261
+    DP read  CTRL/STAT f0000000
+    DP read  RDBUFF    f0000000
+Z1,800012a,2 -> OK
+    AP write TAR       e000200c
+    AP write DRW       88000129
+    DP read  CTRL/STAT f0000000
+    DP read  RDBUFF    f0000000
+z1,8000128,2 -> OK
+    AP write TAR       e0002008
+    AP write DRW       00000000
+    DP read  CTRL/STAT f0000000
+    DP read  RDBUFF    f0000000
+```
+
+OpenOCD와 레지스터 접근은 실제이고, 칩은 흉내입니다. 이 가짜 칩은 명령을 실행하지 않으므로 브레이크포인트에서 멈추는 모습은 볼 수 없습니다. 기록을 읽기 쉽게 OpenOCD가 주기적으로 상태를 읽는 동작은 `poll off`로 껐습니다. 전압, 파형, 실제 칩의 응답 시간도 이 실험으로는 알 수 없습니다.
+
+기록에서 `Z1`의 핵심은 두 쌍입니다. TAR(Transfer Address Register)에 주소를 쓰고 DRW(Data Read/Write)에 값을 쓰면 버스 쓰기 한 번이 됩니다.
+
+1. `0xE0002008`에 `0x48000129`를 씁니다. FPB의 첫 비교기 `FP_COMP0`입니다.
+2. `0xE0002000`에 3을 씁니다. FPB 전체를 켜는 `FP_CTRL`입니다. 3의 비트 0이 켜는 비트이고, 비트 1은 KEY입니다. KEY가 0인 쓰기는 칩이 무시합니다. 다시 읽은 `0x261`의 비트 0이 1이므로 켜졌습니다.
+
+`0x48000129`는 주소 `0x08000128`에 두 가지를 더한 값입니다. 비트 0은 이 비교기를 켭니다. 비트 30은 "이 워드의 *아래쪽* 하프워드에서 멈춰라"입니다. Thumb 명령은 2바이트 단위로 놓이는데 이 비교기는 4바이트 워드의 주소만 저장하기 때문에, 워드 안의 위치를 따로 적어야 합니다. 두 번째 요청이 그 증거입니다. `0x0800012A`는 같은 워드의 위쪽 하프워드라 비트 31이 켜진 `0x88000129`가 됐고, 두 번째 비교기(`0xE000200C`)로 갔습니다. FPB는 이미 켜져 있으므로 `FP_CTRL`은 다시 쓰지 않았습니다. 마지막 `z1`은 첫 비교기를 0으로 지웁니다.
+
+이 인코딩은 `FP_CTRL`의 개정 필드(비트 [31:28])가 0인 FPB의 것입니다. OpenOCD의 `cortex_m_set_breakpoint()`는 이 필드가 1이면 비트 30과 31을 쓰지 않고 주소에 1만 더합니다. 개정 0에서는 주소가 `0x1FFFFFFF`를 넘으면 `cannot handle HW breakpoint above address 0x1FFFFFFE` 오류를 냅니다. 비트 [31:29]가 주소가 아니기 때문입니다. 그래서 `0x20000000`부터 시작하는 RAM에서 코드를 돌린다면 이런 칩에서는 소프트웨어 브레이크포인트를 씁니다.
+
+나머지 줄은 확인입니다. `CTRL/STAT`을 읽는 것은 앞의 접근에서 오류 표시가 섰는지 보기 위해서입니다.
+
+## 선 — 같은 쓰기를 JTAG와 SWD로 보내기
+
+위 기록의 한 줄이 선 위에서는 비트 수십 개입니다. JTAG와 SWD는 이 비트를 보내는 방법이 다를 뿐, 그 뒤의 DP와 AP는 같은 구조입니다.
+
+### JTAG는 상태를 옮겨 가며 시프트한다
+
+JTAG는 IEEE 1149.1이 정한 TAP(Test Access Port) 구조입니다. 원래 기판의 배선을 검사하는 boundary scan을 위해 만들어졌고, Arm의 JTAG-DP가 이를 빌려 씁니다. 신호는 다음과 같습니다. 괄호 안의 표와 절 번호는 Arm의 디버그 인터페이스 명세 ADIv5(IHI 0031G)의 것입니다(Table B3-2).
+
+| 핀 | 방향(칩 기준) | 의미 |
 |---|------|------|
-| TCK | 입력 | 테스트 클럭 (디버거가 공급) |
-| TMS | 입력 | 모드 선택, TAP 상태 천이 결정 |
+| TCK | 입력 | 디버거가 공급하는 클록(clock) |
+| TMS | 입력 | 다음 상태를 고름 |
 | TDI | 입력 | 데이터 입력 |
 | TDO | 출력 | 데이터 출력 |
-| TRST | 입력, *Optional* | TAP 비동기 리셋 |
+| TRST | 입력, 선택 사항 | TAP 비동기 리셋 |
 
-TRST가 없어도 리셋은 됩니다. ADIv5 B3.2.3은 *TMS를 HIGH로 둔 채 TCK 다섯 사이클*이면 어느 상태에서든 Test-Logic-Reset으로 간다고 정합니다. 그래서 TRST 없는 4선 JTAG가 흔합니다.
+![TMS 값에 따라 Test-Logic-Reset, Run-Test/Idle, Select-DR-Scan을 지나 왼쪽의 DR 경로 또는 오른쪽의 IR 경로로 가는 TAP 상태 머신. Pause와 Exit2 상태는 생략](/images/blog/tools/diagrams/jtag-tap-state-machine.svg)
 
-### TAP — Test Access Port
+그림에서 볼 곳은 두 갈래입니다. 오른쪽 IR(명령 레지스터) 경로로 "이제부터 AP에 접근한다"를 고르고, 왼쪽 DR(데이터 레지스터) 경로로 실제 값을 밀어 넣습니다. TMS를 1로 둔 채 TCK를 다섯 번 보내면 어느 상태에서든 Test-Logic-Reset으로 돌아갑니다(B3.2.3). TRST 핀이 없는 네 가닥 JTAG도 리셋할 수 있는 이유입니다.
 
-TAP의 핵심은 TMS 값으로 천이하는 상태 머신입니다.
+아래는 리셋한 뒤 4비트 IR을 넣는 순서입니다. 예시 값 `0b0000`은 ADIv5가 boundary scan용 EXTEST 자리로 둔 값입니다.
 
-![JTAG TAP 상태 머신](/images/blog/tools/diagrams/jtag-tap-state-machine.svg)
+![TMS=1을 다섯 번 보내 Reset, Run-Test/Idle에서 Select-DR-Scan·Select-IR-Scan·Capture-IR를 거쳐 Shift-IR에서 TDI 4비트를 시프트하고 Exit1-IR·Update-IR 뒤 Run-Test/Idle로 복귀하는 순서](/images/blog/debugging/embedded/diagrams/ch02-jtag-tap-sequence.svg)
 
-이 상태 머신에서 *명령 레지스터(IR)*와 *데이터 레지스터(DR)*를 시프트해 디버그 자원을 조작합니다. 아래 그림은 리셋 후 4비트 IR에 값을 시프트하는 TMS 순서입니다. 예시 값 0b0000은 ADIv5 Table B3-4가 IEEE 1149.1 호환용 EXTEST 인코딩으로 둔 값입니다. Arm은 이 명령들을 JTAG-DP에 구현하지 말고 boundary scan용 TAP을 따로 두라고 권합니다.
-
-![JTAG TAP TMS 시퀀스: TMS=1 다섯 번으로 Reset, Run-Test/Idle에서 Select-DR-Scan·Select-IR-Scan·Capture-IR를 거쳐 Shift-IR에서 TDI 4비트를 시프트하고 Exit1-IR·Update-IR 뒤 Run-Test/Idle로 복귀](/images/blog/debugging/embedded/diagrams/ch02-jtag-tap-sequence.svg)
-
-이 순서는 프로브 펌웨어가 만들어 냅니다. 다만 어느 핀이 어느 역할인지 알아야 오실로스코프 파형이나 로그를 읽을 수 있습니다.
-
-### IR 명령 — Arm JTAG-DP
-
-Arm JTAG-DP의 IR 명령은 ADIv5 Table B3-3에 있습니다. 디버그는 *DPACC/APACC* 두 명령으로 DP와 AP 레지스터에 접근하는 방식입니다.
+Arm JTAG-DP의 IR 명령은 Table B3-3에 있습니다.
 
 | 4비트 IR | 명령 | DR 길이 | 용도 |
 |---------|------|--------|------|
-| `0b1000` | ABORT | 35 | 진행 중인 AP 트랜잭션 중단 |
-| `0b1010` | DPACC | 35 | DP 레지스터 접근 |
-| `0b1011` | APACC | 35 | AP 레지스터 접근 |
+| `0b1000` | ABORT | 35 | 진행 중인 AP 접근 중단 |
+| `0b1010` | DPACC(DP access) | 35 | DP 레지스터 접근 |
+| `0b1011` | APACC(AP access) | 35 | AP 레지스터 접근 |
 | `0b1110` | IDCODE | 32 | TAP 식별 |
-| `0b1111` | BYPASS | 1 | 체인 우회 |
+| `0b1111` | BYPASS | 1 | 체인에서 이 TAP을 건너뜀 |
 | `0b0xxx` | IMPLEMENTATION DEFINED | — | boundary scan 등 (Table B3-4) |
 
-구현하지 않은 IR 값은 BYPASS를 선택합니다. Test-Logic-Reset 상태에서는 IDCODE가 현재 명령이 되므로, 디버거는 리셋 직후 DR을 시프트하는 것만으로 IDCODE를 읽을 수 있습니다(B3.3.3).
+DPACC와 APACC의 35비트는 데이터 32비트, 주소 2비트(`A[3:2]`), 읽기·쓰기 1비트입니다. 기록의 `AP write TAR e0002008`은 APACC를 고른 뒤 35비트를 한 번 미는 동작입니다.
 
-IDCODE 형식도 B3.4.4가 정합니다.
+리셋 직후에는 IDCODE가 골라져 있어 DR만 밀어도 IDCODE가 나옵니다(B3.3.3). OpenOCD가 처음 찍는 값이 이것입니다. `0x4BA00477`을 나누면 다음과 같습니다(B3.4.4).
 
-| 비트 | 필드 | 의미 |
+| 비트 | 필드 | `0x4BA00477`에서 |
 |------|------|------|
-| [31:28] | VERSION | 구현 정의 |
-| [27:12] | PARTNO | DP TAP 부품 번호 |
-| [11:1] | DESIGNER | JEP106 제조사 코드, Arm은 0x23B |
-| [0] | — | 항상 1 |
+| [31:28] | VERSION | `0x4` |
+| [27:12] | PARTNO | `0xBA00` |
+| [11:1] | DESIGNER | `0x23B`, Arm의 JEP106 제조사 코드 |
+| [0] | 항상 1 | 1 |
 
-OpenOCD는 스캔한 IDCODE를 이 필드로 쪼개 찍습니다. `src/jtag/core.c`의 형식 문자열은 `"JTAG tap: %s %16.16s: 0x%08x (mfg: 0x%3.3x (%s), part: 0x%4.4x, ver: 0x%1.1x)"`입니다. OpenOCD의 `tcl/target/stm32f4x.cfg`는 STM32F4의 JTAG 모드 CPU TAP 기대값으로 `0x4ba00477`(SWD 모드는 `0x2ba01477`)을 적고, 주석으로 "RM0090 38.6.3, Cortex-M4 r0p1"을 출처로 남겼습니다. 0x4ba00477을 위 표로 나누면 VERSION 0x4, PARTNO 0xBA00, DESIGNER 0x23B입니다. 이 값은 *Arm JTAG-DP*의 ID이지 STM32 칩 자체의 ID가 아닙니다. 그래서 같은 cfg는 JTAG 모드에서 boundary scan TAP(`bs`, `-irlen 5`)을 따로 선언합니다.
+이 값은 Arm JTAG-DP의 ID이지 칩 모델의 ID가 아닙니다. 그래서 `0x4BA00477`이 읽혔다고 STM32F4라고 단정할 수는 없습니다.
 
-### Daisy chain
-
-여러 TAP을 한 체인에 묶으면 TDI에서 TDO까지 IR이 이어 붙습니다. 디버거는 체인 전체의 IR 길이 합을 알아야 원하는 TAP에 명령을 넣을 수 있고, 나머지 TAP은 BYPASS(1비트)로 둡니다. OpenOCD에서는 TAP마다 IR 길이를 선언합니다.
+TAP 여러 개는 TDO와 TDI를 이어 한 체인(daisy chain)으로 묶을 수 있습니다. 이때 디버거는 TAP마다 IR 길이를 알아야 원하는 TAP에만 명령을 넣고 나머지는 BYPASS로 둘 수 있습니다. OpenOCD의 `stm32f4x.cfg`가 IR 길이 4인 CPU TAP과 길이 5인 boundary scan TAP을 따로 선언하는 이유입니다.
 
 ```tcl
 swj_newdap $_CHIPNAME cpu -irlen 4 -ircapture 0x1 -irmask 0xf -expected-id $_CPUTAPID
 jtag newtap $_CHIPNAME bs -irlen 5
 ```
 
-위 두 줄은 `stm32f4x.cfg`에서 그대로 옮긴 것입니다. `-irlen`이 실제와 다르면 IR 시프트가 어긋납니다. OpenOCD JTAG-DP 코드(`src/target/adi_v5_jtag.c`)에는 이럴 때 볼 수 있는 `Invalid ACK (%1x) in DAP response` 오류가 있지만, 이 메시지는 DAP 응답의 ACK가 기대값이 아니라는 뜻일 뿐 원인을 IR 길이로 특정하지는 않습니다.
+### SWD는 패킷을 주고받는다
 
-## SWD — Serial Wire Debug
+SWD(Serial Wire Debug)는 클록 SWCLK와 양방향 데이터 SWDIO 두 가닥을 씁니다. 상태 머신을 옮겨 다니는 대신 접근마다 짧은 요청을 보냅니다.
 
-SWD는 Arm이 정의한 2선 디버그 프로토콜입니다. SWCLK와 양방향 SWDIO를 쓰고, trace용 SWO는 별도 핀입니다. SWJ-DP는 JTAG와 SWD 핀을 공유하며(TMS↔SWDIO, TCK↔SWCLK), ADIv5는 SWD 동작 중 TDI·TDO·nTRST 핀을 다른 용도로 쓸 수 있다고 적고 있습니다.
+![SWD 접근 하나의 구성. 8비트 요청, 방향을 바꾸는 1클록, 3비트 ACK, 32비트 데이터와 패리티](/images/blog/tools/diagrams/swd-packet-format.svg)
 
-### JTAG → SWD 전환
+요청 8비트는 왼쪽부터 선에 나갑니다. `Start`는 1, `APnDP`는 AP면 1, `RnW`는 읽기면 1입니다. `A2`와 `A3`은 레지스터 주소의 비트 2와 3이고, `Par`는 앞의 네 비트의 패리티입니다. 그다음 데이터 선의 방향을 바꾸고(turnaround) 칩이 ACK 3비트로 답합니다. 쓰기는 방향을 한 번 더 바꾼 뒤 데이터를 보냅니다. turnaround가 1클록이면 쓰기와 읽기 모두 46클록입니다.
 
-ADIv5 B5.2.2가 정한 전환 순서는 세 단계입니다.
+기록에 나온 접근을 두 방식의 비트로 계산해 보면 이렇습니다.
 
-1. SWDIOTMS를 HIGH로 두고 SWCLKTCK를 50사이클 이상 보냅니다(JTAG를 Test-Logic-Reset으로).
-2. 16비트 JTAG-to-SWD 선택 시퀀스를 보냅니다.
-3. 다시 HIGH로 50사이클 이상 보냅니다(SWD line reset).
+```js title="wire.mjs"
+// wire.mjs: the bits that carry one register access, on JTAG and on SWD
+const parity = v => { let p = 0; for (; v; v >>>= 1) p ^= v & 1; return p; };
 
-선택 시퀀스는 MSB-first로 `0b0111 1001 1110 0111`이고, 명세는 이를 *MSB first로 보내는 0x79E7* 또는 *LSB first로 보내는 0xE79E*로 표기할 수 있다고 적습니다. [CMSIS-DAP의 DAP_SWJ_Sequence](https://arm-software.github.io/CMSIS-DAP/latest/group__DAP__SWJ__Sequence.html) 명령은 문서에 "LSB is transmitted first"라고 적혀 있으므로 0xE79E 표기를 씁니다.
+// JTAG: one 35-bit DR scan. IR has already selected DPACC or APACC.
+const scan = ({ read, addr, data = 0 }) =>
+    BigInt(data) << 3n | BigInt(addr >> 2 & 3) << 1n | BigInt(read);
 
-### SWD 패킷 형식
+// SWD: an 8-bit request, sent from bit 0 upwards
+const request = ({ ap, read, addr }) => {
+    const four = ap | read << 1 | (addr >> 2 & 3) << 2;
+    return 1 | four << 1 | parity(four) << 5 | 1 << 7;          // start, 4 bits, parity, stop 0, park 1
+};
+const lsbFirst = v => v.toString(2).padStart(8, '0').split('').reverse().join('');
 
-SWD는 JTAG의 상태 머신 대신 *패킷*을 씁니다.
+for (const [name, a] of [
+    ['DP write SELECT', { ap: 0, read: 0, addr: 0x8, data: 0x00000000 }],
+    ['AP write TAR   ', { ap: 1, read: 0, addr: 0x4, data: 0xe0002008 }],
+    ['AP write DRW   ', { ap: 1, read: 0, addr: 0xc, data: 0x48000129 }],
+    ['DP read  RDBUFF', { ap: 0, read: 1, addr: 0xc }],
+]) {
+    const r = request(a);
+    console.log(name, a.ap ? 'APACC' : 'DPACC', '0x' + scan(a).toString(16).padStart(9, '0'),
+        ' SWD 0x' + r.toString(16), lsbFirst(r), a.read ? '' : `data parity ${parity(a.data)}`);
+}
+```
 
-![SWD 패킷 구조](/images/blog/tools/diagrams/swd-packet-format.svg)
+```text
+DP write SELECT DPACC 0x000000004  SWD 0xb1 10001101 data parity 0
+AP write TAR    APACC 0x700010042  SWD 0x8b 11010001 data parity 1
+AP write DRW    APACC 0x24000094e  SWD 0xbb 11011101 data parity 0
+DP read  RDBUFF DPACC 0x000000007  SWD 0xbd 10111101
+```
 
-- `Start` — 항상 1.
-- `APnDP` — AP 접근(1)인지 DP 접근(0)인지.
-- `RnW` — 읽기(1) 또는 쓰기(0).
-- `A[2:3]` — 레지스터 주소 비트 2·3.
-- `Parity` — APnDP·RnW·A[2:3]의 패리티.
-- `Stop`(0), `Park`(1) 뒤 turnaround를 거쳐 타깃이 3비트 ACK를 보냅니다.
+`0x`로 시작하는 첫 값이 JTAG DR에 들어가는 35비트이고, 그다음이 SWD 요청 바이트와 그 바이트가 선에 나가는 순서입니다. 로직 분석기에서 SWD를 볼 때는 비트 순서에 주의합니다. ACK의 OK는 값으로 `0b001`이지만 선에는 1, 0, 0 순서로 나타납니다(B4.1.5).
 
-ACK는 OK `0b001`, WAIT `0b010`, FAULT `0b100`입니다. 명세는 OK 응답이 와이어 위에서 *1, 0, 0 순서*로 나타난다고 적습니다(B4.1.5 Bit order). 그림의 표기는 비트 값 순서이고, 실제 전송은 LSB부터라는 점을 같이 봐야 로직 분석기 캡처와 맞습니다.
+ACK 값은 JTAG와 SWD가 다릅니다. 한쪽의 OK를 다른 쪽 표로 읽으면 WAIT로 오해합니다.
 
-### DP — Debug Port 레지스터
+| 응답 | SWD | JTAG-DP | 뜻 |
+|------|------|------|------|
+| OK | `0b001` | `0b010` | 받아들임. JTAG는 OK와 FAULT를 구분하지 않으므로 `CTRL/STAT`을 읽어 확인 |
+| WAIT | `0b010` | `0b001` | 앞의 접근이 아직 끝나지 않음. 같은 요청을 다시 보냄 |
+| FAULT | `0b100` | `0b010` | 앞에서 난 오류 표시가 남아 있음. 지우기 전에는 계속 FAULT |
 
-DPv1의 주소 맵은 ADIv5 B2.1(Table B2-4)에 있습니다.
+### 전환과 선택
 
-| A[3:2] | 읽기 | 쓰기 |
+같은 핀에서 두 방식을 모두 지원하는 포트를 SWJ-DP라고 합니다. TMS가 SWDIO, TCK가 SWCLK를 겸합니다. JTAG에서 SWD로 바꾸는 순서는 ADIv5 B5.2.2에 있습니다.
+
+1. SWDIO를 1로 두고 50클록 이상 보냅니다.
+2. 16비트 선택 시퀀스 `0111 1001 1110 0111`을 왼쪽부터 보냅니다.
+3. 다시 SWDIO를 1로 두고 50클록 이상 보냅니다.
+
+선택 시퀀스는 LSB부터 보내는 표기로 `0xE79E`, MSB부터 보내는 표기로 `0x79E7`입니다. [CMSIS-DAP의 DAP_SWJ_Sequence](https://arm-software.github.io/CMSIS-DAP/latest/group__DAP__SWJ__Sequence.html)는 LSB부터 보내므로 앞의 표기를 씁니다. 두 표기를 섞으면 칩은 전환되지 않습니다.
+
+새 보드의 커넥터를 정한다면 다음 기준으로 고릅니다.
+
+| 상황 | 선택 | 이유 |
+|------|------|------|
+| Cortex-M 하나를 디버그 | SWD | 두 가닥이면 되고, TDO 핀은 SWO 출력으로 쓸 수 있음(STM32F4 등) |
+| 여러 칩이나 TAP을 한 커넥터로 묶음 | JTAG | 체인으로 이을 수 있음. SWD로 한 선에 여럿을 달려면 칩이 SWD 버전 2의 multi-drop을 지원해야 함 |
+| 양산에서 boundary scan으로 납땜 검사 | JTAG | boundary scan은 JTAG의 기능 |
+| 결정하기 어려움 | JTAG 핀을 모두 뺌 | SWJ-DP면 같은 커넥터로 SWD도 됨 |
+
+속도는 이 표에 넣지 않았습니다. 최대 클록은 칩 데이터시트와 배선이 정합니다.
+
+## DP와 AP — 두 단계 주소
+
+디버거가 칩의 4 GB 주소 공간을 다루는데, 선으로 보내는 주소는 `A[3:2]` 두 비트뿐입니다. 부족한 주소는 레지스터에 미리 써 둡니다. DP의 SELECT에 "어느 AP의 어느 뱅크"를, MEM-AP의 TAR에 "버스의 어느 주소"를 적습니다.
+
+DP 레지스터는 ADIv5 Table B2-4에 있습니다. 표는 DP 버전 1 기준입니다.
+
+| 주소 | 읽기 | 쓰기 |
 |--------|------|------|
-| `0x0` | DPIDR | ABORT (SW-DP) |
+| `0x0` | DPIDR(DP 식별자) | ABORT (SW-DP) |
 | `0x4` | CTRL/STAT (DPBANKSEL=0) | CTRL/STAT |
 | `0x8` | RESEND (SW-DP) | SELECT |
 | `0xC` | RDBUFF | — |
 
-SELECT는 어느 AP의 어느 뱅크를 볼지 정합니다. ADIv5 B2.2.9 기준으로 APSEL이 [31:24], APBANKSEL이 [7:4]입니다. SWD 요청의 A[3:2]는 뱅크 안 네 개의 32비트 레지스터 중 하나를 고르므로, 뱅크 하나는 16바이트입니다. ADIv6는 AP 주소 모델이 다르므로 이 규칙을 그대로 적용하지 않습니다.
+SELECT의 [31:24]가 AP 번호, [7:4]가 뱅크 번호입니다(B2.2.9). `A[3:2]`가 네 개 중 하나를 고르므로 뱅크 하나는 16바이트입니다. 예를 들어 AP 레지스터 `0xFC`를 읽으려면 SELECT에 `0x000000F0`을 쓰고 `A[3:2]`에 `0b11`을 보냅니다. ADIv6는 AP를 고르는 방식이 다르므로 이 규칙을 그대로 쓰지 않습니다.
 
-### AP — Access Port
-
-AP 가운데 디버그에서 가장 많이 쓰는 것은 **MEM-AP**입니다. MEM-AP는 칩 내부 버스에 마스터로 붙어, CPU와 같은 주소 공간의 메모리와 MMIO를 읽고 씁니다. Cortex-M4 TRM 8.2가 다루는 AHB-AP가 그 예입니다.
+MEM-AP에서 자주 보는 레지스터는 네 개입니다.
 
 | 오프셋 | 이름 | 역할 |
 |--------|------|------|
-| 0x00 | CSW | 접근 크기, 자동 증가 |
-| 0x04 | TAR | 접근할 주소 |
-| 0x0C | DRW | 데이터 |
-| 0xFC | IDR | AP 식별자 |
+| `0x00` | CSW(Control/Status Word) | 접근 크기, 주소 자동 증가 |
+| `0x04` | TAR | 접근할 주소 |
+| `0x0C` | DRW | 데이터. 읽거나 쓰는 순간 버스 접근이 일어남 |
+| `0xFC` | IDR | AP 식별자 |
 
-임의 주소의 한 워드를 읽는 순서는 다음과 같습니다.
+그래서 임의의 한 워드를 읽는 순서는 SELECT, CSW, TAR, DRW입니다. 이미 맞는 값이 들어 있으면 OpenOCD는 다시 쓰지 않습니다. 앞의 두 번째 `Z1`에 SELECT가 없는 이유입니다. 연속한 주소는 CSW의 자동 증가를 켜면 TAR를 한 번만 쓰고 DRW를 반복합니다.
 
-1. DP SELECT로 AP와 뱅크를 고릅니다.
-2. CSW로 32비트 접근을 설정합니다.
-3. TAR에 주소를 씁니다.
-4. DRW를 읽습니다.
+주의할 점은 AP 읽기의 결과가 늦게 온다는 것입니다. ADIv5는 이를 posted라고 부르며, 결과가 *다음 전송*에서 돌아옵니다(B4.2). 기록에서 `AP read DRW` 뒤에 늘 `DP read RDBUFF`가 따라오는 이유입니다. 기록은 가짜 칩 안에서 적은 것이라 `AP read DRW` 줄에 값이 이미 보이지만, 디버거가 그 값을 받는 것은 다음 줄입니다. JTAG에서는 `CTRL/STAT`을 읽을 때도 같아서 그 뒤에도 `RDBUFF`가 붙습니다. 디버거를 직접 만들 때 이것을 빼먹으면 첫 값은 쓰레기이고 그 뒤로 값이 한 칸씩 밀립니다. 값 자체는 그럴듯해서 눈치채기 어렵습니다. 그래서 먼저 값을 아는 주소, 예를 들어 코어 식별자인 CPUID(`0xE000ED00`)를 두 번 읽어 확인합니다.
 
-여기서 함정이 하나 있습니다. ADIv5는 SW-DP에서 *AP 읽기가 posted*라서 결과가 *다음 전송*에서 돌아온다고 정합니다(B4.2). 그래서 마지막 DRW 값은 다음 AP 읽기 응답이나 DP RDBUFF 읽기로 회수합니다. 이 왕복 하나하나가 request 8비트, turnaround, ACK 3비트, 데이터 32비트와 패리티로 이뤄지므로, 디버거의 메모리 읽기가 왜 버스 속도보다 훨씬 느린지가 여기서 보입니다.
+## 코어 옆의 회로 — 멈추고, 비교하고, 세기
 
-연속 주소를 읽을 때는 CSW의 AddrInc를 켜서 TAR를 한 번만 쓰고 DRW를 반복해 읽습니다.
+MEM-AP를 지나면 나머지는 메모리 맵 레지스터입니다. Cortex-M4에서 주소는 다음과 같습니다(Arm이 배포하는 CMSIS 헤더 `core_cm4.h`, Cortex-M4 TRM(Technical Reference Manual)의 ROM table).
 
-## SWO — Trace 출력
+| 블록 | 주소 | 역할 |
+|------|--------|------|
+| SCB(System Control Block) | `0xE000ED00` | CPUID, 리셋 요청 등 |
+| CoreDebug | `0xE000EDF0` | 정지, 한 명령 실행, 레지스터 접근 |
+| FPB | `0xE0002000` | 명령 주소 비교기(브레이크포인트) |
+| DWT(Data Watchpoint and Trace) | `0xE0001000` | 데이터 주소 비교기(워치포인트), 사이클 카운터 |
+| ITM(Instrumentation Trace Macrocell) | `0xE0000000` | 소프트웨어가 쓰는 추적 출력 |
+| TPIU(Trace Port Interface Unit) | `0xE0040000` | 추적 데이터를 핀으로 내보냄 |
+| ETM(Embedded Trace Macrocell) | `0xE0041000` | 실행한 명령의 흐름 추적(구현 선택) |
 
-SWO는 칩이 trace 패킷을 UART나 Manchester 방식으로 내보내는 한 선짜리 출력입니다. Cortex-M4에서는 TPIU가 이 출력을 맡습니다. TPIU의 ACPR 레지스터는 PRESCALER[12:0] 필드를 갖고, TRM은 "TRACECLKIN의 분주비는 Prescaler + 1"이라고 적습니다. 따라서 SWO 비트율은 TRACECLKIN을 (PRESCALER + 1)로 나눈 값이고, 받는 쪽이 이 비트율을 맞추려면 TRACECLKIN 주파수를 알아야 합니다.
+칩마다 들어 있는 블록이 다릅니다. ROM table이 그 목록이며, TPIU가 없으면 해당 항목이 `0xFFF41002`, ETM이 없으면 `0xFFF42002`로 읽힙니다.
 
-OpenOCD 0.12 이후에는 `tpiu create`·`<이름> configure`·`<이름> enable`이 정식 명령이고, 예전 `tpiu config`는 `DEPRECATED 'tpiu config' command:` 메시지를 남기며 새 명령으로 변환됩니다(`src/target/arm_tpiu_swo.c`). OpenOCD 0.12.0 [매뉴얼](https://github.com/openocd-org/openocd/blob/v0.12.0/doc/openocd.texi)의 STM32L152 예는 다음과 같습니다. 이 버전의 `interface/stlink.cfg`는 ST-Link를 `hla` 드라이버로 열기 때문에 전송 방식의 이름이 `swd`가 아니라 `hla_swd`입니다.
+### DHCSR — 코어를 멈추는 레지스터
 
-```bash
-openocd -f interface/stlink.cfg \
--c "transport select hla_swd" \
--f target/stm32l1.cfg \
--c "stm32l1.tpiu configure -protocol uart" \
--c "stm32l1.tpiu configure -traceclk 24000000 -pin-freq 12000000" \
--c "stm32l1.tpiu enable"
+디버거가 코어를 멈추고 상태를 보는 레지스터가 DHCSR(Debug Halting Control and Status Register, `0xE000EDF0`)입니다. 같은 비트 자리가 읽을 때와 쓸 때 다른 뜻을 가집니다.
+
+| 비트 | 이름 | 의미 |
+|------|------|------|
+| [31:16] (쓰기) | DBGKEY | `0xA05F`를 함께 써야 아래 제어 비트가 바뀜 |
+| [25] (읽기) | S_RESET_ST | 마지막으로 읽은 뒤 리셋이 있었음 |
+| [24] (읽기) | S_RETIRE_ST | 마지막으로 읽은 뒤 명령이 완료됨 |
+| [19] (읽기) | S_LOCKUP | lockup 상태 |
+| [18] (읽기) | S_SLEEP | sleep 상태 |
+| [17] (읽기) | S_HALT | 코어가 멈춤 |
+| [16] (읽기) | S_REGRDY | 레지스터 전송이 끝남 |
+| [5] | C_SNAPSTALL | 끝나지 않는 버스 접근 끊기 |
+| [3] | C_MASKINTS | 한 명령 실행 중 인터럽트 막기 |
+| [2] | C_STEP | 한 명령 실행 |
+| [1] | C_HALT | 정지 요청 |
+| [0] | C_DEBUGEN | 디버그 켜기 |
+
+C_HALT는 요청이고 S_HALT는 결과입니다. `0x00030003`은 요청하고 멈춘 상태, `0x00010003`은 요청했지만 아직 멈추지 않은 상태입니다. 비트 17 하나가 두 경우를 가릅니다.
+
+브레이크포인트에서 멈춘 뒤에는 이렇게 진행됩니다.
+
+1. 코어가 비교기에 적힌 주소의 명령을 실행하려 하면 디버그 상태로 들어가고 S_HALT가 1이 됩니다.
+2. OpenOCD는 DHCSR을 주기적으로 읽다가 S_HALT를 보고 GDB에 정지를 알립니다.
+3. GDB가 레지스터를 요청하면 OpenOCD가 DCRSR(`0xE000EDF4`)에 번호를 쓰고, S_REGRDY를 확인한 뒤, DCRDR(`0xE000EDF8`)에서 값을 읽습니다. 이 과정을 레지스터마다 되풀이합니다.
+4. `continue`가 오면 C_HALT를 0으로 씁니다.
+
+3번 때문에 멈출 때마다 접근 수십 번이 오갑니다. 한 명령씩 실행할 때 화면이 느린 이유가 여기에 있습니다.
+
+### FPB — 브레이크포인트의 개수
+
+Cortex-M4 TRM 8.3은 FPB를 두 구성으로 정의합니다. 명령 비교기 6개에 literal 비교기 2개를 둔 구성과, 명령 비교기 2개만 둔 구성입니다. Cortex-M7은 4개 또는 8개입니다(DDI 0489D 9.3). 그래서 코어 이름만으로 개수를 정하지 않고 `FP_CTRL`을 읽습니다. OpenOCD가 연결할 때 찍는 `target has 6 breakpoints, 4 watchpoints`가 `FP_CTRL`과 `DWT_CTRL`에서 읽은 값입니다.
+
+사용자가 거는 브레이크포인트 가운데 비교기를 쓰는 것은 `Z1`(하드웨어 브레이크포인트)입니다. `Z0`(소프트웨어 브레이크포인트)은 명령 자리에 BKPT 명령을 써넣습니다. 비교기를 쓰지 않지만 보통의 메모리 쓰기가 통하는 RAM에서만 간단합니다. GDB는 스텁이 알려 준 메모리 맵을 보고 고르며, flash로 표시된 영역의 `break`는 하드웨어 브레이크포인트가 됩니다([GDB 매뉴얼](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Breaks.html)의 `breakpoint auto-hw`). `break`를 여러 개 걸다가 갑자기 실패하면 이 개수를 먼저 셉니다. OpenOCD도 비교기를 하나 빌립니다. 0.12.0의 기본 설정(`cortex_m maskisr auto`)은 한 명령씩 실행할 때 밀린 인터럽트를 먼저 처리하려고 지금 PC에 임시 하드웨어 브레이크포인트를 걸었다가 지웁니다. 남은 비교기가 없으면 이 과정 없이 한 명령을 실행하므로, 다음 줄이 아니라 인터럽트 핸들러에서 멈출 수 있습니다.
+
+### DWT — 워치포인트와 사이클 카운터
+
+워치포인트는 DWT의 비교기를 씁니다. Cortex-M4는 1개 또는 4개이고 `DWT_CTRL` [31:28]에 개수가 있습니다. 1장의 `Z2,20000000,4`가 실제 칩에서는 `DWT_COMP0`, `DWT_MASK0`, `DWT_FUNCTION0`(`0xE0001020`부터) 설정이 됩니다.
+
+같은 블록의 `DWT_CYCCNT`(`0xE0001004`)는 코어 클록을 세는 32비트 카운터입니다. 펌웨어가 구간 시간을 재는 데 쓸 수 있습니다. DWT를 쓰려면 먼저 DEMCR의 TRCENA를 켜야 합니다.
+
+```c
+CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+uint32_t start = DWT->CYCCNT;
+do_work();
+uint32_t cycles = DWT->CYCCNT - start;   // correct across one wraparound
 ```
 
-매뉴얼은 `-traceclk`가 필수이며 Cortex-M3/M4 내장 TPIU에서는 보통 HCLK와 같다고 설명하고, `-pin-freq`를 생략하면 어댑터 드라이버가 지원하는 최대 속도를 고른다고 적습니다. `-traceclk`가 실제 클럭과 다르면 수신 쪽 비트율이 어긋나 trace가 깨집니다.
+168 MHz 코어라면 168사이클이 1 µs입니다. 32비트 카운터는 약 25.6초마다 한 바퀴 돌므로 그보다 긴 구간은 잴 수 없습니다.
 
-## ARM CoreSight — 디버그 IP 묶음
+### QEMU에는 이 회로가 없다
 
-JTAG/SWD가 *물리 인터페이스*라면, 그 위에서 실제로 일하는 것이 칩 안의 CoreSight 컴포넌트입니다.
-
-![ARM CoreSight 블록 구조](/images/blog/tools/diagrams/coresight-block.svg)
-
-Cortex-M4에서 각 블록의 주소는 다음과 같습니다. 주소는 CMSIS `core_cm4.h`의 `*_BASE` 정의와 Cortex-M4 TRM Table 8-2(ROM table)에서 가져왔습니다.
-
-| 블록 | 주소 (Cortex-M4) | 역할 |
-|------|--------|------|
-| SCB | `0xE000ED00` | System Control Block |
-| CoreDebug (DHCSR 등) | `0xE000EDF0` | halt·step·레지스터 접근 |
-| DWT | `0xE0001000` | watchpoint 비교기, 사이클 카운터 |
-| FPB | `0xE0002000` | 하드웨어 BP 비교기 |
-| ITM | `0xE0000000` | 소프트웨어 trace (stimulus port) |
-| TPIU | `0xE0040000` | SWO / trace port 출력 |
-| ETM | `0xE0041000` | 명령 trace (구현 선택) |
-
-TRM은 ROM table 항목이 구현에 따라 달라진다고 적습니다. 예를 들어 TPIU가 없으면 해당 항목이 `0xFFF41002`, ETM이 없으면 `0xFFF42002`로 읽혀 "없음"을 알립니다. 디버거는 이 ROM table을 따라가며 무엇이 있는지 확인합니다.
-
-모두 메모리 매핑 레지스터이므로 CPU 자신도, 디버거도(MEM-AP를 통해) 같은 주소를 읽고 씁니다.
-
-### QEMU는 이 회로를 흉내 내지 않는다
-
-QEMU `netduinoplus2`(Cortex-M4)를 `-s -S`로 띄워 GDB로 이 주소들을 읽어 보면 결과가 분명합니다.
+1장의 QEMU `netduinoplus2`(Cortex-M4)를 `-s -S`로 띄워 GDB로 같은 주소를 읽으면 다음과 같습니다(QEMU 11.1.3, GDB 16.3).
 
 ```text
 0xe000ed00:	0x410fc240
@@ -215,96 +318,13 @@ QEMU `netduinoplus2`(Cortex-M4)를 `-s -S`로 띄워 GDB로 이 주소들을 읽
 0xe00ff000:	0x00000000
 ```
 
-CPUID(`0xE000ED00`)는 `0x410fc240`, 즉 Arm(0x41) Cortex-M4(PARTNO 0xC24) r0p0으로 정상입니다. 그런데 GDB가 코어를 멈춰 둔 상태인데도 DHCSR이 0입니다. QEMU의 gdbstub은 에뮬레이터 바깥에서 실행을 멈추므로 CoreSight halt 상태가 생기지 않고, DWT·FPB·ITM·ROM table도 0으로 읽혔습니다. 1장에서 `Z1`이 통했던 것도 FPB가 아니라 QEMU 내부 기능 덕분입니다. 이 장의 레지스터 동작을 실제로 보려면 실물 보드와 프로브가 필요합니다.
+CPUID는 Cortex-M4 r0p0로 정상입니다. 하지만 코어가 멈춰 있는데도 DHCSR이 0이고 DWT, FPB, ITM, ROM table도 모두 0입니다. QEMU는 에뮬레이터 바깥에서 실행을 멈추기 때문입니다. 1장에서 `Z1`이 통한 것은 QEMU 내부 기능 덕분이지 FPB가 동작해서가 아닙니다. 따라서 "QEMU에서 브레이크포인트를 스무 개 걸었다"는 결과를 실제 칩에 적용할 수 없습니다.
 
-## DHCSR — halt 메커니즘
+## 추적 출력 — SWO, ITM, ETM
 
-`break main`이 실제 칩에서 어떻게 멈추는지의 중심에 DHCSR(Debug Halting Control and Status Register, `0xE000EDF0`)이 있습니다. 비트 위치는 CMSIS `core_cm4.h`의 `CoreDebug_DHCSR_*_Pos` 정의 그대로입니다.
+지금까지는 코어를 멈추고 보는 길이었습니다. 추적은 코어를 세우지 않고 칩이 스스로 데이터를 내보내는 길입니다. 여기서는 위치만 정리하고 사용법은 [6장](/blog/tools/debugging/embedded/chapter06-trace)에서 다룹니다.
 
-| 비트 | 이름 | 의미 |
-|------|------|------|
-| [31:16] (쓰기) | DBGKEY | 쓰기 키 |
-| [25] | S_RESET_ST | 마지막 읽기 이후 리셋이 있었음 |
-| [24] | S_RETIRE_ST | 명령이 완료됨 |
-| [19] | S_LOCKUP | lockup 상태 |
-| [18] | S_SLEEP | sleep 상태 |
-| [17] | S_HALT | 코어가 halt 상태 |
-| [16] | S_REGRDY | DCRSR 레지스터 전송 완료 |
-| [5] | C_SNAPSTALL | 정지된 버스 접근 끊기 |
-| [3] | C_MASKINTS | step 중 인터럽트 마스크 |
-| [2] | C_STEP | single step |
-| [1] | C_HALT | 1을 쓰면 halt 요청 |
-| [0] | C_DEBUGEN | halting debug 활성화 |
-
-CMSIS는 DBGKEY를 [31:16]의 쓰기 필드로 정의하고, 같은 자리의 S_ 상태 비트는 읽을 때 나옵니다. ARMv7-M ARM(DDI 0403E.b) C1.6.2는 디버거가 bits[15:0]에 쓰려면 이 필드에 0xA05F를 함께 써야 한다고 정합니다.
-
-실제 칩에서 `break`가 동작하는 흐름은 다음과 같습니다.
-
-1. 스텁(OpenOCD 등)이 FPB 비교기에 주소를 쓰고 켭니다.
-2. CPU가 그 주소의 명령을 가져오면 FPB가 BKPT를 돌려주고, 코어가 debug state로 들어갑니다.
-3. 스텁이 DHCSR.S_HALT를 폴링하다 1이 되면 GDB에 stop reply를 보냅니다.
-4. GDB가 레지스터를 요청하면 스텁이 DCRSR/DCRDR로 하나씩 읽습니다.
-5. `continue`면 스텁이 DHCSR.C_HALT를 0으로 씁니다.
-
-### DCRSR / DCRDR — 레지스터 읽기
-
-DCRSR(`0xE000EDF4`)은 REGWnR이 비트 16, REGSEL이 [4:0]입니다(CMSIS `CoreDebug_DCRSR_REGSEL_Msk`가 `0x1F`). DCRDR(`0xE000EDF8`)이 데이터 레지스터입니다. R0 하나를 읽는 순서는 다음과 같습니다.
-
-1. DCRSR에 REGWnR=0, REGSEL=0을 씁니다.
-2. DHCSR.S_REGRDY가 1이 될 때까지 폴링합니다.
-3. DCRDR을 읽습니다.
-
-레지스터마다 이 세 단계가 필요하고, 각 단계가 다시 앞의 MEM-AP 접근 여러 번으로 이뤄집니다. 1장에서 GDB가 정지할 때마다 `g` 한 번을 보낸 것이 실제 칩에서는 이 왕복 수십 번이 됩니다.
-
-## FPB — 브레이크포인트
-
-Cortex-M4 TRM 8.3은 FPB를 두 구성으로 정의합니다.
-
-- **Full FPB** — literal 비교기 2개 + 명령 비교기 6개. 명령 비교기는 매치 시 BKPT를 돌려주도록 설정해 하드웨어 BP로 씁니다.
-- **Reduced FPB** — 명령 비교기 2개. flash patch는 지원하지 않습니다.
-
-즉 Cortex-M4의 하드웨어 BP는 *구현에 따라 6개 또는 2개*입니다. Cortex-M7 TRM(DDI 0489D) 9.3은 FPB를 *4개 또는 8개* 명령 비교기로 구성할 수 있고 flash patch를 지원하지 않는다고 적습니다. 코어 이름만으로 개수를 단정하지 말고, 붙은 칩에서 FP_CTRL의 NUM_CODE 필드를 읽어 확인해야 합니다. OpenOCD도 examine 단계에서 이 값을 읽어 비교기 수를 정하고, 다 쓰면 1장에서 본 `Can not find free FPB Comparator!` 오류를 냅니다.
-
-FPB 레지스터는 FP_CTRL(`0xE0002000`), FP_REMAP(`0xE0002004`), FP_COMP0(`0xE0002008`)부터 이어지는 비교기 레지스터입니다(TRM Table 8-7). TRM은 구현하지 않은 레지스터는 0으로 읽힌다고 적습니다.
-
-### Software vs Hardware BP
-
-`Z0`(소프트웨어 BP)은 명령을 BKPT로 바꿔 씁니다. 스텁이 `Z0`을 지원하면 BKPT 삽입과 복원은 스텁이 합니다(1장 로그의 `Z0`/`z0`). GDB가 직접 메모리를 고쳐 쓰는 경우에 쓰는 Thumb BP 바이트가 GDB 16.3 `arm-tdep.c`의 `{0xbe,0xbe}`입니다. RAM에서는 일반 메모리 쓰기로 충분하지만 flash에서는 그렇게 쓸 수 없습니다.
-
-`Z1`(하드웨어 BP)은 FPB 비교기 하나를 씁니다. flash·ROM에서도 동작하지만 개수가 위처럼 제한됩니다.
-
-GDB는 어느 쪽을 쓸지 memory map으로 정합니다. GDB 매뉴얼 [Setting Breakpoints](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Breaks.html)는 `set breakpoint auto-hw on`이 기본이며, 이때 GDB가 *타깃 memory map을 보고* 소프트웨어·하드웨어 BP를 고른다고 적습니다. 스텁이 memory map에서 flash를 알려 주면 그 영역의 `break`는 하드웨어 BP가 됩니다. `hbreak`는 항상 하드웨어 BP입니다.
-
-## DWT — 워치포인트와 카운터
-
-Cortex-M4 TRM은 watchpoint 유닛을 *1개 또는 4개* 비교기로 구성한다고 적습니다(8.1). 개수는 DWT_CTRL의 NUMCOMP[31:28]에 있습니다. CMSIS `core_cm4.h` 기준 주요 비트는 다음과 같습니다.
-
-| 레지스터 / 비트 | 의미 |
-|------|------|
-| `DWT_CTRL` [31:28] NUMCOMP | 비교기 수 |
-| `DWT_CTRL` [22] CYCEVTENA | 사이클 카운터 이벤트 |
-| `DWT_CTRL` [0] CYCCNTENA | 사이클 카운터 켜기 |
-| `DWT_CYCCNT` (`0xE0001004`) | 32비트 사이클 카운터 |
-| `DWT_COMP0` / `MASK0` / `FUNCTION0` (`0xE0001020`~) | 비교 주소·마스크·동작 |
-
-GDB의 `watch` 하나가 비교기 하나를 씁니다. 1장 QEMU 세션의 `Z2,20000000,4`가 실제 칩이라면 이 비교기 설정이 됩니다.
-
-사이클 카운터로 구간 시간을 재는 코드는 다음과 같습니다. `DEMCR.TRCENA`(비트 24)를 먼저 켜야 DWT가 동작합니다.
-
-```c
-CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-uint32_t start = DWT->CYCCNT;
-do_work();
-uint32_t cycles = DWT->CYCCNT - start;   // 32비트 랩어라운드도 뺄셈으로 처리됨
-// us = cycles / (코어 클럭 MHz)
-```
-
-예를 들어 168 MHz 코어라면 168 사이클이 1 µs입니다.
-
-## ITM — Software Trace
-
-ITM은 stimulus port 레지스터에 쓴 값을 trace 패킷으로 내보냅니다. 포트 레지스터를 읽으면 비트 0이 FIFO가 받을 준비가 됐는지(FIFOREADY)를 알려 줍니다. 아래 코드는 포트 0으로 한 글자를 보내는 최소 구현입니다.
+ITM에는 stimulus port라는 레지스터가 있습니다. 펌웨어가 여기에 쓴 값이 패킷이 되어 TPIU를 거쳐 SWO(Serial Wire Output) 한 가닥으로 나갑니다. 포트를 읽어 비트 0이 1이면 쓸 자리가 있다는 뜻입니다.
 
 ```c
 #define ITM_PORT_U32(n)  (*((volatile uint32_t *)(0xE0000000 + 4*(n))))
@@ -313,104 +333,367 @@ ITM은 stimulus port 레지스터에 쓴 값을 trace 패킷으로 내보냅니�
 #define ITM_TCR          (*((volatile uint32_t *)(0xE0000E80)))   // Trace Control
 
 void itm_putchar(char c) {
-    if (!(ITM_TCR & 1)) return;        // ITMENA 꺼짐
-    if (!(ITM_TER & 1)) return;        // port 0 꺼짐
-    while ((ITM_PORT_U32(0) & 1) == 0); // FIFOREADY 대기
+    if (!(ITM_TCR & 1)) return;          // ITM is off
+    if (!(ITM_TER & 1)) return;          // port 0 is off
+    while ((ITM_PORT_U32(0) & 1) == 0);  // wait for FIFO space, without a limit
     ITM_PORT_U8(0) = c;
 }
 ```
 
-OpenOCD 매뉴얼의 예도 같은 패턴으로, 데이터 손실을 막으려면 `ITM_STIM_FIFOREADY`를 기다리라고 적습니다. 다만 이 루프에는 기한이 없으므로, 인터럽트나 제품 코드에는 [6장](/blog/tools/debugging/embedded/chapter06-trace)의 기한을 둔 함수를 씁니다. 출력 경로는 위 SWO 절의 TPIU 설정입니다.
+이 루프에는 기한이 없으므로 인터럽트나 제품 코드에는 6장의 기한을 둔 함수를 씁니다. Cortex-M0와 M0+에는 ITM이 없습니다. CMSIS의 `core_cm0.h`에도 `ITM_Type`이 정의돼 있지 않습니다.
 
-ITM은 Armv7-M과 Armv8-M Mainline의 구성 요소입니다. CMSIS 5.9.0 `core_cm0.h`·`core_cm0plus.h`에는 `ITM_Type` 정의 자체가 없는데, Cortex-M0/M0+(Armv6-M)에서 ITM을 쓸 수 없다는 뜻입니다.
+SWO의 비트율은 TPIU에 들어오는 클록 TRACECLKIN을 `ACPR` 레지스터의 값 + 1로 나눈 것입니다. 받는 쪽도 이 클록을 알아야 하므로 OpenOCD에 `-traceclk`로 알려 줍니다. 실제 클록과 다르면 글자가 깨집니다. 다음은 OpenOCD 0.12.0 [매뉴얼](https://github.com/openocd-org/openocd/blob/v0.12.0/doc/openocd.texi)의 STM32L152 예입니다.
 
-## ETM — 명령 단위 Trace
-
-ETM(Embedded Trace Macrocell)이 있으면 실행한 명령 흐름을 trace로 내보낼 수 있습니다. Cortex-M4에서 ETM은 구현 선택이며(TRM 1.4 Configurable options에 ITM·DWT·ETM 조합이 나옵니다), 자세한 내용은 별도의 ETM-M4 TRM(DDI 0440)이 다룹니다. TRM의 TPIU 블록 그림은 출력 핀으로 `TRACECLK`와 `TRACEDATA[3:0]`를 보여 줍니다. 이 병렬 trace port를 받으려면 전용 캡처 장비가 필요합니다.
-
-ETM 버전·trace sink·timestamp·핀 노출은 코어와 SoC 구현마다 다릅니다. Cortex-M7·M33의 trace 구성은 각 코어 TRM에서 따로 확인해야 하고, 이 장의 M4 설명을 그대로 옮기지 않습니다.
-
-## 연결이 안 될 때 — 계층별로 나누기
-
-실물 보드에서 프로브가 붙지 않으면, 위에서 본 계층을 아래에서부터 하나씩 확인하는 것이 빠릅니다. 이 절의 명령과 메시지는 OpenOCD 소스·매뉴얼에서 확인한 것이고, 보드 실측값은 없습니다.
-
-### 전원과 Vref
-
-프로브는 타깃 전압을 감지하는 핀을 갖습니다. ST-Link 드라이버는 이 값을 `Target voltage: %f`로 찍고(`src/jtag/drivers/stlink_usb.c`), J-Link 드라이버의 `jlink hwstatus` 명령은 VTarget이 1500 mV 미만이면 `Target voltage too low. Check target power`를 출력합니다(`src/jtag/drivers/jlink.c`). 여기서 0에 가까운 값이 나오면 디버그 프로토콜 이전에 전원·Vref 배선·GND 공통을 먼저 봐야 합니다.
-
-### 클럭 속도
-
-OpenOCD 매뉴얼의 `adapter speed` 설명은 "칩 데이터시트가 최대 디버그 클럭을 정하며, 외부 어댑터라면 PCB 배선이나 결선 때문에 더 낮아질 수 있다"고 적습니다. 지정한 값은 상한이며 실제 속도가 그보다 빠르지 않습니다. 속도를 낮췄을 때 IDCODE가 읽히기 시작하면 신호 무결성 쪽을 의심할 근거가 됩니다.
-
-### 리셋
-
-펌웨어가 SWD 핀을 다른 기능으로 바꾸거나 곧바로 저전력 모드로 들어가면, 평소 방식으로는 붙을 틈이 없습니다. OpenOCD의 `reset_config`에서 `connect_assert_srst`는 *연결 전에 SRST를 걸어 둔 채* 붙는 옵션입니다. 매뉴얼은 이 옵션에 `srst_nogate`가 필요하며, 일부 타깃(STM32, STR9 예시)만 지원하고, 잘못된 option byte나 비정상 실행 때문에 연결이 안 될 때 쓸모 있다고 적습니다.
-
-```tcl
-reset_config srst_only srst_nogate connect_assert_srst
+```bash
+openocd -f interface/stlink.cfg \
+-c "transport select hla_swd" \
+-f target/stm32l1.cfg \
+-c "stm32l1.tpiu configure -protocol uart" \
+-c "stm32l1.tpiu configure -traceclk 24000000 -pin-freq 12000000" \
+-c "stm32l1.tpiu enable"
 ```
+
+이 버전의 `interface/stlink.cfg`는 ST-Link를 HLA(High-Level Adapter) 방식으로 열기 때문에 전송 방식 이름이 `hla_swd`입니다. 옛 명령 `tpiu config`는 경고를 남기고 새 명령으로 변환됩니다.
+
+ETM은 실행한 명령의 흐름 자체를 내보냅니다. 데이터가 많아 여러 가닥의 병렬 출력과 전용 캡처 장비가 필요합니다. 칩에 ETM이 있는지, 핀이 나와 있는지를 먼저 확인합니다.
+
+## 층마다 끊어 보기
+
+이제 처음 그림의 오른쪽 칸을 확인합니다. `fakechip.py`의 층을 하나씩 고장 내고 같은 명령을 실행했습니다. 아래는 `layers.sh`가 남긴 `Error` 줄과 연결 과정의 `Info` 줄 전부입니다(90자에서 자름).
+
+```text
+== none
+exit code 0
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+Info : [chip.cpu] Cortex-M4 r0p1 processor detected
+Info : [chip.cpu] target has 6 breakpoints, 4 watchpoints
+== tdo
+exit code 1
+Error: JTAG scan chain interrogation failed: all zeroes
+Error: Check JTAG interface, timings, target power, etc.
+Error: Trying to use configured scan chain anyway...
+Error: chip.cpu: IR capture error; saw 0x00 not 0x01
+Error: Invalid ACK (0) in DAP response
+== irlen
+exit code 1
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+Error: Invalid ACK (4) in DAP response
+== power
+exit code 1
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+== ap
+exit code 1
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+Error: [chip.cpu] Could not find MEM-AP to control the core
+Error: Target not examined yet
+== bus
+exit code 1
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+Info : [chip.cpu] Cortex-M4 r0p1 processor detected
+Info : [chip.cpu] target has 6 breakpoints, 4 watchpoints
+Error: JTAG-DP STICKY ERROR
+Error: Failed to read memory at 0x50000000
+== halt
+exit code 1
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+Info : [chip.cpu] Cortex-M4 r0p1 processor detected
+Info : [chip.cpu] target has 6 breakpoints, 4 watchpoints
+Error: timed out while waiting for target halted
+== seven
+exit code 1
+Info : JTAG tap: chip.cpu tap/device found: 0x4ba00477 (mfg: 0x23b (ARM Ltd), part: 0xba00
+Info : [chip.cpu] Cortex-M4 r0p1 processor detected
+Info : [chip.cpu] target has 6 breakpoints, 4 watchpoints
+Error: [chip.cpu] Can not find free FPB Comparator!
+Error: can't add breakpoint: resource not available
+```
+
+읽는 법은 하나입니다. 마지막으로 성공한 줄을 찾고 그 바로 다음 층을 봅니다.
+
+| 마지막 성공 | 다음에 나온 것 | 끊긴 층 | 먼저 볼 것 |
+|------|------|------|------|
+| 없음 | `all zeroes` (또는 `all ones`) | 선 | 전원, 기준 전압(Vref), GND, TDO 배선, 핀을 다른 기능으로 바꾼 펌웨어 |
+| `JTAG tap` | `Invalid ACK` | 선과 DP 사이 | `-irlen`, 체인의 TAP 수, 클록 속도 |
+| `JTAG tap` | 아무 오류 없이 종료 | DP 전원 | `-d3`로 다시 실행해 `CDBGPWRUPACK` 뒤의 `timeout` 확인 |
+| `JTAG tap` | `Could not find MEM-AP` | AP | 디버그를 막는 보호 설정이나 인증, 칩에 맞는 AP 번호 |
+| `processor detected` | `STICKY ERROR`와 `Failed to read` | 버스 | 그 주소의 주변장치 클록·전원, 주소 자체. flash 주소면 읽기 보호 |
+| `processor detected` | `timed out while waiting for target halted` | 코어 | 리셋에 묶인 코어, 끝나지 않는 버스 접근 |
+| `processor detected` | `Can not find free FPB Comparator!` | FPB | 걸어 둔 브레이크포인트 수. 연결 문제가 아님 |
+
+실험에서 알게 된 함정이 둘 있습니다. 첫째, DP 전원 응답이 없으면 OpenOCD 0.12.0은 이유를 한 줄도 찍지 않고 종료 코드 1로 끝납니다. IDCODE까지 나왔으니 연결은 됐다고 생각하기 쉬운 경우입니다. `-d3`를 붙이면 다음 줄이 보입니다.
+
+```text
+Debug: 71 6 arm_adi_v5.c:711 dap_dp_init(): DAP: wait CDBGPWRUPACK
+Debug: 72 6 arm_adi_v5.h:639 dap_dp_poll_register(): DAP: poll 4, mask 0x20000000, value 0x20000000
+Debug: 73 140 arm_adi_v5.h:652 dap_dp_poll_register(): DAP: poll 4 timeout
+```
+
+둘째, `Invalid ACK`는 IR 길이가 틀렸을 때도, 선이 끊겼을 때도 나왔습니다. 둘을 가르는 것은 그 앞에 `JTAG tap` 줄이 있는지와 괄호 안의 값입니다. 다만 신호 품질이 나쁜 실제 보드라면 IDCODE는 읽히고 뒤의 ACK만 깨질 수 있습니다. 그래서 `-irlen`이 맞다면 `adapter speed`를 낮춰 다시 해 봅니다. 낮췄을 때 붙으면 배선 쪽입니다.
+
+이 메시지들은 JTAG로 붙을 때의 것입니다. SWD에서는 IDCODE 대신 DPIDR을 읽습니다. 0.12.0에서는 `SWD DPIDR 0x...` 줄이 나오면 선과 DP까지 닿은 것이고, `Error connecting DP: cannot read IDR`로 끝나면 DP의 첫 응답을 받지 못한 것입니다. 끊긴 선, 꺼진 전원, SWD 핀을 다른 용도로 바꾼 펌웨어가 모두 같은 줄로 끝납니다. SWD로 붙는 STM32에서 전원, 속도, 리셋(`connect_assert_srst`)을 하나씩 확인하는 절차는 [Modern Recipes 10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)에 있습니다. AP가 여러 개이고 인증과 전원 영역이 나뉜 SoC라면 확인할 문이 더 많지만, 층을 나누어 보는 순서는 같습니다.
 
 ## 프로브 종류
 
-프로브마다 지원 인터페이스와 부가 기능이 다릅니다. 이 표는 각 제품군의 성격만 정리했고, 속도·가격은 비교하지 않았습니다.
+프로브는 PC의 USB와 칩의 선 사이를 잇습니다. 위의 층 가운데 "선"을 만드는 장치이고, 그 위의 절차는 대개 PC의 프로그램이 맡습니다.
 
-| 프로브 | 인터페이스 | 비고 |
+| 프로브 | 인터페이스 | 특징 |
 |--------|------------|------|
-| ST-LINK | SWD/JTAG | OpenOCD 0.12.0은 `interface/stlink.cfg`가 HLA, `stlink-dap.cfg`가 DAP 직접 접근. 현재 main은 `stlink.cfg`가 `st-link` 드라이버이고 HLA는 `stlink-hla.cfg`, `stlink-dap.cfg`는 deprecated |
-| CMSIS-DAP / DAPLink | SWD/JTAG | Arm의 프로토콜 명세, 디버거와는 USB로 통신([CMSIS-DAP](https://arm-software.github.io/CMSIS-DAP/latest/)) |
-| J-Link | SWD/JTAG | SEGGER 프로브, 4장에서 다룸 |
-| J-Trace | SWD/JTAG + trace | SEGGER 페이지 기준 Cortex-M ETM trace를 streaming으로 받음([J-Trace](https://www.segger.com/products/debug-probes/j-trace/)) |
-| Black Magic Probe | SWD/JTAG | 펌웨어가 GDB 서버를 구현하고 제어는 GDB monitor 명령으로 함([black-magic.org](https://black-magic.org/)) |
-| FT2232 계열 + 회로 | SWD/JTAG | OpenOCD의 MPSSE 드라이버로 구동 |
+| ST-LINK | SWD/JTAG | OpenOCD 0.12.0에서 `interface/stlink.cfg`는 HLA, `stlink-dap.cfg`는 DAP 직접 접근. 이후 개발판에서는 `stlink.cfg`가 DAP 방식이고 HLA가 `stlink-hla.cfg` |
+| CMSIS-DAP / DAPLink | SWD/JTAG | Arm이 프로토콜을 공개([CMSIS-DAP](https://arm-software.github.io/CMSIS-DAP/latest/)) |
+| J-Link | SWD/JTAG | SEGGER 제품. [4장](/blog/tools/debugging/embedded/chapter04-jlink)에서 다룸 |
+| J-Trace | SWD/JTAG + trace | Cortex-M ETM 추적을 받음([J-Trace](https://www.segger.com/products/debug-probes/j-trace/)) |
+| Black Magic Probe | SWD/JTAG | 펌웨어 안에 GDB 서버가 있어 OpenOCD가 필요 없음([black-magic.org](https://black-magic.org/)) |
+| FT2232 계열 + 회로 | SWD/JTAG | OpenOCD의 `ftdi` 드라이버로 구동 |
 
-## 작은 예제 — DHCSR 덤프 해독
+HLA는 프로브가 DP와 AP 접근을 대신 해 주는 방식입니다. 편하지만 이 장에서 본 접근을 직접 할 수 없습니다. DAP을 직접 다뤄야 한다면 0.12.0에서는 `stlink-dap.cfg`를 고릅니다.
 
-보드에서 읽은 값이 위 표와 맞는지 먼저 확인하는 오프라인 검사입니다. SWD 파형이나 실제 halt는 수행하지 않습니다.
+## 실험 코드
 
-```js title="dhcsr-check.mjs"
-import assert from 'node:assert/strict';
-const decode = word => ({
-    halted:Boolean(word & (1<<17)),
-    registerReady:Boolean(word & (1<<16)),
-    haltRequested:Boolean(word & 2), debugEnabled:Boolean(word & 1)
-});
-assert.deepEqual(decode(0x00030003),{halted:true,registerReady:true,haltRequested:true,debugEnabled:true});
-assert.equal(decode(0x00010003).halted,false);
-const apBank = address => (address>>>4)&15;
-const requestAddress = address => (address>>>2)&3;
-assert.equal(apBank(0xfc),15);
-assert.equal(requestAddress(0xfc),3);
-assert.equal(apBank(0x0c),0);
-const swj=0xe79e;
-const bits=Array.from({length:16},(_,i)=>(swj>>>i)&1).join('');
-assert.equal(bits,'0111100111100111');
-console.log('PASS DHCSR, AP bank/address, SWJ LSB-first vector');
+파일 네 개를 한 디렉터리에 두고 실행합니다. OpenOCD 0.12.0(Homebrew `open-ocd` 0.12.0_1)과 Python 3을 썼습니다. `openocd`가 `PATH`에 없으면 환경 변수 `OPENOCD`에 경로를 적습니다. 보드와 프로브는 필요하지 않습니다.
+
+<details>
+<summary>fakechip.py — 디버그 포트만 있는 가짜 Cortex-M4</summary>
+
+```python title="fakechip.py"
+#!/usr/bin/env python3
+"""fakechip.py: enough of a Cortex-M4 debug port for OpenOCD to attach to, over TCP.
+usage: fakechip.py [PORT] [LOG]     every DP and AP access goes to LOG
+BREAK=tdo|power|ap|halt breaks one layer (environment variable)"""
+import os, socket, sys
+
+NEXT = {  # TAP state: (next if TMS=0, next if TMS=1)
+    "Reset": ("Idle", "Reset"), "Idle": ("Idle", "SelectDR"),
+    "SelectDR": ("CaptureDR", "SelectIR"), "SelectIR": ("CaptureIR", "Reset"),
+    **{f"{a}{r}": tuple(s if s in ("Idle", "SelectDR") else s + r for s in n)
+       for r in ("DR", "IR") for a, n in {
+        "Capture": ("Shift", "Exit1"), "Shift": ("Shift", "Exit1"), "Exit1": ("Pause", "Update"),
+        "Pause": ("Pause", "Exit2"), "Exit2": ("Shift", "Update"), "Update": ("Idle", "SelectDR")}.items()}}
+OK_FAULT, WAIT = 0b010, 0b001
+DP = {0: "ABORT", 4: "CTRL/STAT", 8: "SELECT", 12: "RDBUFF"}
+AP = {0x00: "CSW", 0x04: "TAR", 0x0C: "DRW", 0x10: "BD0", 0x14: "BD1", 0x18: "BD2", 0x1C: "BD3",
+      0xF8: "BASE", 0xFC: "IDR"}
+FPB, DHCSR, DCRSR, DCRDR, AIRCR = 0xE0002000, 0xE000EDF0, 0xE000EDF4, 0xE000EDF8, 0xE000ED0C
+
+BREAK = os.environ.get("BREAK", "")
+
+class Core:
+    """Memory as the debugger sees it. No instruction is ever executed."""
+    comparators = 6
+    def __init__(self):
+        self.mem = {0xE000ED00: 0x410FC241,                                # CPUID: Cortex-M4 r0p1
+                    FPB: self.comparators << 4 | 2 << 8, 0xE0001000: 0x40000000,
+                    0xE00FFFE0: 0x11, 0xE00FFFE4: 0x04, 0xE00FFFE8: 0x0A, 0xE00FFFFC: 0xB1}
+        self.regs = [0x100 + i for i in range(256)]
+        self.regs[13], self.regs[15], self.regs[16] = 0x20020000, 0x08000100, 0x01000000
+        self.control, self.sticky = 0, 0
+    def read(self, a):
+        if a == DHCSR:
+            halted = self.control >> 1 & 1 and BREAK != "halt"
+            value = self.control | 1 << 16 | halted << 17 | self.sticky
+            self.sticky = 0
+            return value
+        return self.mem.get(a, 0)
+    def write(self, a, v):
+        if a == DHCSR:
+            if v >> 16 == 0xA05F: self.control = v & 0xF                   # ignored without the key
+        elif a == DCRSR:
+            if v >> 16 & 1: self.regs[v & 0x7F] = self.mem.get(DCRDR, 0)
+            else: self.mem[DCRDR] = self.regs[v & 0x7F]
+        elif a == FPB:
+            self.mem[a] = self.mem[a] & ~3 | v & 1
+        elif a == AIRCR:
+            if v & 4: self.reset()                                         # SYSRESETREQ
+        elif a not in (0xE000ED00, 0xE0001000):
+            self.mem[a] = v
+    def reset(self):
+        self.sticky = 1 << 25                                              # S_RESET_ST
+        if self.mem.get(0xE000EDFC, 0) & 1: self.control |= 2              # vector catch: halt
+
+class DebugPort:
+    def __init__(self, core, log):
+        self.core, self.log = core, log
+        self.ctrl = self.select = self.csw = self.tar = self.result = 0
+        self.csw = 0x23000052
+    def ap(self, reg, write, v):
+        size = 1 << (self.csw & 7)
+        if reg in (0x0C, 0x10, 0x14, 0x18, 0x1C):
+            a = self.tar if reg == 0x0C else self.tar & ~15 | reg - 0x10
+            word, lane = a & ~3, (a & 3) * 8
+            if a >> 28 == 5:                                               # nothing answers at 0x5.......
+                self.ctrl |= 0x20                                          # STICKYERR
+                return 0
+            if write:
+                mask = (1 << 8 * size) - 1 << lane
+                self.core.write(word, v if size == 4 else self.core.read(word) & ~mask | v & mask)
+            else:
+                v = self.core.read(word)
+            if reg == 0x0C and self.csw >> 4 & 3: self.tar = self.tar + size & 0xFFFFFFFF
+            return v
+        if write:
+            if reg == 0x00: self.csw = 0x23000040 | v & 7 | (v >> 4 & 3 and 1) << 4   # no packed mode
+            if reg == 0x04: self.tar = v
+            return 0
+        return {0x00: self.csw, 0x04: self.tar, 0xF8: 0xE00FF003, 0xFC: 0x24770011}.get(reg, 0)
+    def access(self, is_ap, a, read, v):
+        """One request. The answer to a read is delivered by the NEXT request."""
+        result = 0
+        if is_ap:
+            reg = self.select & 0xF0 | a
+            if self.select >> 24 == 0 and BREAK != "ap":                   # only AP 0 exists
+                result = self.ap(reg, not read, v)
+            name = AP.get(reg, f"{reg:#x}")
+        else:
+            name = DP[a]
+            if a == 4 and not read: self.ctrl = v & 0x50000000 | self.ctrl & ~v & 0x20   # write 1 to clear
+            if a == 4 and read: result = self.ctrl | (BREAK != "power") * (self.ctrl & 0x50000000) << 1
+            if a == 8 and not read: self.select = v
+            if a == 12 and read: result = self.result
+        self.log.write(f"{'AP' if is_ap else 'DP'} {'read ' if read else 'write'} {name:9} "
+                       f"{result if read else v:08x}\n")
+        self.result = result
+
+class Tap:
+    """One TAP. IR 0b1010 and 0b1011 are DPACC and APACC, 0b1110 is IDCODE, the rest is BYPASS."""
+    def __init__(self, port, idcode=0x4BA00477):
+        self.port, self.idcode, self.state, self.ir, self.shift = port, idcode, "Reset", 0b1110, 0
+    def tdo(self):
+        return self.shift & 1 if BREAK != "tdo" else 0
+    def clock(self, tms, tdi):
+        length = 4 if self.state.endswith("IR") else {0b1110: 32, 0b1010: 35, 0b1011: 35}.get(self.ir, 1)
+        if self.state == "CaptureIR": self.shift = 0b0001
+        if self.state == "CaptureDR":
+            self.shift = {32: self.idcode, 35: self.port.result << 3 | OK_FAULT}.get(length, 0)
+        if self.state in ("ShiftIR", "ShiftDR"): self.shift = self.shift >> 1 | tdi << length - 1
+        self.state = NEXT[self.state][tms]
+        if self.state == "Reset": self.ir = 0b1110
+        if self.state == "UpdateIR": self.ir = self.shift
+        if self.state == "UpdateDR" and length == 35:
+            self.port.access(self.ir == 0b1011, (self.shift >> 1 & 3) << 2, self.shift & 1, self.shift >> 3)
+
+def serve(tap, port):
+    """OpenOCD's remote_bitbang: '0'..'7' set TCK, TMS, TDI; 'R' asks for TDO."""
+    server = socket.create_server(("127.0.0.1", port))
+    print("ready", flush=True)
+    link, _ = server.accept()
+    tck = clocks = 0
+    while data := link.recv(65536):
+        answer = b""
+        for c in data:
+            if 48 <= c <= 55:
+                pins = c - 48
+                if pins >> 2 and not tck:
+                    tap.clock(pins >> 1 & 1, pins & 1); clocks += 1
+                tck = pins >> 2
+            elif c == ord("R"): answer += b"01"[tap.tdo():][:1]
+            elif c == ord("Q"): break
+            elif c == ord("B"): tap.port.log.write(f"-- {clocks} clocks\n")
+        if answer: link.sendall(answer)
+    return clocks
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 9824
+    with open(sys.argv[2] if len(sys.argv) > 2 else "chip.log", "w", buffering=1) as log:
+        print(serve(Tap(DebugPort(Core(), log)), port), "clocks")
 ```
 
-Node 24.21.0에서 `node dhcsr-check.mjs`를 실행하면 `PASS DHCSR, AP bank/address, SWJ LSB-first vector`가 출력됩니다. 마지막 검사는 0xE79E를 LSB부터 늘어놓으면 ADIv5가 적은 `0111100111100111`이 된다는 것을 확인합니다. 0x00030003은 S_HALT·S_REGRDY·C_HALT·C_DEBUGEN이 모두 켜진 *가정한* 값이며, 이 장에서 실물 보드로 읽은 값은 아닙니다.
+</details>
+
+<details>
+<summary>fake.cfg, z1.py, layers.sh — OpenOCD 설정과 실행 스크립트</summary>
+
+```tcl title="fake.cfg"
+# fake.cfg: OpenOCD 0.12.0 talking to fakechip.py
+adapter driver remote_bitbang
+remote_bitbang host 127.0.0.1
+remote_bitbang port 9824
+transport select jtag
+jtag newtap chip cpu -irlen 4 -expected-id 0x4ba00477
+dap create chip.dap -chain-position chip.cpu
+target create chip.cpu cortex_m -dap chip.dap
+gdb_port disabled
+telnet_port disabled
+tcl_port disabled
+```
+
+```python title="z1.py"
+#!/usr/bin/env python3
+"""z1.py PACKET...: send raw GDB packets to OpenOCD and show what each did to the chip."""
+import os, socket, subprocess, sys, time
+
+def reply(link):
+    data = b""
+    while b"#" not in data or len(data.split(b"#", 1)[1]) < 2: data += link.recv(4096)
+    link.sendall(b"+")
+    return data.strip(b"+$").split(b"#")[0].decode()
+
+chip = subprocess.Popen([sys.executable, "fakechip.py", "9824", "chip.log"], stdout=subprocess.PIPE)
+chip.stdout.readline()                                                     # "ready"
+ocd = subprocess.Popen([os.environ.get("OPENOCD", "openocd"), "-f", "fake.cfg", "-c", "gdb_port 3339",
+                        "-c", "init; halt; poll off"], stderr=open("openocd.log", "w"))
+try:
+    while True:
+        try: link = socket.create_connection(("127.0.0.1", 3339)); break
+        except OSError:
+            if ocd.poll() is not None: sys.exit(open("openocd.log").read())
+            time.sleep(0.1)
+    link.sendall(b"+"); time.sleep(0.5)
+    for packet in sys.argv[1:]:
+        before = len(open("chip.log").read())
+        link.sendall(b"$%s#%02x" % (packet.encode(), sum(packet.encode()) & 255))
+        print(f"{packet} -> {reply(link)}")
+        for line in open("chip.log").read()[before:].splitlines():
+            if not line.startswith("--"): print("   ", line)
+finally:
+    ocd.terminate(); chip.terminate(); ocd.wait(); chip.wait()
+```
+
+```bash title="layers.sh"
+#!/bin/bash
+# layers.sh: break one layer at a time and keep the Error lines and the Info lines about the attach
+try() {     # try NAME CFG COMMANDS
+    echo "== $1"
+    BREAK=$1 python3 fakechip.py 9824 chip.log > ready.txt & chip=$!
+    until grep -qs ready ready.txt; do sleep 0.1; done
+    "${OPENOCD:-openocd}" -f "$2" -c "$3; shutdown" > openocd.log 2>&1
+    echo "exit code $?"
+    grep -E '^(Error|Info : (JTAG tap|\[chip))' openocd.log | cut -c1-90
+    kill $chip 2>/dev/null; wait $chip 2>/dev/null; rm -f ready.txt
+}
+bp='init; halt; bp 0x08000128 2 hw'
+sed 's/-irlen 4/-irlen 5/' fake.cfg > irlen5.cfg
+try none fake.cfg "$bp"
+try tdo fake.cfg "$bp"
+try irlen irlen5.cfg "$bp"
+try power fake.cfg "$bp"
+try ap fake.cfg "$bp"
+try bus fake.cfg 'init; halt; mdw 0x50000000'
+try halt fake.cfg "$bp"
+try seven fake.cfg 'init; halt; for {set i 0} {$i < 7} {incr i} { bp [expr {0x08000100 + 8*$i}] 2 hw }'
+```
+
+</details>
+
+`BREAK=power python3 fakechip.py 9824`를 한 터미널에서, `openocd -d3 -f fake.cfg -c init`을 다른 터미널에서 실행하면 한 층만 골라 볼 수도 있습니다.
 
 ## 정리
 
-- JTAG는 TCK·TMS·TDI·TDO에 선택 신호 TRST를 더한 TAP 구조이고, TMS HIGH 다섯 클럭으로 리셋됩니다.
-- Arm JTAG-DP는 DPACC·APACC IR 명령으로 DP·AP 레지스터에 접근합니다.
-- SWD는 2선 패킷 프로토콜이며, JTAG에서 전환하려면 50사이클 HIGH, 0xE79E(LSB first), 다시 50사이클이 필요합니다.
-- SW-DP의 AP 읽기는 posted라 결과가 다음 전송이나 RDBUFF에서 돌아옵니다.
-- DHCSR이 halt의 중심이고, 레지스터는 DCRSR/DCRDR로 하나씩 읽습니다.
-- Cortex-M4 FPB는 명령 비교기 6개(full) 또는 2개(reduced), DWT는 비교기 1개 또는 4개입니다. 칩에서 FP_CTRL·DWT_CTRL을 읽어 확인합니다.
-- ITM은 Cortex-M0/M0+에 없습니다.
-- QEMU는 CoreSight 디버그 회로를 흉내 내지 않으므로, 이 장의 레지스터 동작은 실물 보드에서만 관찰됩니다.
+- 하드웨어 브레이크포인트 하나는 `FP_COMP0`에 주소를, `FP_CTRL`에 켜기 비트를 쓰는 일입니다. GDB, OpenOCD, 선, DP, AP는 그 쓰기를 전달하는 층입니다.
+- JTAG와 SWD는 전달 방법만 다릅니다. 칩 하나면 SWD, 체인이나 boundary scan이 필요하면 JTAG를 고릅니다.
+- AP 읽기의 결과는 다음 전송에서 옵니다. 직접 구현한다면 값을 아는 CPUID로 먼저 확인합니다.
+- 브레이크포인트와 워치포인트의 개수는 코어 이름이 아니라 그 칩의 `FP_CTRL`과 `DWT_CTRL`이 말해 줍니다.
+- 연결이 안 되면 마지막으로 성공한 줄을 찾습니다. IDCODE 뒤에 아무 오류 없이 끝나면 DP 전원이고, `-d3`로 확인합니다.
 
 ## 다음 장 예고
 
-Ch 3 — OpenOCD 깊이. Tcl 인터프리터, flash driver, target 정의 파일, custom 명령 작성.
+이 장에서는 OpenOCD를 결과만 내는 도구로 썼습니다. [3장](/blog/tools/debugging/embedded/chapter03-openocd)은 그 안을 봅니다. 설정 파일이 어떻게 DAP과 타깃을 만드는지, flash 굽기를 어떻게 스크립트로 묶는지를 다룹니다.
 
 ## 관련 항목
 
-- [Ch 1: RSP 프로토콜](/blog/tools/debugging/embedded/chapter01-rsp-protocol) — 위쪽 계층
-- [Ch 3: OpenOCD 깊이](/blog/tools/debugging/embedded/chapter03-openocd)
+- [Ch 1: RSP 프로토콜](/blog/tools/debugging/embedded/chapter01-rsp-protocol) — `Z1` 패킷의 형식과 실제 로그
+- [Modern Recipes 10-02: JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) — STM32를 SWD로 붙일 때의 점검 순서
 - [Performance Engineering: ARM DS·Lauterbach](/blog/embedded/performance-engineering/part5-06-arm-ds-lauterbach) — ETM 기록으로 늦은 순간 직전에 실행한 코드를 찾는 법
-- [Arm Debug Interface Architecture Specification ADIv5.0 to ADIv5.2 (IHI 0031G)](https://documentation-service.arm.com/static/622222b2e6f58973271ebc21) — DAP 명세
-- [Cortex-M4 Technical Reference Manual (DDI 0439B)](https://documentation-service.arm.com/static/5f19da2a20b7cf4bc524d99a) — FPB·DWT·ROM table
+- [Arm Debug Interface Architecture Specification ADIv5.0 to ADIv5.2 (IHI 0031G)](https://documentation-service.arm.com/static/622222b2e6f58973271ebc21) — JTAG-DP, SW-DP, MEM-AP
+- [Cortex-M4 Technical Reference Manual (DDI 0439B)](https://developer.arm.com/documentation/ddi0439/b/) — FPB·DWT 구성, ROM table
 - [ARMv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/latest/) — 디버그 레지스터 정의
-- [CMSIS 5.9.0 core_cm4.h](https://github.com/ARM-software/CMSIS_5/blob/5.9.0/CMSIS/Core/Include/core_cm4.h) — 레지스터 주소·비트
-- [CMSIS-DAP](https://arm-software.github.io/CMSIS-DAP/latest/)
+- [CMSIS 5.9.0 core_cm4.h](https://github.com/ARM-software/CMSIS_5/blob/5.9.0/CMSIS/Core/Include/core_cm4.h) — 레지스터 주소와 비트
+- [OpenOCD 0.12.0 cortex_m.c](https://github.com/openocd-org/openocd/blob/v0.12.0/src/target/cortex_m.c) — `cortex_m_set_breakpoint()`

@@ -41,7 +41,47 @@ function run(command, args, cwd) {
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error?.message };
 }
 
-function check(block, articlePath) {
+// Chapter 2: a Python stand-in for a chip that a real OpenOCD attaches to. The recorded
+// transcripts in the post must equal a fresh run. Set OPENOCD to a 0.12.0 binary.
+const bench = ['fakechip.py', 'fake.cfg', 'z1.py', 'layers.sh'];
+
+function outputBlocks(markdown) {
+    return [...markdown.matchAll(/^```text\n([\s\S]*?)^```$/gm)].map(match => match[1].trimEnd());
+}
+
+function checkBench(blocks, markdown) {
+    const openocd = process.env.OPENOCD;
+    if (!openocd) return { mode: 'openocd-bench', status: 'SKIPPED', output: 'OPENOCD is not set' };
+    const temp = mkdtempSync(join(tmpdir(), 'embedded-debug-bench-'));
+    try {
+        for (const name of bench) writeFileSync(join(temp, name), blocks.find(block => block.title === name).source);
+        const printed = outputBlocks(markdown);
+        const command = markdown.match(/^python3 z1\.py (.+)$/m);
+        assert(command, 'the z1.py command is missing from the post');
+        for (const [name, run_] of [['z1.py', ['python3', ['z1.py', ...command[1].split(' ')]]], ['layers.sh', ['bash', ['layers.sh']]]]) {
+            const result = spawnSync(run_[0], run_[1], { cwd: temp, encoding: 'utf8', timeout: 60000, env: { ...process.env, OPENOCD: openocd } });
+            assert.equal(result.status, 0, `${name}: ${result.stderr || result.error}`);
+            const actual = result.stdout.trimEnd().replace(/[ \t]+$/gm, '');
+            assert(printed.includes(actual), `${name}: the output in the post differs from this run:\n${actual}`);
+        }
+        return { mode: 'openocd-bench', status: 'PASS', output: 'z1.py and layers.sh print what the post shows' };
+    } finally {
+        rmSync(temp, { recursive: true, force: true });
+    }
+}
+
+function check(block, articlePath, markdown) {
+    if (block.language === 'python') {
+        const result = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "example", "exec")'], { encoding: 'utf8', input: block.source });
+        assert.equal(result.status, 0, `${block.title}: ${result.stderr || result.error}`);
+        return { mode: 'python-syntax', output: '' };
+    }
+    if (block.language === 'bash') {
+        const result = spawnSync('bash', ['-n'], { encoding: 'utf8', input: block.source });
+        assert.equal(result.status, 0, `${block.title}: ${result.stderr || result.error}`);
+        return { mode: 'bash-syntax', output: '' };
+    }
+    if (block.title === 'fake.cfg') return { mode: 'used-by-openocd-bench', output: '' };
     const temp = mkdtempSync(join(tmpdir(), 'embedded-debug-verify-'));
     try {
         if (block.language === 'js' || block.language === 'javascript') {
@@ -49,7 +89,10 @@ function check(block, articlePath) {
             writeFileSync(file, block.source);
             const result = run(process.execPath, [file], temp);
             assert.equal(result.status, 0, `${block.title}: ${result.stderr || result.error || result.stdout}`);
-            return { mode: 'node-execute', output: result.stdout.trim() };
+            const output = result.stdout.replace(/[ \t]+$/gm, '').trimEnd();
+            if (block.title === 'wire.mjs')
+                assert(outputBlocks(markdown).includes(output), `${block.title}: the output in the post differs from this run:\n${output}`);
+            return { mode: 'node-execute', output };
         }
         if (block.language === 'python' && block.title === 'cxl_event_path.py') {
             // Model tree: the OS owns errors, the device signalled, nobody records.
@@ -104,10 +147,18 @@ for (const inputPath of paths) {
     const article = { path: inputPath, namedExamples: [] };
     for (const block of blocks) {
         try {
-            article.namedExamples.push({ title: block.title, line: block.start, ...check(block, inputPath), status: 'PASS' });
+            article.namedExamples.push({ title: block.title, line: block.start, ...check(block, inputPath, markdown), status: 'PASS' });
         } catch (error) {
             failures++;
             article.namedExamples.push({ title: block.title, line: block.start, status: 'FAIL', error: error.message });
+        }
+    }
+    if (blocks.some(block => bench.includes(block.title))) {
+        try {
+            article.bench = checkBench(blocks, markdown);
+        } catch (error) {
+            failures++;
+            article.bench = { status: 'FAIL', error: error.message };
         }
     }
     if (!blocks.length) article.namedExamplesStatus = 'NO_NAMED_EXECUTABLE_BLOCK';
