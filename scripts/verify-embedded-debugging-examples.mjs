@@ -57,8 +57,13 @@ function check(block, articlePath) {
             const tracing = join(temp, 'sys/kernel/tracing/events/cxl');
             for (const dir of [join(host, 'mem0'), join(temp, 'sys/bus/cxl/devices'), join(temp, 'proc'), tracing]) mkdirSync(dir, { recursive: true });
             symlinkSync(join(host, 'mem0'), join(temp, 'sys/bus/cxl/devices/mem0'));
-            writeFileSync(join(temp, 'proc/interrupts'), ' 60: 3 0 ITS-PCIe-MSIX-0000:0d:00.0 0 Edge 0000:0d:00.0\n');
-            writeFileSync(join(tracing, 'enable'), '0\n');
+            // arm64 prints the hwirq number after the per-CPU counts: it must not be counted.
+            writeFileSync(join(temp, 'proc/interrupts'), '      CPU0 CPU1\n 60: 3 0 ITS-PCIe-MSIX-0000:0d:00.0 524291 Edge 0000:0d:00.0\n');
+            for (const event of ['cxl_general_media', 'cxl_dram', 'cxl_memory_module', 'cxl_generic_event']) {
+                mkdirSync(join(tracing, event));
+                writeFileSync(join(tracing, event, 'enable'), '0\n');
+            }
+            writeFileSync(join(temp, 'sys/kernel/tracing/tracing_on'), '1\n');
             const boot = join(temp, 'boot.txt');
             writeFileSync(boot, 'acpi ACPI0016:00: _OSC: OS now controls [CXLMemErrorReporting]\n');
             const file = join(temp, block.title);

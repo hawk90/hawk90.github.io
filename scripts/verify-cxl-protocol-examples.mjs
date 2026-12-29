@@ -27,7 +27,7 @@ assert.match(output,/Vendor=1e98 ID=0000 Rev=1 Len=56: CXL/);assert.match(output
 writeFileSync(join(work,'decoded.txt'),output);
 for(const [index,options,expected] of [[1,{cap:3},/CXLCap:\s+Cache\+ IO\+ Mem-/],[2,{control:6},/CXLCtl:\s+Cache- IO\+ Mem\+/],[3,{vendor:0x1234},/Vendor=1234 ID=0000/]]){const p=join(work,'variant'+index+'.dump');writeFileSync(p,fixture(options));const out=run(lspci,['-F',p,'-n','-vv']);assert.match(out,expected);if(index===3)assert.doesNotMatch(out,/PCIe DVSEC for CXL Devices/);}
 const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter08-cxl-mem.md','utf8');const match=article.match(/^```python title="hdm_path.py"\n([\s\S]*?)^```/m);assert.ok(match);const program=join(work,'hdm_path.py');writeFileSync(program,match[1]);
-const shown=[...article.matchAll(/```bash\npython3 hdm_path\.py ?([^\n]*)\n```\n\n```text\n([\s\S]*?)```/g)];assert.equal(shown.length,3);
+const shown=[...article.matchAll(/```bash\npython3 hdm_path\.py ?([^\n]*)\n```\n\n```text\n([\s\S]*?)```/g)];assert.equal(shown.length,4);
 const decode=args=>{const r=spawnSync('python3',['-I',program,...args.split(' ').filter(Boolean)],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout;};
 for(const [,args,text] of shown)assert.equal(decode(args),text,args);
 for(const [args,used,clash,past,plan] of [['bridge=512','2 of 2',4096,0,4096],['devways=1','2 of 2',0,4096,8191],['dev=512 bridge=512','2 of 2',0,0,4096],['swap','2 of 2',0,0,8192],['four','4 of 4',0,0,0]])assert.ok(decode(args).includes(`devices used ${used}; of 8192 chunks: clash ${clash}, past the end ${past}, off plan ${plan}\n`),args);

@@ -169,11 +169,30 @@ const shown=text=>assert(articles['part11-04-axi.md'].includes('```text\n'+text+
 run('iverilog',['-g2012','-s','tb','-o','regs','tb_regs.v','axil_regs.v']);
 shown(run('vvp',['-n','regs']).split('\n').filter(l=>/^0x/.test(l)).join('\n')+'\n');
 shown(run('bash',['run.sh']).split('\n').filter(l=>/^( |slave)/.test(l)).join('\n')+'\n');
+// axi_watch.v on a 4-beat burst: a missing WLAST is the master's fault, an idle bus is not stuck.
+put('tb_burst.v',`// 4-beat burst into a slave that answers after WLAST. +last=0 drops WLAST, +idle=1 sends nothing after it
+module tb;
+ reg clk=0,rstn=0;always #5 clk=~clk;reg awvalid=0,wvalid=0,bvalid=0;integer n=0,last=1,none=0,noresp=0;
+ wire wlast=last&&n==3;
+ axi_watch watch(clk,rstn,awvalid,1'b1,wvalid,1'b1,wlast,bvalid,1'b1);
+ always @(posedge clk) if(rstn&&!none) begin
+  if(wvalid&&wlast&&!noresp) bvalid<=1; else bvalid<=0;
+  if(awvalid) awvalid<=0;
+  if(wvalid) begin n<=n+1; if(n==3) wvalid<=0; end
+ end
+ initial begin if(!$value$plusargs("last=%d",last))last=1;if(!$value$plusargs("none=%d",none))none=0;if(!$value$plusargs("noresp=%d",noresp))noresp=0;
+  repeat(2)@(negedge clk);rstn=1;if(!none)begin awvalid=1;wvalid=1;end repeat(40)@(negedge clk);$finish(0);end
+endmodule
+`);
+run('iverilog',['-g2012','-s','tb','-o','burst','tb_burst.v','axi_watch.v']);
+assert.match(run('vvp',['-n','burst','+last=0']),/master sent 4 beats, none with WLAST/);
+assert.match(run('vvp',['-n','burst','+noresp=1']),/slave owes the response/);
+assert.doesNotMatch(run('vvp',['-n','burst','+none=1']),/stuck/);
 run('cc',['-std=c11','-O2','-Wall','-Wextra','-Werror','split_main.c','-o','split']);
 shown(['0x0ff0 64 256','0 4096 256','0 4096 16'].map(a=>run(join(work,'split'),a.split(' '))).join(''));
 run('cc',['-std=c11','-O2','-Wall','-Wextra','-Werror','ost_model.c','-o','ost']);shown(run(join(work,'ost'),[]));
 console.log('PASS host ASan/UBSan, channel TSan, AXI-Lite simulation/lint and checker negative control');
-const share='/private/tmp/recipes-linux-guest-20261129/share/axi-mailbox';mkdirSync(share,{recursive:true});
+const share=resolve(process.env.RECIPES_GUEST_SHARE??join(work,'share'));mkdirSync(share,{recursive:true});
 for(const f of ['split_burst.c','split-test.c','serial-test.c','serial.c','mbox_send.c','axil_regs.v','tb_axil.v'])copyFileSync(join(work,f),join(share,f));
 console.log('Evidence: '+work+'; guest fixtures: '+share);
 // Runtime Linux fixtures use the real kernel API. Their device behavior is explicitly synthetic.

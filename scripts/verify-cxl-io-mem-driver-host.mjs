@@ -92,7 +92,7 @@ int main(void){
 `;
 writeFileSync(join(lab,'hdm-host.c'),c);const b=spawnSync('clang',['-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',join(lab,'hdm-host.c'),'-o',join(lab,'hdm-host')],{encoding:'utf8'});assert.equal(b.status,0,b.stderr);const run=spawnSync(join(lab,'hdm-host'),[],{encoding:'utf8'});assert.equal(run.status,0,run.stderr);writeFileSync(join(lab,'hdm-host.log'),run.stdout);process.stdout.write(run.stdout);
 const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter08-cxl-mem.md','utf8');const match=article.match(/^```python title="hdm_path.py"\n([\s\S]*?)^```/m);assert.ok(match);const program=join(lab,'hdm_path.py');writeFileSync(program,match[1]);
-const shown=[...article.matchAll(/```bash\npython3 hdm_path\.py ?([^\n]*)\n```\n\n```text\n([\s\S]*?)```/g)];assert.equal(shown.length,3);
+const shown=[...article.matchAll(/```bash\npython3 hdm_path\.py ?([^\n]*)\n```\n\n```text\n([\s\S]*?)```/g)];assert.equal(shown.length,4);
 const decode=args=>{const r=spawnSync('python3',['-I',program,...args.split(' ').filter(Boolean)],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout;};
 for(const [,args,text] of shown)assert.equal(decode(args),text,args);
 for(const [args,used,clash,past,plan] of [['bridge=512','2 of 2',4096,0,4096],['devways=1','2 of 2',0,4096,8191],['dev=512 bridge=512','2 of 2',0,0,4096],['swap','2 of 2',0,0,8192],['four','4 of 4',0,0,0]])assert.ok(decode(args).includes(`devices used ${used}; of 8192 chunks: clash ${clash}, past the end ${past}, off plan ${plan}\n`),args);
