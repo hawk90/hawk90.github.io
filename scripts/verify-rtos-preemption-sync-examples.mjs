@@ -66,4 +66,13 @@ for(const [flag,second] of [[[],1],[['-DRESET_WOKEN'],0]]){
  r=spawnSync('./log-test',[],{cwd:rx,encoding:'utf8',timeout:60000});console.log(r.stdout+r.stderr);assert.equal(r.status,0);
  assert.match(r.stdout,new RegExp(`log_put_from_isr = 1, after stat_put_from_isr = ${second}\\nmade == received \\+ dropped, dropped > 0`));
 }
-console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Part 3-09 keeps woken and loses no record. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
+// Part 4-05: double return, stale return and the leak report of the buffer pool.
+for(const file of ['pool.c','pool-test.c'])writeFileSync(join(rx,file),block('part4-05-memory-pool.md',file.replace('.','\\.')));
+for(const leak of [0,1]){
+ let r=spawnSync('sh',['build.sh',`-DLEAK=${leak}`,'pool-test.c','-o','pool-test'],{cwd:rx,encoding:'utf8',timeout:120000});assert.equal(r.status,0,r.stderr);
+ r=spawnSync('./pool-test',[],{cwd:rx,encoding:'utf8',timeout:60000});console.log(r.stdout+r.stderr);assert.equal(r.status,0);
+ assert.match(r.stdout,/length 8, 0 other out: second return accepted, then 5 gets, 1 shared\nlength 4, 0 other out: second return refused , then 4 gets, 0 shared\nlength 4, 1 other out: second return accepted, then 4 gets, 1 shared\n/);
+ assert.match(r.stdout,/checked: return 1, again 0, a\+1 0, NULL 0\nchecked: late writes seen 1, ninth get NULL\nchecked: stale return while someone else holds it: 1\n/);
+ assert.match(r.stdout,leak?/free now 0, lowest 0\n(  block \d: parser, for \d+ ticks\n){8}/:/dropped 0 of 300, free now 8/);
+}
+console.log('PASS: one-shot C11 release/acquire publication; UART queue API compiles for ARM_CM4F; six preemption configurations behave as Part 1-04 says on the POSIX port. The queue length formula of Part 1-05 holds. Part 3-09 keeps woken and loses no record. Part 4-05 shows the double return and names the leaking stage. Hardware IRQ/PendSV/DMA/timing NOT RUN.');
