@@ -347,14 +347,14 @@ SCB_InvalidateDCache_by_Addr(buf, len);   // DMA가 쓴 뒤에: CPU가 오래된
 
 ## 보드 쪽 문제 — 계층별로
 
-프로브가 붙지 않거나 리셋이 이상할 때의 계층별 확인은 2장(Vref, 클럭 속도, `connect_assert_srst`)과 3장(OpenOCD 스캔 로그 읽기)에 정리했습니다. 여기서는 리셋 타이밍 옵션만 덧붙입니다. OpenOCD 매뉴얼 기준으로 `adapter srst pulse_width <ms>`는 nSRST를 건 뒤 풀기 전까지 최소 대기 시간, `adapter srst delay <ms>`는 nSRST를 푼 뒤 JTAG 동작을 시작하기 전 대기 시간이며, 매뉴얼은 리셋 버튼에 하드웨어 디바운싱이 있는 보드라면 후자가 필요할 것이라고 적습니다.
+프로브가 붙지 않을 때 어느 층에서 끊겼는지는 [2장의 표](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight#층마다-끊어-보기)로 찾습니다. Vref, 클록 속도, `connect_assert_srst`를 하나씩 확인하는 절차는 [Modern Recipes 10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)에 있습니다. 여기서는 리셋 타이밍 옵션만 덧붙입니다. OpenOCD 매뉴얼 기준으로 `adapter srst pulse_width <ms>`는 nSRST를 건 뒤 풀기 전까지 최소 대기 시간, `adapter srst delay <ms>`는 nSRST를 푼 뒤 JTAG 동작을 시작하기 전 대기 시간이며, 매뉴얼은 리셋 버튼에 하드웨어 디바운싱이 있는 보드라면 후자가 필요할 것이라고 적습니다.
 
 ## 부팅이 안 될 때 — 확인 순서
 
 앞 장들의 도구로 아래에서 위로 확인합니다. 각 단계는 다음 단계의 전제입니다.
 
-1. 타깃 전압이 보이는가 (프로브의 `Target voltage` 출력, 2장).
-2. IDCODE/DPIDR이 읽히는가 (OpenOCD 스캔 로그, 3장의 실패 예와 비교).
+1. 타깃 전압이 보이는가 (프로브의 `Target voltage` 출력, [Modern Recipes 10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)).
+2. IDCODE/DPIDR이 읽히는가 (OpenOCD 로그를 2장의 표와 비교).
 3. `dap info`로 ROM table이 읽히는가 (OpenOCD 매뉴얼: MEM-AP의 ROM table 표시).
 4. `reset halt` 뒤 PC가 벡터 테이블의 `Reset_Handler`인가 (5장 `fw.hex` 벡터 해독).
 5. step이 되는가, 멈추는 곳은 어디인가.
