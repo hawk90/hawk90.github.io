@@ -252,12 +252,20 @@ try {
   const uid = process.getuid();
   const systemdPattern = '|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F';
   const writable = fs.mkdtempSync(path.join(tmp, 'app-'));
-  const probe = ({ soft = 'unlimited', pattern = 'core', caught = '0', cwd = writable, shift = 0, handler = true }) => {
+  const probe = ({ soft = 'unlimited', pattern = 'core', caught = '0', cwd = writable, shift = 0, handler = true, suid = '0' }) => {
     const top = fs.mkdtempSync(path.join(tmp, 'proc-'));
     const proc = path.join(top, 'proc/700');
     fs.mkdirSync(proc, { recursive: true });
     fs.mkdirSync(path.join(top, 'proc/sys/kernel'), { recursive: true });
+    fs.mkdirSync(path.join(top, 'proc/sys/fs'), { recursive: true });
     fs.mkdirSync(path.join(top, 'usr/lib/systemd'), { recursive: true });
+    fs.writeFileSync(path.join(top, 'proc/sys/fs/suid_dumpable'), `${suid}\n`);
+    // host directories: one to write in, one hidden behind a parent that nobody else may enter
+    for (const [dir, mode] of [['open', 0o777], ['shut/open', 0o777]]) {
+      fs.mkdirSync(path.join(top, dir), { recursive: true });
+      fs.chmodSync(path.join(top, dir), mode);
+    }
+    fs.chmodSync(path.join(top, 'shut'), shift ? 0o700 : 0o755);
     fs.writeFileSync(path.join(proc, 'status'), `Name:\tapp\nUid:\t${Array(4).fill(uid + shift).join('\t')}\nGid:\t${Array(4).fill(process.getgid()).join('\t')}\nGroups:\t${process.getgid()} \nSigCgt:\t${caught.padStart(16, '0')}\n`);
     fs.writeFileSync(path.join(proc, 'limits'), `Limit                     Soft Limit           Hard Limit           Units     \nMax core file size        ${soft.padEnd(20)} unlimited            bytes     \n`);
     fs.writeFileSync(path.join(top, 'proc/sys/kernel/core_pattern'), `${pattern}\n`);
@@ -272,18 +280,25 @@ try {
     fs.chmodSync(wide, 0o777);
     const closed = fs.mkdtempSync(path.join(tmp, 'closed-'));
     fs.chmodSync(closed, 0o555);
+    const clear = 'no blocker found; kill it once on a test host to be sure';
     for (const [state, last] of [
-      [{}, 'nothing found that stops a core'],
+      [{}, clear],
       [{ soft: '0' }, 'no core: limit'],
       [{ cwd: '/' }, 'no core: directory'],
       [{ cwd: closed }, 'no core: directory'],
       [{ pattern: '/nowhere/core.%p' }, 'no core: directory'],
       [{ caught: '400' }, 'no core: signal'],
-      [{ caught: '800' }, 'nothing found that stops a core'],
+      [{ caught: '800' }, clear],
       [{ shift: 1, cwd: wide }, 'no core: dumpable'],
-      [{ pattern: systemdPattern, cwd: '/' }, 'nothing found that stops a core'],
+      [{ pattern: systemdPattern, cwd: '/' }, clear],
       [{ pattern: systemdPattern, soft: '0' }, 'no core: limit'],
       [{ pattern: systemdPattern, handler: false }, 'no core: handler'],
+      [{ pattern: '/shut/open/core.%p' }, clear],
+      [{ pattern: '/shut/open/core.%p', shift: 1 }, 'no core: dumpable, directory'],
+      [{ pattern: '/shut/open/core.%p', shift: 1, suid: '2' }, clear],
+      [{ pattern: systemdPattern, shift: 1, suid: '2' }, clear],
+      [{ pattern: systemdPattern, shift: 1 }, 'no core: dumpable'],
+      [{ shift: 1, suid: '2', cwd: wide }, 'no core: dumpable'],
     ]) {
       const outcome = probe(state);
       expect(outcome.last === last && outcome.status === (last.startsWith('no core') ? 1 : 0), `corecheck.py ${JSON.stringify(state)}: ${outcome.output}`);
@@ -292,7 +307,7 @@ try {
     const actual = [{ soft: '0', cwd: '/' }, { cwd: '/' }, {}].map((state) => probe(state).output.trimEnd()).join('\n')
       .replaceAll(writable, '/var/lib/app').replaceAll(`uid ${uid}`, 'uid 990');
     expect(printed === actual, `corecheck.py output in the post differs:\n${actual}`);
-    record('01', 'corecheck.py judged eleven made-up /proc states and reproduced the printed case; not run on a Linux host');
+    record('01', 'corecheck.py judged seventeen made-up /proc states and reproduced the printed case; not run on a Linux host');
   }
 
   expect(ch5.includes('실제 장치 대신 QEMU의 가상 CXL 장치를 썼습니다') && ch5.includes('일으켜 보지 못해 커널 소스로 예상한 것'), 'chapter05 runtime caveat missing');

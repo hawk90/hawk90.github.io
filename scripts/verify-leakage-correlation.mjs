@@ -30,6 +30,7 @@ try {
     copyFileSync(path.join(process.env.MCUBOOT_FIH, 'fault_injection_hardening.c'), path.join(dir, 'fault_injection_hardening.c'));
   }
   printed(run(python, ['leak.py', 'traces']));
+  printed(run(python, ['leak.py', 'fine']));                    // the slow part: about a minute
   const five = run(python, ['leak.py', 'ttest', '5000']), fifty = run(python, ['leak.py', 'ttest', '50000']);
   const cells = (text, name) => text.split('\n').find(line => line.startsWith(name.padEnd(16))).slice(16).trim().split(/\s+/);
   for (const name of ['none', 'noise', 'delay', 'shuffle', 'mask', 'mask-reg', 'broken setup']) {

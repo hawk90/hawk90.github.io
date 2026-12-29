@@ -146,7 +146,7 @@ proc program {args} {
 proc echo {args} { lappend ::events "echo:[join $args { }]" }
 `;
             const call = 'flash_verified firmware.elf';
-            const happy = `${wrapper}\n${block.source}\n${call}\nif {$::events ne {{program:firmware.elf verify} reset:run {echo:verified and running: firmware.elf}}} { puts stderr "unexpected call sequence: $::events"; exit 2 }\n`;
+            const happy = `${wrapper}\n${block.source}\n${call}\nif {$::events ne {{program:firmware.elf verify} reset:run {echo:verified, reset sent: firmware.elf}}} { puts stderr "unexpected call sequence: $::events"; exit 2 }\n`;
             let result = spawnSync('tclsh', ['-'], { cwd: temp, encoding: 'utf8', input: happy, timeout: 15000 });
             assert.equal(result.status, 0, `${block.title} success path: ${result.stderr || result.error || result.stdout}`);
             const failure = `${wrapper}\nset ::fail_program 1\n${block.source}\nif {![catch {${call}} message]} { puts stderr "expected program failure"; exit 3 }\nif {[lsearch -exact $::events reset:run] >= 0} { puts stderr "reset run followed failed program"; exit 4 }\n`;

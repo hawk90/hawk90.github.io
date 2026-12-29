@@ -45,7 +45,11 @@ try {
             runs++;
         }
     }
-    assert.ok(runs >= 9, `only ${runs} model runs found in the post`);
+    assert.ok(runs >= 10, `only ${runs} model runs found in the post`);
+    // Handing every frame over at once must let TC0 run past the guard band; one frame at a time must not.
+    const burst = run('python3', ['tsn_port.py', 'burst', '--ready', '5', '--stab', '24']);
+    assert.match(burst, /^frame by frame +TC0: +1 of 10 pass, +0 ns/m);
+    assert.match(burst, /^all at once +TC0: 10 of 10 pass, +93360 ns/m);
 
     for (const name of ['taprio-shifted.sh', 'etf-with-delay-margin.sh']) {
         const shell = block('bash', name);
@@ -55,7 +59,11 @@ try {
         assert.deepEqual(entries, [['02', 12000], ['01', 972000], ['00', 16000]], `${name}: schedule`);
         assert.match(shell, /stab overhead 24 taprio/);
         const delay = shell.match(/txtime-delay (\d+)/);
-        if (delay) assert.ok(Number(delay[1]) > Number(shell.match(/delta (\d+)/)[1]), `${name}: txtime-delay must exceed delta`);
+        if (delay) {
+            assert.ok(Number(delay[1]) > Number(shell.match(/delta (\d+)/)[1]), `${name}: txtime-delay must exceed delta`);
+            assert.ok(Number(shell.match(/base-time (\d+)/)[1]) >= 80000 + Number(delay[1]), `${name}: the window opens before ready + txtime-delay`);
+            assert.match(shell, /for class in 100:1 100:2;/, `${name}: every class needs ETF`);
+        }
     }
 
     const source = readFileSync(join(kernel, 'net/sched/sch_taprio.c'), 'utf8');
@@ -63,6 +71,9 @@ try {
         'TXTIME_ASSIST and FULL_OFFLOAD are mutually exclusive', "Changing 'flags' of a running schedule is not supported",
         "Specifying a 'clockid' is mandatory", 'txtime-delay can only be set when txtime-assist mode is enabled',
         'Multi-queue device is required']) assert.ok(source.includes(message), message);
+
+    assert.match(kernelFunction(source, 'static struct sk_buff *taprio_dequeue_from_txq('),
+        /if \(TXTIME_ASSIST_IS_ENABLED\(q->flags\)\)\s+goto skip_peek_checks;/);
 
     writeFileSync(join(work, 'start.c'), `#include <assert.h>
 #include <errno.h>
