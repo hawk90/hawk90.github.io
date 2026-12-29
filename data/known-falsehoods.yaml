@@ -200,8 +200,11 @@
   source: 'ndctl cxl/cxl.c command table'
   fixed_in: 2cd20c22
 
+# Only as a JSON key: the kernel's cxl_memory_module trace event does have fields
+# of these names (Linux v6.12 drivers/cxl/core/trace.h), so code that reads the
+# trace log may use them.
 - id: cxl-health-json-fields
-  pattern: '"(health_status|media_status)"|\bdirty_shutdown_count\b'
+  pattern: '"(health_status|media_status)"\s*:|\bdirty_shutdown_count\b'
   correction: 'cxl list -H 필드는 media_normal, life_used_percent, dirty_shutdowns 등'
   source: 'ndctl Documentation/cxl/cxl-list.txt (-H example)'
   fixed_in: 2cd20c22
