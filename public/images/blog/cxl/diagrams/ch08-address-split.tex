@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  up/.style={abs, font=\sffamily\small, minimum width=40mm, minimum height=10mm},
+  pick/.style={hi, minimum width=24mm, minimum height=10mm},
+  low/.style={imp, minimum width=40mm, minimum height=10mm},
+  dec/.style={cls, minimum width=46mm, minimum height=12mm, align=center}
+]
+\node[small, anchor=east] at (-2.6,0) {region 안의 위치\\[2pt]0x300};
+\node[up]   (a) at (0,0)     {bit 9 이상: 1};
+\node[pick] (b) at (3.5,0)   {bit 8: 1};
+\node[low]  (c) at (7.0,0)   {bit 7$\sim$0: 0x00};
+\node[dec] (hb) at (3.5,-2.6) {host bridge의 decoder\\[2pt]1번 포트를 고름};
+\draw[arr] (b) -- node[small, right] {길을 고르는 비트} (hb);
+\node[small, anchor=east] at (-2.6,-5.2) {mem1의 DPA\\[2pt]0x100};
+\node[up]  (d) at (1.4,-5.2) {bit 8 이상: 1};
+\node[low] (e) at (5.6,-5.2) {bit 7$\sim$0: 0x00};
+\draw[arr] (a.south) -- node[small, left] {한 칸 내려옴} (d.north);
+\draw[arr] (c.south) -- node[small, right] {그대로} (e.north);
+\node[small] at (3.5,-6.4) {장치의 decoder는 같은 비트를 빼고 이어 붙입니다};
+\end{tikzpicture}
+\end{document}
