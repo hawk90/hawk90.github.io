@@ -1,0 +1,48 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{patterns}
+\begin{document}
+\input{../../_design.tex}
+% 한 칸은 lock을 한 번 쥐는 시간. 설명용 예이며 측정값이 아님
+\begin{tikzpicture}[blog, x=1.5cm, y=0.62cm,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  hold/.style={fill=okfill, draw=okbord, line width=0.5pt},
+  gone/.style={fill=warnfill, draw=warnbord, line width=0.5pt},
+  spin/.style={draw=edgec, densely dotted, line width=0.9pt}
+]
+\newcommand{\rows}[1]{\foreach \n in {1,...,4} \node[t, anchor=east] at (-0.1,#1-\n+0.4) {스레드 \n};}
+\node[h] at (0,1.0) {순서대로 넘김(Ticket, MCS)};
+\rows{0}
+\draw[spin] (0,-1.6) -- (0.5,-1.6);
+\draw[spin] (0,-2.6) -- (6,-2.6);
+\draw[spin] (0,-3.6) -- (7,-3.6);
+\draw[spin] (2,-0.6) -- (7,-0.6);
+\draw[hold] (0,-0.95) rectangle (1,-0.25);
+\draw[gone] (0.5,-1.95) rectangle (5,-1.25); \node[t] at (2.75,-1.6) {CPU를 빼앗김. 그런데 다음 차례임};
+\draw[hold] (5,-1.95) rectangle (6,-1.25);
+\draw[hold] (6,-2.95) rectangle (7,-2.25);
+\node[t, fill=white, inner sep=1.5pt] at (3,-2.6) {lock은 비었지만 기다림};
+\node[h] at (0,-5.0) {실행 중인 쪽이 가져감(TAS, TTAS)};
+\rows{-6}
+\draw[spin] (0,-7.6) -- (0.5,-7.6);
+\draw[spin] (0,-8.6) -- (1,-8.6);
+\draw[spin] (0,-9.6) -- (2,-9.6);
+\draw[spin] (2,-6.6) -- (3,-6.6);
+\draw[spin] (3,-8.6) -- (4,-8.6);
+\draw[spin] (4,-9.6) -- (6,-9.6);
+\draw[hold] (0,-6.95) rectangle (1,-6.25);
+\draw[gone] (0.5,-7.95) rectangle (5,-7.25); \node[t] at (2.75,-7.6) {CPU를 빼앗김};
+\draw[hold] (1,-8.95) rectangle (2,-8.25);
+\draw[hold] (2,-9.95) rectangle (3,-9.25);
+\draw[hold] (3,-6.95) rectangle (4,-6.25);
+\draw[hold] (4,-8.95) rectangle (5,-8.25);
+\draw[hold] (5,-7.95) rectangle (6,-7.25);
+\draw[hold] (6,-9.95) rectangle (7,-9.25);
+\draw[hold] (0,-11.3) rectangle (0.4,-10.8); \node[t, anchor=west] at (0.45,-11.05) {lock을 쥐고 일함};
+\draw[spin] (2.6,-11.05) -- (3.1,-11.05); \node[t, anchor=west] at (3.15,-11.05) {돌면서 기다림};
+\end{tikzpicture}
+\end{document}
