@@ -268,7 +268,7 @@ translation unit이 다른 전역 객체끼리의 생성 순서는 C++ 표준이
 - startup이 `.init_array`를 돌지 않으면 C++ 전역 constructor는 실행되지 않고 경고도 없습니다.
 - 평균 대비 peak가 큰 워크로드는 *static + 작은 pool*로 절충합니다.
 
-다음 편은 [4-05 Memory Pool](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)에서 *fixed-size block allocator*를 다룹니다.
+다음 편은 [4-05 Memory Pool](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)에서는 고정 크기 block을 돌려 쓰면서 반납을 빠뜨리거나 두 번 한 곳을 찾습니다.
 
 ## 근거 자료
 

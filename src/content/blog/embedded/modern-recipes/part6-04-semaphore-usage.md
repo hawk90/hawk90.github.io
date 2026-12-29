@@ -383,7 +383,7 @@ pkt_count = xSemaphoreCreateCounting(64, 64);   /* starts with 64 phantom events
 ## 관련 항목
 
 - [PRTOS 1-07: Semaphore 개념 분해](/blog/embedded/rtos/practical-internals/part1-07-semaphore) — binary·counting의 기본 계약을 구분합니다.
-- [PRTOS 3-02: Semaphore 내부 구현 추적](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) — 큐를 재사용하는 semaphore 구현을 따라갑니다.
+- [PRTOS 3-02: Semaphore 내부 구현 추적](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) — 확인하고 잠드는 사이에 온 신호를 커널이 지키는 순서를 실행으로 확인합니다.
 - [6-05: Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) — 자원 보호에 필요한 소유권과 우선순위 상속을 다룹니다.
 - [6-06: Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) — 알림과 함께 데이터를 전달하는 방법을 다룹니다.
 - [6-07: Event Group 활용](/blog/embedded/modern-recipes/part6-07-event-group) — 여러 조건을 비트로 기다리는 방법을 다룹니다.

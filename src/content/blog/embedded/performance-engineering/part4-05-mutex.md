@@ -99,7 +99,7 @@ if (LLL_MUTEX_TRYLOCK (mutex) != 0) {
 
 spin 한도는 고정값이 아닙니다. mutex마다 지난번에 얼마나 spin했는지(`__spins`)를 1/8 가중 이동평균으로 기억하고, 그 두 배 + 10과 전역 상한 중 작은 값을 씁니다. 전역 상한은 tunable `glibc.pthread.mutex_spin_count`이고, [glibc 매뉴얼](https://sourceware.org/glibc/manual/latest/html_node/POSIX-Thread-Tunables.html)은 이것이 "커널을 불러 block하기 전에 spin할 최대 횟수"이며 `PTHREAD_MUTEX_ADAPTIVE_NP`로 초기화한 mutex에만 쓰인다고 적습니다. 게스트에서 `ld-linux-aarch64.so.1 --list-tunables`로 보면 `glibc.pthread.mutex_spin_count: 100 (min: 0, max: 32767)`이었습니다.
 
-효과를 재 봤습니다. [4-04](/blog/embedded/performance-engineering/part4-04-spinlock)의 `spinbench.c`에 `adaptive` 모드를 더해 4 thread, hold 약 0.1 µs로 돌리고 `perf stat -e syscalls:sys_enter_futex`로 시스템 콜을 셌습니다.
+효과를 재 봤습니다. [4-04](/blog/embedded/performance-engineering/part4-04-spinlock)의 처리량 표를 잰 프로그램에 `adaptive` 모드를 더해 4 thread, hold 약 0.1 µs로 돌리고 `perf stat -e syscalls:sys_enter_futex`로 시스템 콜을 셌습니다. 당시 프로그램은 남아 있지 않습니다. 4-04에 지금 실린 `spinbench.c`는 같은 조건을 재도록 새로 쓴 것이고 `adaptive` 모드는 없습니다.
 
 | Mutex | Mops/s | futex 시스템 콜 (80만 번 획득) |
 |---|---:|---:|
@@ -277,7 +277,7 @@ lock 순서를 정해 모든 코드가 같은 순서로 잡습니다. FreeRTOS�
 |------|-------------|---------|----------------|
 | Uncontended lock/unlock | ns/pair, type별 | `mutexcost.c` | CPU, OS/libc, mutex type, 5회 중앙값 |
 | Contended handoff | ns/handoff, context switch 수 | `ctxsw.c` + `perf stat` | 같은 CPU/다른 CPU 고정 |
-| Adaptive mutex | throughput, futex 시스템 콜 수 | `spinbench.c` + `perf stat` | thread 수, hold time, `mutex_spin_count` |
+| Adaptive mutex | throughput, futex 시스템 콜 수 | mutex를 adaptive로 바꾼 `spinbench.c` + `perf stat` | thread 수, hold time, `mutex_spin_count` |
 | PI mutex | high task 대기 시간 | `pidemo.c` | `SCHED_FIFO` 우선순위, CPU 고정, hold·medium 시간 |
 
 게스트 측정은 host에서 다른 작업과 CPU를 나눠 쓰는 vCPU 위에서 나왔습니다. 절대값보다 같은 표 안의 비교로 읽습니다.

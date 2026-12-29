@@ -220,7 +220,7 @@ uint64_t last_rx_get(void) {              /* task side */
 
 이 매크로가 모든 인터럽트를 막지는 않는다는 점을 확인해야 합니다. Cortex-M3 포트는 BASEPRI라는 레지스터에 `configMAX_SYSCALL_INTERRUPT_PRIORITY`를 써서, 우선순위 숫자가 거기에 정한 경계 이상인 인터럽트만 미룹니다. 이 글의 설정에서 경계는 5입니다. UART 인터럽트가 6이면 보호되지만 4로 올리면 critical section 한가운데에도 들어와 앞의 문제가 그대로 남습니다. 이 범위 밖의 ISR에서는 FreeRTOS API도 부르지 못합니다.
 
-> ⚠️ `configMAX_SYSCALL_INTERRUPT_PRIORITY`에는 경계 숫자를 레지스터의 상위 bit 자리로 옮겨 넣습니다. 옮기는 자리 수는 `8 − 우선순위 bit 수`입니다. 우선순위 bit가 3개인 이 글의 설정은 `5<<5`이고, 4개인 STM32F4라면 `5<<4`입니다. `5<<5`를 STM32F4에 그대로 옮기면 경계가 10이 되어 5–9번 인터럽트가 critical section에 들어옵니다. BASEPRI에 직접 쓸 때는 이미 옮긴 값이므로 다시 shift하지 않습니다.
+> ⚠️ `configMAX_SYSCALL_INTERRUPT_PRIORITY`에는 경계 숫자를 레지스터의 상위 bit 자리로 옮겨 넣습니다. 옮기는 자리 수는 `8 − 우선순위 bit 수`입니다. 이 글은 MPS2 보드의 CMSIS 헤더를 따라 우선순위 bit를 3개로 보고 `5<<5`로 두었습니다(QEMU의 `mps2-an385`는 8개를 모두 구현합니다). 4개인 STM32F4라면 `5<<4`입니다. `5<<5`를 STM32F4에 그대로 옮기면 경계가 10이 되어 5–9번 인터럽트가 critical section에 들어옵니다. BASEPRI에 직접 쓸 때는 이미 옮긴 값이므로 다시 shift하지 않습니다.
 
 RTOS가 없거나 그 범위 밖의 인터럽트까지 막아야 하면 PRIMASK로 우선순위를 바꿀 수 있는 인터럽트를 모두 막습니다. 아래 함수는 이전 상태를 저장했다가 되돌립니다. 이미 막힌 상태에서 불렸을 때 나가면서 풀어 버리지 않기 위해서입니다. `last_rx_get_bare()`는 앞의 `last_rx_get()`을 이 함수로 바꿔 쓴 것입니다.
 
@@ -329,5 +329,5 @@ task가 처리하는 동안 byte가 여러 개 들어와도 알림은 다음 `ul
 
 - [6-10: Priority Inversion 진단·예방](/blog/embedded/modern-recipes/part6-10-priority-inversion) — mutex를 ISR에서 쓸 수 없는 이유인 우선순위 상속을 실제 사고와 함께 봅니다.
 - [9-01: Lock-Free Ring Buffer 구현](/blog/embedded/modern-recipes/part9-01-lock-free-ring) — 이 글의 ring을 멀티코어로 옮기거나 여러 byte를 한 번에 넣을 때 필요합니다.
-- [PRTOS 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — 인터럽트 우선순위 설정과 지연을 커널 쪽에서 설명합니다.
+- [PRTOS 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — 바이트를 ISR과 queue 가운데 어디서 잃는지 가르고, queue 길이와 인터럽트 우선순위를 정합니다.
 - [Arm DDI 0403E.e: Armv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/ee) — A3.5.3이 한 번에 끝나는 접근과 `ldrd`·`strd`의 예외 처리를 정합니다.

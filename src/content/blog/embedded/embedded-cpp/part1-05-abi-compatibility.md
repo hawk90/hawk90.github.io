@@ -590,9 +590,9 @@ ld: symbol(s) not found for architecture arm64
 ## 관련 항목
 
 - [Part 1-03: 런타임 요구사항](/blog/embedded/embedded-cpp/part1-03-runtime-requirements) — C++ runtime이 C와 통신
-- [Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) — startup은 C, application은 C++
+- [Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) — 전역 객체의 생성자를 부르는 것과 그 순서가 바뀌는 경우
 - [Part 5-03: Peripheral 추상화](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) — C HAL을 C++ class로 wrap
 
 ## 다음 글
 
-[Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) — 부트부터 `main`까지의 흐름을 다룹니다. `__libc_init_array`와 C++ static 객체 초기화의 정확한 시점이 핵심입니다.
+[Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) — 소스를 라이브러리로 옮기거나 LTO를 켰을 때 전역 객체 하나가 0이 되는 버그를 따라갑니다. 생성자가 불리는 순서를 ELF에서 읽고, 순서에 기대지 않게 고칩니다.

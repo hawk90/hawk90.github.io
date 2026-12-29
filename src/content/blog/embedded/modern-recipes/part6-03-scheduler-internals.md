@@ -202,7 +202,7 @@ void task_rx(void *arg) {
 
 마지막 줄은 이 방법의 한계입니다. `irq_at`은 인터럽트 함수가 시작한 뒤에 적으므로 그 전의 지연은 보이지 않습니다. 핀과 로직 분석기로 전체 구간을 재는 방법과 QEMU에서 잰 예는 [PRTOS 2-10](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency)에 있습니다.
 
-전환 자체에 드는 시간은 저장할 레지스터 수와 칩에 따라 다릅니다. `ARM_CM3` port에서는 하드웨어가 레지스터 8개를, PendSV가 r4–r11 8개를 저장합니다. 자세한 순서와 비용은 [PRTOS 2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch)가 다룹니다.
+전환 자체에 드는 시간은 저장할 레지스터 수와 칩에 따라 다릅니다. `ARM_CM3` port에서는 하드웨어가 레지스터 8개를, PendSV가 r4–r11 8개를 저장합니다. 저장하는 순서는 [PRTOS 2-05](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context)가, 스택에 드는 크기와 전환 횟수로 따진 부담은 [PRTOS 2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch)가 다룹니다.
 
 ## tick을 더 자주 돌리면 나아질까
 

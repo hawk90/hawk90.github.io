@@ -195,7 +195,7 @@ if (bits & BIT_X) {
 - **xEventGroupSync**는 barrier 역할을 합니다. 다중 task rendezvous에 적합합니다.
 - ISR에서의 set은 timer daemon에 defer되고, ISR 안에서는 아직 bit가 켜지지 않습니다.
 
-다음 [3-09](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api)는 **ISR-safe API**, 즉 *FromISR* 함수군의 내부 구현입니다.
+다음 [3-09](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api)에서는 `FromISR` 함수가 따로 있는 까닭을 보고, 인터럽트에서도 부를 수 있는 자기 함수를 만듭니다.
 
 ## 근거 자료
 

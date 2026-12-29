@@ -176,7 +176,7 @@ flash 숫자는 링크 옵션만 바꿔도 크게 달라집니다. 위 빌드는
 
 쓰는 API가 늘면 커지므로 자기 프로젝트의 옵션으로 직접 비교합니다. 이 예에서는 쓰지 않는 함수를 빼는 것만으로 절반 넘게 줄었습니다. flash가 모자라 RTOS를 포기하기 전에 이 옵션을 켰는지 먼저 봅니다. 소스가 놓인 경로도 크기를 바꿉니다. `configASSERT`가 `__FILE__`로 파일 경로를 문자열로 넣기 때문입니다. 검증 스크립트는 `-fmacro-prefix-map`으로 이 경로를 고정해 어디서 빌드해도 같은 크기가 나오게 합니다. 이 옵션 없이 경로 길이만 바꿔 보면 첫 줄의 빌드가 15,868 B에서 16,256 B까지 달라졌습니다.
 
-CPU 시간도 듭니다. 이 설정에서는 tick 인터럽트가 1초에 1,000번 실행됩니다. task를 바꿀 때는 레지스터 16개를 저장하고 다음 task의 것을 꺼냅니다. 이 글에서는 그 시간을 재지 않았습니다. 전환의 순서와 비용은 [PRTOS 2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch)에 있습니다.
+CPU 시간도 듭니다. 이 설정에서는 tick 인터럽트가 1초에 1,000번 실행됩니다. task를 바꿀 때는 레지스터 16개를 저장하고 다음 task의 것을 꺼냅니다. 이 글에서는 그 시간을 재지 않았습니다. 전환할 때 저장하는 것과 1초에 바꾸는 횟수로 부담을 계산하는 법은 [PRTOS 2-04](/blog/embedded/rtos/practical-internals/part2-04-context-switch)에 있습니다.
 
 <details>
 <summary>rtos4.c, superloop.c와 빌드·실행 방법</summary>

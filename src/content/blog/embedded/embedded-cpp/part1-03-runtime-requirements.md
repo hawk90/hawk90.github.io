@@ -412,7 +412,7 @@ $ ./run.sh none heap.cpp
 heap.cpp:(.text._Z10make_framev+0x6): undefined reference to `operator new(unsigned int)'
 ```
 
-동적 할당을 금지한 프로젝트라면 이 오류가 오히려 검사 도구가 됩니다. 누군가 `new`를 쓰면 빌드가 실패하기 때문입니다. 가상 소멸자가 있는 클래스는 `new`를 쓰지 않아도 `operator delete`를 요구하므로, 그때는 멈추는 `operator delete`만 정의합니다([Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis#워크플로-4--vtable-크기-추적)).
+동적 할당을 금지한 프로젝트라면 이 오류가 오히려 검사 도구가 됩니다. 누군가 `new`를 쓰면 빌드가 실패하기 때문입니다. 가상 소멸자가 있는 클래스는 `new`를 쓰지 않아도 `operator delete`를 요구하므로, 그때는 소멸자를 `protected`이고 가상이 아니게 두거나([Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis#워크플로-4--vtable-크기-추적)), 멈추는 `operator delete`를 정의합니다([아래](#최소-c-런타임--직접-제공)).
 
 힙을 쓴다면 메모리가 모자랄 때가 문제입니다. 아래 프로그램은 RAM이 128 KB인 보드에서 1 KB짜리 `Frame`을 200개 요청합니다.
 
@@ -733,7 +733,7 @@ done
 
 Flash에서 부팅하는 MCU에는 `.data` 복사가 더 필요합니다. 그래서 칩 회사의 startup은 crt0 대신 자체 `Reset_Handler`에서 `.data` 복사와 `.bss` 정리를 하고 `__libc_init_array()`와 `main()`을 부릅니다. 예를 들어 [Modern Recipes 3-06](/blog/embedded/modern-recipes/part3-06-startup-code)에서 본 ST의 startup은 `__libc_init_array()`와 `main()`만 부르므로 2번과 5번이 없습니다.
 
-순서에서 지킬 점은 하나입니다. `.data` 복사와 `.bss` 정리 전에는 전역 변수를 읽지 않습니다. 3번 전에 막히는 것은 전역 객체뿐이고, 함수 안의 지역 객체는 선언한 줄에서 생성됩니다. 따라서 생성자가 기대는 메모리와 하드웨어가 준비됐다면 startup 안에서도 지역 객체를 쓸 수 있습니다. startup을 줄 단위로 읽는 일은 [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code)에서 합니다.
+순서에서 지킬 점은 하나입니다. `.data` 복사와 `.bss` 정리 전에는 전역 변수를 읽지 않습니다. 3번 전에 막히는 것은 전역 객체뿐이고, 함수 안의 지역 객체는 선언한 줄에서 생성됩니다. 따라서 생성자가 기대는 메모리와 하드웨어가 준비됐다면 startup 안에서도 지역 객체를 쓸 수 있습니다. startup을 줄 단위로 읽는 일은 [Modern Recipes 3-06](/blog/embedded/modern-recipes/part3-06-startup-code)에서, 여러 파일의 생성자가 불리는 순서는 [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code)에서 다룹니다.
 
 ## 보드 포트 함수 — 실패도 약속대로 알립니다
 

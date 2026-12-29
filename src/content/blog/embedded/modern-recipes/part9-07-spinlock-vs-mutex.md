@@ -364,5 +364,5 @@ done
 ## 관련 항목
 
 - [6-05 FreeRTOS mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage)에서는 잠금 대기 실패와 장치 전송 실패를 구분합니다.
-- [성능 엔지니어링의 스핀락 분석](/blog/embedded/performance-engineering/part4-04-spinlock)은 임계 구역 밖의 일까지 바꿔 문맥 전환 비용과 처리량을 비교합니다.
+- [성능 엔지니어링의 스핀락 분석](/blog/embedded/performance-engineering/part4-04-spinlock)은 처리량을 잠금이 일한 비율로 바꿔 읽고, 순서를 지키는 잠금이 무너지는 까닭을 모델로 보여 줍니다.
 - [mutex 성능 분석](/blog/embedded/performance-engineering/part4-05-mutex)에서는 Linux 스레드 세 개로 우선순위 상속 전후의 대기 시간을 측정합니다.

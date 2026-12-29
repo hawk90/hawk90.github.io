@@ -101,11 +101,11 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
-| 1-01 | [RTOS가 필요한 이유](/blog/embedded/rtos/practical-internals/part1-01-why-rtos) | 슈퍼루프의 한계, 실시간 요구사항 |
+| 1-01 | [RTOS가 필요한 이유](/blog/embedded/rtos/practical-internals/part1-01-why-rtos) | 슈퍼루프의 최악 응답 시간, RTOS가 필요한 때 |
 | 1-02 | [Task와 Thread 개념](/blog/embedded/rtos/practical-internals/part1-02-task-thread) | TCB, 상태 머신, 생명 주기 |
 | 1-03 | [스케줄링 알고리즘](/blog/embedded/rtos/practical-internals/part1-03-scheduling-algorithms) | 우선순위를 주는 순서, 마감을 지키는지 계산(RTA), EDF와 비교 |
 | 1-04 | [Preemption과 Cooperation](/blog/embedded/rtos/practical-internals/part1-04-preemption) | 선점형 vs 협력형, trade-off |
-| 1-05 | [인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) | ISR context, deferred processing |
+| 1-05 | [인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) | 바이트를 잃는 두 자리, 큐 길이, 인터럽트 우선순위 |
 | 1-06 | [동기화 기초](/blog/embedded/rtos/practical-internals/part1-06-sync-basics) | Critical section, mutual exclusion |
 | 1-07 | [Semaphore 개념](/blog/embedded/rtos/practical-internals/part1-07-semaphore) | Counting, binary, 사용 패턴 |
 | 1-08 | [Mutex 개념](/blog/embedded/rtos/practical-internals/part1-08-mutex) | Ownership, recursive, priority inheritance |
@@ -121,7 +121,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 2-01 | [Ready List 자료구조](/blog/embedded/rtos/practical-internals/part2-01-ready-list) | 연결 리스트·비트맵·O(1) 선택 |
 | 2-02 | [Blocked List 자료구조](/blog/embedded/rtos/practical-internals/part2-02-blocked-list) | 깨어날 시각 순 정렬·tick wraparound |
 | 2-03 | [Scheduler 알고리즘 구현](/blog/embedded/rtos/practical-internals/part2-03-scheduler-algorithm) | 다음 태스크를 고르는 코드 |
-| 2-04 | [Context Switch 원리](/blog/embedded/rtos/practical-internals/part2-04-context-switch) | 레지스터 저장/복원, 스택 프레임 |
+| 2-04 | [Context Switch 원리](/blog/embedded/rtos/practical-internals/part2-04-context-switch) | 저장하는 레지스터와 태스크 스택 크기 |
 | 2-05 | [ARM Cortex-M Context Switch](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context) | PendSV, 어셈블리 분석 |
 | 2-06 | [ARMv7-A Context Switch](/blog/embedded/rtos/practical-internals/part2-06-cortex-a-context) | AArch32 모드, SVC, banked register |
 | 2-07 | [RISC-V Context Switch](/blog/embedded/rtos/practical-internals/part2-07-riscv-context) | ECALL, mret, CSR |
@@ -137,14 +137,14 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
 | 3-01 | [Critical Section 구현](/blog/embedded/rtos/practical-internals/part3-01-critical-section) | 누구를 막는지로 고르기, BASEPRI, 막는 시간 |
-| 3-02 | [Semaphore 내부 구현](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) | 대기 큐, 카운터 관리 |
+| 3-02 | [Semaphore 내부 구현](/blog/embedded/rtos/practical-internals/part3-02-semaphore-impl) | 확인과 잠들기 사이에 온 신호 |
 | 3-03 | [Mutex 내부 구현](/blog/embedded/rtos/practical-internals/part3-03-mutex-impl) | Owner tracking, recursion |
 | 3-04 | [Priority Inversion 문제](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) | 원인, 사례, Mars Pathfinder |
 | 3-05 | [Priority Inheritance 구현](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) | 상속·복원 시점·여러 mutex |
 | 3-06 | [Priority Ceiling Protocol](/blog/embedded/rtos/practical-internals/part3-06-priority-ceiling) | original·immediate ceiling |
 | 3-07 | [큐 내부 구현](/blog/embedded/rtos/practical-internals/part3-07-queue-impl) | ring 위치, 대기 목록, 멈춘 큐 읽기 |
 | 3-08 | [Event Group 구현](/blog/embedded/rtos/practical-internals/part3-08-event-group) | 비트 플래그, AND/OR 대기 |
-| 3-09 | [ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) | FromISR 패턴, 지연 처리 |
+| 3-09 | [ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) | 태스크와 인터럽트가 함께 부르는 자기 함수 |
 | 3-10 | [데드락 탐지와 회피](/blog/embedded/rtos/practical-internals/part3-10-deadlock) | wait-for graph·lock ordering·timeout |
 | 3-11 | [Stream Buffer와 Message Buffer](/blog/embedded/rtos/practical-internals/part3-11-stream-message-buffer) | 바이트 흐름·메시지 경계·단일 writer/reader |
 
@@ -158,7 +158,7 @@ Eclipse ThreadX와 개발이 끝난 Mbed OS는 2026년 12월의 최신 버전끼
 | 4-02 | [FreeRTOS heap_1~5 분석](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap) | 구현 다섯 가지의 차이와 고르는 기준 |
 | 4-03 | [TLSF 알고리즘](/blog/embedded/rtos/practical-internals/part4-03-tlsf) | Two-Level Segregated Fit |
 | 4-04 | [정적 메모리 할당](/blog/embedded/rtos/practical-internals/part4-04-static-allocation) | Static allocation 패턴 |
-| 4-05 | [메모리 풀 구현](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | Fixed-size block allocator |
+| 4-05 | [메모리 풀 구현](/blog/embedded/rtos/practical-internals/part4-05-memory-pool) | 누수와 이중 반납 찾기, block 수 |
 | 4-06 | [스택 오버플로 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) | Canary, MPU 활용 |
 | 4-07 | [SMP RTOS 설계](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos) | 멀티코어, 로드 밸런싱 |
 | 4-08 | [Spinlock과 SMP 동기화](/blog/embedded/rtos/practical-internals/part4-08-spinlock-smp) | LDREX/STREX, EXTEXCLALL, WFE/SEV, ticket lock·MCS |

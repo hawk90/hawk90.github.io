@@ -166,7 +166,7 @@ free heap이 0으로 찍힌 것은 heap이 비어서가 아니라, heap_4가 첫
 
 고정 크기 block을 재사용하면 같은 pool 안에서는 위의 1000/96 실행 같은 external fragmentation이 생기지 않습니다. 모든 칸이 같은 크기라 어느 칸이 비어도 다음 요청을 담을 수 있기 때문입니다. 할당은 free list의 첫 칸을 꺼내는 일이라 빈 칸이 몇 개든 비용이 같습니다.
 
-반면 요청보다 큰 block을 쓰는 낭비, 크기별로 따로 잡아 둔 용량, 고갈은 남습니다. [4-05](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)에서 정상·고갈·잘못된 반환 검사를 다룹니다.
+반면 요청보다 큰 block을 쓰는 낭비, 크기별로 따로 잡아 둔 용량, 고갈은 남습니다. [4-05](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)에서 반납을 빠뜨리거나 두 번 한 곳을 찾고 block 수를 정합니다.
 
 ## Bounded Allocator — TLSF와 Buddy
 
