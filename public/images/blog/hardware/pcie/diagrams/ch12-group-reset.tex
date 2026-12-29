@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  box/.style={cls, minimum width=34mm, minimum height=12mm, align=center},
+  give/.style={hi, minimum width=34mm, minimum height=12mm, align=center},
+  grp/.style={draw=mutec, dashed, rounded corners=3pt, inner sep=5mm}
+]
+\node[box]  (port) at (0,0)    {switch port\\[2pt]05:00.0};
+\node[give] (edu)  at (0,-3)   {edu\\[2pt]06:00.0};
+\draw[arr] (port) -- node[small, right] {reset은 여기서} (edu);
+\node[grp, fit=(port)(edu)] (g6) {};
+\node[small, above=1mm of g6] {group 6};
+
+\node[box]  (pf)  at (9,0)     {igb PF\\[2pt]03:00.0};
+\node[give] (vf0) at (6.4,-3)  {VF\\[2pt]03:10.0};
+\node[give] (vf1) at (11.6,-3) {VF\\[2pt]03:10.2};
+\draw[arr] (pf) -- (vf0);
+\draw[arr] (pf) -- (vf1);
+\node[grp, fit=(pf)]  (g12) {};
+\node[small, above=1mm of g12] {group 12};
+\node[grp, fit=(vf0)] (g13) {};
+\node[small, below=1mm of g13] {group 13, 혼자 reset};
+\node[grp, fit=(vf1)] (g14) {};
+\node[small, below=1mm of g14] {group 14, 혼자 reset};
+\end{tikzpicture}
+\end{document}
