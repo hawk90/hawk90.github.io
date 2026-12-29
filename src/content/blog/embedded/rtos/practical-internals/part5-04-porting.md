@@ -178,7 +178,7 @@ ASSERT FAIL pxVectorTable[ portVECTOR_INDEX_SVC ] == vPortSVCHandler at ../src/f
 
 칩 회사의 코드에 같은 이름의 함수가 이미 있으면 중복 정의 오류가 나므로 그쪽을 지웁니다. table을 직접 쓴다면 포트의 이름을 그대로 넣습니다. 꼭 거쳐 가야 한다면 `configCHECK_HANDLER_INSTALLATION`을 0으로 둡니다([소스의 설명](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM4F/port.c#L310-L343)). SysTick은 검사하지 않으므로 빠뜨리면 시험 3이 끝나지 않습니다.
 
-**우선순위 bit 수.** `configPRIO_BITS`는 칩이 구현한 bit 수이고, `configMAX_SYSCALL_INTERRUPT_PRIORITY`는 그 위쪽 bit에 맞춰 적습니다. 3 bit인 `mps2-an386`에서는 `2 << 5`로 두었습니다. 맞지 않으면 같은 함수의 다음 검사에 걸립니다([3-09](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api)).
+**우선순위 bit 수.** `configPRIO_BITS`는 칩이 구현한 bit 수이고, `configMAX_SYSCALL_INTERRUPT_PRIORITY`는 그 위쪽 bit에 맞춰 적습니다. MPS2 보드의 CMSIS 헤더는 3 bit로 정하므로 `2 << 5`로 두었습니다. QEMU의 `mps2-an386`은 [8 bit를 모두 구현해서](https://github.com/qemu/qemu/blob/v11.1.3/hw/intc/armv7m_nvic.c#L2736-L2741) 이 값을 잘못 밀어도 대부분 그냥 지나갑니다. 칩에서는 구현되지 않은 bit가 켜져 있으면 같은 함수의 다음 검사에 걸립니다. 그러나 4 bit 칩에 `2 << 5`를 적는 것처럼 bit 수를 적게 잡은 실수는 걸리지 않고 경계만 달라집니다. 헤더의 `__NVIC_PRIO_BITS`와 맞춰 봅니다([2-05](/blog/embedded/rtos/practical-internals/part2-05-cortex-m-context#basepri에는-밀어-넣은-값을-씁니다)).
 
 **startup.** `.data`를 복사하지 않거나 `.bss`를 지우지 않으면 커널의 전역 변수가 쓰레기 값에서 시작합니다. 커널을 부르기 전에 초깃값이 있는 전역 변수 하나와 없는 하나를 읽어 확인합니다. linker script에는 칩의 flash와 RAM 주소를 적습니다. `mps2` 보드에서는 0x0과 0x20000000이고, table의 첫 칸은 RAM의 끝입니다.
 

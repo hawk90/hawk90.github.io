@@ -226,7 +226,7 @@ checksum wrong: Linux drops the whole table
 
 CDAT의 150 ns와 16 GB/s는 장치가 **스스로 적어 낸** 값입니다. QEMU에서는 소스에 적힌 상수이고, 실제 장치에서는 제조사가 넣은 값입니다. 장치 안쪽만의 값이라 CPU에서 재면 링크와 switch를 지나는 시간이 더 붙습니다. Linux는 이 값에 [경로의 값을 합쳐](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/cdat.c#L211-L223) 메모리의 성능을 추정합니다.
 
-그래도 틀리면 영향이 있습니다. 운영체제가 어느 메모리를 빠른 쪽으로 볼지 정하는 재료이기 때문입니다. 값이 `0`이나 `0xffff`이면 커널은 모르는 값으로 보고 0으로 바꿉니다. 실제 성능은 [Ch 15](/blog/embedded/hardware/cxl/chapter15-ras-performance)처럼 직접 잽니다.
+그래도 틀리면 영향이 있습니다. 운영체제가 어느 메모리를 빠른 쪽으로 볼지 정하는 재료이기 때문입니다. 값이 `0`이나 `0xffff`이면 커널은 모르는 값으로 보고 0으로 바꿉니다. 실제 성능은 [Embedded Performance Engineering 3-12](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)의 방법으로 직접 잽니다.
 
 ## 메일박스가 답하지 않을 때
 

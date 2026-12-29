@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+ txt/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+ box/.style={draw=clibord, fill=clifill, rounded corners=2pt, line width=0.5pt, minimum width=20mm, minimum height=12mm, font=\sffamily\footnotesize, align=center},
+ go/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.7pt},
+ irq/.style={-{Stealth[length=2.2mm]}, draw=conbord, line width=0.9pt}]
+\foreach \i/\t in {0/{count\\[2pt]확인},1/{스케줄러 정지\\[2pt]큐 잠금},2/{count\\[2pt]재확인},3/{줄 서기},4/{잠금 풀기},5/{스케줄러\\[2pt]재개}}
+  \node[box] (b\i) at (\i*2.9,0) {\t};
+\foreach \i [evaluate=\i as \j using int(\i+1)] in {0,...,4} \draw[go] (b\i) -- (b\j);
+\foreach \i/\n in {0/①,1/②,2/③,3/④,4/⑤} {
+  \draw[irq] (\i*2.9+1.45,1.35) -- (\i*2.9+1.45,0.12);
+  \node[txt, text=conbord, anchor=south] at (\i*2.9+1.45,1.35) {\n};}
+\node[txt, text=conbord, anchor=east] at (0.9,1.6) {인터럽트의 give};
+\def\grp#1#2#3{\draw[draw=mutec, line width=0.6pt] (#1,-0.95) -- (#1,-1.15) -- (#2,-1.15) -- (#2,-0.95);
+ \node[txt, anchor=north] at ({(#1+#2)/2},-1.25) {#3};}
+\grp{1.0}{4.9}{재확인이 늘어난 count를 봄}
+\grp{6.8}{10.7}{잠금을 풀면서 깨움}
+\grp{12.1}{14.0}{ISR이 직접 깨움}
+\end{tikzpicture}
+\end{document}

@@ -355,7 +355,7 @@ Memory region         Used Size  Region Size  %age Used
 
 ### 1. `.init_array`에 `KEEP` 없음
 
-`--gc-sections`가 `.init_array`를 지웁니다. [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code#init_array-섹션이-flash에-있는지)의 QEMU 실험에서 `KEEP`만 지웠더니 링크는 경고 없이 성공했고 생성자가 하나도 돌지 않았습니다.
+`--gc-sections`가 `.init_array`를 지웁니다. [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code#init_array-섹션이-flash에-있는지)에서 `KEEP`만 지우고 링크했더니 경고 없이 성공했고, ELF에서 `.init_array`의 내용과 두 생성자가 모두 사라졌습니다. 부를 함수가 없으므로 생성자는 하나도 돌지 않습니다.
 
 ### 2. `AT >FLASH` 누락
 

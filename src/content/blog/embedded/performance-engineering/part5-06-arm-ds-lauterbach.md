@@ -220,4 +220,4 @@ ETM이 없거나 핀이 나오지 않은 보드도 많습니다. 다음 글에�
 
 - [5-07: Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling) — trace 장비 없이 재는 방법
 - [3-05: Interrupt Latency](/blog/embedded/performance-engineering/part3-05-interrupt-latency) — 인터럽트가 늦어지는 까닭과 최악의 경우 계산
-- [Embedded Debugging: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — ETM과 CTI가 붙어 있는 디버그 회로의 구조
+- [Embedded Debugging: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — 디버거의 요청이 DP와 AP를 지나 코어 옆 회로에 닿는 길

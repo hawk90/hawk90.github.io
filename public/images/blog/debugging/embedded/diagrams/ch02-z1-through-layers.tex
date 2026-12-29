@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+
+\begin{document}
+\input{../../../_design.tex}
+
+\begin{tikzpicture}[blog,
+  box/.style={draw=black!55, rounded corners=2pt, minimum width=6.4cm, minimum height=1.0cm, align=center, font=\small},
+  what/.style={font=\footnotesize, align=right, text width=3.0cm, anchor=east},
+  bad/.style={font=\footnotesize, align=left, text width=4.7cm, anchor=west, text=warnbord},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=black!65}]
+\node[font=\small\bfseries, anchor=east] at (-3.6,1.05) {지나는 곳};
+\node[font=\small\bfseries] at (0,1.05) {그곳에서의 모습};
+\node[font=\small\bfseries, anchor=west] at (3.6,1.05) {여기서 끊기면};
+\node[box, fill=absfill] (a) at (0,0) {\texttt{Z1,8000128,2}};
+\node[box, fill=absfill] (b) at (0,-1.6) {TAR = \texttt{e0002008}, DRW = \texttt{48000129}};
+\node[box, fill=clifill] (c) at (0,-3.2) {JTAG 35비트 스캔 또는 SWD 패킷};
+\node[box, fill=clifill] (d) at (0,-4.8) {DP: 전원 요청, AP 고르기};
+\node[box, fill=clifill] (e) at (0,-6.4) {MEM-AP: 주소와 값을 버스 쓰기로};
+\node[box, fill=impfill] (f) at (0,-8.0) {FPB 비교기 0 = \texttt{48000129}};
+\foreach \x/\y in {a/b,b/c,c/d,d/e,e/f} \draw[arr] (\x) -- (\y);
+\node[what] at (-3.6,0) {GDB};
+\node[what] at (-3.6,-1.6) {OpenOCD};
+\node[what] at (-3.6,-3.2) {선};
+\node[what] at (-3.6,-4.8) {칩: DP};
+\node[what] at (-3.6,-6.4) {칩: AP};
+\node[what] at (-3.6,-8.0) {칩: 코어 옆 FPB};
+\node[bad] at (3.6,-3.2) {IDCODE가 안 읽힘};
+\node[bad] at (3.6,-4.8) {IDCODE만 읽히고 멈춤};
+\node[bad] at (3.6,-6.4) {MEM-AP를 못 찾음};
+\node[bad] at (3.6,-8.0) {비교기가 모자라거나 코어가 안 멈춤};
+\end{tikzpicture}
+\end{document}

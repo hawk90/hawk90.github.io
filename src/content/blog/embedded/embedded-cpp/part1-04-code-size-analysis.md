@@ -2,7 +2,7 @@
 title: "C++ 코드 크기 분석 — 가상 함수·템플릿·예외 비용 추적"
 slug: "embedded/embedded-cpp/part1-04-code-size-analysis"
 date: 2026-04-28T09:04:00
-description: "size, nm, objdump, bloaty — 어디서 어떤 크기가 오는지 측정하는 도구. bloat 추적의 표준 워크플로."
+description: "PR 하나에 펌웨어가 51 KB 커졌습니다. size, nm, 맵 파일, objdump로 원인이 된 한 줄을 찾고, 가상 함수·템플릿·예외가 각각 몇 바이트인지 같은 프로그램에서 잽니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 4
 tags: [cpp, embedded, code-size, bloat, tools, nm, objdump, bloaty]
@@ -12,498 +12,532 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"측정 없이 최적화 없습니다."** `size`, `nm`, `objdump`, `bloaty` 네 도구로 어디서 크기가 오는지 추적합니다.
+> **크게 늘어난 바이트는 내가 쓴 코드보다 그 코드가 부른 라이브러리에 있을 때가 많습니다.** `nm`으로 큰 심벌을 찾고, 맵 파일에서 누가 그것을 불렀는지 거꾸로 따라가면 고칠 한 줄이 나옵니다.
 
 ## 어떤 문제를 푸는가
 
-빌드를 끝내고 ELF가 예상보다 큰 경우가 있습니다. Flash 용량을 초과하거나, 작은 PR 하나가 코드 크기를 크게 늘리기도 합니다. 어디서 왔는지 모르면 해결할 수 없습니다.
+센서 값의 평균을 UART로 내보내는 펌웨어에 PR(Pull Request)이 하나 올라왔습니다. 바뀐 것은 세 가지입니다.
 
-bloat 추적은 추정이 아닌 측정의 영역입니다. 임베디드 표준 도구가 정확히 어느 함수가, 어느 라이브러리가, 어느 인스턴스가 자리를 먹는지 알려줍니다.
+- 출력할 곳을 바꿀 수 있게 가상 함수로 된 `Sink`를 넣었습니다.
+- 평균 함수 템플릿을 두 가지 길이로 더 씁니다.
+- 사용자가 고르는 채널 번호를 `samples.at(picked)`로 읽어 범위를 검사합니다.
 
-이 글은 네 도구의 사용 패턴과 bloat 추적 워크플로를 정리합니다. 아래 주요 size/nm/objdump 출력은 실제로 링크한 작은 펌웨어 `fw.elf`에서 나왔고, 끝의 `sections.cpp`는 별도 object 실험입니다. `fw.cpp`는 가상 함수 클래스 `ConcreteDevice`, 멤버 함수 `Logger::log_int`, 함수 템플릿 `process<T>`, 1KB 수신 버퍼, 64비트 나눗셈 하나와 최소 startup을 담고 있습니다. 링커 스크립트는 [Part 1-07](/blog/embedded/embedded-cpp/part1-07-linker-scripts#링커-스크립트-예시--sram과-ccm을-분리하기)의 `memory.ld`(STM32F407 Flash 0x08000000, SRAM 0x20000000)를 그대로 씁니다.
+플래시 사용량이 33,936바이트에서 85,880바이트가 됐습니다. 리뷰에서는 가상 함수나 템플릿을 먼저 의심하기 쉽습니다. 이 글은 추측하지 않고 원인을 찾는 순서를 따라갑니다. 답은 셋째 줄이고, 앞의 둘은 합쳐도 100바이트가 안 됩니다.
 
-```cpp title="fw.cpp"
-#include <stdint.h>
-#include <stddef.h>
-// --- 최소 startup: memory.ld의 심볼로 .data 복사, .bss 정리, .init_array 실행 ---
-extern "C" {
-extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
-extern void (*__init_array_start[])(), (*__init_array_end[])();
-int main();
-void Reset_Handler() {
-  for (uint32_t *s = &_sidata, *d = &_sdata; d < &_edata;) *d++ = *s++;
-  for (uint32_t* d = &_sbss; d < &_ebss;) *d++ = 0;
-  for (auto f = __init_array_start; f < __init_array_end; ++f) (*f)();
-  main();
-  for (;;) {}
+## 실험 프로그램
+
+세 변경을 매크로로 켜고 끌 수 있게 했습니다. 처음 읽을 때는 `main()`만 보아도 됩니다.
+
+```cpp title="app.cpp"
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+
+static volatile std::uint32_t uart_dr;             // stands in for the UART data register
+volatile std::int16_t adc;                         // stands in for the sensor, 0.1 degree units
+volatile unsigned channel;                         // selected by the user at run time
+#ifndef SAMPLES
+#define SAMPLES 8
+#endif
+std::array<std::int16_t, SAMPLES> samples;
+
+#ifdef CHANGE_VIRTUAL
+struct Sink {
+    virtual void write(const char* text) = 0;
+protected:
+    ~Sink() = default;
+};
+struct UartSink final : Sink {
+    void write(const char* text) override { while (*text) uart_dr = *text++; }
+};
+struct NullSink final : Sink { void write(const char*) override {} };
+UartSink uart;
+NullSink null;
+Sink* sink = &uart;
+void send(const char* text) { sink->write(text); }
+#else
+void send(const char* text) { while (*text) uart_dr = *text++; }
+#endif
+
+void report(int tenths) {
+    char line[24];
+#ifdef CHANGE_FLOAT
+    std::snprintf(line, sizeof line, "t=%.1f\n", tenths / 10.0);
+#else
+    std::snprintf(line, sizeof line, "t=%d.%d\n", tenths / 10, tenths % 10);
+#endif
+    send(line);
 }
-__attribute__((section(".isr_vector"), used)) const void* const vectors[2] = {&_estack, (const void*)Reset_Handler};
+
+template <std::size_t N>
+__attribute__((noinline)) int average() {
+    int sum = 0;
+    for (std::size_t i = 0; i < N; ++i) sum += samples[i];
+    return sum / static_cast<int>(N);
 }
-// --- 측정 대상 ---
-static volatile uint32_t& uart_dr() { return *reinterpret_cast<volatile uint32_t*>(0x40004404u); }
-static void put(const char* s) { while (*s) uart_dr() = static_cast<uint8_t>(*s++); }
-static void put_u(unsigned v) { char b[11]; int i = 10; b[i] = 0; do { b[--i] = char('0' + v % 10); v /= 10; } while (v); put(&b[i]); }
-struct Device { virtual ~Device() {} virtual int read() = 0; virtual void write(int) = 0; };
-struct ConcreteDevice : Device { int reg = 0; int read() override { return reg; } void write(int v) override { reg = v; } };
-struct Logger { void log_int(const char* tag, int v) { put(tag); put_u(static_cast<unsigned>(v)); put("\n"); } };
-template <typename T> T process(T v) { T acc = 0; for (int i = 0; i < 8; ++i) acc = acc * 3 + (v >> i); return acc; }
-void operator delete(void*, size_t) noexcept { for (;;) {} }   // 가상 소멸자의 deleting 진입점용
-uint8_t rx_buffer[1024];
-int calib[4] = {1, 2, 3, 4};
-ConcreteDevice dev;
-Logger logger;
+
 int main() {
-  Device* d = &dev; d->write(7);
-  long long big = (long long)calib[1] * 1000003LL;
-  logger.log_int("div=", (int)(big / calib[2]));
-  logger.log_int("p=", process<int>(d->read()) + (int)process<long long>(5) + process<int8_t>(3));
-  rx_buffer[0] = 1;
-  return 0;
+    for (std::size_t i = 0;; i = (i + 1) % samples.size()) {
+        samples[i] = adc;
+        report(average<8>());
+#ifdef CHANGE_TEMPLATE
+        report(average<2>());
+        report(average<4>());
+#endif
+        const unsigned picked = channel;
+#if defined(CHANGE_AT)
+        report(samples.at(picked));                          // checked access
+#elif defined(CHANGE_CHECK)
+        if (picked < samples.size()) report(samples[picked]);
+#else
+        report(samples[picked % samples.size()]);
+#endif
+    }
 }
 ```
 
-```bash
-F="-mcpu=cortex-m4 -mthumb -Os -g -ffreestanding -fno-exceptions -fno-rtti -nostdlib -ffunction-sections -fdata-sections -Wl,--gc-sections"
-arm-none-eabi-g++ $F -T memory.ld -Wl,-Map=fw.map fw.cpp -lgcc -o fw.elf
+`average()`의 `noinline`은 인스턴스마다 크기를 보려고 붙였습니다. 없으면 `main()`에 합쳐져 이름이 남지 않을 수 있습니다.
+
+`startup.cpp`는 [Part 1-06](/blog/embedded/embedded-cpp/part1-06-startup-code)의 것을, `memory.ld`는 [Part 1-07](/blog/embedded/embedded-cpp/part1-07-linker-scripts#링커-스크립트-예시--sram과-ccm을-분리하기)의 것을 그대로 씁니다. 아직 읽지 않은 글이어도 됩니다. 두 코드 블록을 `app.cpp`와 같은 폴더에 그 이름으로 저장하기만 합니다. 툴체인의 기본 시작 파일을 뺐으므로 라이브러리가 찾는 이름 셋을 따로 채웁니다.
+
+```cpp title="crt.cpp"
+// what crtbegin.o and crti.o would supply; -nostartfiles leaves them out
+extern "C" {
+void* __dso_handle = nullptr;
+void _init() {}
+void _fini() {}
+}
 ```
 
-Homebrew arm-none-eabi-g++ 16.2.0으로 링크했고, 보드에서는 실행하지 않았습니다.
-
-## ELF 파일의 구조
-
-크기 분석을 하려면 ELF 섹션을 알아야 합니다.
-
-| 섹션 | 의미 | 위치 (Flash/RAM) |
-| --- | --- | --- |
-| `.text` | 실행 코드 | Flash |
-| `.rodata` | 읽기 전용 데이터 (const, string literal) | Flash |
-| `.data` | 초기값 있는 mutable 데이터 | RAM (init from Flash) |
-| `.bss` | 0으로 초기화되는 데이터 | RAM |
-| `.init_array` | 동적 초기화 wrapper 포인터 | Flash |
-| `.fini_array` | 종료 함수 포인터 (atexit 등록 소멸자와 별도) | Flash |
-| `.debug_*` | 디버그 정보 | (ELF에만, Flash X) |
-| `.comment`, `.ARM.attributes` | 툴체인·ABI 메타데이터 | (ELF에만, Flash X) |
-
-Flash에서 실행하는 구성에서는 코드·읽기 전용 데이터와 `.data` 초기화 이미지가 Flash를 씁니다. 벡터 테이블(`.isr_vector`), unwind 인덱스(`.ARM.exidx`), 사용자 섹션과 정렬 간격도 Flash에 들어가므로 위 표의 섹션만 더한 값은 Flash 예산 전체가 아닙니다. 실제 배치는 최종 링크 map의 메모리 영역과 LMA(load address)가 보여 줍니다.
-
-정적 RAM의 첫 근사는 `.data + .bss`입니다. heap·각 태스크 stack·DMA 예약 영역 등을 별도로 합산하되, `.bss` 안에 잡은 heap 배열을 다시 더하지 않습니다.
-
-## 도구 1 — `size`
-
-가장 단순한 도구입니다. 전체 섹션 크기의 합계를 보여 줍니다.
-
-```text
-$ arm-none-eabi-size fw.elf
-   text	   data	    bss	    dec	    hex	filename
-   1364	     24	   1024	   2412	    96c	fw.elf
+```bash title="build.sh"
+#!/bin/bash
+# usage: ./build.sh out [options]     SPECS=--specs=nano.specs: newlib-nano, APP=name: name.cpp
+out=$1; shift; app=${APP:-app}
+cpu="-mcpu=cortex-m4 -mthumb"
+flags="-std=c++20 -Os -g -Wall -Wextra -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections"
+for file in startup crt $app; do
+    arm-none-eabi-g++ $cpu $flags "$@" -c $file.cpp -o $file.o || exit 1
+done
+arm-none-eabi-g++ $cpu $SPECS --specs=nosys.specs -nostartfiles -T memory.ld startup.o crt.o $app.o "$@" \
+    -Wl,--gc-sections,--no-warn-rwx-segments,--defsym=end=_end,-Map=$out.map \
+    -o $out.elf > $out.log 2>&1 || { cat $out.log; exit 1; }
+arm-none-eabi-size $out.elf
 ```
 
-- `text`: 코드 + read-only 데이터. 이 ELF에서는 `.isr_vector` 8 + `.text` 1,348 + `.ARM.exidx` 8 = 1,364바이트입니다. `memory.ld`가 `.rodata`를 `.text`에 합치므로 vtable과 문자열도 여기에 들어 있습니다
-- `data`: 초기값 있는 RAM 데이터. 이 ELF에서는 `.data` 24바이트(`calib` 16, `dev` 8)입니다. GNU `size`의 Berkeley 형식은 쓰기 가능한 할당 섹션을 data로 세므로, 벡터 테이블을 `const`가 아닌 배열로 두면 그 8바이트가 data 쪽에 잡힙니다
-- `bss`: 0 초기화 RAM 데이터
-- `dec`: 위 셋의 합계 (decimal)
-
-첫 점검에 유용합니다. 자주 보는 사용은 다음과 같습니다.
+`-Map`이 만드는 맵 파일은 링커가 무엇을 어디에 왜 넣었는지 적은 기록입니다. `-ffunction-sections`는 함수마다 섹션을 따로 만들어, 안 쓰는 함수를 `--gc-sections`가 버리고 맵 파일에도 함수별로 나오게 합니다. 이 글의 스크립트는 이 옵션이 있어야 동작합니다.
 
 ```bash
-# Berkeley 형식 (위와 같음)
-arm-none-eabi-size firmware.elf
-
-# SystemV 형식 (섹션별 자세히)
-arm-none-eabi-size -A firmware.elf
-arm-none-eabi-size -A -d firmware.elf   # decimal
-
-# 여러 파일 비교
-arm-none-eabi-size *.o
+chmod +x build.sh
+./build.sh base
+./build.sh pr -DCHANGE_VIRTUAL -DCHANGE_TEMPLATE -DCHANGE_AT
 ```
 
-`-A`(System V 형식)는 섹션마다 한 줄씩 보여 줍니다. 같은 ELF를 `-A -d`로 본 결과입니다(`.debug_*` 아홉 줄 중 일곱 줄 생략).
-
-```text
-fw.elf  :
-section            size        addr
-.isr_vector           8   134217728
-.text              1348   134217736
-.ARM.exidx            8   134219084
-.data                24   536870912
-.bss               1024   536870936
-.dma                  0   536871960
-.ccmram               0   268435456
-.debug_info        4384           0
-...
-.debug_str         2832           0
-.comment             18           0
-.ARM.attributes      46           0
-Total             18436
-```
-
-`.debug_*`·`.comment`·`.ARM.attributes`는 할당 섹션이 아니라 Berkeley 형식 합계에 들어가지 않습니다. `-A`의 `Total`은 이것까지 더하므로 Flash 사용량으로 읽지 않습니다. `.debug_*` 크기는 빌드 경로 문자열을 담아 디렉터리에 따라 조금씩 달라집니다. `size` 출력을 CI에 남겨 두면 PR마다 크기 변화를 추적할 수 있습니다.
-
-`dec`는 `text + data + bss`이므로 Flash 임계치로 쓰면 RAM의 `.bss`까지 Flash 사용량으로 오판합니다. 아래 재현 예제에서는 Flash의 첫 근사인 `text + data`와 정적 RAM인 `data + bss`를 별도로 제한합니다. 실제 펌웨어 CI에서는 보드의 linker map으로 영역별 예산을 검사해야 합니다.
-
-## 도구 2 — `nm`
-
-각 심볼(함수, 변수)의 크기와 위치를 보여 줍니다.
-
-```bash
-arm-none-eabi-nm -S --size-sort --reverse-sort --demangle firmware.elf
-```
-
-각 줄의 형식은 `<주소> <크기> <type> <심볼>`입니다.
-
-- 대문자는 전역(외부) 심볼, 소문자는 지역 심볼입니다. [GNU nm 문서](https://sourceware.org/binutils/docs/binutils/nm.html)는 예외로 소문자 `u`·`v`·`w`가 특수한 전역 심볼(unique global, weak object, weak)을 나타낸다고 적습니다
-- `V`/`W`는 weak 심볼입니다. 템플릿 인스턴스·인라인 멤버 함수·vtable처럼 여러 번역 단위에 나올 수 있는 정의가 이렇게 표시됩니다
-- T/t는 code(.text)입니다
-- R/r은 read-only data(.rodata)입니다
-- D/d는 data입니다
-- B/b는 bss입니다
-- U는 undefined(외부 심볼)입니다
-
-자주 쓰는 옵션은 다음과 같습니다.
-
-```bash
-# 크기 내림차순
-arm-none-eabi-nm --size-sort --reverse-sort -S firmware.elf | head -30
-
-# C++ 데맹글링
-nm --demangle firmware.elf
-
-# 특정 섹션만
-nm firmware.elf | grep " T "   # .text 함수만
-```
-
-C++ 심볼은 디맹글해야 읽힙니다. `fw.elf`에 `nm -S --size-sort --reverse-sort --demangle`을 돌린 결과의 앞부분입니다(링커 스크립트가 정의한 `_estack` 한 줄 생략).
-
-```text
-20000018 00000400 B rx_buffer
-080001fc 00000326 T __udivmoddi4
-08000058 000000ac T main
-0800015c 000000a0 T __aeabi_ldivmod
-08000104 00000058 T Reset_Handler
-0800001c 0000002e t put_u(unsigned int)
-08000534 00000018 V vtable for ConcreteDevice
-08000008 00000014 t put(char const*)
-20000008 00000010 D calib
-08000000 00000008 r vectors
-20000000 00000008 D dev
-...
-0800004e 00000004 W ConcreteDevice::write(int)
-0800004a 00000004 W ConcreteDevice::read()
-```
-
-`--demangle` 없이는 `vtable for ConcreteDevice`가 `_ZTV14ConcreteDevice`로 보입니다. `static` 함수인 `put`·`put_u`는 지역 심볼이라 소문자 `t`입니다. 이 작은 펌웨어에서 가장 큰 코드는 애플리케이션이 아니라 64비트 나눗셈 한 줄이 끌어온 libgcc의 `__udivmoddi4`(806바이트)와 `__aeabi_ldivmod`(160바이트)입니다. `Logger::log_int`와 `process<T>`는 목록에 없습니다. 둘 다 `main`에 인라인됐기 때문입니다.
-
-## 도구 3 — `objdump`
-
-가장 강력한 도구입니다. 디스어셈블, 섹션 헤더, 심볼 테이블을 모두 다룰 수 있습니다.
-
-```bash
-# 전체 디스어셈블 (큼)
-arm-none-eabi-objdump -d firmware.elf > disasm.txt
-
-# 한 함수만
-arm-none-eabi-objdump -d firmware.elf --disassemble=main
-
-# C++ 디맹글
-arm-none-eabi-objdump -d -C firmware.elf
-
-# 소스 라인 mapping (with -g)
-arm-none-eabi-objdump -dS firmware.elf
-
-# 섹션 헤더
-arm-none-eabi-objdump -h firmware.elf
-```
-
-자주 쓰는 패턴은 최적화 결과를 확인하는 용도입니다. `--disassemble=`에는 맹글된 이름을 줍니다. 위에서 사라진 `Logger::log_int`를 `--disassemble=_ZN6Logger7log_intEPKci`로 찾으면 아무 명령도 나오지 않습니다. `main`을 보면 그 이유가 보입니다.
-
-```text
-$ arm-none-eabi-objdump -d --disassemble=main fw.elf
-08000058 <main>:
- 8000058:	4b23      	ldr	r3, [pc, #140]	@ (80000e8 <main+0x90>)
- 800005a:	4824      	ldr	r0, [pc, #144]	@ (80000ec <main+0x94>)
- 800005c:	b510      	push	{r4, lr}
- 800005e:	2407      	movs	r4, #7
- 8000060:	605c      	str	r4, [r3, #4]
- 8000062:	4b23      	ldr	r3, [pc, #140]	@ (80000f0 <main+0x98>)
- 8000064:	689a      	ldr	r2, [r3, #8]
- 8000066:	6859      	ldr	r1, [r3, #4]
- 8000068:	17d3      	asrs	r3, r2, #31
- 800006a:	fb81 0100 	smull	r0, r1, r1, r0
- 800006e:	f000 f875 	bl	800015c <__aeabi_ldivmod>
- 8000072:	4601      	mov	r1, r0
- 8000074:	481f      	ldr	r0, [pc, #124]	@ (80000f4 <main+0x9c>)
- 8000076:	f7ff ffc7 	bl	8000008 <_ZL3putPKc>
-...
-```
-
-`d->write(7)`은 가상 호출이 아니라 `dev.reg`에 7을 쓰는 `str r4, [r3, #4]` 하나가 됐습니다. 컴파일러가 `d`가 `dev`를 가리킨다는 것을 알고 devirtualization한 결과입니다. 그 뒤 `smull`로 64비트 곱을 만든 다음 `__aeabi_ldivmod`를 부르고, 인라인된 `log_int`가 `put`을 직접 부릅니다. 명령 폭은 2바이트(`b510`)와 4바이트(`fb81 0100`)가 섞이므로 함수 크기는 명령 수가 아니라 `nm -S`의 크기 열로 읽습니다.
-
-## 도구 4 — `bloaty`
-
-Google이 공개한 크기 분석기입니다([github.com/google/bloaty](https://github.com/google/bloaty)). 섹션·심볼·컴파일 유닛 단위로 파일 크기와 VM 크기를 나눠 보여 줍니다. 최초에는 미설치로 실행하지 않았고, 재검증에서는 Bloaty1.1을 설치해 sections·symbols·compileunits와 두 ELF 차이를 실제 확인했습니다. GCC16 기본 DWARF5의 compileunits 분석은 이 판에서 `Data is in new DWARF format`으로 실패해, 소스를 `-gdwarf-4`로 다시 빌드하고 libgcc의 로컬 복사본에서 debug만 제거한 별도 분석 ELF를 사용했습니다. 두 Flash binary는 byte 단위로 같았지만, compileunits 결과에서 libgcc의 원본 CU attribution은 빠집니다. Allocated section 크기와 debug 정보 형식·분석 coverage를 구분합니다.
-
-```bash
-# 설치 (macOS)
-brew install bloaty
-
-# 기본 — 섹션별 크기
-bloaty firmware.elf
-
-# 심볼별 (큰 순서)
-bloaty -d symbols firmware.elf | head -30
-
-# 컴파일 유닛별
-bloaty -d compileunits firmware.elf | head -30
-
-# 두 차원 동시
-bloaty -d sections,symbols firmware.elf | head -30
-
-# C++ 데맹글
-bloaty -d symbols --demangle=full firmware.elf
-```
-
-가장 강력한 사용은 두 빌드 비교입니다.
-
-```bash
-# 어느 함수가 자랐는가?
-bloaty -d symbols --demangle=full firmware_new.elf -- firmware_old.elf
-```
-
-`--` 뒤에 기준 파일을 주면 bloaty는 심볼별 증감을 출력합니다. PR이 크기를 늘렸을 때 어느 함수 때문인지 한 번에 보입니다.
+숫자는 Arm GNU Toolchain 14.2.Rel1과 Cortex-M4 옵션으로 만든 ELF에서 읽었습니다. C 라이브러리는 옵션을 주지 않았을 때 쓰이는 newlib이고, 작은 판인 newlib-nano는 뒤에서 비교합니다. 크기만 재는 글이라 보드에서 실행하지는 않았습니다.
 
 ## 워크플로 1 — 어디서 크기가 오는가
 
-새 프로젝트에서 처음 ELF가 큰 경우의 추적 절차입니다.
+### 전체 크기는 `size`로
 
-```bash
-# 1단계: 전체 크기 확인
-arm-none-eabi-size firmware.elf
-
-# 2단계: 큰 함수 식별
-arm-none-eabi-nm --size-sort --print-size --demangle firmware.elf | tail -30
-
-# 3단계: 큰 함수의 어셈블리 확인
-arm-none-eabi-objdump -d -C firmware.elf --disassemble='<큰 함수 이름>'
-
-# 4단계: 라이브러리 의존성 확인
-arm-none-eabi-nm --undefined-only build/suspect.o
-# 최종 ELF에 포함된 archive 멤버와 참조 원인은 firmware.map에서 확인
-```
-
-자주 보는 큰 함수 후보는 다음과 같습니다.
-
-- `__cxa_throw`, `__cxa_begin_catch`: 예외 관련입니다. 내 오브젝트에 `nm -u`를 돌려 `__cxa_throw`가 나오면 `-fno-exceptions` 누락입니다. 나오지 않으면 라이브러리가 끌어온 것입니다. 함수 안 `static`의 guard와 기본 `operator new`가 대표적입니다([Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#라이브러리-고르기--none-nano-full))
-- `_dtoa_r`, `_printf_float`: newlib의 float printf입니다. 정수 printf로 대체합니다
-- `vfprintf`: printf 전체입니다. 단순 출력 함수로 대체합니다
-- `__aeabi_ldivmod`, `__aeabi_uldivmod`, `__udivmoddi4`: ARM EABI의 64비트 나눗셈입니다. 위 `fw.elf`에서 둘이 966바이트였습니다. 64비트 피연산자가 꼭 필요한지 재검토합니다
-- `operator new`, `malloc`: 동적 할당입니다. 정적 할당을 우선합니다
-- `std::__throw_*`: 라이브러리의 오류 처리 경로일 수 있습니다. 이 심볼만으로 애플리케이션의 `-fno-exceptions` 누락을 단정하지 말고 라이브러리 빌드 설정과 호출 경로를 확인합니다
-
-## 워크플로 2 — PR 크기 변화 추적
-
-두 revision을 별도 CI 작업의 독립된 소스·빌드 디렉터리에서 같은 도구 버전과 옵션으로 빌드합니다. 빌드 산출물을 `firmware_main.elf`, `firmware_pr.elf`로 모은 뒤 비교합니다. 소스만 checkout하고 이전 object를 재사용하면 비교가 오염될 수 있습니다.
-
-```bash
-bloaty -d symbols --demangle=full firmware_pr.elf -- firmware_main.elf > size-diff.txt
-```
-
-`size-diff.txt`를 PR 코멘트에 첨부하면 크기 증가가 리뷰 단계에서 보입니다.
-
-## 워크플로 3 — 템플릿 bloat 추적
-
-템플릿의 서로 다른 인스턴스는 각자 코드를 만듭니다. 다만 소스 줄 수와 기계어 크기는 비례하지 않습니다. 위 `fw.elf`에서는 `process<int>`·`process<long long>`·`process<int8_t>` 세 인스턴스가 모두 `main`에 인라인되어 심볼이 하나도 남지 않았습니다. `process`에 `__attribute__((noinline))`을 붙여 다시 링크하면 세 인스턴스가 따로 나타납니다.
+변경 전과 후의 ELF를 나란히 놓고 어느 열이 늘었는지 봅니다.
 
 ```text
-$ arm-none-eabi-nm -S --size-sort -C fwn.elf | grep process
-080000bc 0000001c W signed char process<signed char>(signed char)
-08000056 0000001c W int process<int>(int)
-08000072 0000004a W long long process<long long>(long long)
+$ arm-none-eabi-size base.elf pr.elf
+   text	   data	    bss	    dec	    hex	filename
+  32192	   1744	    412	  34348	   862c	base.elf
+  84096	   1784	    884	  86764	  152ec	pr.elf
 ```
 
-같은 소스가 `int`·`int8_t`에서는 28바이트, `long long`에서는 64비트 시프트·곱셈 때문에 74바이트가 됐고, ELF text는 1,364에서 1,448바이트로 늘었습니다.
+| 열 | 담긴 것 | 플래시 | RAM |
+| --- | --- | :---: | :---: |
+| `text` | 코드, 상수, 문자열, vtable, 예외 테이블 | O | |
+| `data` | 초깃값이 있는 변수. 초깃값은 플래시에 두고 부팅할 때 복사 | O | O |
+| `bss` | 0으로 시작하는 변수 | | O |
 
-`fw.cpp`의 템플릿은 다음과 같습니다.
+플래시는 `text + data`, 시작할 때 정해지는 RAM은 `data + bss`입니다. `dec`는 셋을 다 더한 값이라 어느 메모리의 사용량도 아닙니다. 스택과 힙은 여기에 없습니다. `size -A`를 쓰면 세 열로 묶기 전의 섹션별 크기와 주소가 나옵니다.
 
-```cpp
-template <typename T> T process(T v) {
-    T acc = 0;
-    for (int i = 0; i < 8; ++i) acc = acc * 3 + (v >> i);
-    return acc;
-}
+플래시가 33,936에서 85,880으로 51,944바이트 늘었습니다. RAM도 512바이트 늘었습니다.
+
+### 큰 심벌은 `nm`으로
+
+심벌은 함수나 변수의 이름입니다. 크기순으로 늘어놓고 처음 보는 이름을 찾습니다.
+
+```text
+$ arm-none-eabi-nm -S --size-sort -r -C pr.elf | head -6
+080043dc 00002b8c t d_print_comp_inner
+0800b8b8 00002210 T _svfprintf_r
+08010650 00001278 T _vfiprintf_r
+0800ea50 00001044 T _dtoa_r
+080021f8 00000838 t d_type
+08006fc4 00000738 t d_print_mod
 ```
 
-실제 프로젝트에서 확인하는 명령은 다음과 같습니다.
+왼쪽부터 주소, 크기(둘 다 16진수), 종류, 이름입니다. C++ 컴파일러는 인자의 타입까지 넣어 함수 이름을 바꿉니다. 이것을 맹글링(mangling)이라고 하고 [Part 1-05](/blog/embedded/embedded-cpp/part1-05-abi-compatibility)에서 다룹니다. `-C`는 맹글된 이름을 읽을 수 있게 풀고, `-S --size-sort -r`은 큰 것부터 보여 줍니다. 종류의 `t`는 코드, `r`은 상수, `d`는 초깃값 있는 변수, `b`는 0으로 시작하는 변수입니다. 대문자는 파일 밖에서도 보이는 이름, 소문자는 파일 안에서만 쓰는 이름입니다. `W`와 `V`는 여러 파일에 있어도 하나만 남기는 정의로, 템플릿 인스턴스와 vtable이 여기에 속합니다.
+
+`_svfprintf_r`, `_vfiprintf_r`, `_dtoa_r`은 `base.elf`에도 있는 `snprintf`의 부품입니다. 새로 들어온 가장 큰 것은 0x2b8c, 즉 11,148바이트인 `d_print_comp_inner`입니다. PR에는 이런 이름이 없습니다.
+
+### 누가 불렀는지는 맵 파일로
+
+정적 라이브러리는 오브젝트 파일의 묶음이고, 링커는 필요한 이름이 들어 있는 오브젝트만 꺼냅니다. 맵 파일의 첫 부분에 어떤 오브젝트를 누가 어떤 이름 때문에 꺼냈는지 적혀 있습니다.
+
+```text
+libstdc++.a(cp-demangle.o)    libstdc++.a(vterminate.o) (__cxa_demangle)
+```
+
+"`vterminate.o`가 `__cxa_demangle`을 써서 `cp-demangle.o`를 꺼냈다"는 뜻입니다(경로를 줄이고 한 줄로 붙였습니다). 이 줄을 내 코드가 나올 때까지 이어 붙이면 됩니다. 손으로 하면 번거로우니 스크립트에 맡깁니다. 찾는 것이 C++ 함수라면 `nm`에서 `-C`를 빼고 본 `_Z…` 이름을 넣습니다.
+
+```python title="why.py"
+#!/usr/bin/env python3
+# usage: python3 why.py firmware.map symbol      who pulled this function into the image
+import re, sys
+
+text = open(sys.argv[1]).read()
+symbol = sys.argv[2]
+short = lambda path: re.sub(r'.*/', '', path)
+
+# "member.o\n      requester.o (reason)" pairs from the first part of the map
+head = text.split('Archive member included', 1)[1].split('\n\n', 2)[1]
+pulled = {}
+for member, requester, reason in re.findall(r'^(\S+)\s+(\S+) \((.*)\)$', head, re.M):
+    pulled[short(member)] = (short(requester), reason)
+
+# " .text.symbol\n   0x...  0x...  file" from the memory map (needs -ffunction-sections)
+placed = text.split('Linker script and memory map', 1)[1]
+found = re.search(r'^ \.[\w.]+\.%s\s+0x(?!0+\s)\w+\s+0x\w+ (\S+)$' % re.escape(symbol), placed, re.M)
+if not found:
+    sys.exit(f'{symbol}: no section of its own in the image')
+name = short(found.group(1))
+print(f'{symbol} is in {name}')
+while name in pulled:
+    name, reason = pulled[name]
+    print(f'  wanted by {name}: {reason}')
+```
+
+```text
+$ python3 why.py pr.map d_print_comp_inner
+d_print_comp_inner is in libstdc++.a(cp-demangle.o)
+  wanted by libstdc++.a(vterminate.o): __cxa_demangle
+  wanted by libstdc++.a(eh_terminate.o): __gnu_cxx::__verbose_terminate_handler()
+  wanted by libstdc++.a(eh_alloc.o): std::terminate()
+  wanted by libstdc++.a(functexcept.o): __cxa_allocate_exception
+  wanted by app.o: std::__throw_out_of_range_fmt(char const*, ...)
+```
+
+마지막 줄이 답입니다. `app.o`가 `std::__throw_out_of_range_fmt`를 불렀습니다. `at()`이 범위를 벗어났을 때 부르는 함수입니다.
+
+![app.o의 at()이 functexcept.o를 부르고, eh_alloc.o, eh_terminate.o, vterminate.o를 거쳐 30,608바이트인 cp-demangle.o까지 이어지는 사슬. 앞의 다섯 오브젝트는 각각 600바이트보다 작다](/images/blog/embedded-cpp/diagrams/part1-04-pull-chain.svg)
+
+[Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#라이브러리-고르기--none-nano-full)에서 함수 안 `static`이 끌고 온 것과 같은 사슬이고, 시작점만 `at()`으로 바뀌었습니다. 예외를 던지려면 예외 객체를 할당해야 하고, 할당에 실패하면 프로그램을 끝내야 합니다. 끝낼 때 예외의 타입 이름을 사람이 읽을 수 있게 찍으려고 맹글된 이름을 푸는 코드가 들어옵니다. 그 코드가 가장 큽니다.
+
+`-fno-exceptions`로 빌드했는데도 이렇게 됩니다. 이 옵션은 내 소스에만 적용되고, 툴체인에 들어 있는 `libstdc++.a`는 예외를 켜고 이미 컴파일된 것이기 때문입니다. 게다가 잡아 줄 `catch`가 없으니 범위를 벗어나면 `std::terminate()`로 끝납니다. 51 KB를 쓰고 얻은 것은 멈추는 동작입니다.
+
+`size`에 나오지 않는 비용도 있습니다. 함께 들어온 `eh_alloc.o`는 메모리가 모자랄 때도 예외를 던질 수 있도록 여유분을 미리 잡아 둡니다. `pr.elf`를 역어셈블하면 `main()`보다 먼저 도는 초기화 함수가 `malloc(1088)`을 부릅니다. 예외를 한 번도 던지지 않아도 힙에서 1,088바이트가 나갑니다.
+
+### 내 코드가 직접 부르는지는 `objdump`로
+
+이름만 보고 `at()`을 떠올리기 어려우면 부르는 자리를 봅니다.
+
+```text
+$ arm-none-eabi-objdump -d -C --disassemble=main pr.elf
+...
+ 800017a:	2907      	cmp	r1, #7
+ 800017c:	d903      	bls.n	8000186 <main+0x36>
+ 800017e:	4809      	ldr	r0, [pc, #36]	@ (80001a4 <main+0x54>)
+ 8000180:	2208      	movs	r2, #8
+ 8000182:	f000 f841 	bl	8000208 <std::__throw_out_of_range_fmt(char const*, ...)>
+...
+```
+
+`#7`은 `samples`의 마지막 번호입니다. 7보다 크면 예외를 던지는 함수로 갑니다. `main()`에 늘어난 명령은 몇 개뿐이고 나머지는 모두 그 호출 뒤에 딸려 왔습니다. 어느 소스 줄인지 모르겠으면 `-S`를 더합니다. `-g`로 빌드했으면 명령 사이에 소스가 함께 나옵니다.
+
+## 워크플로 2 — PR이 늘린 크기를 나누기
+
+앞에서는 큰 심벌 하나를 따라갔습니다. PR 전체를 볼 때는 변경 전후의 두 빌드를 비교합니다. 같은 툴체인과 같은 옵션으로, 오브젝트를 새로 만들어 비교해야 합니다.
+
+### 오브젝트별로
+
+맵 파일에는 오브젝트마다 차지한 크기도 있습니다. 두 맵 파일의 차이를 큰 것부터 출력합니다.
+
+```python title="members.py"
+#!/usr/bin/env python3
+# usage: python3 members.py new.map old.map      flash bytes gained per object file
+import collections, re, sys
+
+def flash_bytes(path):
+    text = open(path).read().split('Linker script and memory map', 1)[1]
+    total = collections.Counter()
+    for section, address, size, name in re.findall(
+            r'^ (\.\S+)\s+(0x\w+)\s+(0x\w+) (\S+)$', text, re.M):
+        # merged string sections overlap in the map, so they are left out
+        if 0x08000000 <= int(address, 16) < 0x10000000 and '.str1.' not in section:
+            total[re.sub(r'.*/', '', name)] += int(size, 16)
+    return total
+
+new, old = map(flash_bytes, sys.argv[1:3])
+new.subtract(old)
+for name, delta in new.most_common(8):
+    print(f'{delta:+7d}  {name}')
+print(f'{sum(new.values()):+7d}  all objects (merged strings not counted)')
+```
+
+```text
+$ python3 members.py pr.map base.map
+ +30608  libstdc++.a(cp-demangle.o)
+  +2820  libgcc.a(unwind-arm.o)
+  +1624  libstdc++.a(eh_personality.o)
+  +1024  libgcc.a(pr-support.o)
+   +972  libc.a(libc_a-strerror.o)
+   +947  libstdc++.a(system_error.o)
+   +736  libc.a(libc_a-strcmp.o)
+   +566  libstdc++.a(stdexcept.o)
+ +47213  all objects (merged strings not counted)
+```
+
+내 코드(`app.o`)가 늘린 것은 이 목록에 들지도 못했습니다. 합이 앞의 51,944보다 작은 것은 문자열과 `.data`를 세지 않았기 때문입니다. 링커가 같은 문자열을 합치므로 맵 파일의 문자열 크기는 오브젝트별로 나눠 더할 수 없습니다. 이 스크립트는 큰 쪽을 가리키는 용도로만 쓰고 전체 크기는 `size`로 봅니다. `0x08000000`은 이 칩의 플래시 주소이므로 다른 칩에서는 바꿉니다.
+
+### 심벌별로
+
+설치할 수 있으면 [bloaty](https://github.com/google/bloaty)가 편합니다. `--` 뒤가 기준 파일입니다.
+
+```text
+$ bloaty -d symbols --demangle=full -s vm -n 6 pr.elf -- base.elf
+    FILE SIZE        VM SIZE    
+ --------------  -------------- 
+  +252% +77.6Ki +40e2% +29.1Ki    [292 Others]
+  [NEW] +11.4Ki  [NEW] +10.9Ki    d_print_comp_inner
+  +702% +4.94Ki  +702% +4.94Ki    [section .text]
+  [NEW] +2.23Ki  [NEW] +2.05Ki    d_type
+  [NEW] +1.93Ki  [NEW] +1.80Ki    d_print_mod
+  [NEW] +1.32Ki  [NEW] +1.23Ki    d_expression_1
+  [NEW] +1.21Ki  [NEW] +1.16Ki    cplus_demangle_operators
+  +142%  +100Ki  +153% +51.2Ki    TOTAL
+```
+
+`VM SIZE`가 칩의 메모리에 올라가는 크기입니다. RAM만 쓰는 `.bss`도 들어 있어서, `TOTAL`의 51.2Ki는 플래시 증가 51,944바이트에 `.bss` 472바이트를 더한 값입니다. `FILE SIZE`에는 디버그 정보까지 들어 있으므로 플래시로 읽지 않습니다. 파일별로 보는 `-d compileunits`는 bloaty 1.1에서 `Data is in new DWARF format we don't understand`로 실패했습니다. GCC 14가 기본으로 만드는 DWARF 5를 읽지 못해서이며, `-gdwarf-4`로 다시 빌드하면 됩니다. 디버그 정보의 형식만 바뀌고 `size`의 값은 그대로였습니다.
+
+설치할 수 없으면 `nm`의 크기와 이름만 뽑아 비교합니다. 주소까지 비교하면 앞의 함수 하나만 커져도 뒤의 줄이 모두 달라집니다.
 
 ```bash
-arm-none-eabi-nm -S --size-sort --demangle firmware.elf | grep 'process<'
+sizes() { arm-none-eabi-nm -S --size-sort -C "$1" | cut -d' ' -f2,4- | sort; }
+diff <(sizes base.elf) <(sizes pr.elf)
 ```
 
-큰 공통 경로가 인스턴스마다 반복되면 다음 대안을 비교합니다.
+### 변경별로
 
-- 공통 부분을 type-erased 함수로 추출합니다
-- `if constexpr`로 불필요한 분기를 제거합니다. concept 자체는 코드 공유나 크기 감소를 보장하지 않습니다
-- non-template helper와 thin template wrapper를 결합합니다
+가장 확실한 방법은 변경을 하나씩만 켜서 다시 빌드하는 것입니다. PR이라면 커밋마다 재면 됩니다.
 
-자세한 내용은 [Part 2-07: Templates 비용 분석](/blog/embedded/embedded-cpp/part2-07-templates-cost)에서 다룹니다.
+| 켠 변경 | newlib 플래시 | 증가 | newlib-nano 플래시 | 증가 |
+| --- | ---: | ---: | ---: | ---: |
+| 없음 (`base`) | 33,936 |  | 2,976 |  |
+| 가상 함수 (`-DCHANGE_VIRTUAL`) | 33,960 | +24 | 3,012 | +36 |
+| 템플릿 두 개 더 (`-DCHANGE_TEMPLATE`) | 34,000 | +64 | 3,056 | +80 |
+| `at()` (`-DCHANGE_AT`) | 85,800 | +51,864 | 3,236 | +260 |
+| PR 전체, 위의 셋 | 85,880 | +51,944 | 3,352 | +376 |
+| `%.1f` (`-DCHANGE_FLOAT`), PR과 별개 | 33,904 | −32 | 15,809 | +12,833 |
+
+RAM은 이 표에 없으므로 `size`의 `data + bss`로 따로 봅니다. `SPECS=--specs=nano.specs ./build.sh nano_base`처럼 부르면 newlib-nano로 링크합니다. 마지막 줄의 newlib-nano 값에는 `-u _printf_float`도 넣었습니다. 단위는 바이트이고 플래시는 `text + data`입니다.
+
+이 표에서 볼 것은 두 가지입니다. 첫째, 같은 `at()`이 라이브러리에 따라 51,864바이트이기도 하고 260바이트이기도 합니다. newlib-nano와 함께 오는 `libstdc++_nano.a`는 예외 없이 컴파일되어 `__throw_out_of_range_fmt`가 곧바로 `abort()`를 부르기 때문입니다. 둘째, 마지막 줄의 `%.1f`는 반대로 newlib에서는 오히려 줄었는데 newlib-nano에서는 12,833바이트가 늘었습니다. newlib의 `snprintf`에는 실수 출력이 이미 들어 있고, newlib-nano에서는 `-u _printf_float`로 새로 넣어야 하기 때문입니다.
+
+한 기능의 비용은 **이미 무엇이 링크되어 있느냐에** 달려 있습니다. 다른 글이나 다른 프로젝트의 숫자를 가져오지 말고 내 이미지에서 재야 합니다.
+
+## 고치고 다시 재기
+
+범위 검사는 필요하므로 `samples[picked]`로 바꿔 검사를 없애면 안 됩니다. 검사를 직접 쓰고, 벗어났을 때 할 일을 정합니다.
+
+```cpp
+if (picked < samples.size()) report(samples[picked]);
+```
+
+예제는 범위를 벗어난 채널을 출력하지 않고 넘어갑니다. 제품에서는 오류를 세거나 기본 채널로 돌리는 식으로 정합니다. 나머지 두 변경은 그대로 두고 빌드했습니다.
+
+```text
+$ ./build.sh fixed -DCHANGE_VIRTUAL -DCHANGE_TEMPLATE -DCHANGE_CHECK
+   text	   data	    bss	    dec	    hex	filename
+  32272	   1752	    412	  34436	   8684	fixed.elf
+```
+
+플래시 증가가 51,944바이트에서 88바이트로 줄었습니다.
+
+고친 뒤에는 꼭 다시 빌드해서 확인합니다. 맵 파일은 어떤 오브젝트를 **처음** 꺼낸 쪽만 적기 때문입니다. `pr.map`에서 `_malloc_r`을 찾으면 `eh_alloc.o`가 불렀다고 나오지만, 예외를 없앤 `fixed.map`에도 `_malloc_r`은 남아 있습니다.
+
+```text
+$ python3 why.py fixed.map _malloc_r
+_malloc_r is in libc.a(libc_a-mallocr.o)
+  wanted by libc.a(libc_a-svfprintf.o): _malloc_r
+  wanted by libc.a(libc_a-snprintf.o): _svfprintf_r
+  wanted by app.o: snprintf
+```
+
+이번에는 `snprintf`가 불렀습니다. 부르는 쪽이 둘이면 하나를 없애도 바이트는 줄지 않습니다.
+
+다른 방법도 있습니다. 예외를 쓰지 않는 펌웨어라면 newlib-nano로 바꾸는 것이 가장 넓게 효과가 있습니다. 앞의 표에서 `base`가 33,936바이트에서 2,976바이트가 됐습니다. 다만 `printf`의 형식이 줄고 예외를 잡지 못하므로 [Part 1-03](/blog/embedded/embedded-cpp/part1-03-runtime-requirements#라이브러리-고르기--none-nano-full)에서 잃는 것을 먼저 확인합니다. 예외를 써야 한다면 종료 메시지를 찍는 함수만 짧은 것으로 바꿉니다(같은 글의 `verbose.cpp`). `std::abort()`만 부르게 바꿔 `pr`에 함께 링크했을 때 증가는 약 17 KB였습니다. 이름 해석기는 빠지지만 예외를 던지고 되감는 코드는 남습니다.
+
+## 워크플로 3 — 템플릿 인스턴스 세기
+
+템플릿은 인자마다 함수를 따로 만듭니다. 몇 개가 생겼고 각각 얼마인지는 이름으로 걸러서 봅니다.
+
+```text
+$ arm-none-eabi-nm -S --size-sort -C pr.elf | grep 'average<'
+08000114 00000018 W int average<2u>()
+080000f4 00000020 W int average<8u>()
+0800012c 00000024 W int average<4u>()
+```
+
+16진수이므로 24, 32, 36바이트입니다. 길이마다 함수가 하나씩 생겼고, 소스는 같은데 크기는 다릅니다. 본문이 짧으면 인스턴스가 늘어도 이 정도입니다. 본문이 길고 타입이 여럿일 때 문제가 되므로, 이 명령으로 줄 수와 크기의 합을 봅니다. 줄이는 방법은 [Part 2-07](/blog/embedded/embedded-cpp/part2-07-templates-cost)에 있습니다.
+
+목록에 없다고 해서 비용이 없는 것은 아닙니다. 부르는 함수 안으로 인라인되면 이름은 사라지고 부르는 쪽이 커집니다.
 
 ## 워크플로 4 — vtable 크기 추적
 
-vtable도 심볼 크기로 보입니다. 위 `fw.elf`에서 `d->write(7)` 호출은 devirtualization됐지만, 전역 객체 `dev`의 vptr이 테이블을 가리키므로 `vtable for ConcreteDevice` 24바이트는 남았습니다.
-
-```bash
-arm-none-eabi-nm -S --size-sort --demangle firmware.elf | grep 'vtable for'
-```
-
-vtable 크기를 `virtual 함수 수 × 4`로 계산하면 틀립니다. `ConcreteDevice`의 가상 함수는 `read`·`write`·소멸자 셋인데 테이블은 24바이트, 즉 4바이트 항목 여섯 개입니다. offset-to-top과 typeinfo 포인터(`-fno-rtti`라 0) 두 항목, 가상 소멸자의 두 진입점(complete·deleting), `read`·`write`입니다. 다중 상속이면 보조 테이블이 더 붙습니다.
-
-가상 소멸자의 deleting 진입점은 `operator delete`를 부릅니다. 그래서 이 펌웨어는 `new`를 한 번도 쓰지 않는데도, `-nostdlib`로 처음 링크했을 때 `undefined reference to 'operator delete(void*, unsigned int)'`로 실패했습니다. `fw.cpp`에 멈춤 루프만 있는 `operator delete`를 정의해 해결했습니다. 인터페이스 포인터로 `delete`할 일이 없다면 소멸자를 `protected`이고 가상이 아니게 두는 방법도 있습니다. 그러면 이 참조가 사라지고 테이블도 소멸자 두 칸이 빠져 16바이트가 됩니다([Part 5-04](/blog/embedded/embedded-cpp/part5-04-hal-design-patterns)). 객체 안의 vptr이 차지하는 RAM과 테이블이 차지하는 저장 공간도 구분합니다. [Itanium C++ ABI의 vtable 구성](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#vtable-components)을 참고하되, 타깃 ABI와 실제 심볼을 우선합니다.
-
-대안은 CRTP, `std::variant` + `std::visit`입니다. 자세한 내용은 [Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism)에서 다룹니다.
-
-## 워크플로 5 — Flash vs RAM 균형
-
-위 `size -A` 출력으로 합산하면 다음과 같습니다. 이 실험의 링커 스크립트는 `.rodata`를 `.text` 안에 넣고 heap·stack을 섹션으로 잡지 않습니다.
-
-- Flash 사용 = `.isr_vector + .text + .ARM.exidx + .data` = 8 + 1,348 + 8 + 24 = 1,388바이트
-- 정적 RAM = `.data + .bss` = 24 + 1,024 = 1,048바이트. stack은 RAM 끝(`_estack`)에서 아래로 자라며 이 합계에 없습니다
-- `.data`의 주소 536870912는 `0x20000000`, 즉 RAM VMA입니다. Flash 안의 초기화 이미지 위치(LMA)는 map 파일의 `load address`에 있고, 이 빌드에서는 `0x08000554`였습니다
-
-RAM이 부족하면 다음을 검토합니다.
-
-- `.bss`를 분석해 큰 정적 buffer를 줄입니다
-- 객체 수명과 동시 사용량을 확인합니다. static을 stack이나 heap으로 옮겨도 총 RAM 요구량이 자동으로 줄지는 않습니다
-- 컴파일 시 `-fstack-usage`로 함수별 stack 사용을 측정합니다
-
-```bash
-arm-none-eabi-g++ -fstack-usage -c file.cpp
-# file.su 파일 생성
-```
-
-`fw.cpp`에서 만든 `fw.su`의 일부입니다. 열은 위치·함수·바이트·종류이고, `static`은 크기가 컴파일 시 고정이라는 뜻입니다.
+가상 함수가 있는 클래스에는 함수 주소를 모은 표인 vtable이 하나씩 생깁니다. 이것도 `nm`에 나옵니다.
 
 ```text
-fw.cpp:20:13:void put_u(unsigned int)	32	static
-fw.cpp:22:51:virtual int ConcreteDevice::read()	0	static
-fw.cpp:30:5:int main()	8	static
-fw.cpp:8:6:void Reset_Handler()	16	static
+$ arm-none-eabi-nm -S -C pr.elf | grep 'vtable for UartSink'
+08012374 0000000c V vtable for UartSink
 ```
 
-이 값은 함수 자신의 프레임입니다. 호출 체인 전체의 최대 stack은 호출 그래프를 따라 더해야 합니다.
+가상 함수가 `write()` 하나인데 12바이트입니다. 앞에 칸이 둘 더 있기 때문입니다. offset-to-top은 여러 클래스를 상속할 때 객체의 시작 위치를 찾는 값이고, 그다음은 타입 정보의 주소입니다. `-fno-rtti`에서는 0이지만 칸은 남습니다([Itanium C++ ABI](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#vtable-components)). 단일 상속이면 `(2 + 가상 함수 수) × 4`바이트로 어림합니다. 객체마다 vtable의 주소를 담는 4바이트가 더 들고, `NullSink`의 vtable은 아무도 쓰지 않아 버려졌습니다.
 
-## 라이브러리 추적 — 어느 .o 파일이 큰가
+이 계산에 들어가지 않는 것이 소멸자입니다. `Sink`의 소멸자를 `protected`에서 공개된 가상 소멸자로 바꾸어 빌드했습니다.
 
-```bash
-# .o 파일별 크기
-arm-none-eabi-size build/*.o | sort -k4 -n
+| `Sink`의 소멸자 | vtable | text | data | bss |
+| --- | ---: | ---: | ---: | ---: |
+| `protected`, 가상 아님 | 12 | 32,208 | 1,752 | 412 |
+| `public`, 가상 | 20 | 32,584 | 1,772 | 824 |
 
-# 정적 라이브러리 안 .o 파일 별
-arm-none-eabi-size -t libfoo.a
-```
+가상 소멸자는 vtable에 칸을 둘 차지합니다. 객체만 정리하는 것과 정리한 뒤 메모리까지 돌려주는 것입니다. 뒤의 것이 `operator delete`와 `free`를 부르므로 `new`를 쓰지 않아도 함께 링크됩니다. 전역 객체에 소멸자가 생겨 종료할 때 부를 목록도 필요해졌습니다. RAM이 432바이트 늘어난 것은 주로 이 목록입니다.
 
-또는 link map을 활용합니다.
+`Sink*`로 `delete`할 일이 없으면 예제처럼 소멸자를 `protected`이고 가상이 아니게 둡니다. 실수로 `delete`하면 컴파일이 실패하므로 안전하기도 합니다. `Sink*`로 `delete`한다면 가상 소멸자가 필요합니다. 가상 함수 자체를 없앨지는 [Part 2-08](/blog/embedded/embedded-cpp/part2-08-static-polymorphism)에서 비교합니다.
 
-```makefile
-# Makefile: 최종 C++ 드라이버 링크 명령이 LDFLAGS를 사용해야 합니다
-LDFLAGS += -Wl,-Map=firmware.map,--cref
-```
+## 워크플로 5 — 예외 비용 재기
 
-```bash
-grep "\.text" firmware.map | head -30
-```
+앞에서는 원하지 않은 예외 코드가 들어왔습니다. 일부러 쓴다면 얼마가 드는지 작은 프로그램으로 따로 쟀습니다. 길이가 64를 넘는 패킷을 거절하는 코드를 반환값과 예외 두 방식으로 썼습니다.
 
-map 파일의 첫 절은 아카이브 멤버가 왜 들어왔는지 보여 줍니다. `fw.map`의 첫 절입니다(경로 축약).
+```cpp title="errors.cpp"
+#include <cstdint>
+#include <cstdio>
 
-```text
-Archive member included to satisfy reference by file (symbol)
+volatile unsigned received;                        // length field of a packet
+static volatile int critical_depth;
+struct Critical {                                  // needs its destructor on every way out
+    Critical() { critical_depth = critical_depth + 1; }
+    ~Critical() { critical_depth = critical_depth - 1; }
+};
+volatile unsigned errors, accepted;
 
-<gcc>/thumb/v7e-m/nofp/libgcc.a(_aeabi_ldivmod.o)
-                              <tmp>/ccRbLmkC.o (__aeabi_ldivmod)
-<gcc>/thumb/v7e-m/nofp/libgcc.a(_udivmoddi4.o)
-                              <gcc>/thumb/v7e-m/nofp/libgcc.a(_aeabi_ldivmod.o) (__udivmoddi4)
-<gcc>/thumb/v7e-m/nofp/libgcc.a(_dvmd_tls.o)
-                              <gcc>/thumb/v7e-m/nofp/libgcc.a(_aeabi_ldivmod.o) (__aeabi_ldiv0)
-```
-
-`fw.cpp`의 `__aeabi_ldivmod` 참조가 첫 멤버를, 그 멤버가 다시 `__udivmoddi4`와 `__aeabi_ldiv0`을 끌어왔습니다. 예상치 않은 함수가 들어오면 이 사슬을 거꾸로 따라갑니다.
-
-## 자주 보는 함정과 안티패턴
-
-### 1. 디버그 정보를 포함한 크기로 비교
-
-`size`는 디버그를 제외하고 보여줍니다. `ls -l firmware.elf`는 포함한 크기입니다. 혼동에 주의합니다. `objcopy -O binary` 결과도 LMA 사이의 간격을 포함할 수 있습니다. sparse HEX 이미지의 파일 크기나 ELF의 디스크 크기를 Flash 사용량과 동일시하지 않습니다.
-
-### 2. strip 후 분석
-
-strip 옵션에 따라 디버그 정보만 지우거나 심볼 테이블도 지웁니다. 심볼을 제거해도 기계어 디스어셈블은 가능하지만 이름·소스 대응은 어려워집니다. 분석용 원본 ELF를 보관합니다.
-
-### 3. 함수가 인라인으로 사라진 뒤 찾음
-
-nm에 없는 함수는 인라인됐거나, 미사용으로 제거됐거나, 처음부터 emit되지 않았거나, 심볼이 strip된 경우입니다. 위 `process<T>`는 `-fno-inline-functions`를 켜도 심볼이 생기지 않았고, 함수에 `__attribute__((noinline))`을 붙였을 때 나타났습니다.
-
-### 4. .o 파일 크기 합계는 ELF 크기와 다름
-
-링커가 gc-sections와 LTO로 크기를 줄이고, 반대로 아카이브에서 libgcc 같은 멤버를 끌어와 늘리기도 합니다. `fw.elf`의 text 1,364바이트 중 980바이트(map 기준 libgcc `.text` 0xa0 + 0x328 + 0x4 = 972바이트와 `_udivmoddi4.o`의 `.ARM.exidx` 8바이트)가 `.o` 파일 어디에도 없던 libgcc 코드였습니다.
-
-### 5. RAM 부족인데 Flash만 분석
-
-`fw.elf`의 RAM 1,048바이트 중 1,024바이트가 `.bss`의 `rx_buffer`였습니다. Flash 숫자만 보면 이 버퍼는 보이지 않습니다.
-
-### 6. bloaty 없이 nm만 사용
-
-복잡한 프로젝트에서는 비교가 어렵습니다. PR 변화 추적에는 bloaty를 권장합니다.
-
-## 재현 — `.bss` 증가를 Flash 증가로 오판하지 않기
-
-아래는 보드 실측 대신 ELF object의 섹션을 직접 확인하는 작은 실험입니다. Clang의 Linux ELF 타깃과 LLVM 도구를 사용하며 시스템 헤더나 ELF 링커는 필요하지 않습니다. 최종 펌웨어의 배치·GC·LTO 효과는 이 실험의 범위 밖입니다.
-
-```cpp title="sections.cpp"
-#ifndef BSS_COUNT
-#define BSS_COUNT 32
+#ifdef USE_THROW
+__attribute__((noinline)) unsigned check(unsigned n) { if (n > 64) throw n; return n; }
+__attribute__((noinline)) unsigned take(unsigned n) { Critical c; return check(n) + 4; }
+int main() {
+    for (;;) {
+        try { accepted = take(received); } catch (unsigned) { errors = errors + 1; }
+    }
+}
+#else
+__attribute__((noinline)) bool check(unsigned n) { return n <= 64; }
+__attribute__((noinline)) bool take(unsigned n, unsigned& total) {
+    Critical c;
+    if (!check(n)) return false;
+    total = n + 4;
+    return true;
+}
+int main() {
+    for (;;) {
+        unsigned total;
+        if (take(received, total)) accepted = total; else errors = errors + 1;
+    }
+}
 #endif
-int initialized[4] = {1, 2, 3, 4};
-int zeroed[BSS_COUNT];
-int read_value(unsigned index) { return initialized[index & 3] + zeroed[0]; }
 ```
 
-```bash
-clang++ --target=x86_64-unknown-linux-gnu -O2 -g -c sections.cpp -o small.o
-clang++ --target=x86_64-unknown-linux-gnu -O2 -g -DBSS_COUNT=1024 -c sections.cpp -o large.o
-llvm-size --format=berkeley small.o large.o
-llvm-nm -S --size-sort --reverse-sort --demangle small.o
-llvm-objdump -h -d small.o
-llvm-objcopy --strip-debug small.o small-stripped.o
-llvm-size --format=berkeley small.o small-stripped.o
+`APP=errors`로 빌드했고 단위는 바이트입니다.
+
+| 빌드 | 전체 text | `check` | `take` | `main` | `errors.o`의 text |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 반환값, `-fno-exceptions` | 256 | 10 | 36 | 44 | 90 |
+| 반환값, `-fexceptions` | 4,848 | 10 | 36 | 44 | 114 |
+| 예외, `-fexceptions -DUSE_THROW` | 77,532 | 32 | 40 | 56 | 200 |
+
+비용은 세 층으로 나뉩니다.
+
+1. **옵션만 켠 비용.** 함수의 명령은 한 바이트도 달라지지 않았습니다. 대신 함수마다 스택을 되감는 방법을 적은 `.ARM.exidx`가 8바이트씩 붙고, 그 표가 되감기 함수를 부르므로 약 4.5 KB가 들어옵니다. `throw`가 하나도 없어도 듭니다.
+2. **첫 `throw`의 비용.** 예외를 할당하고 던지고 잡는 라이브러리와 앞에서 본 이름 해석기가 들어옵니다. 여기서는 약 71 KB입니다. 이미 예외를 쓰는 펌웨어라면 다시 들지 않습니다.
+3. **쓸 때마다 드는 비용.** `errors.o`는 반환값 방식의 90바이트에서 200바이트가 됐습니다. 던지는 코드, 잡는 코드, 소멸자를 어디서 부를지 적은 `.ARM.extab`이 늘어난 것입니다. 반환값 방식도 부르는 함수마다 검사가 들어가므로, 부르는 단계가 깊어지면 이 차이는 달라질 수 있습니다.
+
+64 KB 칩에서는 2번 때문에 이 구성을 쓸 수 없습니다. 플래시가 1 MB라면 2번은 한 번 내는 비용이므로 3번과 실패를 다루는 방식을 비교합니다. 던지는 시간과 설계는 [Part 3-05](/blog/embedded/embedded-cpp/part3-05-no-exception-design)에서 다룹니다.
+
+## PR마다 자동으로 막기
+
+51 KB는 눈에 띄지만 300바이트씩 열 번 늘면 아무도 모릅니다. 기준 빌드와 비교해 한도를 넘으면 실패하는 검사를 CI(Continuous Integration)에 넣습니다.
+
+```bash title="size_gate.sh"
+#!/bin/bash
+# usage: ./size_gate.sh new.elf old.elf max_flash_growth max_ram_growth     (bytes)
+set -euo pipefail
+usage() { arm-none-eabi-size "$1" | awk 'NR == 2 { print $1 + $2, $2 + $3 }'; }
+new=$(usage "$1"); old=$(usage "$2")
+flash=$(( ${new% *} - ${old% *} )); ram=$(( ${new#* } - ${old#* } ))
+echo "flash $flash of $3, ram $ram of $4"
+bad=0
+(( flash <= $3 )) || { echo "FAIL: flash growth"; bad=1; }
+(( ram <= $4 )) || { echo "FAIL: ram growth"; bad=1; }
+symbols=$(arm-none-eabi-nm "$1")
+if grep -q ' __cxa_throw$' <<< "$symbols"; then echo "FAIL: __cxa_throw is linked"; bad=1; fi
+exit $bad
 ```
 
-이 실험에서 확인할 관계는 세 가지입니다.
+```text
+$ ./size_gate.sh pr.elf base.elf 256 256
+flash 51944 of 256, ram 512 of 256
+FAIL: flash growth
+FAIL: ram growth
+FAIL: __cxa_throw is linked
+$ ./size_gate.sh fixed.elf base.elf 256 256
+flash 88 of 256, ram 8 of 256
+```
 
-- `.bss`는 128 → 4,096바이트, `.data`는 양쪽 모두 16바이트입니다.
-- 코드가 같은 이 예제에서는 `text + data`는 그대로이고, `data + bss`가 144 → 4,112바이트가 됩니다. `dec`를 Flash 제한에 쓰면 오판합니다.
-- `--strip-debug`는 이 예제의 디버그 정보를 제거하지만, `text/data/bss`는 바꾸지 않습니다. ELF 파일 크기 감소를 Flash 절약으로 세지 않습니다.
+플래시와 RAM을 따로 셉니다. `./build.sh ram -DSAMPLES=512`로 버퍼만 늘린 빌드는 플래시가 0바이트, RAM이 1,008바이트 늘어 RAM에서만 실패합니다. `dec` 하나로 검사하면 이것을 플래시 문제로 오해합니다.
 
-이 관계는 저장소의 `scripts/verify-embedded-cpp-size-examples.mjs`로 검사합니다. 이 object 예제에 한정된 검증이며, Bloaty 비교나 실기기 Flash 사용량을 측정한 결과가 아닙니다.
+`__cxa_throw`는 크기와 별개로 막습니다. 예외를 쓰지 않기로 한 프로젝트에서는 이 이름이 들어온 것 자체가 신호입니다. 예외를 쓰는 프로젝트라면 이 줄을 뺍니다. 한도 256은 예시이므로 남은 플래시와 PR의 수를 보고 정합니다. 한도보다 작은 증가가 쌓이는 것은 이 검사로 막지 못하므로, 칩의 전체 용량에 대한 한도도 함께 둡니다. 링크 옵션 `-Wl,--print-memory-usage`가 영역별 사용률을 보여 줍니다.
 
-## 1차 자료
+## 자주 만나는 이름
 
-- [GNU size: Berkeley/System V 형식](https://sourceware.org/binutils/docs/binutils/size.html)
-- [GNU nm: 심볼 종류와 크기 정렬](https://sourceware.org/binutils/docs/binutils/nm.html)
-- [GNU objcopy: binary 형식과 strip](https://sourceware.org/binutils/docs/binutils/objcopy.html)
+`nm`에서 이런 이름이 크게 나오면 `why.py`로 부른 쪽을 확인한 뒤 고칩니다. `no section of its own`이 나오면 맹글된 이름을 넣었는지 먼저 봅니다. `strcmp`처럼 어셈블리로 쓴 라이브러리 함수는 이름이 맞아도 자기 섹션이 없어 찾지 못합니다. 그때는 맵 파일에서 `libc_a-strcmp.o`를 직접 찾습니다.
+
+| 큰 심벌 | 정체 | 흔한 원인 | 고칠 방향 |
+| --- | --- | --- | --- |
+| `d_print_comp_inner`, `d_type` | 예외 타입 이름을 푸는 코드 | `at()`, 함수 안 `static`, `new`, `throw` | 앞의 "고치고 다시 재기" |
+| `__gxx_personality_v0`, `_Unwind_*` | 스택 되감기 | 예외, 또는 `-fexceptions`로 만든 코드 | 예외를 쓰는지부터 정함 |
+| `_dtoa_r`, `_printf_float` | 실수 출력 | `%f`, 또는 newlib의 `snprintf` | 정수로 나눠 출력하거나 newlib-nano |
+| `_svfprintf_r`, `_vfiprintf_r` | `printf` 계열 | `snprintf`, `assert` | newlib-nano 또는 작은 출력 함수 |
+| `__udivmoddi4`, `__aeabi_ldivmod` | 64비트 나눗셈 | `long long`이나 `uint64_t`의 `/`와 `%` | 32비트로 충분한지 확인 |
+| `_malloc_r`, `_free_r` | 힙 | `new`, 가상 소멸자, newlib의 `snprintf` | 부른 쪽이 여럿인지 확인 |
+
+## 숫자를 잘못 읽는 경우
+
+- **ELF 파일의 크기를 봄.** `ls -l`의 크기에는 디버그 정보가 들어 있습니다. `strip`하면 파일은 작아지지만 플래시에 쓰는 내용은 같습니다. 분석하려면 이름이 필요하므로 strip하지 않은 ELF를 보관합니다.
+- **`.o`의 크기를 더함.** 안 쓰는 함수는 링크할 때 빠지고 라이브러리는 그때 들어옵니다. `errors.o`는 200바이트인데 이미지의 플래시(`text + data`)는 약 77 KB였습니다.
+- **LTO를 켠 맵 파일에서 내 함수를 찾음.** LTO는 파일 경계를 넘어 함수를 합칩니다. 이 예제에서는 `main()`이 `Reset_Handler()` 안으로 들어가 이름이 사라졌습니다. 라이브러리를 부른 사슬은 그대로 나왔습니다. 내 함수는 LTO를 끈 빌드에서 비교하고, 최종 크기는 제품과 같은 옵션으로 잽니다.
+- **배치가 다른 이미지를 봄.** 부트로더 헤더나 서명, 정렬 때문에 생긴 빈 곳은 `size`에 나오지 않습니다. 슬롯에 들어가는지는 최종 `.bin`으로 확인합니다([Modern Recipes 8-10](/blog/embedded/modern-recipes/part8-10-code-size-optimization)).
 
 ## 정리
 
-- 측정 도구는 네 가지입니다 — `size`(총량), `nm`(심볼), `objdump`(어셈블리), `bloaty`(분석/비교).
-- C++ 심볼은 mangled되므로 `--demangle`(`-C`)로 디맹글이 필수입니다.
-- 큰 함수 후보는 예외, float printf, 64-bit divmod, dynamic alloc, STL throw입니다.
-- PR 크기 변화는 `bloaty`로 두 ELF를 비교하고 CI에 통합합니다.
-- Flash와 RAM을 따로 추적합니다. `.bss`가 자주 잊혀지는 RAM 소비 원인입니다.
+1. `size`로 플래시(`text + data`)와 RAM(`data + bss`) 중 무엇이 늘었는지 봅니다.
+2. `nm`으로 새로 들어온 큰 심벌을 찾고, 맵 파일에서 내 오브젝트가 나올 때까지 거꾸로 따라갑니다.
+3. 의심되는 변경을 하나씩 켜서 잽니다. 이 예제의 가상 함수와 템플릿은 수십 바이트, `at()` 하나는 약 51 KB였습니다.
+4. 고친 뒤 다시 빌드해 실제로 줄었는지 확인하고, 증가 한도를 CI에 넣습니다.
+
+예외 코드는 `-fno-exceptions`를 켜도 라이브러리를 통해 들어옵니다. 이 글의 바이트 수는 이 툴체인과 옵션의 값이므로, 순서만 가져가고 숫자는 직접 잽니다.
 
 ## 관련 항목
 
-- [Part 1-02: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — 크기 줄이는 플래그
-- [Part 1-03: 런타임 요구사항](/blog/embedded/embedded-cpp/part1-03-runtime-requirements) — libstdc++/newlib 크기 기여
-- [Part 2-07: Templates 비용 분석](/blog/embedded/embedded-cpp/part2-07-templates-cost) — 템플릿 bloat 추적
-- [Part 4-02: ETL 라이브러리](/blog/embedded/embedded-cpp/part4-02-etl-library) — heap 없이 STL 대체
+- [Part 1-02: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — 크기를 줄이는 옵션
+- [Part 1-03: 런타임 요구사항](/blog/embedded/embedded-cpp/part1-03-runtime-requirements) — 함수 안 `static`이 76 KB를 끌고 오는 같은 사슬과 라이브러리 고르기
+- [Modern Recipes 3-10: 맵 파일 읽기](/blog/embedded/modern-recipes/part3-10-map-file-analysis) — 맵 파일의 나머지 부분
+- [GNU ld의 맵 파일](https://sourceware.org/binutils/docs-2.43/ld/Options.html), [GNU nm](https://sourceware.org/binutils/docs-2.43/binutils/nm.html), [GNU size](https://sourceware.org/binutils/docs-2.43/binutils/size.html)
+- [libstdc++와 `-fno-exceptions`](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/libstdc++/manual/manual/using_exceptions.html)
 
 ## 다음 글
 
-[Part 1-05: ABI 호환성](/blog/embedded/embedded-cpp/part1-05-abi-compatibility) — C와 C++가 같이 살 때 name mangling과 ABI가 만드는 함정과 해결책을 다룹니다.
+[Part 1-05: ABI 호환성](/blog/embedded/embedded-cpp/part1-05-abi-compatibility) — C와 C++를 함께 링크할 때 이름과 호출 규약이 어긋나는 경우를 다룹니다.

@@ -454,7 +454,7 @@ NUS는 *Nordic의 nRF Connect 앱*이 *기본 UI를 제공*합니다. 폰에서 
 - [Ch 7: Pairing·Bonding](/blog/embedded/wireless/getting-started-with-ble/chapter07-pairing-bonding)
 - [Ch 11: nRF Connect SDK 실전](/blog/embedded/wireless/getting-started-with-ble/chapter11-nrf-connect-sdk) — 표준 service 구현 예
 - [ESP32-C3 Mastering Ch 8: BLE 5.0](/blog/embedded/riscv/esp32-c3-mastering/chapter08-ble-gap-gatt) — Battery Service 실전
-- [Embedded Security Ch 7: Side-Channel](/blog/embedded/embedded-security/chapter07-side-channel) — BLE 암호화의 사이드채널
+- [Embedded Security Ch 7: Side-Channel](/blog/embedded/embedded-security/chapter07-side-channel) — AES 키가 전력과 시간으로 새는 과정과 대책을 시험하는 법
 - [원문 — Bluetooth Assigned Numbers](https://www.bluetooth.com/specifications/assigned-numbers/)
 - [원문 — Bluetooth Specifications List](https://www.bluetooth.com/specifications/specs/)
 - [원문 — Nordic UART Service](https://infocenter.nordicsemi.com/topic/sdk_nrf5_v17.1.0/ble_sdk_app_nus_eval.html)

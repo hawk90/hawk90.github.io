@@ -251,7 +251,7 @@ setpci -s 03:00.0 ECAP_AER+4.l               # must be 00000000 now
 | `vfio-pci`가 붙음 | IOMMU 연결은 따로 실패할 수 있음. `VFIO_SET_IOMMU`가 `Operation not permitted` | `dmesg`의 `No interrupt remapping support` |
 | 가상 머신에 줄 장치가 하나 | 같은 IOMMU group에 다른 장치가 있음. 위 port에 ACS가 없을 때 생김 | `/sys/kernel/iommu_groups/<N>/devices`([Ch 11](/blog/embedded/hardware/pcie/chapter11-linux-dma)) |
 
-VFIO의 거절은 고장이 아니라 보호입니다. 장치는 메모리에 값을 써서 인터럽트를 냅니다. 하드웨어가 이 쓰기를 장치별로 걸러 주지 못하면, 가상 머신에 넘긴 장치가 다른 장치의 인터럽트를 흉내 낼 수 있습니다. 그래서 커널이 막습니다. `allow_unsafe_interrupts`로 푸는 것은 이 위험을 받아들이겠다는 뜻이므로 시험용 장비에서만 씁니다. reset 범위도 함께 봅니다. FLR(Function Level Reset)이 없는 장치는 VFIO가 열 때 위 port가 bus 전체를 reset합니다([Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)).
+VFIO의 거절은 고장이 아니라 보호입니다. 장치는 메모리에 값을 써서 인터럽트를 냅니다. 하드웨어가 이 쓰기를 장치별로 걸러 주지 못하면, 가상 머신에 넘긴 장치가 다른 장치의 인터럽트를 흉내 낼 수 있습니다. 그래서 커널이 막습니다. `allow_unsafe_interrupts`로 푸는 것은 이 위험을 받아들이겠다는 뜻이므로 시험용 장비에서만 씁니다. reset 범위도 함께 봅니다. `reset_method`에 `bus`밖에 없는 장치는 그 bus에 혼자 있을 때만 VFIO가 열면서 reset합니다. 이웃이 있으면 커널이 이 reset을 거절하고 장치는 앞 상태 그대로 열립니다([Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)).
 
 ## 고장처럼 보이지만 정상인 것
 

@@ -234,7 +234,7 @@ T1과 T3은 서명 검증이 필요하고 T7은 AES가 필요합니다. 고른 �
 |---|---|---|---|
 | 디버그 포트와 UART | 메모리를 읽고 쓰거나 콘솔에 들어감 | 3 | 양산에서 잠그고 실제로 잠겼는지 읽어 확인 |
 | 외부 저장장치 바꿔 끼우기 | SD 카드를 PC에서 고쳐 되돌려 놓음 | 3 | 내용 검증([dm-verity](https://www.kernel.org/doc/html/v6.12/admin-guide/device-mapper/verity.html) 등). 디스크 암호화만으로는 바뀐 것을 알아채지 못할 수 있음 |
-| 전압·클록 흔들기(glitch) | 서명이 맞는지 보는 `if` 하나를 건너뜀 | 4 | [Ch 7](/blog/embedded/embedded-security/chapter07-side-channel)의 이중 확인 |
+| 전압·클록 흔들기(glitch) | 서명이 맞는지 보는 `if` 하나를 건너뜀 | 4 | 두 번 확인하는 코드만으로는 부족함. [Ch 7](/blog/embedded/embedded-security/chapter07-side-channel)처럼 출고할 바이너리에서 명령을 하나씩 건너뛰어 시험 |
 | 전력과 전자파 측정 | 계산 중의 소비 전력에서 키를 추정 | 4 | 마스킹, 키를 기기마다 다르게 |
 | 전원을 끈 DRAM 읽기 | 잔상처럼 남은 키를 읽음 | 4 | 쓴 키를 바로 지움 |
 

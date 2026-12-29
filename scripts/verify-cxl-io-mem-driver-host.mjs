@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
 const root=process.env.CXL_LINUX_SOURCE??'/Users/hawk/Workspaces/code-review-sources/linux-v6.12';
 const lab=process.env.CXL_HOST_WORK??'/private/tmp/cxl-review-20261201/ch06-08-11';mkdirSync(lab,{recursive:true});
 const header=readFileSync(join(root,'drivers/cxl/cxl.h'),'utf8');const hdm=readFileSync(join(root,'drivers/cxl/core/hdm.c'),'utf8');
@@ -92,12 +91,12 @@ int main(void){
 }
 `;
 writeFileSync(join(lab,'hdm-host.c'),c);const b=spawnSync('clang',['-std=gnu11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',join(lab,'hdm-host.c'),'-o',join(lab,'hdm-host')],{encoding:'utf8'});assert.equal(b.status,0,b.stderr);const run=spawnSync(join(lab,'hdm-host'),[],{encoding:'utf8'});assert.equal(run.status,0,run.stderr);writeFileSync(join(lab,'hdm-host.log'),run.stdout);process.stdout.write(run.stdout);
-const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter08-cxl-mem.md','utf8');const match=article.match(/^```js title="cxl-two-way-address.mjs"\n([\s\S]*?)^```/m);assert(match);const file=join(lab,'teaching-map.mjs');writeFileSync(file,match[1]);const {translateTwoWay}=await import(pathToFileURL(file));
-const base=0x80000000n,size=0x80000000n,g=256n;assert.deepEqual(translateTwoWay(base+256n,base,size,g),{target:1,dpa:0n});assert.deepEqual(translateTwoWay(base+size-1n,base,size,g),{target:1,dpa:0x3fffffffn});
-for(let i=0n;i<65536n;i++){const r=translateTwoWay(base+i,base,size,g);assert.equal((r.dpa/g*2n+BigInt(r.target))*g+r.dpa%g,i);}
-const high=(1n<<63n)+17n;assert.deepEqual(translateTwoWay(high+512n,high,1024n,g),{target:0,dpa:256n});
-for(const args of [[base-1n,base,size,g],[base+size,base,size,g],[base,base,0n,g],[base,base,size,128n],[base,base,size,768n],[base,base,size,32768n],[base,base,513n,g],[0n,(1n<<64n)-1n,512n,g],[1,0n,512n,g],[-1n,0n,512n,g]])assert.throws(()=>translateTwoWay(...args));
-const log='PASS actual article BigInt map: 65536 inverse roundtrips, boundaries/large address and ten invalid inputs; mathematical model only\n';writeFileSync(join(lab,'teaching-map.log'),log);process.stdout.write(log);
+const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter08-cxl-mem.md','utf8');const match=article.match(/^```python title="hdm_path.py"\n([\s\S]*?)^```/m);assert.ok(match);const program=join(lab,'hdm_path.py');writeFileSync(program,match[1]);
+const shown=[...article.matchAll(/```bash\npython3 hdm_path\.py ?([^\n]*)\n```\n\n```text\n([\s\S]*?)```/g)];assert.equal(shown.length,4);
+const decode=args=>{const r=spawnSync('python3',['-I',program,...args.split(' ').filter(Boolean)],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout;};
+for(const [,args,text] of shown)assert.equal(decode(args),text,args);
+for(const [args,used,clash,past,plan] of [['bridge=512','2 of 2',4096,0,4096],['devways=1','2 of 2',0,4096,8191],['dev=512 bridge=512','2 of 2',0,0,4096],['swap','2 of 2',0,0,8192],['four','4 of 4',0,0,0]])assert.ok(decode(args).includes(`devices used ${used}; of 8192 chunks: clash ${clash}, past the end ${past}, off plan ${plan}\n`),args);
+const log='PASS article hdm_path.py: printed outputs and five more decoder set-ups; mathematical model only\n';writeFileSync(join(lab,'teaching-map.log'),log);process.stdout.write(log);
 
 const cdat=readFileSync(join(root,'drivers/cxl/core/cdat.c'),'utf8');
 const acpi=readFileSync(join(root,'include/acpi/actbl1.h'),'utf8').split('\n').filter(x=>/^#define ACPI_HMAT_(ACCESS|READ|WRITE)_(LATENCY|BANDWIDTH)/.test(x)).join('\n');

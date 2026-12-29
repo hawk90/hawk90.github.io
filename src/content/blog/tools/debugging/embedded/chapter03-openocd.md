@@ -2,7 +2,7 @@
 title: "OpenOCD 심화 분석 — Configuration·Adapter·Target 통합"
 slug: "tools/debugging/embedded/chapter03-openocd"
 date: 2026-05-26T09:03:00
-description: "TCL 인터프리터, target/interface 설정, flash driver, custom 명령, multi-core."
+description: "OpenOCD의 program 명령이 펌웨어를 굽는 과정을 설정 파일부터 flash driver까지 따라가고, 굽지 않고도 성공으로 끝나는 경우와 막는 방법을 실험으로 확인합니다."
 tags: [openocd, embedded, tcl, flash]
 series: "Embedded Debugging"
 seriesOrder: 3
@@ -10,459 +10,519 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-OpenOCD(Open On-Chip Debugger)는 오픈 소스 임베디드 디버그 데몬입니다. 프로브(adapter)·코어(target)·flash driver 조합을 다루며, 내장 *Tcl 인터프리터*로 모든 동작을 스크립트로 묶을 수 있습니다. 이 장은 OpenOCD를 블랙박스로 두지 않고 안쪽을 봅니다. Tcl 명령 체계, 설정 파일, flash driver, 이벤트, RTOS 지원이 차례로 나옵니다.
-
-:::tldr
-JTAG/SWD 프로브와 칩 사이의 매개 데몬입니다. GDB 쪽에는 RSP 서버로, 사람과 스크립트 쪽에는 telnet·Tcl RPC 서버로 보이고, 안쪽은 Tcl 스크립트와 칩별 driver로 묶여 있습니다.
-:::
-
-## 실험 환경과 한계
-
-프로브와 보드가 없으므로, 이 장은 OpenOCD를 *가짜 adapter*로 띄워 실제로 확인할 수 있는 것만 실행했습니다. OpenOCD에는 하드웨어 없이 JTAG 상태 천이만 흉내 내는 `dummy` adapter와, 기능이 거의 없는 시험용 `testee` target이 들어 있습니다.
-
-| 항목 | 값 |
-|------|-----|
-| OpenOCD | Open On-Chip Debugger 0.12.0 (Debian `openocd 0.12.0-3+b2`, arm64) |
-| 게스트 OS | Debian 13.7 arm64 (QEMU `virt`) |
-| 설정 | 아래 `dummy.cfg` |
-| 소스 | OpenOCD git main(2026-11) 소스와 `doc/openocd.texi`를 읽기 전용으로 참조 |
-
-```tcl title="dummy.cfg"
-# OpenOCD 0.12.0 with no probe: dummy adapter + testee target
-adapter driver dummy
-transport select jtag
-adapter speed 1000
-jtag newtap chip cpu -irlen 4 -expected-id 0x4ba00477
-target create chip.cpu testee -chain-position chip.cpu
-```
-
-이 구성으로는 서버 기동, 설정 탐색, telnet·Tcl RPC, 이벤트, 오류 메시지 형식까지 볼 수 있습니다. 반면 메모리 읽기, flash 쓰기, halt 같은 *타깃 동작*은 하나도 되지 않으며, 그 부분은 소스와 매뉴얼을 인용합니다.
-
-## 내부 구조
-
-![OpenOCD 내부 구조](/images/blog/tools/diagrams/openocd-architecture.svg)
-
-OpenOCD 소스 트리도 이 구조대로 나뉩니다.
-
-- **Adapter driver** (`src/jtag/drivers/`) — 프로브와의 통신. CMSIS-DAP, J-Link, ST-LINK, FTDI MPSSE, 이 장의 `dummy` 등.
-- **Target driver** (`src/target/`) — 코어 동작. `cortex_m`, `cortex_a`, `riscv` 등.
-- **Flash driver** (`src/flash/nor/`) — 칩별 flash 프로그래밍. `stm32f2x`, `nrf5` 등.
-- **서버** (`src/server/`) — GDB(RSP), telnet, Tcl RPC.
-- **Tcl 인터프리터** — 위를 묶고 사용자 명령으로 노출.
-
-설정 파일이 *interface*와 *target*으로 갈리는 이유가 이 분리입니다.
-
-## 실행과 설정
+보드에 펌웨어를 굽는 흔한 명령입니다. `program`은 연결된 칩의 flash를 지우므로, 지워도 되는 보드에서만 실행합니다.
 
 ```bash
-openocd -f interface/stlink.cfg -f target/stm32f4x.cfg
+openocd -f interface/stlink.cfg -f target/stm32f4x.cfg -c "program fw.bin reset exit"
 ```
 
-`-f`는 설정 파일, `-c`는 Tcl 명령 한 줄입니다. 둘 다 여러 번 쓸 수 있고 순서대로 실행됩니다. 설정 단계를 끝내는 명령은 `init`입니다. 매뉴얼은 설정 파일과 명령줄 어디에도 `init`이 없으면 *모든 설정을 처리한 뒤 OpenOCD가 직접 실행한다*고 적습니다.
+`** Programming Finished **`가 나오고 종료 코드는 0입니다. 그런데 보드는 옛 펌웨어 그대로 돕니다. 이 명령은 실제로 아무것도 굽지 않았습니다. 왜 그런지, 어떻게 막는지를 알려면 OpenOCD(Open On-Chip Debugger)가 이 한 줄로 무엇을 하는지 알아야 합니다.
 
-### 포트
+이 장은 `program` 한 번을 처음부터 끝까지 따라갑니다. 설정 파일이 무엇을 만들고, 굽기가 어떤 순서로 진행되고, 어디까지 확인해야 "구웠다"고 말할 수 있는지를 봅니다.
 
-dummy 구성으로 띄웠을 때 서버 로그입니다.
+:::tldr
+OpenOCD는 Tcl 스크립트로 묶인 프로그램이고 `program`도 그 스크립트 중 하나입니다. `verify`를 빼면 flash를 다시 읽지 않으므로, 쓴 값이 틀렸거나 아예 쓰지 않았어도 성공으로 끝납니다. `.bin`에는 주소를 적고, `verify`를 붙이고, 종료 코드를 확인합니다.
+:::
+
+## OpenOCD의 층
+
+![OpenOCD 구조. 위의 GDB(3333), telnet(4444), Tcl RPC(6666)가 Tcl 인터프리터로 들어가고, flash driver, target, DAP, adapter driver를 차례로 지나 프로브와 칩에 닿음](/images/blog/tools/diagrams/openocd-architecture.svg)
+
+명령은 위에서 들어와 아래로 내려갑니다. 어디로 들어오든 가운데의 Tcl 인터프리터를 지납니다. 그 아래는 역할이 나뉩니다.
+
+- **flash driver**는 칩마다 다른 굽기 순서를 압니다. STM32F4라면 `stm32f2x`입니다. 이름은 F2지만 F2, F4, F7에 함께 씁니다.
+- **target**은 코어를 멈추고, 메모리를 읽고 씁니다.
+- **DAP**은 그 읽기와 쓰기를 [2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에서 본 DP와 AP 접근으로 바꿉니다.
+- **adapter driver**는 프로브에 맞춰 신호를 보냅니다.
+
+프로브가 바뀌면 맨 아래만, 칩이 바뀌면 가운데 세 개만 바뀝니다. 설정 파일이 `interface/`와 `target/`으로 나뉜 이유입니다.
+
+## 설정 파일이 만드는 것
+
+설정 파일도 Tcl 스크립트입니다. `-f`는 파일을, `-c`는 명령 한 줄을 실행하며, 적은 순서대로 진행됩니다. 아래는 배포판에 들어 있는 `target/stm32f4x.cfg`에서 굽기와 관련된 줄입니다.
+
+```tcl
+swj_newdap $_CHIPNAME cpu -irlen 4 -ircapture 0x1 -irmask 0xf -expected-id $_CPUTAPID
+dap create $_CHIPNAME.dap -chain-position $_CHIPNAME.cpu
+target create $_TARGETNAME cortex_m -endian $_ENDIAN -dap $_CHIPNAME.dap
+$_TARGETNAME configure -work-area-phys 0x20000000 -work-area-size $_WORKAREASIZE -work-area-backup 0
+flash bank $_FLASHNAME stm32f2x 0 0 0 0 $_TARGETNAME
+flash bank $_CHIPNAME.otp stm32f2x 0x1fff7800 0 0 0 $_TARGETNAME
+```
+
+위에서부터 연결 지점, DAP, 코어, 작업용 RAM, flash를 등록합니다. 마지막 줄의 OTP(One-Time Programmable)는 한 번만 쓸 수 있는 영역입니다. `flash bank`의 숫자가 0인 것은 크기를 비워 두고 칩에서 읽겠다는 뜻입니다.
+
+`-work-area-*`는 굽는 동안 빌려 쓰는 SRAM입니다. `-work-area-backup 0`이면 원래 내용을 되돌려 놓지 않습니다. 굽고 난 뒤 RAM에 남은 값을 보고 문제를 분석하면 안 되는 이유입니다.
+
+등록만으로는 칩과 통신하지 않습니다. `init` 명령이 나올 때 연결이 시작되고 서버 포트가 열립니다. 따로 적지 않으면 설정과 `-c`를 모두 처리한 뒤 OpenOCD가 실행합니다. 그래서 `-c "mdw 0x08000000"`처럼 메모리 읽기를 바로 적으면 `invalid command name "mdw"`가 나옵니다. 오타가 아니라 아직 `init` 전이라 명령이 없는 것이므로 `-c "init; mdw 0x08000000"`으로 씁니다. `program`은 안에서 `init`을 부르므로 앞에 적지 않아도 됩니다.
+
+### 보드마다 파일 하나
+
+프로브와 칩의 조합은 보드가 정하므로, 보드마다 파일 하나로 묶어 저장소에 넣어 둡니다. 그러면 모두가 같은 설정으로 굽습니다. 다음은 이 장의 실험에 쓴 파일입니다.
+
+```tcl title="board.cfg"
+# board.cfg: the only board-specific file. Everything else ships with OpenOCD.
+adapter driver remote_bitbang
+remote_bitbang host 127.0.0.1
+remote_bitbang port 9824
+transport select jtag
+set WORKAREASIZE 0
+source [find target/stm32f4x.cfg]
+# Replace the two stock handlers: this adapter has no clock to change.
+stm32f4x.cpu configure -event reset-start {}
+stm32f4x.cpu configure -event reset-init { echo "board: clock and memory setup goes here" }
+```
+
+실제 보드라면 앞의 네 줄이 `source [find interface/stlink.cfg]` 같은 한 줄이 됩니다. `find`는 검색 디렉터리에서 파일을 찾습니다. 어디를 찾는지는 `openocd -d3`의 `add_script_search_dir()` 줄에 나오고, `-s <디렉터리>`로 더할 수 있습니다.
+
+순서에는 이유가 있습니다. `WORKAREASIZE`는 `stm32f4x.cfg`가 읽는 변수라 그 앞에 적습니다. 반대로 이벤트 핸들러는 `stm32f4x.cfg`가 이미 등록한 것을 바꾸는 것이라 뒤에 적습니다. 작업 영역을 0으로 둔 까닭은 [뒤에서](#굽기가-느릴-때--작업-영역) 설명합니다.
+
+## `program` 한 번의 순서
+
+`program`은 C로 짠 명령이 아니라 `src/flash/startup.tcl`에 있는 Tcl 프로시저입니다. 하는 일을 순서대로 적으면 이렇습니다.
+
+1. `init`이 아직이면 실행합니다.
+2. `reset init`으로 칩을 리셋하고 멈춘 뒤, 보드 초기화를 실행합니다.
+3. `flash write_image erase`로 필요한 섹터를 지우고 씁니다.
+4. `verify`가 있으면 `verify_image`로 flash를 읽어 파일과 비교합니다.
+5. `reset`이 있으면 `reset run`으로 새 펌웨어를 시작합니다.
+6. `exit`가 있으면 OpenOCD를 끝냅니다.
+
+실제로 돌려 확인하려고 2장의 가짜 칩에 STM32F405의 flash 제어기를 더했습니다. `fakef4.py`는 잠금 해제 키, 섹터 지우기, "쓰기는 비트를 1에서 0으로만 바꾼다"는 규칙을 흉내 냅니다. OpenOCD와 `stm32f4x.cfg`는 0.12.0 그대로입니다.
+
+```bash
+openocd -f board.cfg -c "program fw.bin 0x08000000 verify reset exit"
+```
 
 ```text
-Info : Listening on port 6666 for tcl connections
-Info : Listening on port 4444 for telnet connections
+[stm32f4x.cpu] halted due to debug-request, current mode: Thread
+xPSR: 0x01000000 pc: 0x08000100 msp: 0x20020000
+board: clock and memory setup goes here
+** Programming Started **
+Info : device id = 0x10076413
+Info : flash size = 1024 KiB
+Warn : not enough working area available(requested 76)
+Warn : no working area available, can't do block memory writes
+Warn : couldn't use block writes, falling back to single memory accesses
+** Programming Finished **
+** Verify Started **
+Warn : not enough working area available(requested 52)
+** Verified OK **
+** Resetting Target **
 ```
 
-| 포트 | 용도 |
+앞의 연결 메시지와 종료 메시지는 생략했습니다. 줄마다 위의 순서와 짝이 맞습니다. `halted`까지가 2단계의 리셋이고, `board: ...`는 `board.cfg`에 넣은 `reset-init` 핸들러가 찍은 줄입니다. `device id`와 `flash size`는 driver가 칩에서 읽은 값입니다. 0이던 `flash bank`의 크기가 여기서 정해집니다.
+
+### 리셋 뒤 정지가 필요한 이유
+
+굽는 동안 옛 펌웨어가 돌고 있으면 안 됩니다. 자기가 실행되는 flash가 지워지고, 워치독이 칩을 리셋할 수도 있습니다. 그래서 `program`은 `reset init`부터 합니다. 리셋 명령은 세 가지입니다.
+
+| 명령 | 리셋 뒤 |
 |------|------|
-| 3333 | GDB RSP (`src/server/gdb_server.c`의 기본값) |
-| 4444 | telnet (사람용 Tcl 셸) |
-| 6666 | Tcl RPC (스크립트용) |
+| `reset run` | 바로 실행 |
+| `reset halt` | 첫 명령 전에 정지 |
+| `reset init` | 정지한 뒤 `reset-init` 이벤트 실행 |
 
-3333은 열리지 않았습니다. `-d3` 로그에 이유가 남습니다.
-
-```text
-Debug: 145 2 gdb_server.c:3819 gdb_target_add_one(): skip gdb server for target chip.cpu
-```
-
-`target_supports_gdb_connection()`(`src/target/target.c`)은 target 타입이 `get_gdb_reg_list`를 제공해야 GDB 포트를 연다고 정하는데, `testee`에는 그게 없습니다. 실제 `cortex_m` target이라면 여기서 3333이 열립니다.
-
-### telnet과 Tcl RPC
-
-4444에 붙으면 Tcl 셸이 나옵니다. dummy 구성에서 실제로 받은 응답입니다.
-
-```text
-> version
- Open On-Chip Debugger 0.12.0
-> targets
-     TargetName         Type       Endian TapName            State       
---  ------------------ ---------- ------ ------------------ ------------
- 0* chip.cpu           testee     little chip.cpu           unknown
-
-> mdw 0x20000000 4
- Target chip.cpu doesn't support read_memory
-```
-
-6666은 명령 끝을 바이트 `0x1a`로 표시하는 RPC입니다. Python으로 `expr {6*7}` 뒤에 `0x1a`를 붙여 보내면 응답도 `0x1a`로 끝났습니다.
-
-```text
-b'Open On-Chip Debugger 0.12.0\x1a'
-b'42\x1a'
-```
-
-CI처럼 프로그램이 OpenOCD를 조작할 때는 이 RPC가 telnet보다 다루기 쉽습니다. 응답의 끝이 분명하기 때문입니다.
-
-### `echo`와 `puts`
-
-같은 telnet 세션에서 두 명령의 출력 위치가 달랐습니다. `echo "from echo"`는 telnet 화면과 서버 로그 양쪽에 찍혔고, `puts "from puts"`는 telnet에는 아무것도 나오지 않고 *OpenOCD 프로세스의 표준 출력*에만 찍혔습니다. 사람이 보는 telnet에 메시지를 띄우려면 `echo`를 씁니다.
-
-### 디버그 레벨
-
-`-d`만 주면 레벨 3입니다(매뉴얼: 기본 2, `-d`는 3). 레벨 범위는 버전에 따라 다릅니다. 0.12.0에서 `debug_level 5`를 주자 다음 오류가 났습니다.
-
-```text
-Error: level must be between -3 and 4
-```
-
-현재 main의 매뉴얼은 레벨 5에 USB 통신 메시지를 추가했다고 적고 있으니, 설치한 버전의 `debug_level` 도움말을 먼저 봐야 합니다.
-
-`-d3` 로그 한 줄의 형식은 `Debug: <순번> <경과 ms> <파일>:<줄> <함수>(): <메시지>`입니다. dummy 구성의 실제 줄입니다.
-
-```text
-Debug: 120 2 dummy.c:46 dummy_write(): dummy_tap: IRSELECT
-Debug: 121 2 dummy.c:46 dummy_write(): dummy_tap: IRCAPTURE
-Debug: 122 2 dummy.c:46 dummy_write(): dummy_tap: IRSHIFT
-Debug: 134 2 arm_dap.c:97 dap_init_all(): Initializing all DAPs ...
-Debug: 135 2 openocd.c:151 handle_init_command(): Examining targets...
-Debug: 136 2 target.c:1843 target_call_event_callbacks(): target event 19 (examine-start) for core chip.cpu
-```
-
-2장의 TAP 상태(IRSELECT → IRCAPTURE → IRSHIFT)가 그대로 찍히고, 소스 파일과 줄 번호가 붙으므로 실패한 지점을 소스에서 바로 찾을 수 있습니다.
-
-### 설정 파일이 어디 있나
-
-`-d3` 로그는 검색 디렉터리도 보여 줍니다.
-
-```text
-Debug: 9 1 configuration.c:33 add_script_search_dir(): adding /root/.config/openocd
-Debug: 10 1 configuration.c:33 add_script_search_dir(): adding /root/.openocd
-Debug: 11 1 configuration.c:33 add_script_search_dir(): adding /usr/bin/../share/openocd/site
-Debug: 12 1 configuration.c:33 add_script_search_dir(): adding /usr/bin/../share/openocd/scripts
-```
-
-`-f target/stm32f4x.cfg`의 상대 경로는 이 순서로 찾습니다. Debian 패키지의 `/usr/share/openocd/scripts/`에는 `board/`, `chip/`, `cpld/`, `cpu/`, `fpga/`, `interface/`, `target/`, `test/`, `tools/` 디렉터리가 있었고, `target/` 아래 파일은 309개였습니다. `-s <dir>`로 검색 디렉터리를 더할 수 있습니다.
-
-## interface 설정
-
-설치된 0.12.0의 `interface/stlink.cfg` 본문입니다(주석 일부 생략).
-
-```tcl
-adapter driver hla
-hla_layout stlink
-hla_device_desc "ST-LINK"
-hla_vid_pid 0x0483 0x3744 0x0483 0x3748 0x0483 0x374b 0x0483 0x374d 0x0483 0x374e 0x0483 0x374f 0x0483 0x3752 0x0483 0x3753 0x0483 0x3754
-```
-
-`hla`는 *High Level Adapter* 드라이버입니다. 매뉴얼은 이 종류의 adapter가 "OpenOCD가 평소 타깃 접근에 쓰는 저수준 API 일부를 노출하지 않는다"고 설명하고, 지원 대상으로 ST-LINK, TI ICDI, Nuvoton Nu-Link를 듭니다. 같은 ST-LINK를 DAP 수준에서 쓰는 `interface/stlink-dap.cfg`도 따로 있습니다.
-
-`adapter speed`의 단위는 kHz입니다. 매뉴얼은 칩 데이터시트가 최대 디버그 클럭을 정하고 PCB 배선이 그 값을 더 낮출 수 있다고 적으며, 지정한 값보다 빠르게 동작하지는 않는다고 설명합니다.
-
-## target 설정
-
-설치된 0.12.0의 `target/stm32f4x.cfg`에서 핵심 줄을 골랐습니다(왼쪽 숫자는 파일 줄 번호).
-
-```text
-8:source [find target/swj-dp.tcl]
-9:source [find mem_helper.tcl]
-24:   set _WORKAREASIZE 0x8000
-40:swj_newdap $_CHIPNAME cpu -irlen 4 -ircapture 0x1 -irmask 0xf -expected-id $_CPUTAPID
-41:dap create $_CHIPNAME.dap -chain-position $_CHIPNAME.cpu
-48:target create $_TARGETNAME cortex_m -endian $_ENDIAN -dap $_CHIPNAME.dap
-50:$_TARGETNAME configure -work-area-phys 0x20000000 -work-area-size $_WORKAREASIZE -work-area-backup 0
-53:flash bank $_FLASHNAME stm32f2x 0 0 0 0 $_TARGETNAME
-55:flash bank $_CHIPNAME.otp stm32f2x 0x1fff7800 0 0 0 $_TARGETNAME
-60:   flash bank $_QSPINAME stmqspi 0x90000000 0 0 0 $_TARGETNAME 0xA0001000
-```
-
-STM32F4도 flash driver 이름은 `stm32f2x`입니다. 기본 work area는 0x8000(32 KiB)이고, OTP 영역과 QSPI flash가 별도 bank로 등록됩니다.
-
-| Tcl 명령 | 의미 |
-|----------|------|
-| `swj_newdap` | JTAG 또는 SWD로 접근할 TAP/DAP 노드 정의 |
-| `dap create` | DAP 인스턴스 |
-| `target create` | CPU target 생성 |
-| `flash bank` | flash 영역과 driver 등록 |
-| `configure` | target 추가 옵션 |
-
-`-work-area-phys`·`-work-area-size`는 flash 알고리즘과 데이터 버퍼를 올릴 SRAM 영역입니다. `-work-area-backup`에 대해 매뉴얼은 기본값이 *백업하지 않음*이며, 백업은 동작을 느리게 하므로 가능하면 백업이 필요 없는 영역(SRAM 끝 쪽처럼 빌드가 잘 쓰지 않는 곳)을 고르라고 권합니다. 즉 0이면 flash 작업 뒤 그 SRAM 내용이 바뀌어 있을 수 있습니다.
-
-## init과 reset
-
-```tcl
-init           ;# 설정 단계 종료, 서버 시작
-reset          ;# 리셋 후 실행
-reset halt     ;# 리셋 후 정지
-reset init     ;# 리셋 후 정지, reset-init 이벤트 실행
-```
-
-`reset init`은 리셋 직후 보드별 초기화(클럭, 외부 메모리 등)를 `reset-init` 이벤트로 실행합니다. 매뉴얼은 이 이벤트가 `reset-deassert-post` 다음에 일어난다고 적습니다.
-
-```tcl
-$_TARGETNAME configure -event reset-init {
-    # 보드 매뉴얼로 확인한 clock/memory 초기화 proc만 호출
-    # board_clock_init
-}
-```
-
-클럭 전환은 레지스터 하나에 값을 쓰는 것으로 끝나지 않습니다. PLL ready 대기, flash wait-state, 버스 분주비 순서를 칩 레퍼런스 매뉴얼대로 구현해야 합니다.
+`reset-init`은 클록(clock)이나 외부 메모리처럼 굽기 전에 켜야 하는 것을 설정하는 자리입니다. `stm32f4x.cfg`의 기본 핸들러는 PLL로 코어를 64 MHz로 올리고 디버그 클록도 8 MHz로 올립니다. 디버그 클록만 올리고 PLL 설정을 빠뜨리면 느린 코어가 따라오지 못하므로, 이 핸들러를 바꿀 때는 두 가지를 함께 봅니다.
 
 ### 이벤트
 
-매뉴얼 *Target Events* 절에 정의된 이벤트 가운데 자주 쓰는 것들입니다.
+OpenOCD는 정해진 시점마다 이벤트를 부르고, 설정 파일은 거기에 코드를 겁니다. 자주 쓰는 것은 다음과 같습니다.
 
-| 이벤트 | 시점 (매뉴얼 기준) |
+| 이벤트 | 시점 |
 |--------|------|
-| `examine-start` / `examine-end` | target examine 직전 / 오류 없이 끝난 직후 |
-| `reset-start` | reset 처리의 첫 단계 |
-| `reset-assert-pre` / `reset-assert-post` | SRST·TRST를 걸기 직전 / 직후 |
+| `examine-end` | 연결해서 코어를 확인한 직후 |
+| `reset-start` / `reset-end` | 리셋 처리의 처음 / 끝 |
+| `reset-assert-pre` / `reset-assert-post` | 리셋을 걸기 직전 / 직후 |
 | `reset-deassert-pre` / `reset-deassert-post` | 리셋을 풀기 직전 / 직후 |
-| `reset-init` | `reset init`의 보드 초기화, `reset-deassert-post` 다음 |
-| `reset-end` | reset 처리의 마지막 단계 |
-| `gdb-attach` / `gdb-detach` | GDB 연결 / 해제 |
-| `gdb-flash-erase-start` / `-end` | GDB가 flash를 지우기 전 / 후 |
-| `gdb-flash-write-start` / `-end` | GDB가 flash에 쓰기 전 / 후 |
-| `resume-start` / `resume-end` | resume 전 / 모든 target resume 후 |
+| `reset-init` | `reset init`에서 정지를 확인한 뒤 |
+| `gdb-attach` | GDB가 붙을 때 |
+| `gdb-flash-erase-start` / `gdb-flash-write-end` | GDB의 `load`가 지우기 시작할 때 / 쓰기를 마쳤을 때 |
 
-이벤트에는 OpenOCD가 기본 핸들러를 걸어 둔 것도 있습니다. dummy 구성의 `-d3` 로그에서 `target create` 직후 실행된 명령입니다.
+지금 걸려 있는 코드는 `cget`으로 봅니다. 아무것도 설정하지 않은 `stm32f4x.cpu`에서 `gdb-attach`는 `halt 1000`, `gdb-flash-erase-start`는 `reset init`, `gdb-flash-write-end`는 `reset halt`입니다. GDB를 붙이기만 했는데 코어가 멈추고, `load`를 치면 쓰기 전과 뒤에 리셋되는 이유입니다. 돌고 있는 시스템을 멈추지 않고 관찰하려면 `gdb-attach`를 바꿔야 합니다.
 
-```text
-Debug: 36 1 command.c:155 script_debug(): command - chip.cpu configure -event gdb-flash-erase-start reset init
-Debug: 38 1 command.c:155 script_debug(): command - chip.cpu configure -event gdb-flash-write-end reset halt
-Debug: 40 1 command.c:155 script_debug(): command - chip.cpu configure -event gdb-attach halt 1000
+## 성공이라고 나오는데 굽지 않은 경우
+
+이제 조건을 하나씩 바꿉니다. `cell`은 flash의 한 비트가 늘 0으로 읽히는 칩, `wrp`는 첫 섹터에 쓰기 보호가 걸린 칩입니다. `wrongchip.cfg`는 F4에 F1 설정을 준 것입니다. 메시지는 `**`가 붙은 줄과 오류, 관련 경고만 남겼습니다(90자에서 자름).
+
+```bash
+bash cases.sh
 ```
 
-GDB가 `load`로 flash를 지우기 전에 `reset init`, 쓰기를 마친 뒤 `reset halt`, 붙을 때 `halt 1000`이 기본입니다. 매뉴얼의 `gdb-attach` 설명도 "GDB는 붙는 동안 타깃이 멈춰 있다고 기대한다"고 적습니다.
+```text
+== good chip, board.cfg: program fw.bin 0x08000000 verify reset exit
+** Programming Started **
+** Programming Finished **
+** Verify Started **
+** Verified OK **
+** Resetting Target **
+exit code 0
+== cell chip, board.cfg: program fw.bin 0x08000000 reset exit
+** Programming Started **
+** Programming Finished **
+** Resetting Target **
+exit code 0
+== cell chip, board.cfg: program fw.bin 0x08000000 verify reset exit
+** Programming Started **
+** Programming Finished **
+** Verify Started **
+Error: checksum mismatch - attempting binary compare
+** Verify Failed **
+exit code 1
+== good chip, board.cfg: program fw.bin reset exit
+** Programming Started **
+Warn : no flash bank found for address 0x00000000
+** Programming Finished **
+** Resetting Target **
+exit code 0
+== good chip, board.cfg: program fw.bin verify reset exit
+** Programming Started **
+Warn : no flash bank found for address 0x00000000
+** Programming Finished **
+** Verify Started **
+Error: checksum mismatch - attempting binary compare
+** Verify Failed **
+exit code 1
+== wrp chip, board.cfg: program fw.bin 0x08000000 verify reset exit
+** Programming Started **
+Error: stm32x device protected
+Error: failed erasing sectors 0 to 0
+** Programming Failed **
+exit code 1
+== good chip, wrongchip.cfg: program fw.bin 0x08000000 verify reset exit
+Error: JTAG tap: stm32f1x.cpu  expected 1 of 1: 0x3ba00477 (mfg: 0x23b (ARM Ltd), part: 0x
+Error: Trying to use configured scan chain anyway...
+Error: JTAG tap: stm32f1x.cpu  expected 1 of 1: 0x3ba00477 (mfg: 0x23b (ARM Ltd), part: 0x
+Error: Trying to use configured scan chain anyway...
+** Programming Started **
+Warn : Cannot identify target as a STM32 family.
+Error: auto_probe failed
+** Programming Failed **
+exit code 1
+== good chip, board.cfg: flash_verified fw.bin 0x08000000; shutdown
+** Programming Started **
+** Programming Finished **
+** Verify Started **
+** Verified OK **
+verified, reset sent: fw.bin
+exit code 0
+== cell chip, board.cfg: flash_verified fw.bin 0x08000000; shutdown
+** Programming Started **
+** Programming Finished **
+** Verify Started **
+Error: checksum mismatch - attempting binary compare
+embedded:startup.tcl:1516: Error: ** Verify Failed **
+exit code 1
+```
 
-## Tcl 인터프리터 — 모든 것이 명령
+종료 코드 0이 네 번 나왔지만 제대로 구운 것은 첫 번째와 여덟 번째뿐입니다. 결과를 원인별로 모으면 다음과 같습니다.
+
+| 실행 | 실제 상태 | `verify` 없이 | `verify` 있으면 |
+|------|------|------|------|
+| flash 한 비트가 틀림 | 다른 내용이 구워짐 | 성공, 0 | `Verify Failed`, 1 |
+| `.bin`에 주소를 안 적음 | 아무것도 안 구워짐 | 성공, 0 | `Verify Failed`, 1 |
+| 쓰기 보호 | 안 구워짐 | 지우기에서 실패, 1 | 같음 |
+| 다른 칩의 설정 | 안 구워짐 | 칩 확인에서 실패, 1 | 같음 |
+
+두 번째 줄이 처음에 본 명령입니다. ELF나 HEX 파일에는 주소가 들어 있지만 `.bin`은 내용만 있는 파일입니다. 주소를 적지 않으면 OpenOCD는 0번지로 봅니다. STM32F4의 flash bank는 `0x08000000`에 등록돼 있으므로 쓸 곳을 찾지 못하는데, 이를 오류가 아니라 `Warn : no flash bank found` 한 줄로만 알리고 `Programming Finished`로 넘어갑니다.
+
+ELF나 HEX도 안심할 수는 없습니다. 외부 QSPI flash처럼 등록하지 않은 주소의 섹션이 섞여 있으면 그 섹션만 건너뜁니다. `0x08000000`과 `0x90000000`에 나뉜 HEX를 이 가짜 칩에 구웠더니, 같은 경고 한 줄을 남기고 종료 코드 0으로 끝났습니다.
+
+`verify`가 이 경우를 잡는 것은 0번지에서 읽은 값이 파일과 달랐기 때문입니다. 실제 STM32F4는 flash에서 부팅할 때 0번지에 flash가 겹쳐 보입니다. 따라서 이미 같은 펌웨어가 들어 있으면 주소를 빠뜨려도 `Verified OK`가 됩니다. 그때는 flash 내용이 정말 파일과 같으므로 해가 없습니다.
+
+그래서 굽기 명령의 기준은 세 가지입니다.
+
+1. `verify`를 항상 붙입니다.
+2. `.bin`이면 주소를 적습니다. 고를 수 있으면 ELF를 씁니다.
+3. 스크립트에서는 메시지가 아니라 종료 코드를 봅니다.
+
+`verify`가 확인하는 것은 flash의 내용뿐입니다. 펌웨어가 부팅해서 제대로 도는지는 다른 확인입니다. 시리얼 출력까지 받아 판정하는 스크립트는 [Modern Recipes 10-03](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug)에 있습니다.
+
+### 팀에서 쓰는 명령으로 묶기
+
+사람이 매번 세 가지를 기억하게 하는 대신 프로시저로 만들어 둡니다.
+
+```tcl title="flash-plan.tcl"
+# flash-plan.tcl: run the new firmware only after its bytes were read back
+proc flash_verified {filename args} {
+    program $filename {*}$args verify
+    reset run
+    echo "verified, reset sent: $filename"
+}
+```
+
+`program`에 `reset`을 주지 않고 `reset run`을 따로 부르는 것은 순서를 눈에 보이게 하려는 것입니다. `verify`가 실패하면 `program`이 Tcl 오류를 내고, 프로시저는 거기서 끝나므로 다음 줄로 가지 않습니다. 위 실험의 마지막 두 경우가 이 프로시저입니다. 정상 칩에서는 `verified, reset sent`까지 갔고, 고장 난 칩에서는 새 펌웨어를 시작하지 않고 종료 코드 1로 끝났습니다.
+
+```bash
+openocd -f board.cfg -f flash-plan.tcl -c "flash_verified build/fw.elf; shutdown"
+```
+
+`shutdown`을 잊으면 성공한 뒤 OpenOCD가 서버로 남아 CI(지속 통합) 작업이 끝나지 않습니다.
+
+> ⚠️ 프로브가 여러 개 꽂혀 있으면 `adapter serial <번호>`로 대상을 정합니다. 정하지 않으면 다른 보드의 flash를 지울 수 있습니다.
+
+## 굽기가 느릴 때 — 작업 영역
+
+위 로그에 경고가 있었습니다.
+
+```text
+Warn : no working area available, can't do block memory writes
+Warn : couldn't use block writes, falling back to single memory accesses
+```
+
+`stm32f2x` driver는 보통 PC에서 2바이트씩 쓰지 않습니다. 작은 쓰기 루틴을 작업 영역(SRAM)에 올리고, 그 루틴이 칩 안에서 flash에 쓰게 합니다. PC는 데이터만 SRAM으로 보냅니다. 작업 영역이 없으면 PC가 모든 쓰기를 직접 하는 느린 길로 바뀝니다.
+
+이 실험은 일부러 느린 길을 썼습니다. 가짜 칩은 명령을 실행하지 못해 쓰기 루틴을 돌릴 수 없기 때문입니다. 대신 느린 길의 비용을 셀 수 있습니다. 1 KB짜리 `fw.bin`을 구울 때 OpenOCD는 섹터 하나인 16 KB를 채워 8,192번 썼습니다. 2바이트마다 제어 레지스터 쓰기, 데이터 쓰기, 상태 확인을 하느라 지우기와 검증까지 합쳐 TCK가 약 594만 번 필요했습니다. 2 MHz로 나누면 약 3초입니다. 같은 비율이면 512 KB는 95초쯤 됩니다. 신호만 계산한 값이며 flash가 실제로 쓰는 시간과 USB 지연은 들어 있지 않습니다.
+
+보드에서 이 경고가 보이면 먼저 `-work-area-size`를 확인합니다. 칩의 SRAM보다 크거나 0이면 안 됩니다. 경고 없이 느리다면 `adapter speed`를 봅니다. 단위는 kHz이고 상한일 뿐이라, 프로브가 지원하는 그 이하의 값으로 내려갑니다.
+
+## 켜 둔 OpenOCD에 명령 보내기
+
+`exit` 없이 실행하면 OpenOCD는 서버로 남습니다.
+
+| 포트 | 상대 | 쓰임 |
+|------|------|------|
+| 3333 | GDB | [1장](/blog/tools/debugging/embedded/chapter01-rsp-protocol)의 RSP. 코어가 여럿이면 3334, 3335로 늘어남 |
+| 4444 | 사람 | telnet으로 붙는 Tcl 셸 |
+| 6666 | 프로그램 | Tcl RPC. 명령과 응답의 끝을 `0x1a` 바이트로 표시 |
+
+아래 예는 한 터미널에서 `python3 fakef4.py`를, 다른 터미널에서 `openocd -f board.cfg`를 켜 둔 상태에서 실행합니다. 실제 보드라면 자기 설정 파일로 OpenOCD만 켭니다.
+
+프로그램에서 쓸 때는 6666이 편합니다. telnet은 프롬프트가 섞여 응답의 끝을 추측해야 하지만, RPC는 끝이 분명하기 때문입니다.
+
+```python
+import socket
+s = socket.create_connection(("127.0.0.1", 6666))
+for command in ("read_memory 0xE000ED00 32 1", "capture {mdw 0x08000000 2}"):
+    s.sendall(command.encode() + b"\x1a")
+    answer = b""
+    while not answer.endswith(b"\x1a"): answer += s.recv(4096)
+    print(answer)
+```
+
+```text
+b'0x410fc241\x1a'
+b'0x08000000: 5a5a5a5a 5a5a5a5a \n\x1a'
+```
+
+두 명령의 차이를 봅니다. `read_memory`는 값을 돌려주므로 그대로 쓸 수 있습니다. `mdw`는 화면에 찍는 명령이라 `capture`로 감싸야 글자를 받을 수 있습니다. 스크립트에는 `read_memory`가 맞습니다. 이 포트에는 인증이 없습니다. 접근할 수 있으면 누구나 칩을 지울 수 있으므로 기본값인 localhost 밖으로 열지 않습니다.
+
+손으로 확인할 때 자주 쓰는 명령은 다음과 같습니다. 나머지는 `help <명령>`으로 찾습니다.
 
 ```tcl
-# 메모리 (m=memory, d=display, w=word/h=halfword/b=byte)
-mdw 0x20000000 16
-mdh 0x20000000 16
-mdb 0x20000000 64
-mww 0x20000100 0xdeadbeef
-mwh 0x20000100 0x1234
-mwb 0x20000100 0xff
-
-# 레지스터
-reg                 ;# 전체
-reg pc              ;# 하나
-reg r0 0x12345678   ;# 쓰기
-
-# 실행 제어
+mdw 0x20000000 16           ;# read words (mdh: halfwords, mdb: bytes)
+mww 0x20000100 0xdeadbeef   ;# write a word (mwh, mwb)
+reg pc                      ;# one register; plain "reg" lists all
 halt
-resume
-resume 0x08000124
 step
-
-# Flash
-flash banks
-flash erase_sector 0 0 last
-flash write_image erase fw.elf
-verify_image fw.elf
+resume
+flash banks                 ;# bank numbers, addresses, driver names
+flash info 0                ;# sectors and their protection
+verify_image fw.elf         ;# compare with a file: no flash write, but it borrows SRAM (halt first)
 ```
 
-`help <명령>`이 사용법을 알려 줍니다. 0.12.0의 `help mdw` 출력입니다.
+마지막 줄은 현장에서 유용합니다. 보드에 든 펌웨어가 이 파일이 맞는지를 굽지 않고 확인합니다. 단, 먼저 `halt`로 멈추고 끝나면 `reset run`으로 다시 시작합니다. `verify_image`는 CRC(Cyclic Redundancy Check)를 계산하는 작은 루틴을 작업 영역(SRAM)에 써서 칩 안에서 돌립니다. 0.12.0은 이 루틴을 쓴 **뒤에** 코어가 멈췄는지 확인하므로, 돌고 있는 보드에서는 펌웨어가 쓰던 메모리를 덮어써 오동작하게 할 수 있습니다. 모터처럼 멈추면 안 되는 것을 움직이는 보드라면 안전한 상태로 만든 다음에 합니다. 굽기 전에는 `flash info 0`도 봅니다. 여기서 쓰기 보호가 걸린 섹터를 미리 알 수 있습니다.
 
-```text
-   chip.cpu mdw address [count]
-        Display target memory as 32-bit words
-mdw ['phys'] address [count]
-      display memory words
-```
-
-Tcl 문법(변수, `if`, `foreach`, `proc`)도 그대로 씁니다.
+반복하는 확인은 프로시저로 만듭니다. telnet에 글자를 띄울 때는 `puts`가 아니라 `echo`를 씁니다. `puts`는 telnet이 아니라 OpenOCD를 실행한 터미널에 찍힙니다.
 
 ```tcl
 proc dump_regs {} {
-    foreach n {r0 r1 r2 r3 r12 sp lr pc xpsr} {
-        echo "$n = [reg $n]"
-    }
+    foreach n {r0 r1 r2 r3 r12 sp lr pc xpsr} { echo [reg $n] }
 }
 ```
 
-## 보드 하나에 cfg 하나
+## 같은 틀에 더 붙이는 것
 
-팀에서 보드별 cfg를 공유하면 모든 개발자가 같은 명령으로 굽고 디버깅합니다. 아래는 CMSIS-DAP + nRF52 조합의 예입니다.
+여기까지의 구조를 알면 나머지 기능은 설정 몇 줄입니다.
 
-```tcl
-# board/my_custom.cfg
-source [find interface/cmsis-dap.cfg]
-transport select swd
-adapter speed 4000
-
-source [find target/nrf52.cfg]
-
-proc flash_app {filename} {
-    program $filename verify reset
-    echo "$filename flashed and running"
-}
-
-proc dump_rtt {} {
-    rtt setup 0x20000000 0x10000 "SEGGER RTT"
-    rtt start
-    rtt server start 9090 0
-    echo "RTT server on localhost:9090"
-}
-```
-
-`program`은 매뉴얼 기준 `program filename [preverify] [verify] [reset] [exit] [offset]` 형식의 helper입니다. 0.12.0의 `help program`은 `program <filename> [address] [pre-verify] [verify] [reset] [exit]`로 표기했습니다.
-
-## Flash driver의 안쪽
-
-`flash write_image`나 GDB `load`가 flash에 쓸 때, flash driver는 데이터를 SWD로 한 워드씩 밀어 넣지 않습니다. 대신 *칩 CPU에서 도는 작은 쓰기 루틴(flash algorithm)*을 work area에 올리고, 호스트는 데이터만 work area의 버퍼에 채웁니다.
-
-OpenOCD는 이 방식을 `target_run_flash_async_algorithm()`(`src/target/target.c`)으로 공통화했습니다. `stm32f2x.c`와 `nrf5.c`가 이 함수를 호출합니다. 이름 그대로, 호스트가 버퍼를 채우는 동안 타깃 쪽 루틴이 앞서 받은 데이터를 flash에 쓰는 구조입니다. 2장에서 본 것처럼 SWD로 메모리 한 워드를 쓰는 데도 여러 번의 DP/AP 왕복이 필요하므로, flash 컨트롤러 대기까지 호스트가 직접 폴링하는 방식보다 왕복 수가 줄어듭니다. 이 장에서 속도를 측정하지는 않았습니다.
-
-새 칩을 지원하려면 그 칩 레퍼런스 매뉴얼의 flash 쓰기 순서(unlock, erase, program, 상태 확인)를 driver와 algorithm으로 옮깁니다.
-
-## RTT (Real-Time Transfer)
-
-SEGGER RTT 호환 기능은 OpenOCD 0.11.0에서 들어왔습니다(`NEWS-0.11.0`: "SEGGER Real Time Transfer (RTT) initial support"). 명령은 매뉴얼 기준으로 다음과 같습니다.
-
-```tcl
-rtt setup 0x20000000 0x10000 "SEGGER RTT"   ;# 이 범위에서 control block 검색
-rtt start
-rtt server start 9090 0                     ;# 채널 0 -> TCP 9090
-```
-
-매뉴얼은 `rtt setup`의 ID 기본값이 `"SEGGER RTT"`라고 적습니다. 메모리 폴링 주기는 `rtt polling_interval`로 바꾸며, 소스(`src/rtt/rtt.c`)의 기본값은 100 ms입니다. 채널 구조와 동작은 6장에서 다룹니다.
-
-## SWO / ITM trace
-
-0.12.0부터는 TPIU를 `tpiu create`로 만들고 `<이름> configure`로 설정합니다. 예전 `tpiu config`는 deprecated입니다. 명령과 매뉴얼 예는 2장 SWO 절에 정리했습니다. ITM 포트는 `itm port <n> on`, `itm ports on`으로 켭니다.
-
-## Multi-core
-
-다음은 *가상의* Cortex-A 두 개 + Cortex-M 하나 구성을 설명하는 스케치입니다. 실제 SoC의 코어 종류, AP 번호, reset 구조는 부품마다 다르므로 그대로 쓰지 않습니다.
-
-```tcl
-swj_newdap $_CHIPNAME cpu -irlen 4 ...
-dap create $_CHIPNAME.dap -chain-position $_CHIPNAME.cpu
-
-target create $_CHIPNAME.a9_0 cortex_a -dap $_CHIPNAME.dap -ap-num 0 -coreid 0
-target create $_CHIPNAME.a9_1 cortex_a -dap $_CHIPNAME.dap -ap-num 0 -coreid 1
-target create $_CHIPNAME.m3   cortex_m -dap $_CHIPNAME.dap -ap-num 1
-
-$_CHIPNAME.a9_0 configure -gdb-port 3333
-$_CHIPNAME.a9_1 configure -gdb-port 3334
-$_CHIPNAME.m3   configure -gdb-port 3335
-```
-
-target마다 GDB 포트가 따로 열리므로 GDB 세션을 각각 붙입니다.
-
-### SMP
-
-대칭 멀티 코어는 `target smp`로 묶습니다.
-
-```tcl
-target smp $_CHIPNAME.a9_0 $_CHIPNAME.a9_1
-```
-
-매뉴얼은 SMP에서 GDB 인스턴스가 하나만 만들어지며, 하드웨어 BP는 목록의 모든 target에 같이 걸리고, `halt`·`resume`도 모든 target에 적용되며, BP로 멈춘 target이 GDB 세션에 표시된다고 설명합니다.
-
-## RTOS-aware
-
-```tcl
-$_TARGETNAME configure -rtos FreeRTOS
-$_TARGETNAME configure -rtos auto
-```
-
-활성화하면 GDB의 `info threads`에 RTOS task 목록이 나옵니다. 0.12.0에서 지원 목록을 직접 물어보면 이렇게 답합니다.
+**RTOS 스레드.** `$_TARGETNAME configure -rtos auto`를 켜면 GDB의 `info threads`에 태스크가 나옵니다. OpenOCD가 ELF의 심벌로 커널 자료 구조를 찾아 읽으므로 심벌이 있는 ELF를 GDB에 열어야 합니다. FreeRTOS에서는 `uxTopUsedPriority`가 최적화로 사라지면 목록을 만들지 못합니다. 이 문제는 [7장](/blog/tools/debugging/embedded/chapter07-rtos-troubleshooting)에서 다룹니다. 지원하는 이름은 틀린 이름을 주면 알려 줍니다.
 
 ```text
 Unknown RTOS type nosuchos, try one of: ThreadX, FreeRTOS, eCos, linux, chibios, Chromium-EC, embKernel, mqx, uCOS-III, nuttx, RIOT, Zephyr, hwthread, , auto or none
 ```
 
-OpenOCD는 RTOS 내부 구조를 *ELF 심볼*로 찾아 메모리에서 직접 읽습니다. 펌웨어를 고칠 필요는 없지만 심볼이 있는 ELF가 필요합니다. FreeRTOS의 경우 `src/rtos/freertos.c`가 찾는 심볼은 `pxCurrentTCB`, `pxReadyTasksLists`, `xDelayedTaskList1/2`, `pxDelayedTaskList`, `pxOverflowDelayedTaskList`, `xPendingReadyList`, `uxCurrentNumberOfTasks`, `xSchedulerRunning` 등이고, `uxTopUsedPriority`가 없으면 스레드 목록을 만들 때 `FreeRTOS: uxTopUsedPriority is not defined, consult the OpenOCD manual for a work-around` 오류를 냅니다. FreeRTOS 커널의 `tasks.c`는 바로 이 용도로 `uxTopUsedPriority`를 정의하고, 주석에 "OpenOCD makes use of uxTopUsedPriority for thread debugging"이라고 적어 최적화로 사라지지 않게 참조해 둡니다. 7장에서 이 부분을 다시 봅니다.
-
-## 보안 — readout protection
-
-STM32F2/F4/F7 계열은 `stm32f2x` driver의 명령으로 다룹니다. 매뉴얼에 정의된 명령은 `stm32f2x lock num`, `stm32f2x unlock num`, `stm32f2x mass_erase num`, `stm32f2x options_read num`, `stm32f2x options_write num user_options boot_addr0 boot_addr1`이며, `num`은 `flash banks`에 나오는 번호입니다.
+**RTT.** 펌웨어가 RAM 버퍼에 쓴 로그를 코어를 멈추지 않고 읽는 방식입니다. 세 줄이면 9090 포트로 볼 수 있습니다. 동작은 [6장](/blog/tools/debugging/embedded/chapter06-trace)에 있습니다.
 
 ```tcl
-reset halt
-stm32f2x unlock 0
-reset halt
+rtt setup 0x20000000 0x10000 "SEGGER RTT"   ;# search this RAM range for the control block
+rtt start
+rtt server start 9090 0                     ;# channel 0 on TCP port 9090
 ```
 
-`options_write`에 대해 매뉴얼은 "비트의 의미는 기기마다 다르니 항상 데이터시트를 확인하라"고 경고합니다. RDP 레벨을 낮추면 flash가 지워진다는 동작과 레벨별 영구성은 ST 레퍼런스 매뉴얼이 정하는 내용이며, 이 장에서는 확인하지 않았습니다.
+**코어가 여러 개인 칩.** `target create`를 코어마다 부르고 `-ap-num`으로 AP를 고릅니다. 아래는 가상의 칩입니다. AP 번호와 리셋 구조는 칩마다 다르므로 배포판의 `target/`에 자기 칩의 파일이 있는지 먼저 찾습니다.
 
-nRF52는 0.12.0의 `target/nrf52.cfg`에 복구 절차가 Tcl proc로 들어 있습니다. `nrf52_check_ap_lock`이 CTRL-AP(AP #1)의 APPROTECTSTATUS를 읽어 잠겨 있으면 `nRF52 device has AP lock engaged (see UICR APPROTECT register).`를 출력하고 `nrf52_recover`를 권합니다. `nrf52_recover`는 CTRL-AP IDR이 `0x02880000`인지 확인한 뒤 ERASEALL을 걸어 칩을 지우고 잠금을 풉니다.
-
-## 문제를 계층으로 나누기 — 실제 실패 로그
-
-프로브가 붙지 않을 때 가장 먼저 볼 곳은 JTAG 스캔 결과입니다. dummy adapter는 TDO에 의미 있는 값을 돌려주지 않으므로, *체인이 끊긴 보드*와 비슷한 로그가 나옵니다.
-
-```text
-Info : clock speed 1000 kHz
-Info : TAP chip.cpu does not have valid IDCODE (idcode=0x0)
-Info : TAP auto0.tap does not have valid IDCODE (idcode=0x80000000)
-Info : TAP auto1.tap does not have valid IDCODE (idcode=0xc0000000)
-...
-Info : TAP auto19.tap does not have valid IDCODE (idcode=0xfffff000)
-Warn : Unexpected idcode after end of chain: 21 0xfffff800
-Error: double-check your JTAG setup (interface, speed, ...)
-Error: Trying to use configured scan chain anyway...
-Error: chip.cpu: IR capture error; saw 0x0f not 0x01
-Warn : Bypassing JTAG setup events due to errors
+```tcl
+target create $_CHIPNAME.a9_0 cortex_a -dap $_CHIPNAME.dap -ap-num 0 -coreid 0
+target create $_CHIPNAME.a9_1 cortex_a -dap $_CHIPNAME.dap -ap-num 0 -coreid 1
+target create $_CHIPNAME.m3   cortex_m -dap $_CHIPNAME.dap -ap-num 1
+target smp $_CHIPNAME.a9_0 $_CHIPNAME.a9_1
 ```
 
-읽는 법은 이렇습니다. IDCODE의 비트 0은 항상 1이어야 하는데(2장) 첫 값이 0이므로 유효한 IDCODE가 아닙니다. 이후 값에서 1이 한 비트씩 위에서 차오르는 것은 dummy 드라이버의 `dummy_read()`(`src/jtag/drivers/dummy.c`)가 비트를 오른쪽으로 밀며 최상위에 1을 넣기 때문입니다. 선언한 TAP 뒤로 21번째 위치까지 이상한 값이 이어지니 OpenOCD가 *체인 끝 뒤의 IDCODE*를 경고했고, IR capture 값도 기대한 `0x01` 대신 `0x0f`였습니다. 실물 보드에서 TDO가 0이나 1로 고정돼 있다면 OpenOCD는 `jtag_examine_chain_check()`(`src/jtag/core.c`)에서 `JTAG scan chain interrogation failed: all zeroes` 또는 `all ones`를 냅니다.
+보통은 코어마다 GDB 포트가 따로 열립니다. 하나의 운영체제가 두 코어를 함께 쓴다면 `target smp`로 묶습니다. 그러면 GDB 연결은 하나가 되고 정지, 재개, 하드웨어 브레이크포인트가 두 코어에 함께 적용됩니다.
 
-소스에서 확인한 다른 메시지와 그 뜻입니다.
+## 읽기 보호를 풀기 전에
 
-| 메시지 | 출처 | 뜻 |
+굽기가 실패할 때 인터넷에서 찾은 해제 명령을 그대로 치는 것이 가장 위험합니다.
+
+> ⚠️ 읽기 보호를 풀면 flash의 내용이 사라집니다. 되돌릴 수 없습니다. 보드에만 있는 보정값이나 키가 있으면 먼저 중단하고 백업이 있는지 확인합니다.
+
+STM32F2, F4, F7에는 `stm32f2x lock 0`과 `stm32f2x unlock 0`이 있습니다. `lock`은 읽기 보호(RDP, Read Protection) Level 1을 켜고, `unlock`은 Level 0으로 내립니다. 이때 칩이 flash와 백업 SRAM을 지웁니다. Level 2는 되돌릴 수 없습니다. 증상으로 레벨을 구분하는 법은 [Modern Recipes 10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)에 있습니다.
+
+쓰기 보호는 다릅니다. 위 실험의 `stm32x device protected`가 그 메시지이고, 부트로더 섹터를 일부러 보호해 둔 것일 수 있습니다. 풀기 전에 누가 왜 걸었는지 확인합니다.
+
+nRF52는 `target/nrf52.cfg`에 `nrf52_recover`가 있습니다. 잠긴 칩에 붙으면 `nRF52 device has AP lock engaged` 메시지와 함께 이 명령을 안내합니다. 이것도 칩 전체를 지웁니다.
+
+## 메시지로 층 찾기
+
+OpenOCD의 오류는 처음 그림의 어느 층에서 났는지로 나눕니다. 연결 단계의 메시지는 [2장의 표](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight#층마다-끊어-보기)에 있고, 여기서는 그 앞뒤를 더합니다.
+
+| 메시지 | 층 | 뜻과 할 일 |
 |--------|------|-------------|
-| `unable to find a matching CMSIS-DAP device` | `src/jtag/drivers/cmsis_dap.c` | USB에서 CMSIS-DAP 프로브를 찾지 못함 |
-| `Target voltage: %f` | `src/jtag/drivers/stlink_usb.c` | ST-LINK가 측정한 타깃 전압 |
-| `not examined` | `src/target/target.c` | examine 전에 target 접근을 시도 |
-| `Can not find free FPB Comparator!` | `src/target/cortex_m.c` | 하드웨어 BP 비교기 소진 |
-| `flash driver '%s' not found` | `src/flash/nor/tcl.c` | `flash bank`의 driver 이름이 틀림 |
-| `FreeRTOS: uxTopUsedPriority is not defined, ...` | `src/rtos/freertos.c` | RTOS-aware에 필요한 심볼 없음 |
-| `nRF52 device has AP lock engaged ...` | `tcl/target/nrf52.cfg` | nRF52 APPROTECT 잠금 |
+| `unable to find a matching CMSIS-DAP device` | adapter | USB에서 프로브를 찾지 못함. 케이블, 권한, 다른 프로그램의 점유 확인 |
+| `invalid command name "mdw"` | Tcl | `init` 전에 실행함 |
+| `expected 1 of 1: 0x3ba00477` | 설정 | 설정한 칩과 연결된 칩이 다름. 뒤의 오류보다 이것을 먼저 해결 |
+| `not examined` | target | 코어 확인에 실패한 상태로 명령함. 위쪽의 첫 오류를 봄 |
+| `flash driver '...' not found` | flash | `flash bank`의 driver 이름이 틀림 |
+| `no flash bank found for address` | flash | 주소가 틀리거나 빠짐. 경고지만 굽지 않았다는 뜻 |
+| `stm32x device protected` | flash | 쓰기 보호 |
+| `checksum mismatch` | flash | 구운 내용이 파일과 다름. 주소, 전원, flash 수명 확인 |
 
-## 자동화 — 검증 실패 뒤 재개하지 않기
+`expected 1 of 1`은 놓치기 쉽습니다. OpenOCD는 ID가 달라도 멈추지 않고 `Trying to use configured scan chain anyway...`라며 계속합니다. 위 실험에서는 F1 driver가 칩을 알아보지 못해 실패로 끝났지만, 마지막 오류인 `auto_probe failed`만 읽으면 원인이 설정 파일이라는 것을 알기 어렵습니다. 그래서 오류가 여럿이면 맨 위부터 읽습니다.
 
-flash 쓰기의 byte 검증과 실행 검증은 별개입니다. 다음 proc은 `program`의 verify가 실패하면 그 자리에서 Tcl 오류로 멈추므로 `reset run`까지 가지 않습니다. `src/flash/startup.tcl`의 `program`은 verify 실패 시 `program_error "** Verify Failed **"`를 부르고, 이 proc은 `exit` 인자가 없으면 `error`로 Tcl 오류를 던집니다. UART나 RTT로 부트 로그를 받는다면 수집기를 reset 전에 시작해 부팅 초반 로그가 빠지지 않게 합니다.
+메시지만으로 모자라면 `-d3`를 붙입니다. 줄마다 소스 파일, 줄 번호, 함수 이름이 나와 소스에서 바로 찾을 수 있습니다. 0.12.0의 최대 레벨은 4이고, 더 큰 값을 주면 `level must be between -3 and 4`가 나옵니다.
 
-```tcl title="flash-plan.tcl"
-proc flash_app {filename} {
-    reset init
-    program $filename verify
-    reset run
-    echo "verified and running: $filename"
-}
-flash_app firmware.elf
+## 실험 코드
+
+2장의 `fakechip.py`와 아래 파일, 본문의 `board.cfg`와 `flash-plan.tcl`을 한 디렉터리에 둡니다. OpenOCD 0.12.0(Homebrew `open-ocd` 0.12.0_1)과 Python 3으로 실행했습니다. 전체 실행에는 1분 30초쯤 걸립니다.
+
+```bash
+python3 -c "import struct; open('fw.bin','wb').write(struct.pack('<II', 0x20020000, 0x08000101) + bytes(i * 7 & 255 for i in range(1016)))"
+bash cases.sh
 ```
 
-이 proc은 실제 target cfg를 로드하고 `init`한 문맥에서 써야 합니다. 프로브와 보드가 없어 장치에서는 실행하지 않았습니다. [Flash Programming 문서](https://openocd.org/doc/html/Flash-Commands.html)와 [Tcl RPC 문서](https://openocd.org/doc/html/Tcl-Scripting-API.html)를 참고합니다.
+<details>
+<summary>fakef4.py — flash 제어기와 boundary scan TAP을 더한 가짜 STM32F405</summary>
+
+```python title="fakef4.py"
+#!/usr/bin/env python3
+"""fakef4.py: fakechip.py plus the flash controller and second TAP of an STM32F405.
+usage: [BREAK=cell|wrp] fakef4.py [PORT] [LOG]"""
+import sys
+import fakechip
+from fakechip import BREAK, Core, DebugPort, Tap, NEXT
+
+KEYR, SR, CR, OPTCR = 0x40023C04, 0x40023C0C, 0x40023C10, 0x40023C14
+SECTORS = [16384] * 4 + [65536] + [131072] * 7
+
+class F405(Core):
+    def __init__(self):
+        super().__init__()
+        self.mem.update({0xE0042000: 0x10076413, 0x1FFF7A20: 1024 << 16,   # DBGMCU_IDCODE, flash size in KB
+                         CR: 1 << 31, SR: 0, OPTCR: 0x0FFFAAED})
+        self.flash, self.keys = bytearray(b"\x5a" * 0x100000), []          # an old firmware is in flash
+    def read(self, a):
+        if 0x08000000 <= a < 0x08100000:
+            o = a - 0x08000000
+            return int.from_bytes(self.flash[o:o + 4], "little")
+        return super().read(a)
+    def write(self, a, v):
+        cr = self.mem[CR]
+        if a == KEYR:
+            self.keys = (self.keys + [v])[-2:]
+            if self.keys == [0x45670123, 0xCDEF89AB]: self.mem[CR] &= ~(1 << 31)       # unlock
+        elif a == SR:
+            self.mem[SR] &= ~v                                             # write 1 to clear
+        elif a == CR:
+            if cr >> 31: return                                            # locked: ignored
+            self.mem[CR] = v & ~(1 << 16)
+            if v & 1 << 16 and v & 2:                                      # STRT with SER
+                n = v >> 3 & 31
+                if BREAK == "wrp" and n == 0: self.mem[SR] |= 1 << 4       # WRPERR
+                else:
+                    start = sum(SECTORS[:n])
+                    self.flash[start:start + SECTORS[n]] = b"\xff" * SECTORS[n]
+        elif 0x08000000 <= a < 0x08100000:
+            if cr >> 31 or not cr & 1: self.mem[SR] |= 1 << 7; return      # PGSERR: PG is not set
+            o = a - 0x08000000
+            for i, b in enumerate(v.to_bytes(4, "little")): self.flash[o + i] &= b     # only 1 to 0
+            if BREAK == "cell" and o == 0x100: self.flash[o] &= 0xF7       # bit 3 always reads 0
+        else:
+            super().write(a, v)
+
+class Chain:
+    """TDI -> boundary scan TAP (5-bit IR) -> CPU TAP -> TDO"""
+    def __init__(self, cpu):
+        self.port, self.cpu, self.state, self.ir, self.shift = cpu.port, cpu, "Reset", 1, 0
+    def tdo(self):
+        return self.cpu.tdo()
+    def clock(self, tms, tdi):
+        length = 5 if self.state.endswith("IR") else 32 if self.ir == 1 else 1         # IDCODE or BYPASS
+        if self.state == "CaptureIR": self.shift = 1
+        if self.state == "CaptureDR": self.shift = 0x06413041 if length == 32 else 0
+        out = self.shift & 1
+        if self.state in ("ShiftIR", "ShiftDR"): self.shift = self.shift >> 1 | tdi << length - 1
+        self.cpu.clock(tms, out)
+        self.state = NEXT[self.state][tms]
+        if self.state == "Reset": self.ir = 1
+        if self.state == "UpdateIR": self.ir = self.shift
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 9824
+    with open(sys.argv[2] if len(sys.argv) > 2 else "chip.log", "w", buffering=1) as log:
+        print(fakechip.serve(Chain(Tap(DebugPort(F405(), log))), port), "clocks")
+```
+
+</details>
+
+<details>
+<summary>cases.sh — 조건을 하나씩 바꾸는 스크립트</summary>
+
+```bash title="cases.sh"
+#!/bin/bash
+# cases.sh: same firmware, one difference per case, a fresh chip every time
+run() {     # run FAULT CFG COMMAND
+    echo "== $1 chip, $2: $3"
+    BREAK=$1 python3 fakef4.py 9824 chip.log > ready.txt & chip=$!
+    until grep -qs ready ready.txt; do sleep 0.1; done
+    "${OPENOCD:-openocd}" -f "$2" -f flash-plan.tcl -c "$3" > openocd.log 2>&1
+    code=$?
+    grep -E '\*\* |^Error|^Warn : (no flash|Cannot)|^verified' openocd.log | cut -c1-90
+    echo "exit code $code"
+    kill $chip 2>/dev/null; wait $chip 2>/dev/null; rm -f ready.txt
+}
+sed -e 's/stm32f4x.cfg/stm32f1x.cfg/' -e '/^stm32f4x/d' board.cfg > wrongchip.cfg
+run good board.cfg 'program fw.bin 0x08000000 verify reset exit'
+run cell board.cfg 'program fw.bin 0x08000000 reset exit'
+run cell board.cfg 'program fw.bin 0x08000000 verify reset exit'
+run good board.cfg 'program fw.bin reset exit'
+run good board.cfg 'program fw.bin verify reset exit'
+run wrp board.cfg 'program fw.bin 0x08000000 verify reset exit'
+run good wrongchip.cfg 'program fw.bin 0x08000000 verify reset exit'
+run good board.cfg 'flash_verified fw.bin 0x08000000; shutdown'
+run cell board.cfg 'flash_verified fw.bin 0x08000000; shutdown'
+```
+
+</details>
+
+이 가짜 칩은 명령을 실행하지 않습니다. 따라서 `reset run` 뒤에 펌웨어가 도는지, 작업 영역을 쓴 빠른 굽기, 실제 flash의 쓰기 시간은 확인하지 못했습니다. `verified, reset sent`는 `reset run`까지 보냈다는 뜻이고, 펌웨어가 살아 있다는 증거가 아닙니다.
 
 ## 정리
 
-- OpenOCD는 Tcl 인터프리터에 adapter·target·flash driver와 GDB·telnet·Tcl RPC 서버를 묶은 데몬입니다.
-- 포트는 GDB 3333, telnet 4444, Tcl RPC 6666이며, Tcl RPC는 `0x1a`로 명령 끝을 표시합니다.
-- GDB 포트는 GDB 레지스터 목록을 제공하는 target에만 열립니다.
-- `-d3` 로그는 소스 파일·줄 번호·함수를 함께 찍으므로 실패 지점을 소스에서 바로 찾을 수 있습니다.
-- STM32F4의 flash driver 이름은 `stm32f2x`이고, readout protection 명령도 `stm32f2x lock/unlock`입니다.
-- flash 쓰기는 work area에 올린 타깃 쪽 루틴(`target_run_flash_async_algorithm`)으로 수행합니다.
-- FreeRTOS awareness에는 `uxTopUsedPriority`를 포함한 커널 심볼이 필요합니다.
-- 비트 0이 0인 IDCODE는 유효하지 않으며, TDO가 0/1로 고정되면 OpenOCD는 `JTAG scan chain interrogation failed: all zeroes/ones`를 냅니다.
+- `program`은 리셋, 지우고 쓰기, 비교, 재시작을 묶은 Tcl 프로시저입니다. `verify`가 없으면 비교 단계가 없습니다.
+- 주소 없는 `.bin`은 경고 한 줄만 남기고 아무것도 굽지 않은 채 성공으로 끝납니다. 주소, `verify`, 종료 코드를 함께 씁니다.
+- 설정 파일은 순서대로 실행되는 스크립트입니다. 변수는 `source` 앞에, 이벤트 교체는 뒤에 둡니다.
+- 굽기가 느리고 `falling back to single memory accesses`가 보이면 작업 영역부터 확인합니다.
+- 오류가 여러 줄이면 맨 위부터 읽습니다. ID가 달라도 OpenOCD는 계속 진행합니다.
 
 ## 다음 장 예고
 
-Ch 4 — J-Link / SEGGER 도구 체인. J-Link GDB Server, J-Link Commander, Unlimited Flash Breakpoints, RTT.
+[4장](/blog/tools/debugging/embedded/chapter04-jlink)은 같은 일을 하는 SEGGER의 도구를 봅니다. J-Link Commander로 굽고 확인하는 법과, 하드웨어 브레이크포인트를 다 쓴 뒤에도 flash에 더 거는 기능을 다룹니다.
 
 ## 관련 항목
 
-- [Ch 2: JTAG / SWD / CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)
-- [Ch 4: J-Link 도구 체인](/blog/tools/debugging/embedded/chapter04-jlink)
-- [OpenOCD 공식 문서](https://openocd.org/doc/html/)
-- [Tcl 8.6 reference](https://www.tcl.tk/man/tcl/) — Tcl 문법
-- OpenOCD 소스: `src/server/`, `src/target/`, `src/flash/nor/`, `src/rtos/`
+- [Ch 2: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — DAP 아래에서 일어나는 일과 연결 실패 진단
+- [Modern Recipes 10-03: GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) — 굽고 나서 시리얼 출력까지 판정하는 스크립트
+- [GDB·LLDB 8장: GDB 원격 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging) — GDB 쪽의 연결 순서
+- [OpenOCD 0.12.0 `src/flash/startup.tcl`](https://github.com/openocd-org/openocd/blob/v0.12.0/src/flash/startup.tcl) — `program`의 원본
+- [OpenOCD 0.12.0 매뉴얼 원본](https://github.com/openocd-org/openocd/blob/v0.12.0/doc/openocd.texi) — 이벤트, 작업 영역, SMP
+- [OpenOCD Flash Commands](https://openocd.org/doc/html/Flash-Commands.html) — flash 명령과 driver별 옵션

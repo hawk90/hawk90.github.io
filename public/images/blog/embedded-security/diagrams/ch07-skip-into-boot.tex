@@ -1,0 +1,22 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+
+\tikzset{ins/.style={rectangle, draw=nodebord, line width=0.4pt, fill=nodefill, minimum width=62mm, minimum height=8mm, font=\ttfamily\small, align=left, text width=58mm}}
+\node[head] at (-3.2,1.0) {called\_twice의 끝 (-O2)};
+\node[ins] (a) at (0,0) {806e: cbz r3, 8074};
+\node[ins, draw=focusc, fill=focusc!15] (b) at (0,-0.95) {8070: bl stop};
+\node[ins, draw=impbord, fill=impfill] (c) at (0,-1.9) {8074: bl boot};
+\draw[arr] (a.east) -- ++(0.9,0) |- node[small, right, pos=0.25] {검사 통과} (c.east);
+\draw[arr, draw=focusc, dashed, line width=0.9pt] (b.west) -- ++(-0.9,0) |- node[small, left, pos=0.25, text=focusc] {bl stop을\\[2pt]건너뛰면\\[2pt]바로 다음 줄} (c.west);
+\end{tikzpicture}
+\end{document}

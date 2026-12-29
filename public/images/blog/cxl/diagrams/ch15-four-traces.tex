@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  src/.style={con, minimum width=36mm, minimum height=13mm, align=center},
+  mid/.style={cls, minimum width=38mm, minimum height=11mm, align=center},
+  see/.style={abs, font=\sffamily\small, minimum width=42mm, minimum height=11mm, align=center}
+]
+\node[src] (bad)  at (0,-1.9) {깨진 데이터 발견\\[2pt](장치 안)};
+\node[src] (link) at (0,-5.7) {CXL.mem 전송 오류\\[2pt](링크)};
+\node[mid] (log)  at (5.6,0)    {Event Log};
+\node[mid] (list) at (5.6,-1.9) {Poison List};
+\node[mid] (cpu)  at (5.6,-3.8) {CPU가 그 줄을 읽음};
+\node[mid] (aer)  at (5.6,-5.7) {PCIe AER};
+\node[mid] (tr)   at (11.2,0)   {커널 trace event};
+\node[see] (mon)  at (17,0)    {\texttt{cxl monitor}};
+\node[see] (cl)   at (17,-1.9) {\texttt{cxl list -L}};
+\node[see] (mce)  at (17,-3.8) {CPU의 오류 보고};
+\node[see] (dm)   at (17,-5.7) {\texttt{dmesg}, trace event};
+\draw[arr] (bad.east) -- ++(6mm,0) |- (log.west);
+\draw[arr] (bad) -- (list);
+\draw[arr] (bad.east) -- ++(6mm,0) |- (cpu.west);
+\draw[arr] (link) -- (aer);
+\draw[arr] (log) -- (tr);
+\draw[arr] (tr) -- (mon);
+\draw[arr] (list) -- node[small, above, pos=0.42] {조회할 때마다 다시 보임} (cl);
+\draw[arr] (cpu) -- (mce);
+\draw[arr] (aer) -- node[small, above, pos=0.42] {mask에 막히면 오지 않음} (dm);
+\node[small, text=warnbord] at (8.4,1.0) {읽은 뒤 장치에서 지움};
+\node[small, text=warnbord] at (14.1,1.0) {듣는 쪽이 없으면 사라짐};
+\end{tikzpicture}
+\end{document}

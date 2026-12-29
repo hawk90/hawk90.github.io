@@ -1,0 +1,23 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, font=\sffamily\small,
+  b/.style={draw=clibord, fill=clifill, rounded corners=2pt, minimum width=3.6cm, minimum height=1.3cm, align=center},
+  k/.style={draw=okbord, fill=okfill, rounded corners=2pt, minimum width=3.6cm, minimum height=1.3cm, align=center},
+  a/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.8pt},
+  n/.style={font=\sffamily\footnotesize, align=center}]
+\draw[draw=clibord, dashed, rounded corners=4pt] (-2.3,-1.2) rectangle (7.9,1.9);
+\node[n, anchor=west] at (-2.1,1.55) {Linux 파일시스템 \texttt{/data/tee}};
+\node[b] (o) at (0,0) {객체 파일 \texttt{1}\\[2pt]암호문과 해시 트리};
+\node[b] (d) at (5.6,0) {\texttt{dirf.db}\\[2pt]객체마다 최신 해시};
+\node[k] (c) at (11.2,0) {되돌릴 수 없는 값\\[2pt]카운터 또는 RPMB};
+\draw[a] (d) -- node[above, n] {옛 파일\\[1pt]거부} (o);
+\draw[a] (c) -- node[above, n] {옛 폴더\\[1pt]거부} (d);
+\node[n, text=warnbord] at (11.2,-1.25) {기본 빌드에는 없음};
+\end{tikzpicture}
+\end{document}

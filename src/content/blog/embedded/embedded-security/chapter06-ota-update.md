@@ -590,7 +590,7 @@ bash verify.sh
 
 ### 카운터는 어디에 두고 언제 올릴까
 
-카운터가 앱도 쓸 수 있는 플래시에 있으면 공격자가 되돌려 쓸 수 있습니다. 앱이 값을 되돌릴 수 없는 저장소(OTP, eMMC의 RPMB, TrustZone 안쪽에서만 쓸 수 있는 저장소)가 필요합니다. [TF-M 문서](https://trustedfirmware-m.readthedocs.io/en/latest/design_docs/booting/secure_boot_rollback_protection.html)는 이런 카운터가 오르기만 하고, 넘쳐도 0으로 돌아가지 않으며, 전원이 꺼져도 남아야 한다고 정리합니다. [Ch 5](/blog/embedded/embedded-security/chapter05-tee)의 보안 저장소는 RPMB를 켠 경우에만 후보가 됩니다. 기본 빌드가 쓰는 파일시스템 저장소는 전체를 옛 상태로 되돌려도 알아채지 못합니다.
+카운터가 앱도 쓸 수 있는 플래시에 있으면 공격자가 되돌려 쓸 수 있습니다. 앱이 값을 되돌릴 수 없는 저장소(OTP, eMMC의 RPMB, TrustZone 안쪽에서만 쓸 수 있는 저장소)가 필요합니다. [TF-M 문서](https://trustedfirmware-m.readthedocs.io/en/latest/design_docs/booting/secure_boot_rollback_protection.html)는 이런 카운터가 오르기만 하고, 넘쳐도 0으로 돌아가지 않으며, 전원이 꺼져도 남아야 한다고 정리합니다. [Ch 5](/blog/embedded/embedded-security/chapter05-tee)의 보안 저장소는 RPMB를 켰거나 플랫폼이 되돌릴 수 없는 카운터를 구현했을 때만 후보가 됩니다. 장치 고유 키(HUK)도 채워져 있어야 합니다. 둘 다 없는 기본 빌드는 전체를 옛 상태로 되돌려도 알아채지 못합니다. 보호가 있어도 객체 파일을 지우면 두 번째 읽기부터 "없음"이 되므로, 값이 없을 때 0으로 새로 만들지 않습니다.
 
 MCUboot는 `boot_nv_security_counter_get()`과 `boot_nv_security_counter_update()`라는 이름만 정하고 구현은 포트에 맡깁니다. 자기 부트로더의 소스에서 이 두 이름을 찾아보세요. 구현이 비어 있는지 꼭 확인해야 합니다. MCUboot 저장소의 Cypress 포트가 좋은 예입니다. 읽기 함수는 [언제나 30을 돌려주고 쓰기 함수는 아무것도 하지 않습니다](https://github.com/mcu-tools/mcuboot/blob/725d63c9d5bc1bb572d802e7a768daf504186daf/boot/cypress/MCUBootApp/cy_security_cnt.c#L27-L45). 옵션을 켰고 빌드도 되지만, 카운터 31을 배포한 뒤에도 30짜리 이미지를 계속 받아들입니다. 이를 고치자는 [PR #2795](https://github.com/mcu-tools/mcuboot/pull/2795)가 열려 있습니다.
 

@@ -167,7 +167,7 @@ group 10 type=DMA devs=0000:01:00.0
 group 12 type=DMA devs=0000:03:00.0 
 ```
 
-root port 아래의 NVMe(group 10)와 igb(group 12)는 혼자 group을 가집니다. QEMU root port에는 ACS Capability가 있습니다([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 `[148 v1] Access Control Services`). 반면 XIO3130 switch의 downstream port에는 ACS가 없어서, 그 아래 장치는 downstream port와 같은 group에 묶였습니다. `edu`를 VFIO로 넘기려면 group 6의 다른 구성원도 함께 처리해야 한다는 뜻입니다. [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)에서 다룹니다.
+root port 아래의 NVMe(group 10)와 igb(group 12)는 혼자 group을 가집니다. QEMU root port에는 ACS Capability가 있습니다([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 `[148 v1] Access Control Services`). 반면 XIO3130 switch의 downstream port에는 ACS가 없어서, 그 아래 장치는 downstream port와 같은 group에 묶였습니다. 그래서 `edu`를 VFIO로 넘길 때는 group 6의 다른 구성원도 확인합니다. 여기서는 `pcieport`뿐이고, 이 드라이버는 그대로 두어도 막지 않습니다. NIC나 디스크 드라이버가 붙은 장치였다면 그것도 host에서 떼야 합니다. [Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)에서 다룹니다.
 
 Group 번호와 구성은 열거 결과이므로 고정 식별자로 쓰지 않습니다. Linux v6.12의 `iommu_group_store_type()`은 `identity`·`DMA`·`DMA-FQ`·`auto` 요청을 처리합니다. 일반적인 domain 교체는 `CAP_SYS_ADMIN`·`CAP_SYS_RAWIO`와 group 전체의 owner 조건을 검사합니다. 대상 endpoint만 unbind했다고 다른 구성원의 DMA ownership까지 해제된 것은 아닙니다. 이번 group의 pcieport는 `driver_managed_dma` 드라이버였고, EDU를 뗀 상태에서 전환한 뒤 원래 type을 복원했습니다. DMA→DMA-FQ의 특수 처리와도 구분합니다.
 

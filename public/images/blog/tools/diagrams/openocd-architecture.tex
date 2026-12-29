@@ -1,61 +1,32 @@
 \documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
-\usepackage{kotex}
-
 \begin{document}
 \input{../../_design.tex}
-
 \begin{tikzpicture}[blog,
-    block/.style={rectangle, rounded corners=2pt, draw=nodebord, fill=nodefill,
-                  minimum width=2cm, minimum height=0.7cm, align=center,
-                  font=\sffamily\footnotesize},
-    mainblock/.style={block, draw=absbord, fill=absfill},
-    userblock/.style={block, draw=clibord, fill=clifill},
-    hwblock/.style={block, draw=conbord, fill=confill},
-    chipblock/.style={block, draw=impbord, fill=impfill},
-    conn/.style={-{Stealth[length=1.8mm]}, draw=edgec, line width=0.4pt},
-    label/.style={font=\sffamily\scriptsize, text=edgec}
-]
-
-% Top level: GDB and User
-\node[userblock] (gdb) at (-2.5, 0) {GDB (RSP)};
-\node[userblock] (user) at (2.5, 0) {사용자 (TCL)};
-
-% OpenOCD main box
-\node[rectangle, rounded corners=4pt, draw=absbord, fill=absfill!30,
-      minimum width=9cm, minimum height=3.5cm] (ocdbox) at (0, -3) {};
-\node[font=\sffamily\small\bfseries, anchor=north] at ([yshift=-0.1cm]ocdbox.north) {OpenOCD};
-
-% Inner blocks - top row
-\node[block, minimum width=1.8cm] (rsp) at (-2.8, -2.2) {RSP server};
-\node[block, minimum width=1.8cm] (tcl) at (0, -2.2) {TCL 엔진};
-\node[block, minimum width=1.8cm] (hwdrv) at (2.8, -2.2) {HW driver};
-
-% Inner blocks - bottom row
-\node[block, minimum width=1.8cm] (flash) at (-2.8, -3.6) {Flash drv};
-\node[block, minimum width=1.8cm] (target) at (0, -3.6) {Target};
-\node[block, minimum width=1.8cm] (adapter) at (2.8, -3.6) {Adapter};
-
-% Connections from top
-\draw[conn] (gdb) -- node[left, label] {TCP 3333} ([yshift=0.2cm]rsp.north |- ocdbox.north);
-\draw[conn] (user) -- node[right, label] {TCP 4444} ([yshift=0.2cm]tcl.north |- ocdbox.north);
-
-% USB connection
-\node[label, below=0.5cm of ocdbox] (usblabel) {USB / parallel};
-
-% Probe box
-\node[hwblock, minimum width=5cm, below=1.2cm of ocdbox] (probe) {ST-Link / J-Link / CMSIS-DAP / FT2232};
-
-% SWD/JTAG label
-\node[label, below=0.3cm of probe] (swdlabel) {SWD / JTAG};
-
-% Chip
-\node[chipblock, minimum width=2.5cm, below=1cm of probe] (chip) {칩};
-
-% Connections
-\draw[conn] (ocdbox) -- (probe);
-\draw[conn] (probe) -- (chip);
-
+  box/.style={rectangle, rounded corners=2pt, draw=nodebord, fill=nodefill, minimum width=3.2cm, minimum height=0.95cm, align=center, font=\sffamily\small},
+  wide/.style={box, minimum width=11.0cm},
+  conn/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.5pt}]
+\node[box, draw=clibord, fill=clifill] (gdb) at (-3.9,0) {GDB\\[2pt]\footnotesize 포트 3333};
+\node[box, draw=clibord, fill=clifill] (tel) at (0,0) {사람 (telnet)\\[2pt]\footnotesize 포트 4444};
+\node[box, draw=clibord, fill=clifill] (rpc) at (3.9,0) {프로그램 (Tcl RPC)\\[2pt]\footnotesize 포트 6666};
+\node[wide, draw=absbord, fill=absfill] (tcl) at (0,-2.0) {Tcl 인터프리터와 서버: 설정 파일, 명령, 이벤트, \texttt{program}};
+\node[box, draw=absbord, fill=absfill] (fl) at (-3.9,-3.8) {flash driver\\[2pt]\footnotesize\texttt{stm32f2x}};
+\node[box, draw=absbord, fill=absfill] (tg) at (0,-3.8) {target\\[2pt]\footnotesize\texttt{cortex\_m}};
+\node[box, draw=absbord, fill=absfill] (dap) at (3.9,-3.8) {DAP\\[2pt]\footnotesize DP와 AP 접근};
+\node[wide, draw=absbord, fill=absfill] (ad) at (0,-5.6) {adapter driver: \texttt{st-link}, \texttt{cmsis-dap}, \texttt{jlink}, \texttt{remote\_bitbang}};
+\node[wide, draw=impbord, fill=impfill] (chip) at (0,-7.4) {프로브와 칩};
+\draw[conn] (gdb.south) -- (gdb.south |- tcl.north);
+\draw[conn] (tel.south) -- (tel.south |- tcl.north);
+\draw[conn] (rpc.south) -- (rpc.south |- tcl.north);
+\draw[conn] (fl.north |- tcl.south) -- (fl.north);
+\draw[conn] (fl) -- (tg);
+\draw[conn] (tg.north |- tcl.south) -- (tg.north);
+\draw[conn] (tg) -- (dap);
+\draw[conn] (dap.south) -- (dap.south |- ad.north);
+\draw[conn] (ad) -- (chip);
 \end{tikzpicture}
 \end{document}

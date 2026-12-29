@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+% 출처: 본문 pool.c의 LAYOUT 0, 1, 2를 SPACE 64로 빌드해 lines.py 64로 읽은 offset
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  ln/.style={rectangle, draw=edgec, line width=0.8pt, minimum height=9mm},
+  f/.style={rectangle, line width=0.4pt, minimum height=6mm, inner sep=0pt, font=\sffamily\footnotesize},
+  rd/.style={f, draw=okbord, fill=okfill},
+  sh/.style={f, draw=warnbord, fill=warnfill},
+  ow/.style={f, draw=absbord, fill=absfill}
+]
+\newcommand{\cell}[5]{\node[#1, minimum width=#4mm, anchor=west] at (#2,#3) {#5};}
+\newcommand{\lin}[3]{\node[ln, minimum width=#3mm, anchor=west] at (#1,#2) {};}
+\node[h] at (0,1.0) {처음 배치: 모두 line 하나에};
+\lin{0}{0.1}{112}
+\cell{rd}{0.1}{0.1}{12}{stop} \cell{rd}{1.4}{0.1}{12}{batch} \cell{sh}{2.7}{0.1}{12}{next}
+\cell{ow}{4.0}{0.1}{16}{done[0]} \cell{ow}{5.7}{0.1}{16}{done[1]} \cell{ow}{7.4}{0.1}{16}{done[2]} \cell{ow}{9.1}{0.1}{16}{done[3]}
+\node[h] at (0,-1.2) {done만 띄움: next가 stop, batch를 계속 방해};
+\lin{0}{-2.1}{42}
+\cell{rd}{0.1}{-2.1}{12}{stop} \cell{rd}{1.4}{-2.1}{12}{batch} \cell{sh}{2.7}{-2.1}{12}{next}
+\foreach \i in {0,1,2,3} { \lin{4.6+2.2*\i}{-2.1}{20} \cell{ow}{4.7+2.2*\i}{-2.1}{16}{done[\i]} }
+\node[h] at (0,-3.4) {쓰는 스레드별로 나눔: next를 함께 쓰는 것만 남음};
+\lin{0}{-4.3}{28}
+\cell{rd}{0.1}{-4.3}{12}{stop} \cell{rd}{1.4}{-4.3}{12}{batch}
+\lin{3.0}{-4.3}{14} \cell{sh}{3.1}{-4.3}{12}{next}
+\foreach \i in {0,1,2,3} { \lin{4.6+2.2*\i}{-4.3}{20} \cell{ow}{4.7+2.2*\i}{-4.3}{16}{done[\i]} }
+\cell{rd}{0}{-5.6}{6}{} \node[t, anchor=west] at (0.7,-5.6) {모두 읽기만 함};
+\cell{sh}{3.8}{-5.6}{6}{} \node[t, anchor=west] at (4.5,-5.6) {모두 씀};
+\cell{ow}{6.6}{-5.6}{6}{} \node[t, anchor=west] at (7.3,-5.6) {스레드 하나만 씀};
+\end{tikzpicture}
+\end{document}

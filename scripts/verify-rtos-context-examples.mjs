@@ -87,6 +87,13 @@ writeFileSync(join(work,'FreeRTOSConfig.h'),`#define configUSE_PREEMPTION 1
 `);
 run(cc,[...arm,'-O2','-ffreestanding','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/ARM_CM4F'),'-c',join(kernel,'portable/GCC/ARM_CM4F/port.c'),'-o','m4f.o']);
 const m4=run(join(llvm,'llvm-objdump'),['-d','m4f.o']);assert.match(m4,/stmdb[^\n]*r4[^\n]*r11[^\n]*lr/);assert.match(m4,/ldm[^\n]*r4[^\n]*r11[^\n]*lr/);assert.match(m4,/vstmdb/);assert.match(m4,/vldm/);
+// 2-04: a float line leaves the reported stack usage alone, but adds FP instructions.
+const m4gcc=['-mcpu=cortex-m4','-mthumb','-mfloat-abi=hard','-mfpu=fpv4-sp-d16','-O2','-ffreestanding','-Wall','-Wextra','-Werror','-fstack-usage','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/ARM_CM4F')];
+const level=(...flags)=>{run('arm-none-eabi-gcc',[...m4gcc,...flags,'-c','level.c','-o','level.o']);return [readFileSync(join(work,'level.su'),'utf8'),run('arm-none-eabi-objdump',['-d','level.o'])];};
+const [intUse,intCode]=level(),[floatUse,floatCode]=level('-DUSE_FLOAT');
+assert.match(intUse,/level_task\t8\tstatic/);assert.equal(floatUse,intUse);assert.doesNotMatch(intCode,/\tv[a-z]+/);assert.match(floatCode,/\tvmul\.f32/);
+assert.match(run('arm-none-eabi-gcc',[...m4gcc,'-DUSE_FLOAT','-mgeneral-regs-only','-c','level.c','-o','level.o'],1),/argument of type 'float' not permitted/);
+run('arm-none-eabi-gcc',[...m4gcc,'-c','saved-words.c','-o','saved-words.o']);
 // 2-05 compares where each port keeps EXC_RETURN.
 const objects=(name,cpu,file)=>{run(cc,['--target=arm-none-eabi','-mthumb',...cpu,'-O2','-ffreestanding','-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/GCC/'+name),'-c',join(kernel,'portable/GCC',name,file),'-o',name+'.o']);return run(join(llvm,'llvm-objdump'),['-d',name+'.o']);};
 const cm3=objects('ARM_CM3',['-mcpu=cortex-m4','-mfpu=fpv4-sp-d16','-mfloat-abi=hard'],'port.c');assert.match(cm3,/stmdb\s+r0!, \{r4, r5, r6, r7, r8, r9, r10, r11\}/);assert.match(cm3,/push\.w\s+\{r3, lr\}[\s\S]*pop\.w\s+\{r3, lr\}/);assert.doesNotMatch(cm3,/vstmdb/);
@@ -96,4 +103,5 @@ const cm0Order=[/subs\s+r0, #0x24/,/mov\s+r3, lr/,/stm\s+r0!, \{r3, r4, r5, r6, 
 let cm0Rest=cm0.split('<PendSV_Handler>:')[1];assert.ok(cm0Rest);
 for(const step of cm0Order){const hit=step.exec(cm0Rest);assert.ok(hit,'CM0 PendSV order: '+step);cm0Rest=cm0Rest.slice(hit.index+hit[0].length);}
 assert.equal((8+9)*4,68);assert.equal((18+16)*4,136);assert.equal((8+9+18+16)*4,204);
+console.log('PASS 2-04: level.c reports 8 bytes with and without float; -mgeneral-regs-only rejects the float build.');
 console.log('PASS actual V11.2.0 port objects: CM4F saves r4-r11 with EXC_RETURN, and s16-s31; CM3 built hard-float for Cortex-M4 saves r4-r11 only and keeps EXC_RETURN on MSP; CM0 PendSV saves and restores EXC_RETURN, r4-r7 and r8-r11 in the order printed in 2-05; CA9 assembles; mix.c uses NEON at -O2 and not at -O1. Basic/extended frame arithmetic: 68/204 bytes plus alignment. Firmware link, IRQ/FP runtime, board latency and WCET NOT RUN.');

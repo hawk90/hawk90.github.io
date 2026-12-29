@@ -22,7 +22,7 @@ function run(cmd, args, opts = {}) {
 function source(title) {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`^\\x60\\x60\\x60c title="${escaped}"[^\\n]*\\n([\\s\\S]*?)^\\x60\\x60\\x60\\s*$`, 'm');
-  const text = fs.readFileSync(path.join(root, base, title === 'bounded-log2-histogram' ? 'part1-04-statistics.md' : 'part1-02-metrics.md'), 'utf8');
+  const text = fs.readFileSync(path.join(root, base, 'part1-04-statistics.md'), 'utf8');
   const match = text.match(pattern);
   assert.ok(match, `named C fence missing: ${title}`);
   return match[1] + '\n';
@@ -39,9 +39,7 @@ function compileRun(title) {
   log.push(`${title}: host C compile + assertions PASS`);
   return src;
 }
-const tested = [
-  'bounded-latency-histogram', 'bounded-log2-histogram',
-];
+const tested = ['bounded-log2-histogram'];
 for (const title of tested) {
   compileRun(title);
 }
@@ -59,6 +57,21 @@ assert.equal(cc.status, 0, cc.output);
 const negative = run(badExe, []);
 assert.notEqual(negative.status, 0, 'mutated negative fixture unexpectedly passed');
 log.push('negative assertion fixture: deliberately incorrect bucket expectation rejected PASS');
+
+// 1-02: both models are deterministic, so their output must equal the article.
+const metrics = fs.readFileSync(path.join(root, base, 'part1-02-metrics.md'), 'utf8');
+for (const name of ['gateway.py', 'curve.py']) {
+  const block = [...metrics.matchAll(/^\x60\x60\x60python title="([\w.]+)"\n([\s\S]*?)^\x60\x60\x60$/gm)].find((m) => m[1] === name);
+  assert.ok(block, `1-02: no block ${name}`);
+  fs.writeFileSync(path.join(scratch, name), block[2]);
+  const model = run('python3', ['-I', path.join(scratch, name)]);
+  assert.equal(model.status, 0, model.output);
+  assert.ok(metrics.includes(`$ python3 ${name}\n${model.output}`), `${name} output differs from 1-02:\n${model.output}`);
+}
+// the diagnosis needs one queue that both loses and delays, and draining must cure the delay
+assert.match(metrics, /^bursts, queue 12 .*late 1000 .*lost 4000$/m);
+assert.match(metrics, /^bursts, take all .*max +2\.4 ms .*late +0 .*lost 0$/m);
+log.push('1-02: gateway.py and curve.py output PASS');
 
 // 1-03: grain.py output, short.c on the host, cycles.h for Cortex-M4 when CMSIS_DEVICE_INCLUDE is set.
 const measurement = fs.readFileSync(path.join(root, base, 'part1-03-measurement.md'), 'utf8');
@@ -141,10 +154,6 @@ const counts = [1, 2, 3, 4, 5, 6].map((p) => fs.readdirSync(path.join(root, base
 assert.equal(counts.reduce((a, b) => a + b), 56, `files per part: ${counts}`);
 counts.forEach((n, i) => assert.match(preface, new RegExp(`^### Part ${i + 1}: .*\\(${n}편\\)`, 'm'), `Part ${i + 1} count in the preface`));
 log.push('series inventory: files per part match the preface');
-const saturationSource = fs.readFileSync(path.join(root, 'public/images/blog/perf-eng/diagrams/part1-02-saturation-curve.tex'), 'utf8');
-assert.match(saturationSource, /예시 80/);
-assert.doesNotMatch(saturationSource, /안전 영역|80\\%를 넘으면/);
-log.push('saturation diagram source: 80% marker is illustrative; universal safe threshold removed');
 for (const f of files) {
   const body = fs.readFileSync(path.join(root, base, f), 'utf8');
   assert.match(body, /^title: .+$/m, `${f} missing title`);

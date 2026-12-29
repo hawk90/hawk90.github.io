@@ -4,7 +4,6 @@ import {readFileSync,writeFileSync,mkdtempSync,existsSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {pathToFileURL} from 'node:url';
 const src=process.env.PCIUTILS_ARTICLE_SOURCE||'/private/tmp/pciutils-article-validation-2026-10-24';
 const work=mkdtempSync(join(tmpdir(),'cxl-protocol-'));
 function run(cmd,args){const r=spawnSync(cmd,args,{encoding:'utf8',timeout:60000});if(r.error)throw r.error;assert.equal(r.status,0,r.stderr||r.stdout);return r.stdout;}
@@ -27,11 +26,9 @@ const output=run(lspci,['-F',path,'-n','-vv']);
 assert.match(output,/Vendor=1e98 ID=0000 Rev=1 Len=56: CXL/);assert.match(output,/CXLCap:\s+Cache- IO\+ Mem\+/);assert.match(output,/CXLCtl:\s+Cache- IO- Mem-/);assert.match(output,/Data Object Exchange/);assert.match(output,/DOESta: Busy- IntSta- Error- ObjectReady-/);
 writeFileSync(join(work,'decoded.txt'),output);
 for(const [index,options,expected] of [[1,{cap:3},/CXLCap:\s+Cache\+ IO\+ Mem-/],[2,{control:6},/CXLCtl:\s+Cache- IO\+ Mem\+/],[3,{vendor:0x1234},/Vendor=1234 ID=0000/]]){const p=join(work,'variant'+index+'.dump');writeFileSync(p,fixture(options));const out=run(lspci,['-F',p,'-n','-vv']);assert.match(out,expected);if(index===3)assert.doesNotMatch(out,/PCIe DVSEC for CXL Devices/);}
-const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter08-cxl-mem.md','utf8');const m=article.match(/^```js title="cxl-two-way-address.mjs"\n([\s\S]*?)^```/m);assert.ok(m);const module=join(work,'map.mjs');writeFileSync(module,m[1]);const {translateTwoWay}=await import(pathToFileURL(module));
-const base=0x80000000n,size=0x80000000n,g=256n;
-assert.deepEqual(translateTwoWay(base+0x100n,base,size,g),{target:1,dpa:0n});assert.deepEqual(translateTwoWay(base+0x200n,base,size,g),{target:0,dpa:0x100n});
-assert.deepEqual(translateTwoWay(base+size-1n,base,size,g),{target:1,dpa:0x3fffffffn});
-for(let i=0n;i<65536n;i++){const r=translateTwoWay(base+i,base,size,g);assert.ok(r.target===0||r.target===1);const inverse=(r.dpa/g*2n+BigInt(r.target))*g+r.dpa%g;assert.equal(inverse,i);}
-const high=(1n<<63n)+17n;assert.deepEqual(translateTwoWay(high+512n,high,1024n,256n),{target:0,dpa:256n});
-for(const args of [[base-1n,base,size,g],[base+size,base,size,g],[base,base,0n,g],[base,base,size,128n],[base,base,size,768n],[base,base,size,32768n],[base,base,513n,g],[0n,(1n<<64n)-1n,512n,g],[1,0n,512n,g],[-1n,0n,512n,g]])assert.throws(()=>translateTwoWay(...args));
-console.log(JSON.stringify({status:'PASS',source:'pciutils v3.13.0 7c5bf915f87d8e4c62be66275c8e73a5f03fa5ee',fixtureDirectory:work,checks:['actual compiled lspci -F dump backend only; generated4096B synthetic PCI config, actual header offsets/IDs','capability vs enable, CXL Vendor/DVSEC ID, DOE idle state and three changed-field fixtures; not hardware profiles','article two-way mapping:65536 inverse roundtrips,table values,end boundary,addresses above2^53,invalid range/granularity/type/size'],limits:'No live PCI reads or writes, DOE request, physical CXL device, cache/snoop trace, region creation, DAX/NUMA mutation, actual HDM decoder or Linux driver runtime. lspci build succeeded with upstream macOS deprecation/format warnings; no install. Synthetic configs test decoder output only.'},null,2));
+const article=readFileSync('src/content/blog/embedded/hardware/cxl/chapter08-cxl-mem.md','utf8');const match=article.match(/^```python title="hdm_path.py"\n([\s\S]*?)^```/m);assert.ok(match);const program=join(work,'hdm_path.py');writeFileSync(program,match[1]);
+const shown=[...article.matchAll(/```bash\npython3 hdm_path\.py ?([^\n]*)\n```\n\n```text\n([\s\S]*?)```/g)];assert.equal(shown.length,4);
+const decode=args=>{const r=spawnSync('python3',['-I',program,...args.split(' ').filter(Boolean)],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout;};
+for(const [,args,text] of shown)assert.equal(decode(args),text,args);
+for(const [args,used,clash,past,plan] of [['bridge=512','2 of 2',4096,0,4096],['devways=1','2 of 2',0,4096,8191],['dev=512 bridge=512','2 of 2',0,0,4096],['swap','2 of 2',0,0,8192],['four','4 of 4',0,0,0]])assert.ok(decode(args).includes(`devices used ${used}; of 8192 chunks: clash ${clash}, past the end ${past}, off plan ${plan}\n`),args);
+console.log(JSON.stringify({status:'PASS',source:'pciutils v3.13.0 7c5bf915f87d8e4c62be66275c8e73a5f03fa5ee',fixtureDirectory:work,checks:['actual compiled lspci -F dump backend only; generated4096B synthetic PCI config, actual header offsets/IDs','capability vs enable, CXL Vendor/DVSEC ID, DOE idle state and three changed-field fixtures; not hardware profiles','article hdm_path.py: printed outputs and five more decoder set-ups'],limits:'No live PCI reads or writes, DOE request, physical CXL device, cache/snoop trace, region creation, DAX/NUMA mutation, actual HDM decoder or Linux driver runtime. lspci build succeeded with upstream macOS deprecation/format warnings; no install. Synthetic configs test decoder output only.'},null,2));

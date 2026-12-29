@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -94,7 +94,7 @@ writeFileSync(join(work, 'FreeRTOSConfig.h'), `
 #endif
 `);
 const arm = ['--target=arm-none-eabi', '-mcpu=cortex-m4', '-mthumb', '-mfpu=fpv4-sp-d16', '-mfloat-abi=softfp', '-ffreestanding', '-DSCOPED_ARM', '-I' + work, '-I' + join(kernel, 'include'), '-I' + join(kernel, 'portable/GCC/ARM_CM4F')];
-for (const file of ['critical-update.c', 'isr-critical.c', 'semaphore-irq.c', 'static-mutex.c']) {
+for (const file of ['critical-update.c', 'isr-critical.c', 'static-mutex.c']) {
   run(cc, [...arm, '-std=c11', '-Wall', '-Wextra', '-Werror', '-c', file, '-o', file + '.o']);
 }
 writeFileSync(join(work, 'controller.c'), `
@@ -183,4 +183,24 @@ if (bad.error) throw bad.error;
 assert.equal(bad.signal, 'SIGABRT', 'ordinary non-owner misuse reaches kernel assertion');
 assert.match(bad.stderr, /kernel assertion:.*pxTCB == pxCurrentTCB/);
 console.log('PASS expected negative subprocess: ordinary non-owner give aborts at actual kernel holder/current-task assertion');
+// Part 3-02: a give at each of five steps inside the kernel's take, and the hand-written wait.
+const gapDir = join(work, 'gap');
+mkdirSync(gapDir);
+symlinkSync(kernel, join(gapDir, 'k'));
+const config = /^```c title="FreeRTOSConfig\.h"\n([\s\S]*?)^```/m.exec(readFileSync('src/content/blog/embedded/rtos/practical-internals/part3-07-queue-impl.md', 'utf8'));
+assert.ok(config);
+writeFileSync(join(gapDir, 'FreeRTOSConfig.h'), config[1]);
+for (const file of ['gap.c', 'run.sh']) writeFileSync(join(gapDir, file), readFileSync(join(work, file)));
+for (const [flags, last] of [[[], 'still asleep'], [['-DFIXED'], 'woke']]) {
+  const r = spawnSync('sh', ['run.sh', ...flags], {cwd: gapDir, encoding: 'utf8', timeout: 60000});
+  console.log(r.stdout + r.stderr);
+  assert.equal(r.status, 0);
+  const steps = [...r.stdout.matchAll(/^step (\d)  count=(\d) tx=\s*(-?\d+) waiting=(\d)  ->  take=(\d) after\s+(\d+) ticks$/gm)].map(m => m.slice(1).map(Number));
+  assert.equal(steps.length, 6);
+  assert.deepEqual(steps.map(s => s.slice(0, 5)), [[0, 0, 0, 0, 0], [1, 1, -1, 0, 1], [2, 1, 1, 0, 1], [3, 1, 1, 0, 1], [4, 1, 1, 1, 1], [5, 1, -1, 0, 1]]);
+  assert.ok(steps[0][5] >= 100 && steps.slice(1).every(s => s[5] <= 5));
+  assert.match(r.stdout, /give after sleep  events=1  woke\n/);
+  assert.match(r.stdout, new RegExp('give in the gap   events=1  ' + last + '\\n'));
+}
+console.log('PASS Part 3-02: a give at any of five steps ends the kernel take at once; the hand-written wait loses the one in the gap and the notification version does not');
 console.log('NOT RUN: Cortex-M mask/IRQ execution, SMP RTOS spinlock, exhaustive interleavings, timer/latency or PI chain/timeout measurements. ARM results are object compilation only.');

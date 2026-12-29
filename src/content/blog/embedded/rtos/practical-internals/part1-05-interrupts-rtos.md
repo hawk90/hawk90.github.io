@@ -2,7 +2,7 @@
 title: "인터럽트와 RTOS — ISR Context·Deferred Processing·FromISR API"
 slug: "embedded/rtos/practical-internals/part1-05-interrupts-rtos"
 date: 2026-05-04T09:05:00
-description: "ISR은 task가 아니므로 context도 따로 관리됩니다. Long work는 deferred task로 넘기고, FromISR API 패턴을 씁니다."
+description: "UART로 받은 명령에서 가끔 글자가 빠집니다. ISR과 task가 일을 나누는 구조에서 바이트를 잃는 두 자리를 찾고, queue 길이를 계산해 실행으로 확인하고, 인터럽트 우선순위를 어디에 둘지 정합니다."
 series: "Practical RTOS Internals"
 seriesOrder: 5
 tags: [rtos, isr, deferred, fromisr, bottom-half]
@@ -12,51 +12,19 @@ topics: ["embedded", "embedded/rtos"]
 
 ## 한 줄 요약
 
-> **"ISR은 짧게, 일은 task에 맡깁니다."** Bottom-half 패턴이 RTOS와 OS의 공통 답입니다.
+> **ISR은 데이터를 옮기고 task를 깨우기만 합니다.** 그래도 두 곳에서 잃을 수 있습니다. ISR이 늦으면 수신 레지스터에서, task가 늦으면 queue에서 사라집니다. 어디인지 세어 보고 고칩니다.
 
-## ISR Context — task와 다른 세계
+## 어떤 문제를 푸는가
 
-ISR이 실행 중일 때는 다음 규칙이 적용됩니다.
+PC가 UART로 64바이트짜리 명령을 보냅니다. 속도는 115200 baud입니다. ISR(Interrupt Service Routine, 인터럽트 함수)이 한 바이트씩 받아 queue에 넣고, task가 꺼내 해석합니다. 책상에서는 잘 됩니다. 그런데 모터 제어 task를 추가한 뒤로 명령의 **중간 글자가 가끔 빠집니다**. UART 코드는 건드리지 않았습니다.
 
-- Cortex-M의 FreeRTOS 포트에서 task는 PSP로 돌고(첫 task를 시작할 때 EXC_RETURN에 `orr r14, #0xd`, [`ARM_CM3/port.c` L239](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L239)), 예외가 들어오면 하드웨어가 8 word frame을 그 PSP에 쌓은 뒤 handler는 MSP로 실행합니다(DDI 0403E.b B1.5.6).
-- 같은 코어의 task 실행은 ISR이 점유합니다. scheduler 자료구조와 다른 코어까지 모두 비활성화되는 것은 아닙니다.
-- **다른 ISR만 nested로 가능합니다** (priority가 더 높은 경우).
-- **blocking이 불가능합니다.** ISR은 task가 아니므로 Blocked 상태로 들어갈 TCB가 없습니다. 1-02에서 본 것처럼 Cortex-M3 포트는 ISR에서 task용 API를 부르면 `configASSERT`로 멈춥니다.
+queue를 늘리면 될까요, 인터럽트 우선순위를 올려야 할까요? 두 처방은 서로 다른 고장을 고칩니다. 이 글은 ISR과 task가 일을 나누는 구조를 보고, 바이트가 사라지는 자리에 따라 무엇을 고칠지 정합니다.
 
-```c
-void TIM1_IRQHandler(void) {
-    // API 사용을 허용한 IRQ priority와 공유변수 보호 계약 필요
-    counter++;
-    xSemaphoreGiveFromISR(sem, &woken);
+## ISR과 task가 일을 나눕니다
 
-    // ✗ 절대 금지: blocking
-    // xSemaphoreTake(sem, portMAX_DELAY);  // ISR 계약 위반
-    // vTaskDelay(10);                       // ISR 계약 위반
-    // printf("..."); // 구현의 lock·재진입·대기 계약을 확인하지 않은 일반 stdio
-}
-```
+ISR은 task가 아닙니다. 끼어든 순간 돌고 있던 task의 자리를 빌려 실행되므로, 커널이 ISR만 따로 재웠다가 깨울 방법이 없습니다. 그래서 **기다리는 함수를 부를 수 없습니다.** ISR이 도는 동안 task는 하나도 실행되지 않고, 우선순위가 같거나 낮은 인터럽트도 기다립니다.
 
-## Bottom-Half / Top-Half 패턴
-
-![Top-Half (ISR) + Bottom-Half (Task) pattern](/images/blog/practical-internals/diagrams/part1-05-top-bottom-half.svg)
-
-식당에 비유하면 top-half는 주문을 받아 주방에 전표를 꽂는 홀 직원이고, bottom-half는 실제로 요리하는 주방입니다. 홀 직원이 요리까지 하면 그동안 다른 손님의 주문을 받지 못합니다. Linux 커널 문서는 이 나중 처리 부분을 "bottom halves"라는 이름으로 불러 왔고([v6.12 `Documentation/kernel-hacking/hacking.rst`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/kernel-hacking/hacking.rst?h=v6.12) L95), RTOS에서는 ISR이 task를 깨우는 구조가 같은 역할을 합니다.
-
-### Top-Half (ISR)
-
-- HW interrupt를 직접 처리합니다.
-- *최소 작업만* 합니다 (flag 설정, 데이터 캡처, signal task).
-- ISR이 도는 동안 같거나 낮은 우선순위 IRQ와 모든 task가 기다리므로, 최대 실행량을 정해 둡니다.
-
-### Bottom-Half (Task)
-
-- 실제 데이터 처리, 로깅, 전송을 합니다.
-- 일반 task이므로 자신의 문맥·소유권·lock·대기 조건을 만족하는 task용 API를 사용할 수 있습니다.
-- 오래 걸려도 자기보다 높은 우선순위 task와 모든 IRQ는 선점해 들어올 수 있습니다.
-
-### 패턴 예 — UART 수신
-
-아래는 UART 수신 ISR이 바이트를 queue에 넣고, task가 꺼내 처리하는 구조입니다. `read_uart_byte_from_isr`가 status 확인과 인터럽트 acknowledge를 맡고 바이트를 얻었을 때만 true를 반환합니다. RX queue는 IRQ를 켜기 전에 1바이트 item으로 만들어 둡니다.
+그래서 일을 둘로 나눕니다. 지금 하지 않으면 잃는 일은 ISR이 하고, 나머지는 task가 합니다. 앞쪽을 top half, 뒤쪽을 bottom half라고도 부릅니다.
 
 ```c title="uart-handoff.c"
 #include <stdbool.h>
@@ -66,7 +34,7 @@ void TIM1_IRQHandler(void) {
 #include "queue.h"
 extern QueueHandle_t rxQueue;
 extern bool read_uart_byte_from_isr(uint8_t *out);
-extern void record_rx_drop_from_isr(void); // 비차단·ISR-safe, platform 제공
+extern void record_rx_drop_from_isr(void); /* never blocks */
 extern void process_byte(uint8_t c);
 void USART1_IRQHandler(void) {
     BaseType_t woken = pdFALSE;
@@ -86,17 +54,32 @@ void uart_rx_task(void *arg) {
 }
 ```
 
-### QEMU에서 실제 UART 인터럽트로 돌려 보기
+- **task가 하는 일**은 꺼내서 처리하는 것 전부입니다. queue가 비면 `xQueueReceive()`에서 잠듭니다. 오래 걸려도 더 급한 task와 인터럽트가 끼어들 수 있습니다.
+- **ISR은 커널 함수 가운데 이름이 `FromISR`로 끝나는 것만** 부릅니다. 기다리지 않고, 자리가 없으면 바로 실패를 돌려줍니다. 그 반환값을 버리지 않고 `record_rx_drop_from_isr()`로 셉니다.
+- **`woken`** 은 방금 깨운 task가 끊긴 task보다 급하면 `pdTRUE`가 됩니다. `portYIELD_FROM_ISR()`에 넘기면 ISR이 끝나자마자 그 task로 넘어갑니다. 빠뜨렸을 때의 차이는 [3-09](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api)에서 봅니다.
 
-같은 구조를 QEMU `mps2-an385`의 CMSDK APB UART0에 맞춰, handler 이름을 `UART0RX_IRQHandler`로 바꾸고 ISR별 기록과 첫 바이트 이후 200 tick receive timeout을 더해 돌렸습니다. 이 보드에서 UART0 RX 인터럽트는 IRQ 0, TX는 IRQ 1입니다(QEMU v11.1.3 `hw/arm/mps2.c` L294-L309). 레지스터는 DATA(0x40004000)·STATE(+0x04, bit 1 = RX full)·CTRL(+0x08, bit 3 = RX 인터럽트 enable)·INTSTATUS/INTCLEAR(+0x0C, bit 1 = RX, 1을 써서 지움)입니다. queue 길이는 4, IRQ 0 우선순위는 0xE0입니다. 호스트에서 `ABCDEFGHIJ` 10바이트를 한 번에 보냈습니다.
+## 바이트는 두 곳에서 사라집니다
+
+![UART 바이트가 지나는 길. 선로, 한 칸짜리 수신 레지스터, ISR, 칸 수를 정한 queue, task 순서다. ISR이 한 바이트 시간 안에 들어오지 못하면 레지스터에서, task가 꺼내지 못하는 동안 다 차면 queue에서 잃는다](/images/blog/rtos/diagrams/part1-05-where-bytes-vanish.svg)
+
+**① 수신 레지스터.** 115200 baud, 8N1에서 한 바이트는 10비트라 86.8 µs마다 하나씩 옵니다. STM32F4의 UART처럼 받는 칸이 하나뿐이면, 다음 바이트가 다 오기 전에 ISR이 꺼내야 합니다. 못 꺼내면 하드웨어가 overrun flag를 세웁니다.
+
+**② queue.** ISR은 제때 들어왔지만 task가 꺼내지 못하는 동안 queue가 다 찬 경우입니다. 모터 task를 추가한 뒤에 생겼다면 이쪽을 먼저 의심합니다. 모터 task가 CPU를 쓰는 동안 수신 task는 돌지 못합니다.
+
+queue를 늘리면 ②만 고쳐지고, 인터럽트 우선순위를 올리면 ①만 고쳐집니다.
+
+### queue가 넘치는 모습
+
+극단적인 예를 QEMU에서 만들었습니다. `mps2-an385` 보드의 UART0로 10바이트를 한꺼번에 보내고 queue는 4칸으로 두었습니다. 보드에 맞춘 읽기 함수는 이렇습니다.
 
 ```c title="uart-handoff.c (보드 의존 부분)"
-static bool read_uart_byte_from_isr(uint8_t *out){ UART0_INTCLR=2; if(!(UART0_STATE & 2)) return false; *out=(uint8_t)UART0_DATA; return true; }  /* clear RX int before reading DATA */
-```
-
-```bash
-(sleep 1; printf 'ABCDEFGHIJ'; sleep 3) | \
-  qemu-system-arm -M mps2-an385 -nographic -semihosting -icount shift=5 -kernel uart-handoff.elf
+static bool read_uart_byte_from_isr(uint8_t *out)
+{
+    UART0_INTCLR = 2;                     /* clear the RX interrupt before reading DATA */
+    if (!(UART0_STATE & 2)) return false;
+    *out = (uint8_t)UART0_DATA;
+    return true;
+}
 ```
 
 ```text
@@ -117,52 +100,42 @@ isr 8: 'I' dropped at +0 ticks
 isr 9: 'J' dropped at +0 ticks
 ```
 
-ISR은 10번 돌았고 앞의 4바이트만 queue에 들어갔습니다. `A`가 들어가자 `uart_rx_task`가 ready가 되었지만, QEMU의 UART는 baud rate 지연 없이 DATA를 읽는 즉시 다음 바이트를 넣어 IRQ가 바로 다시 떴습니다. 그래서 task는 10바이트가 다 들어올 때까지 한 번도 돌지 못했고, 다섯 번째부터는 `xQueueSendFromISR()`가 실패해 `drops`가 6이 되었습니다. 실제 115200 baud UART라면 바이트 하나(10비트)가 약 86.8 µs마다 오므로 그 사이에 task가 돌 기회가 생깁니다. 하지만 ISR이 연달아 들어오면 bottom-half가 굶고 queue가 넘친다는 구조는 같습니다. 반환값을 검사해 drop을 세지 않았다면 이 6바이트는 흔적 없이 사라졌을 것입니다.
+ISR은 열 번 다 돌았고 앞의 넷만 들어갔습니다. QEMU의 UART에는 86.8 µs라는 간격이 없습니다. 한 바이트를 읽는 즉시 다음 것이 와서 task가 한 번도 돌지 못했습니다. 실제 UART에서 이만큼 몰리지는 않지만, task가 오래 못 돌면 결과는 같습니다. **`drops`를 세지 않았다면 여섯 바이트는 흔적도 없이 사라졌을 것입니다.**
 
-INTCLEAR를 DATA를 읽은 *뒤에* 쓰는 처음 버전은 첫 바이트 하나만 받고 멈췄습니다. QEMU의 UART 모델은 DATA를 읽을 때 RX full을 내리고 곧바로 `qemu_chr_fe_accept_input()`을 불러 다음 바이트를 받습니다([v11.1.3 `hw/char/cmsdk-apb-uart.c` L159-L168](https://github.com/qemu/qemu/blob/v11.1.3/hw/char/cmsdk-apb-uart.c#L159-L168)). 이때 `uart_receive()`가 RX 인터럽트 상태를 다시 세우는데(L147-L149), 그 직후의 INTCLEAR가 이를 지워 버렸습니다. 인터럽트 상태를 지우는 시점과 데이터를 읽는 시점의 순서가 인터럽트 하나를 잃게 만들 수 있다는 예입니다. 레지스터 이름과 순서 규칙은 칩마다 다르므로(예: STM32 F4의 `DR`과 다른 계열의 `RDR`) 그 칩의 reference manual을 따릅니다.
+flag를 지우는 순서도 중요합니다. `DATA`를 읽은 **뒤에** `INTCLR`을 쓴 첫 버전은 한 바이트만 받고 멈췄습니다. [QEMU의 이 UART](https://github.com/qemu/qemu/blob/v11.1.3/hw/char/cmsdk-apb-uart.c#L141-L168)는 읽는 순간 다음 바이트를 받아 인터럽트를 다시 세우는데, 그것을 바로 지워 버렸기 때문입니다. 순서는 주변장치마다 다르므로 그 칩의 매뉴얼을 따릅니다.
 
-## FromISR API — RTOS의 ISR-safe 변종
+## queue 길이는 계산합니다
 
-| Task용 | ISR용 |
-| --- | --- |
-| `xQueueSend` | `xQueueSendFromISR` |
-| `xQueueReceive` | `xQueueReceiveFromISR` |
-| `xSemaphoreGive` | `xSemaphoreGiveFromISR` |
-| `xSemaphoreTake` | `xSemaphoreTakeFromISR` (= `xQueueReceiveFromISR`, 대기 없음) |
-| `xTaskNotify` | `xTaskNotifyFromISR` |
-| `xEventGroupSetBits` | `xEventGroupSetBitsFromISR` |
+queue에는 task가 꺼내지 못하는 동안 온 바이트가 모두 들어가야 합니다.
 
-*FromISR*은 차이가 있습니다. *blocking이 없고*, 대기하지 않고 필요 시 task를 Ready로 만들며, `xHigherPriorityTaskWoken`으로 yield 필요성을 전달합니다. `xSemaphoreTakeFromISR`은 `xQueueReceiveFromISR(..., NULL, ...)`의 매크로입니다([`semphr.h` L675](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/semphr.h#L675)). `xEventGroupSetBitsFromISR`는 비트를 직접 세우지 않고 `xTimerPendFunctionCallFromISR()`로 timer daemon task에 처리를 넘깁니다([`event_groups.c` L826](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/event_groups.c#L826)). 그래서 `configUSE_TIMERS`가 켜져 있어야 하고, 비트가 실제로 세워지는 시점은 daemon task가 돌 때입니다([`event_groups.h` L541-L565](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/event_groups.h#L541-L565)).
+$$\text{길이} \ge \left\lceil \frac{\text{task가 꺼내지 못하는 가장 긴 시간}}{\text{한 바이트 시간}} \right\rceil + 1$$
 
-```c
-BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+꺼내지 못하는 시간에는 더 급한 task와 인터럽트가 쓰는 시간, 그리고 **자기가 명령 하나를 처리하는 시간**이 들어갑니다. 합해서 5 ms라면 5,000 ÷ 86.8 = 57.6이므로 59칸, 넉넉히 64칸입니다. 1을 더하는 것은 막히기 직전에 온 바이트가 아직 queue에 있을 수 있어서입니다. 하드웨어 FIFO가 있어 ISR이 한 번에 여러 바이트를 꺼낸다면 1 대신 **그 바이트 수**를 더합니다. 8바이트씩 꺼내면 58 + 8 = 66칸입니다.
 
-xQueueSendFromISR(q, &data, &xHigherPriorityTaskWoken);
-// 위 호출이 higher-priority task를 ready로 만들면 pdTRUE
+식을 PC의 FreeRTOS에서 확인했습니다. tick 인터럽트를 수신 인터럽트로 삼아 tick마다 한 바이트씩 64바이트를 넣습니다. `busy`는 더 급한 task가 쉬지 않고 도는 tick 수, `work`는 수신 task가 한 바이트에 쓰는 tick 수입니다.
 
-portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-// 필요한 전환 요청; 실제 실행은 mask·예외 priority·중첩 상태에 따름
+```text
+length  4  busy  0  work 0   got 64  dropped  0  most waiting  2
+length  4  busy 12  work 0   got 55  dropped  9  most waiting  4
+length  8  busy 12  work 0   got 59  dropped  5  most waiting  8
+length 12  busy 12  work 0   got 63  dropped  1  most waiting 12
+length 16  busy 12  work 0   got 64  dropped  0  most waiting 13
+length 16  busy  0  work 2   got 48  dropped 16  most waiting 16
+length 32  busy  0  work 2   got 64  dropped  0  most waiting 32
+length 40  busy  0  work 2   got 64  dropped  0  most waiting 32
 ```
 
-## ISR Priority 설정 — Cortex-M
+첫 줄이 책상에서 잘 되던 때이고 둘째 줄이 모터 task를 추가한 때입니다. 12 tick을 막으면 12칸으로는 하나를 잃고 13칸이 필요합니다. 식과 같습니다.
 
-NVIC에서 IRQ priority를 설정합니다. 중요한 점은 *FreeRTOS 호환 영역* 안에서만 FromISR API를 사용할 수 있다는 것입니다.
+아래 세 줄은 식이 통하지 않는 경우입니다. 한 바이트를 처리하는 데 2 tick이 걸리면 오는 속도를 따라가지 못합니다. 64바이트가 다 오는 동안 절반만 처리하므로 32칸이 필요하고, 명령이 128바이트로 늘면 64칸이 필요합니다. **끝없이 이어지는 데이터라면 어떤 길이로도 모자랍니다.** 이때는 처리를 줄이거나, 보내는 쪽을 멈추게 하는 흐름 제어를 넣습니다. 밀린 것을 다 비우기 전에 다시 막히는 경우에도 두 번의 양이 쌓이므로, 막히는 간격까지 봅니다.
 
-```c
-// 4비트 NVIC priority, subpriority 없이 preemption priority로 사용하는 예
-// FreeRTOSConfig.h
-#define configMAX_SYSCALL_INTERRUPT_PRIORITY  (5 << (8 - __NVIC_PRIO_BITS))
-#define configKERNEL_INTERRUPT_PRIORITY       (15 << (8 - __NVIC_PRIO_BITS))
+제품에서는 `most waiting`처럼 가장 많이 쌓인 수를 남겨 둡니다. 길이에 가까우면 잃기 전에 알 수 있습니다.
 
-// 적용
-NVIC_SetPriority(USART1_IRQn, 6);
-// NVIC 논리값6은 논리경계5보다 urgency가 낮음. 인코딩값0x50과 숫자6을 직접비교하지않음
-// → FromISR API 사용 가능
-```
+## 인터럽트 우선순위는 두 조건으로 정합니다
 
-위 숫자는 priority 비트 4개를 구현한 칩의 예시입니다. `NVIC_SetPriority`에는 논리값을, BASEPRI 설정에는 상위 비트로 shift된 값을 사용합니다. **Cortex-M의 priority는 값이 작을수록 urgency가 높습니다.** 은행 번호표와 반대라서 처음 만나면 헷갈립니다. 구현된 비트 수는 칩마다 다르므로 IPR에 0xFF를 써 보고 읽어 확인합니다. QEMU `mps2-an385`는 0xFF를 그대로 돌려주어 8비트를 모두 구현합니다.
+①을 막으려면 수신 ISR이 86.8 µs 안에 들어와야 합니다. 늦추는 것은 critical section과, 우선순위가 같거나 높은 다른 ISR입니다. 그 시간의 합이 한 바이트 시간보다 길면 우선순위를 올립니다. Cortex-M에서는 task와 반대로 **숫자가 작을수록 급합니다.**
 
-경계를 넘으면 무슨 일이 생기는지 QEMU에서 확인했습니다. 이 장의 config는 `configMAX_SYSCALL_INTERRUPT_PRIORITY`가 `(5<<5)` = 0xA0입니다. TIMER0 IRQ(IRQ 8)의 우선순위를 0xE0, 0xA0, 0x80으로 바꿔 가며 handler에서 `xSemaphoreGiveFromISR()`를 불렀습니다.
+하지만 끝까지 올릴 수는 없습니다. `FromISR` 함수를 부르는 인터럽트는 `configMAX_SYSCALL_INTERRUPT_PRIORITY`와 같거나 **덜 급해야** 합니다. QEMU에서 경계를 0xa0으로 두고 타이머 인터럽트의 우선순위를 바꿔 가며 `xSemaphoreGiveFromISR()`을 불렀습니다.
 
 ```text
 IRQ8 priority 0xe0 -> ok
@@ -170,100 +143,85 @@ IRQ8 priority 0xa0 -> ok
 IRQ8 priority 0x80 -> ASSERT failed: portable/GCC/ARM_CM3/port.c line 803
 ```
 
-0x80은 숫자가 경계보다 작으므로 *더 급한* IRQ입니다. FromISR API 안의 `portASSERT_IF_INTERRUPT_PRIORITY_INVALID()`가 `vPortValidateInterruptPriority()`를 부르고, 이 함수가 현재 IRQ의 우선순위가 `ucMaxSysCallPriority` 이상인지 검사합니다([`ARM_CM3/port.c` L803](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L803)). 이런 IRQ는 critical section의 BASEPRI로 막히지 않으므로 커널 자료구조를 고치는 도중에 끼어들 수 있기 때문입니다. `configASSERT`가 없는 빌드에서는 이 검사가 사라지고 경합만 남습니다.
+0x80은 경계보다 급합니다. 커널은 자기 list를 고칠 때 경계까지만 막으므로, 이런 인터럽트는 **고치는 도중에** 들어옵니다. 거기서 커널 함수를 부르면 list가 망가질 수 있어 [803행의 검사](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L803)가 멈춰 세웁니다. `configASSERT`를 정의하지 않은 빌드에서는 검사도 사라져, 나중에 엉뚱한 곳에서 죽습니다. 우선순위를 **정하지 않은** 인터럽트도 여기에 걸립니다. 기본값이 가장 급한 0이기 때문입니다.
 
-### Priority 분리
+그래서 인터럽트를 둘로 나눕니다. 우선순위 비트가 4개인 칩에서 경계를 5로 둔 예입니다. `NVIC_SetPriority()`에는 5나 6처럼 옮기기 전의 숫자를 넣고, 설정 파일에는 위쪽 비트로 옮긴 값을 적습니다. 실험의 0xa0도 옮긴 값입니다.
 
-- **High priority** (값 0-4): RTOS와 무관한 *순수 HW critical* 영역입니다 (모터 제어 ISR 등). FromISR API를 **사용할 수 없습니다**.
-- **Medium priority** (값 5+): FromISR API를 사용할 수 있습니다. 일반 ISR입니다.
-- `configKERNEL_INTERRUPT_PRIORITY` (값 15): tick과 PendSV가 여기에 속합니다.
+```c
+/* FreeRTOSConfig.h */
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY  (5 << (8 - __NVIC_PRIO_BITS))
+/* board.c */
+NVIC_SetPriority(USART1_IRQn, 6);         /* may call FromISR functions */
+NVIC_SetPriority(TIM1_UP_TIM10_IRQn, 2);  /* must not call any kernel function */
+```
 
-## ISR Latency
+| 우선순위 | 커널 함수 | critical section에 | 둘 것 |
+|---|---|---|---|
+| 0–4 | 부를 수 없음 | 막히지 않음 | 몇 µs도 늦으면 안 되는 일. task를 직접 깨울 수는 없음 |
+| 5–15 | `FromISR`만 | 막힘 | 나머지 전부 |
 
-ISR이 trigger 되고 *실제 ISR 코드 첫 줄이 실행될 때*까지의 시간을 말합니다.
+수신 ISR을 5까지 올려도 ①이 남는다면 길은 둘입니다.
 
-STM32F4 계열이 쓰는 Cortex-M4 r0p1의 TRM(Arm 100166_0001_04_en) 3.9.2는 하드웨어 부분을 이렇게 적습니다. wait state가 없는 메모리에서 인터럽트 assert부터 ISR 첫 명령까지 최대 **12 cycle**이고(첫 명령 fetch는 stack push와 병렬), 복귀는 10 cycle, 연속 인터럽트의 tail-chaining은 **6 cycle**입니다. 나눗셈 명령은 버리고 다시 시작하며, LDM/STM은 중단 후 이어서 실행합니다.
+- **바이트마다 들어올 필요를 없앱니다.** DMA(Direct Memory Access)나, 받은 바이트를 여러 칸 쌓아 두는 FIFO(First In, First Out)가 있는 UART로 받습니다. 먼저 이쪽을 봅니다. 방법은 [Recipe 4-07](/blog/embedded/modern-recipes/part4-07-uart-driver)에 있습니다.
+- **ISR을 둘로 나눕니다.** 수신 ISR을 경계보다 급하게 올리고, 바이트를 ring buffer로 옮기기만 합니다. 그 ISR이 경계 안쪽의 다른 인터럽트를 일으키면 그쪽에서 `FromISR` 함수로 task를 깨웁니다([3-09](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api#우선순위가-맞아야-부를-수-있습니다)). 커널이 critical section에 있어도 바이트를 잃지 않지만, task가 깨어나는 때가 빨라지지는 않습니다.
 
-이 숫자는 조건이 붙은 하드웨어 상한입니다. 다음은 그 위에 더해집니다.
-
-- flash wait state (TRM 숫자는 zero wait state 기준)
-- BASEPRI로 막힌 critical section의 길이와 더 높은 우선순위 ISR 실행 시간
-- FPU를 쓰는 task가 인터럽트당했을 때의 FP 레지스터 stacking
-
-이 장에서는 실제 보드의 cycle이나 ns를 재지 않았습니다. QEMU는 명령 단위로 실행하므로 cycle 수를 재현하지 않습니다. 측정 방법은 [2-10](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency)에서 다룹니다.
+첫 명령까지 걸리는 cycle을 세어 보려면 [Performance Engineering 3-05](/blog/embedded/performance-engineering/part3-05-interrupt-latency)를 봅니다.
 
 ## ISR Storm 방지
 
-interrupt가 *너무 자주* 발생하면 main loop가 굶게 됩니다.
+ISR이 짧아도 **너무 자주** 오면 task가 돌지 못합니다. 위의 QEMU 실험이 그런 예입니다. UART는 baud가 간격을 정해 주지만, 버튼이나 외부 신호선처럼 간격이 보장되지 않는 것은 한계가 없습니다. 접점이 떨리면 한 번 눌러도 여러 번 옵니다.
 
-### NAPI 패턴 (Linux 네트워킹)
-
-```c
-void NIC_IRQHandler(void) {
-    disable_nic_irq();              // no more IRQs for now
-    notify_napi_task();             // hand over to the polling task
-}
-
-void napi_task(void *arg) {
-    while (1) {
-        while (data_pending()) {
-            read_packet();          // polling
-        }
-        enable_nic_irq();           // back to IRQ mode
-        if (data_pending()) {       // arrived before the enable took effect
-            disable_nic_irq();
-            continue;
-        }
-        wait_for_signal();
-    }
-}
-```
-
-위 코드는 RTOS로 옮긴 개념도이며 Linux NAPI 구현이 아닙니다. Linux NAPI 문서([v6.12 `Documentation/networking/napi.rst`](https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/networking/napi.rst?h=v6.12))는 두 규칙을 둡니다. poll 함수는 한 번에 `budget`개까지만 처리하고 일이 남으면 정확히 `budget`을 반환해 다시 불리기를 기다리며(L63-L81), IRQ는 `napi_complete_done()`이 성공한 뒤에만 unmask합니다(L136). 위 조각에는 budget이 없어 데이터가 계속 오면 `napi_task`보다 낮은 task가 굶습니다.
-
-`enable_nic_irq()` 다음에 `data_pending()`을 한 번 더 보는 이유도 있습니다. 큐가 빈 것을 확인하고 인터럽트를 여는 사이에 패킷이 왔는데 장치가 그 사실을 기억하지 않는다면, 깨워 줄 인터럽트 없이 패킷만 남습니다. [Performance Engineering 3-06](/blog/embedded/performance-engineering/part3-06-interrupt-storm)에서 이 틈을 QEMU로 재현하고, budget을 정하는 법과 다른 대책도 비교합니다.
-
-`enable_nic_irq()`와 `wait_for_signal()` 사이에 도착한 패킷의 신호는 task notification처럼 *기억되는* primitive여야 잃지 않습니다. 앞의 UART 실험이 budget 없는 ISR이 bottom-half를 굶긴 실제 예입니다.
+이럴 때는 ISR이 그 인터럽트를 끄고 task를 깨웁니다. task는 쌓인 것을 정한 개수까지 처리한 뒤 다시 켭니다. 켠 직후에는 그사이 온 것이 없는지 한 번 더 봅니다. Linux 네트워크 드라이버가 쓰는 NAPI라는 틀이 이 방식입니다. 처리할 개수를 정하는 법과 다시 켤 때 하나를 놓치는 틈은 [Performance Engineering 3-06](/blog/embedded/performance-engineering/part3-06-interrupt-storm)에서 재현합니다.
 
 ## ISR과 Task 통신 메커니즘 비교
 
-| 방법 | 전달 의미 | 넘치면 |
-| --- | --- | --- |
-| volatile flag | 마지막 값 하나. 여러 번 세워도 한 번으로 보임 | 이전 신호가 합쳐짐 |
-| queue | item을 값으로 복사해 순서대로 전달 | `xQueueSendFromISR`가 `errQUEUE_FULL` 반환 (위 UART 실험의 drop) |
-| binary semaphore | 0/1. 여러 번 give해도 1 | 두 번째 give는 실패 반환 |
-| counting semaphore | 최대 count까지 누적 | 최대에서 give 실패 |
-| task notification | 수신 task 하나의 32비트 값. `eSetBits`는 OR, `eIncrement`는 +1, `eSetValueWithoutOverwrite`는 이전 값을 읽기 전이면 실패 | action에 따라 합쳐짐 또는 실패 |
+queue가 늘 답은 아닙니다. 무엇을 넘기는지에 따라 고릅니다.
 
-task notification은 TCB 안의 `ulNotifiedValue[]`에 직접 쓰므로 별도 객체가 없고, 받는 쪽이 그 task 하나로 정해집니다([`task.h` L119-L122, L2589-L2610](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/task.h#L2589-L2610)). queue와 바꿔 쓰려면 이 전달 의미가 요구와 맞는지가 먼저입니다.
+| 방법 | 넘기는 것 | 받기 전에 또 오면 |
+|---|---|---|
+| queue | 값과 순서 | 칸이 남으면 쌓이고, 없으면 실패를 돌려줌 |
+| task notification | 정해진 task 하나에게 32비트 값이나 횟수 | 횟수로 쓰면 더해지고, 비트로 쓰면 합쳐짐 |
+| counting semaphore | 횟수 | 최댓값까지 쌓임 |
+| binary semaphore | "일이 있다"는 사실 | 하나로 합쳐짐 |
+| `volatile` 변수 | 마지막 값 | 앞의 값을 덮음. 잠든 task를 깨우지 못함 |
+
+- 바이트나 측정값처럼 **하나하나가 필요하면** queue입니다.
+- DMA가 채운 버퍼처럼 데이터가 다른 곳에 있고 **알리기만 하면 되고 받는 task가 하나면** task notification입니다. 별도 객체가 필요 없습니다. 깨어난 task는 한 건이 아니라 남은 것이 없을 때까지 처리합니다. 알림 여러 번이 하나로 합쳐졌을 수 있기 때문입니다.
+- 받는 task가 여럿일 수 있으면 semaphore입니다.
+
+바이트마다 queue에 넣는 구조는 단순하지만 바이트마다 커널 함수를 부릅니다. 115200 baud에서 연달아 오면 1초에 11,520번입니다. 이 시간이 부담되면 버퍼에 모으고 줄이 끝날 때 한 번만 알립니다.
+
+## 어디서 잃었는지 가르기
+
+ISR에서 네 가지를 셉니다. ISR이 꺼낸 바이트 수, overrun 횟수, queue에 넣지 못한 수, 가장 많이 쌓인 수입니다. task는 꺼낸 수를 셉니다. 켜진 뒤로 계속 쌓이는 값이므로 **명령을 보내기 전과 뒤의 차이**를 봅니다.
+
+| 늘어난 것 | 잃은 곳 | 고칠 것 |
+|---|---|---|
+| overrun | ① 수신 레지스터 | 긴 critical section과 다른 ISR을 줄임. 경계 안에서 우선순위를 올림. DMA나 FIFO |
+| 넣지 못한 수. 한꺼번에 몇 개씩 | ② queue. task가 잠깐 막힘 | 막히는 시간을 재서 길이를 다시 계산 |
+| 넣지 못한 수. 데이터가 오는 내내 | ② queue. 처리가 느림 | 처리를 줄이거나 흐름 제어 |
+| 둘 다 0인데 ISR이 꺼낸 바이트가 보낸 것보다 적음 | ISR까지 오지 않음 | flag를 지우는 순서, 받기 전에 인터럽트를 켰는지, 배선과 baud |
+| 둘 다 0이고 바이트 수도 맞는데 값이 다름 | 선로. 수는 맞고 값만 상함 | framing error와 noise flag도 셈. baud와 배선 |
+| 둘 다 0이고 바이트 수와 값도 맞음 | 잃지 않음 | 해석하는 코드 |
+
+overrun은 ISR에서 데이터보다 **상태 레지스터를 먼저** 읽어서 셉니다. STM32F4라면 이렇게 합니다. 송신까지 갖춘 드라이버는 [Recipe 4-07](/blog/embedded/modern-recipes/part4-07-uart-driver#2-interrupt--ring-buffer)의 `uart_irq.c`에 있습니다.
 
 ```c
-// ISR
-xTaskNotifyFromISR(rx_task_handle, RX_EVENT, eSetBits, &woken);
-
-// Task
-uint32_t notif;
-xTaskNotifyWait(0, UINT32_MAX, &notif, portMAX_DELAY);
-if (notif & RX_EVENT) { /* ... */ }
+uint32_t sr = USART1->SR;                     /* status first */
+if (sr & (USART_SR_RXNE | USART_SR_ORE)) {
+    uint8_t c = (uint8_t)USART1->DR;          /* SR then DR: clears both flags */
+    if (sr & USART_SR_ORE)  overruns++;
+    if (sr & USART_SR_RXNE) { taken++; /* send c to the queue */ }
+}
 ```
+
+조건에 `ORE`가 함께 있는 까닭이 있습니다. 수신 인터럽트를 켜면 overrun도 같은 인터럽트를 일으키는데, `RXNE`는 0이고 `ORE`만 1일 때가 있습니다. `RXNE`만 보는 ISR은 `DR`을 읽지 않고 나가므로 flag가 지워지지 않아 **끝없이 다시 들어옵니다**([Recipe 10-07](/blog/embedded/modern-recipes/part10-07-interrupt-debugging#uart는-오류-플래그도-같은-irq로-옵니다)). 상태를 나중에 보면 이미 지워져 0입니다. 또 flag는 하나라서 여러 바이트를 잃어도 한 번만 셉니다. 0인지 아닌지만 믿습니다.
 
 ## 자주 하는 실수
 
-> ⚠️ ISR에서 blocking API
+> ⚠️ ISR과 task가 같은 변수를 `++`함
 
-`xQueueSend()`(FromISR이 아닌)를 호출하면 Cortex-M3 포트에서는 `vPortEnterCritical()`의 `configASSERT`(`port.c` line 438)에 걸려 멈춥니다(1-02의 QEMU 실험). *항상 FromISR*을 써야 합니다.
-
-> ⚠️ Priority 설정 잘못
-
-Cortex-M priority는 0이 *제일 높습니다*(값이 작을수록 높음). 반면 FreeRTOS task 우선순위는 숫자가 클수록 높습니다(1-01). 위 QEMU 실험의 0x80처럼 "숫자를 줄이면 더 안전하겠지"라고 생각해 경계를 넘기 쉽습니다.
-
-> ⚠️ ISR이 너무 김
-
-ISR이 도는 동안 낮거나 같은 urgency의 IRQ는 대기하고 더 높은 IRQ만 선점합니다(DDI 0403E.b B1.5.4). UART 실험처럼 ISR이 연달아 들어오면 task는 아예 돌지 못합니다. 데이터 캡처만 하고 나머지는 task로 넘깁니다.
-
-> ⚠️ ISR 사이 공유 변수 atomic 안 함
-
-ARMv7-M에서 single-copy atomic이 보장되는 것은 byte 접근, halfword 정렬 halfword 접근, word 정렬 word 접근입니다(DDI 0403E.b A3.5.3). 정렬이 맞지 않은 word나 `LDRD`·`LDM`은 여러 접근으로 나뉩니다. 더 중요한 것은 정렬된 32비트 변수라도 `counter++`는 세 명령이라는 점입니다. arm-none-eabi-gcc 16.2.0 `-mcpu=cortex-m3 -O2`로 `volatile unsigned counter; void bump(void){ counter++; }`를 컴파일하면 다음과 같습니다.
+`volatile`이어도 증가분을 잃습니다. `counter++`는 세 명령이기 때문입니다. arm-none-eabi-gcc 16.2.0 `-mcpu=cortex-m3 -O2`의 결과입니다.
 
 ```text
 00000000 <bump>:
@@ -274,31 +232,112 @@ ARMv7-M에서 single-copy atomic이 보장되는 것은 byte 접근, halfword �
    8:	bx	lr
 ```
 
-`ldr r3`와 `str r3` 사이에 ISR이 들어와 같은 변수를 올리면 그 증가분은 `str`이 덮어써 사라집니다. 이 구간을 *interrupt disable*(`taskENTER_CRITICAL_FROM_ISR` 등)로 감싸거나 LDREX/STREX 기반 atomic을 씁니다.
+task가 `ldr r3`와 `str r3` 사이에 있을 때 ISR이 같은 변수를 올리면, task의 `str`이 그 값을 덮습니다. 위의 카운터들은 한쪽만 쓰므로 괜찮습니다. 양쪽이 써야 하면 task 쪽을 critical section으로 감쌉니다([3-01](/blog/embedded/rtos/practical-internals/part3-01-critical-section)).
+
+> ⚠️ ISR에서 `printf()`를 부름
+
+115200 baud로 40자를 기다리며 내보내면 3 ms가 넘습니다. 그동안 바이트가 40개 가까이 옵니다. 원인을 찾으려고 넣은 출력이 ①을 만듭니다. 값만 세고 task에서 출력합니다.
+
+> ⚠️ 이름에 `FromISR`이 없는 함수를 부름
+
+Cortex-M3 포트에서는 `xQueueSend()`가 critical section에 들어가다 [438행의 `configASSERT`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L438)에 걸립니다. 재현하는 코드는 [Recipe 6-01](/blog/embedded/modern-recipes/part6-01-rtos-decision#새로-생기는-고장)에 있습니다.
 
 ## 정리
 
-- ISR은 **task가 아니므로** blocking API를 사용할 수 없습니다.
-- **Top-Half (ISR) + Bottom-Half (task)** 패턴에서 ISR이 연달아 들어오면 task가 굶고 queue가 넘칩니다(QEMU UART 실험: 10바이트 중 6바이트 drop).
-- FreeRTOS의 **FromISR API**, `xHigherPriorityTaskWoken`, `portYIELD_FROM_ISR()` 3종 세트를 사용합니다.
-- Cortex-M priority는 *값이 작을수록 높습니다*. `configMAX_SYSCALL_INTERRUPT_PRIORITY` 경계에 주의해야 합니다.
-- Cortex-M4의 하드웨어 진입 지연은 zero wait state에서 최대 12 cycle(TRM r0p1 3.9.2)이고, 그 위에 critical section과 상위 ISR 시간이 더해집니다.
-- 정렬된 32비트 load/store는 atomic이지만 `counter++`는 세 명령입니다.
+- ISR은 잃기 전에 옮기고, 센 뒤, task를 깨웁니다. 기다리는 일과 긴 일은 task가 합니다.
+- 수신 레지스터에서 잃으면 ISR이 늦은 것이고, queue에서 잃으면 task가 늦은 것입니다. 처방이 다릅니다.
+- queue 길이는 task가 못 꺼내는 가장 긴 시간으로 계산합니다. 처리가 오는 속도보다 느리면 길이로는 풀리지 않습니다.
+- 커널 함수를 부르는 인터럽트는 경계와 같거나 덜 급하게 둡니다. `configASSERT`를 켜 두면 어겼을 때 바로 압니다.
 
-다음 편에서는 **동기화 기초**를 다룹니다. Critical Section과 Mutual Exclusion을 살펴봅니다.
+다음 편 [1-06](/blog/embedded/rtos/practical-internals/part1-06-sync-basics)에서는 task끼리 함께 쓰는 값이 어긋나는 문제를 다룹니다.
 
-## 1차 자료
+## 직접 돌려 보기
 
-- [FreeRTOS V11.2.0 queue.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/queue.h)와 [semphr.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/semphr.h): FromISR 반환값·제약
-- [ARM_CM3 port.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c): `vPortValidateInterruptPriority`(L803)
-- [event_groups.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/event_groups.c): `xEventGroupSetBitsFromISR`의 daemon 위임(L826)
-- [Arm 100166_0001_04_en (Cortex-M4 TRM r0p1)](https://developer.arm.com/documentation/100166/0001/) 3.9.2, ARM DDI 0403E.b A3.5.3·B1.5.4·B1.5.6
-- Linux v6.12 `Documentation/networking/napi.rst`
+[1-06의 `build.sh`](/blog/embedded/rtos/practical-internals/part1-06-sync-basics#직접-돌려-보기)와 커널 소스, [3-07의 `FreeRTOSConfig.h`](/blog/embedded/rtos/practical-internals/part3-07-queue-impl#직접-돌려-보기)를 같은 폴더에 두고, 설정에서 `configUSE_TICK_HOOK`을 1로 바꿉니다. `sh run.sh`로 실행합니다.
 
-QEMU 실험은 FreeRTOS V11.2.0 `ARM_CM3` + `heap_4`, arm-none-eabi-gcc 16.2.0 `-O2`, QEMU 11.1.3 `mps2-an385 -icount shift=5`입니다. 순서와 개수는 커널·주변 장치 모델에서 나오지만, QEMU UART에는 baud rate 지연이 없다는 점이 실제 보드와 다릅니다.
+```bash title="run.sh"
+sh build.sh rx-length.c -o rx-length
+for a in "4 0 0" "4 12 0" "8 12 0" "12 12 0" "16 12 0" "16 0 2" "32 0 2" "40 0 2"; do ./rx-length $a; done
+```
+
+<details>
+<summary>rx-length.c 전체</summary>
+
+```c title="rx-length.c"
+/* One byte arrives per tick. How long must the queue be? */
+#include <stdio.h>
+#include <stdlib.h>
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+
+enum { BYTES = 64 };
+static UBaseType_t length;                /* argument 1: queue length */
+static TickType_t busy, work;             /* 2: other task's work, 3: work per byte */
+static QueueHandle_t rx;
+static volatile unsigned sent, dropped;
+static UBaseType_t most;                  /* most bytes ever waiting */
+
+void vApplicationTickHook(void)           /* the receive interrupt */
+{
+    BaseType_t woken = pdFALSE;
+    TickType_t now = xTaskGetTickCountFromISR();
+    if (now < 10 || sent == BYTES) return;
+    uint8_t byte = (uint8_t)sent++;
+    if (xQueueSendFromISR(rx, &byte, &woken) != pdPASS) dropped++;
+    UBaseType_t waiting = uxQueueMessagesWaitingFromISR(rx);
+    if (waiting > most) most = waiting;
+    portYIELD_FROM_ISR(woken);
+}
+static void use_cpu(TickType_t ticks)
+{
+    TickType_t from = xTaskGetTickCount();
+    while (xTaskGetTickCount() - from < ticks) {}
+}
+static void rx_task(void *arg)            /* priority 2 */
+{
+    (void)arg;
+    uint8_t byte;
+    unsigned got = 0;
+    while (xQueueReceive(rx, &byte, 100) == pdPASS) { got++; use_cpu(work); }
+    printf("length %2u  busy %2u  work %u   got %2u  dropped %2u  most waiting %2u\n",
+           (unsigned)length, (unsigned)busy, (unsigned)work, got, dropped, (unsigned)most);
+    exit(0);
+}
+static void other_task(void *arg)         /* priority 3 */
+{
+    (void)arg;
+    vTaskDelay(20);
+    use_cpu(busy);
+    vTaskSuspend(NULL);
+}
+int main(int argc, char **argv)
+{
+    if (argc != 4) return 2;
+    length = (UBaseType_t)atoi(argv[1]);
+    busy = (TickType_t)atoi(argv[2]);
+    work = (TickType_t)atoi(argv[3]);
+    rx = xQueueCreate(length, 1);
+    xTaskCreate(rx_task, "rx", configMINIMAL_STACK_SIZE, NULL, 2, NULL);
+    xTaskCreate(other_task, "other", configMINIMAL_STACK_SIZE, NULL, 3, NULL);
+    vTaskStartScheduler();
+    return 1;
+}
+```
+
+</details>
+
+macOS, Apple clang 21.0.0에서 세 번 돌렸습니다. PC가 바쁘면 `dropped`와 `most waiting`이 1에서 2쯤 달라집니다. tick을 한 바이트 시간으로 삼은 것이라 UART나 레지스터 넘침(①)은 보여 주지 않습니다. QEMU 실험은 FreeRTOS V11.2.0 `ARM_CM3`, arm-none-eabi-gcc 16.2.0 `-O2`, QEMU 11.1.3 `mps2-an385 -icount shift=5`에서 얻었고 전체 코드는 싣지 않았습니다. 보드에서는 돌리지 않았고, overrun을 세는 조각은 ST의 헤더로 컴파일만 했습니다.
+
+## 근거 자료
+
+- FreeRTOS V11.2.0 [`queue.h`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/queue.h), [`task.h` L2589-L2610](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/task.h#L2589-L2610): `FromISR` 함수의 반환값, 알림이 합쳐지는 방식
+- 같은 버전 [`ARM_CM3/port.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3/port.c#L426-L440): ISR인지, 우선순위가 경계 안인지 확인하는 두 검사
+- Arm DDI 0403E.b(Armv7-M Architecture Reference Manual) B1.5.4: 예외 우선순위와 선점
+- Linux v6.12 [`napi.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/networking/napi.rst): 인터럽트를 끄고 정한 개수만큼 처리하는 방식
 
 ## 관련 항목
 
-- [1-04: Preemption과 Cooperation](/blog/embedded/rtos/practical-internals/part1-04-preemption)
-- [1-06: 동기화 기초](/blog/embedded/rtos/practical-internals/part1-06-sync-basics)
-- [3-09: ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api)
+- [1-04: Preemption과 Cooperation](/blog/embedded/rtos/practical-internals/part1-04-preemption) — ISR의 요청으로 task가 바뀌는 자리
+- [3-09: ISR-safe API 설계](/blog/embedded/rtos/practical-internals/part3-09-isr-safe-api) — `FromISR` 함수가 커널 안에서 하는 일
+- [Recipe 6-09: ISR-Safe API 설계](/blog/embedded/modern-recipes/part6-09-isr-api) — queue 대신 ring buffer로 ISR과 task를 잇기

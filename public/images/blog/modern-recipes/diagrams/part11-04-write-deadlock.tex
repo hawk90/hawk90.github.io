@@ -1,0 +1,20 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  box/.style={minimum width=52mm, minimum height=16mm, align=center}
+]
+\node[hi, box]  (m) at (0,0)  {master\\[2pt]AWREADY를 보면 WVALID를 켬};
+\node[cls, box] (s) at (10,0) {slave\\[2pt]WVALID까지 보면 AWREADY를 켬};
+\draw[arr] ([yshift=4mm]m.east) -- node[small, above] {WVALID를 기다리게 함} ([yshift=4mm]s.west);
+\draw[arr] ([yshift=-4mm]s.west) -- node[small, below] {AWREADY를 기다리게 함} ([yshift=-4mm]m.east);
+\node[small] at (0,-1.5) {규격 위반};
+\node[small] at (10,-1.5) {규격에 맞음};
+\end{tikzpicture}
+\end{document}

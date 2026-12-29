@@ -3,59 +3,30 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog,
-  ca/.style={rectangle, rounded corners=2pt, draw=impbord, fill=impfill,
-    minimum width=120mm, minimum height=11mm, inner sep=3pt, align=center,
-    font=\sffamily\small},
-  drv/.style={rectangle, rounded corners=2pt, draw=absbord, fill=absfill,
-    minimum width=120mm, minimum height=11mm, inner sep=3pt, align=center,
-    font=\sffamily\small},
-  os/.style={rectangle, rounded corners=2pt, draw=conbord, fill=confill,
-    minimum width=120mm, minimum height=11mm, inner sep=3pt, align=center,
-    font=\sffamily\small},
-  ta/.style={rectangle, rounded corners=2pt, draw=hibord, fill=hifill,
-    minimum width=22mm, minimum height=14mm, inner sep=2pt, align=center,
-    font=\sffamily\footnotesize\bfseries},
-  panelNS/.style={rectangle, rounded corners=4pt, draw=impbord, line width=0.6pt,
-    inner sep=10pt, fill=impfill!18},
-  panelS/.style={rectangle, rounded corners=4pt, draw=conbord, line width=0.6pt,
-    inner sep=10pt, fill=confill!22}
-]
-
-% Non-Secure side
-\node[ca]  (ca)  at (0, 11.2) {CA (Client Application) — user space (fTPM daemon, LUKS-TPM\ldots)};
-\node[font=\sffamily\footnotesize\itshape, text=mutec] at (0, 9.9) {GP TEE Client API (libteec.so)};
-\node[drv] (drv) at (0, 8.6)  {Linux kernel — OP-TEE driver (drivers/tee/optee)};
-
-% SMC boundary
-\node[font=\sffamily\footnotesize\bfseries, text=inkc] at (0, 6.8) {SMC → BL31 Secure Monitor (EL3)};
-\draw[arr, line width=0.7pt] (0, 7.5) -- (0, 6.0);
-
-% Secure side
-\node[os] (os) at (0, 4.8) {OP-TEE OS (BL32) — S-EL1 · scheduler · IPC · MMU · RPC to REE};
-
-% TAs
-\node[ta] (t1) at (-4.5, 2.4) {TA \#1\\[2pt]\footnotesize DRM\\[2pt]\scriptsize S-EL0};
-\node[ta] (t2) at (-1.5, 2.4) {TA \#2\\[2pt]\footnotesize Crypto\\[2pt]\scriptsize S-EL0};
-\node[ta] (t3) at ( 1.5, 2.4) {TA \#3\\[2pt]\footnotesize Storage\\[2pt]\scriptsize S-EL0};
-\node[ta] (t4) at ( 4.5, 2.4) {pTA\\[2pt]\footnotesize kernel\\[2pt]\scriptsize S-EL1};
-
-\foreach \t in {t1,t2,t3,t4} {
-  \draw[edge] (\t.north) -- (\t.north |- os.south);
-}
-
-% Panel labels (placed to the side, outside panels)
-\node[font=\sffamily\bfseries\small, text=impbord, anchor=west] at (6.5, 11.2) {Non-Secure (REE)};
-\node[font=\sffamily\bfseries\small, text=conbord, anchor=west] at (6.5, 4.8)  {Secure (TEE)};
-
-% Panels
-\begin{pgfonlayer}{background}
-  \node[panelNS, fit=(ca)(drv)] {};
-  \node[panelS,  fit=(os)(t1)(t4)] {};
-\end{pgfonlayer}
-
+\begin{tikzpicture}[blog, font=\sffamily\small,
+  b/.style={draw=clibord, fill=clifill, rounded corners=2pt, minimum width=4.0cm, minimum height=1.15cm, align=center},
+  s/.style={draw=okbord, fill=okfill, rounded corners=2pt, minimum width=4.0cm, minimum height=1.15cm, align=center},
+  a/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.8pt},
+  r/.style={-{Stealth[length=2mm]}, draw=warnbord, line width=0.8pt, dashed}]
+\draw[draw=clibord, dashed, rounded corners=4pt] (-2.4,-5.9) rectangle (7.3,1.5);
+\node[font=\sffamily\small\bfseries, anchor=west] at (-2.2,1.1) {Normal world (Linux)};
+\draw[draw=okbord, dashed, rounded corners=4pt] (8.9,-5.9) rectangle (13.7,1.5);
+\node[font=\sffamily\small\bfseries, anchor=west] at (9.1,1.1) {Secure world};
+\node[b] (ca) at (0,0) {CA\\[2pt]일반 프로그램};
+\node[b] (dr) at (0,-2.4) {OP-TEE 드라이버\\[2pt]Linux 커널};
+\node[b] (su) at (4.9,-2.4) {tee-supplicant\\[2pt]파일 작업 대행};
+\node[b] (fs) at (4.9,-4.8) {\texttt{/data/tee}\\[2pt]암호화된 파일};
+\node[s] (ta) at (11.3,0) {TA\\[2pt]S-EL0};
+\node[s] (os) at (11.3,-4.8) {OP-TEE OS\\[2pt]S-EL1};
+\draw[a] (ca) -- (dr);
+\draw[a] (dr.south) -- ++(0,-2.75) -| ([xshift=6mm]os.south);
+\node[fill=white, inner sep=2pt, font=\sffamily\footnotesize] at (8.1,-6.2) {SMC, EL3 monitor를 거쳐};
+\draw[a] ([xshift=6mm]os.north) -- ([xshift=6mm]ta.south);
+\draw[r] ([xshift=-6mm]ta.south) -- node[left, font=\sffamily\footnotesize, text=warnbord, align=right] {저장\\[1pt]요청} ([xshift=-6mm]os.north);
+\draw[r] ([yshift=3mm]os.west) -- ++(-0.7,0) |- (su.east);
+\draw[r] (su) -- (fs);
 \end{tikzpicture}
 \end{document}

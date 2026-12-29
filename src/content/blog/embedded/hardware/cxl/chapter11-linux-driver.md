@@ -163,7 +163,7 @@ CEMsk:	... AdvNonFatalErr+ CorrIntErr+ HeaderOF+
 
 이번 QEMU 주입은 CXL RAS 상태를 PCIe AER의 *internal error*로 알리는데, 상태 비트는 섰지만 mask가 걸려 있어 root port로 메시지가 가지 않았습니다(`aerdrv` 인터럽트 0). v6.12에서 internal error를 unmask하는 `pci_aer_unmask_internal_errors()`는 `drivers/pci/pcie/aer.c:1066-1073`의 `cxl_rch_enable_rcec()`, 곧 CXL 1.1 방식(RCH) RCEC에서만 호출됩니다. `cxl_pci_ras_unmask()`(`pci.c:525`)는 CXL RAS capability의 mask만 풀고 PCIe AER mask는 건드리지 않습니다. 이 VH 토폴로지에서는 internal error가 기본 mask 상태로 남습니다.
 
-시험을 위해 `setpci`로 `10:00.0`의 AER Uncorrectable Mask bit 22와 Correctable Mask bit 14를 직접 풀고 다시 넣었습니다. 아래 두 로그는 타임스탬프와 일부 줄(`error status/mask`, 오류 유형 줄)을 줄였습니다. 아래 correctable 발췌는 6.12.118 재검증 결과입니다. 최초 6.12.116 출력의 layer/agent 표현과 구분합니다.
+시험을 위해 `setpci`로 `10:00.0`의 AER Uncorrectable Mask bit 22와 Correctable Mask bit 14를 직접 풀고 다시 넣었습니다. 아래 두 로그는 타임스탬프와 일부 줄(`error status/mask`, 오류 유형 줄)을 줄였습니다. correctable 로그는 커널 6.12.118에서 얻었습니다. 커널 판이 다르면 `type`과 괄호 안의 표현이 조금 다르게 나올 수 있습니다.
 
 ```text
 pcieport 0000:0c:00.0: AER: Correctable error message received from 0000:10:00.0
@@ -210,7 +210,7 @@ CXL_LOG=debug cxl list -m mem0 -H
 journalctl -u cxl-monitor -o cat
 ```
 
-이번 Debian 게스트의 `cxl-monitor.service`는 enabled·active였지만, 첫 주입 직후 journal에는 시작 메시지만 보여 이벤트 JSON을 바로 확인하지 못했습니다. Service 상태만으로 출력 수집을 보장하지 않습니다. 재검증은 기본 service를 잠시 정지하고 `cxl monitor --log=/mnt/cxl-review/monitor-events.jsonl`로 목적지를 지정했습니다. 전용 trace instance의 `buffer_percent`를 50에서 0으로 바꿔 소량 이벤트를 즉시 관찰한 뒤 원래 값과 service 상태를 복원했습니다. 이 비교에서 출력 방식과 watermark를 함께 바꿨으므로 journal에 바로 보이지 않은 원인을 한 가지로 확정하지는 않습니다.
+서비스가 켜져 있다고 해서 기록이 보이는 것은 아닙니다. 이 Debian 게스트에서 `cxl-monitor.service`는 active였지만, 오류를 주입한 직후 journal에는 시작 메시지만 있었습니다. 서비스를 멈추고 `cxl monitor --log=<파일>`로 출력 위치를 정하고, 전용 trace instance의 `buffer_percent`를 50에서 0으로 낮추자 이벤트가 바로 보였습니다. 두 가지를 함께 바꿨으므로 어느 쪽 때문이었는지는 가르지 못했습니다. 막힌 곳을 차례로 찾는 방법은 [Embedded Debugging Ch 9](/blog/tools/debugging/embedded/chapter09-cxl-device-troubleshoot)에 있습니다.
 
 일반 환경에서는 unit의 실행 인자·출력 목적지·해당 trace event enable·reader 대기 조건을 먼저 확인합니다. 커널 trace의 출력 문자열에는 header log 전체가 표시되지 않으므로, 실제 JSON의 `status`·`first_error`·`header_log`를 대조했습니다. 관련 방법은 [CXL 커널 디버깅](/blog/tools/debugging/kernel/chapter08-cxl-driver-debug)과 [driver 코드 워크스루](/blog/tools/debugging/kernel/chapter09-drivers-cxl-walkthrough)로 이어집니다.
 

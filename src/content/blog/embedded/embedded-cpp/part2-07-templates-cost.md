@@ -268,7 +268,7 @@ cp firmware.elf new.elf
 bloaty -d symbols --demangle=full new.elf -- base.elf
 ```
 
-증가된 함수 목록이 출력되어 어느 인스턴스가 새로 추가됐는지 보입니다. 재검토 환경에는 Bloaty 1.1을 설치했습니다. 이 절의 `make` 프로젝트는 제공하지 않으므로 그대로 실행한 결과는 아니며, 아래 `bloat.cpp`의 두 ARM 오브젝트를 같은 명령 형태로 비교할 수 있습니다. DWARF 정보를 읽지 못하면 [Part 1-04의 호환성 절차](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)를 확인합니다.
+증가된 함수 목록이 출력되어 어느 인스턴스가 새로 추가됐는지 보입니다. 이 절의 `make` 프로젝트는 싣지 않았으므로 명령의 형태만 보여 줍니다. 아래 `bloat.cpp`로 만든 두 ARM 오브젝트는 같은 명령으로 비교할 수 있습니다(Bloaty 1.1). DWARF 정보를 읽지 못하면 [Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis)처럼 `-gdwarf-4`로 다시 빌드합니다.
 
 ### nm으로 인스턴스 개수
 
