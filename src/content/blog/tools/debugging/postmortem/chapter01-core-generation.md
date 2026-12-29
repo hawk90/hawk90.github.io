@@ -2,7 +2,7 @@
 title: "Core Dump 생성 메커니즘 — kernel의 dump path 분석"
 slug: "tools/debugging/postmortem/chapter01-core-generation"
 date: 2026-06-01T09:01:00
-description: "Linux core dump가 어떻게 만들어지나. ulimit, core_pattern, dumpable, systemd-coredump."
+description: "서비스가 죽었는데 core가 없을 때 시그널, dumpable, 한도, core_pattern 중 어느 관문에서 사라졌는지 찾고, 다음에 죽을 때 core가 남을지 미리 점검합니다."
 tags: [core-dump, linux, ulimit, systemd]
 series: "Postmortem Debugging"
 seriesOrder: 1
@@ -10,44 +10,50 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-프로덕션에서 한 번 죽고 다시는 재현되지 않는 버그가 있습니다. 이때 남는 단서가 core dump입니다. core dump는 프로세스가 죽는 순간의 메모리·레지스터·스레드 상태를 담은 파일이고, 라이브 디버깅이 진료라면 core 분석은 부검입니다.
+밤사이 서비스가 SIGSEGV로 죽었습니다. core dump는 프로세스가 죽는 순간의 메모리와 레지스터를 담은 파일이라, 이것만 있으면 재현하지 못해도 원인을 좇을 수 있습니다. 그런데 파일이 없습니다. **어디에서 사라졌고, 다음에는 남게 하려면 무엇을 고쳐야 할까요?**
 
-이 시리즈는 core dump의 생명주기 전체를 다룹니다. 첫 장은 core가 *어떤 조건에서* 만들어지고 *어디로* 가는지부터 봅니다. 시신이 안치소에 도착하지 않으면 부검도 없습니다. 디버깅의 첫 작업이 "왜 core가 안 떨어졌나"인 경우가 많은 이유입니다.
+이 시리즈는 core를 만들고, 구조를 읽고, 분석하는 과정을 차례로 다룹니다. 첫 장은 커널이 core를 만들기까지 확인하는 네 관문을 따라가며 위 질문에 답합니다. 이미 있는 core를 여는 방법은 [GDB·LLDB Ch 7](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)에 있습니다.
 
 :::tldr
-core는 기본 동작이 Core인 시그널을 받은 dumpable 프로세스에서 만들어지고, `core_pattern`이 파일 경로냐 `|` 파이프냐에 따라 갈 곳이 정해집니다. 파일 방식은 `RLIMIT_CORE`를 따르고 파이프 방식은 무시합니다. Debian 13에서는 `systemd-coredump` 패키지를 설치하는 순간 core_pattern·core_pipe_limit·suid_dumpable·기본 core 한도가 한꺼번에 바뀝니다.
+core는 시그널, dumpable, 한도, 저장할 곳의 네 관문을 모두 지나야 남습니다. 커널은 이 가운데 대부분을 **아무 로그 없이** 포기합니다. 그래서 먼저 `systemd` 로그의 `code=killed`와 `code=dumped`를 구분해 커널에서 막혔는지, 넘겨받은 쪽에서 버렸는지 가립니다. 한 관문을 고쳤다고 끝이 아니므로, 네 관문을 한꺼번에 점검합니다.
 :::
 
-## 실행 환경
+셸 출력은 Debian 13.7 arm64 가상 머신(커널 6.12.116, systemd 257.13, GCC 14.2.0)의 기록입니다. 커널 동작은 같은 버전의 [`fs/coredump.c`](https://github.com/gregkh/linux/blob/v6.12.116/fs/coredump.c)로 확인했습니다. 다른 방법으로 얻은 출력은 그 자리에 적었습니다.
 
-이 장의 출력은 모두 아래 VM에서 직접 실행한 결과입니다.
+## 먼저 어떻게 죽었는지 본다
 
-| 항목 | 값 |
-| --- | --- |
-| 게스트 | Debian 13.7 arm64 cloud 이미지, 커널 `6.12.116+deb13-arm64` |
-| 호스트 | QEMU 11.1.3 `-M virt -accel hvf -smp 4 -m 4g` (Apple Silicon) |
-| 도구 | GCC 14.2.0, GDB 16.3, systemd 257.13, man-pages 6.9.1 |
+core를 찾기 전에, core가 생길 수 있는 죽음이었는지부터 봅니다. systemd는 서비스가 끝날 때마다 이유를 남깁니다.
 
-## 생성 조건
+```bash
+journalctl -u app.service | grep 'exited, code='
+```
 
-core가 만들어지려면 네 단계를 모두 통과해야 합니다. 하나라도 막히면 프로세스는 조용히 죽고 파일은 남지 않습니다.
+| 로그의 `code=`와 `status=` | 뜻 | 다음에 볼 곳 |
+|---|---|---|
+| `code=exited` | 스스로 종료함. 시그널로 죽지 않았음 | 프로그램 로그. 오류 처리기가 `exit()`를 불렀을 수 있음 |
+| `code=killed, status=9/KILL` | 밖에서 강제로 죽임 | 메모리 부족(OOM)이나 정지 시간 초과. `journalctl -k \| grep -i 'out of memory'`로 확인. 컨테이너나 서비스의 메모리 한도로 죽으면 `Memory cgroup out of memory`로 적힘 |
+| `code=killed, status=11/SEGV` | SIGSEGV로 죽었고 커널이 core를 쓰지 않음 | 아래의 네 관문 |
+| `code=dumped, status=11/SEGV` | 커널이 core를 쓰기 시작함 | 파일 위치, 또는 넘겨받은 프로그램의 로그 |
 
-1. 기본 동작이 Core인 시그널을 받고, 그 시그널을 잡는 핸들러가 없습니다.
-2. 프로세스가 dumpable입니다. setuid 실행이나 `PR_SET_DUMPABLE 0`이 이 상태를 끕니다.
-3. 파일 방식이면 `RLIMIT_CORE`가 0이 아니고, 대상 디렉터리에 쓸 수 있어야 합니다. 파이프 방식은 `RLIMIT_CORE`를 보지 않습니다.
-4. `core_pattern`이 가리키는 파일이나 파이프 핸들러가 받아서 저장합니다.
+아래 두 줄이 이 글의 갈림길입니다. 셸이 찍는 `(core dumped)`도 `code=dumped`와 같은 정보로, 부모가 `wait()`로 받는 상태의 core 비트에서 옵니다. 이 비트는 커널이 쓰기 시작했다는 뜻이지, 온전한 파일이 남았다는 증거는 아닙니다.
 
-`core(5)`는 core가 안 만들어지는 경우를 이렇게 나열합니다. 디렉터리에 쓰기 권한이 없거나 디렉터리가 없을 때, 같은 이름의 파일이 이미 있고 하드 링크가 둘 이상일 때, 파일 시스템이 가득 찼거나 읽기 전용일 때, `RLIMIT_CORE` 또는 `RLIMIT_FSIZE`가 0일 때, 실행 파일에 읽기 권한이 없을 때, setuid·file capability 프로그램을 실행 중일 때, 커널이 `CONFIG_COREDUMP` 없이 빌드됐을 때입니다.
+## core가 지나는 네 관문
 
-## Core-generating 시그널
+커널의 `do_coredump()`가 확인하는 순서를 그림으로 옮겼습니다.
 
-`signal(7)`의 "Action" 열이 `Core`인 시그널만 core를 만듭니다. 아래 번호와 결과는 VM에서 `kill -l`과 실제 `kill`로 확인했습니다. 각 시그널을 `ulimit -c unlimited` 셸의 자식에게 보내고 `core.<pid>`가 생겼는지 봤습니다.
+![시그널과 dumpable을 지나면 core_pattern에 따라 갈린다. 파일 쪽은 한도와 디렉터리, 파이프 쪽은 동시 처리 수와 핸들러의 판단을 지나야 core가 남는다. 파일 쪽의 한도와 디렉터리에서 막히면 커널 로그가 없다](/images/blog/debugging/postmortem/diagrams/ch01-core-gates.svg)
+
+붉은 글씨를 봅니다. dumpable이 꺼졌거나, 한도가 모자라거나, 파일을 열지 못하면 커널은 조용히 돌아갑니다. `dmesg`에 아무것도 없는 것이 이상한 일이 아니며, 로그를 기다리기보다 네 관문의 설정을 직접 읽어야 합니다.
+
+### 1. 시그널
+
+기본 동작이 Core인 시그널만 core를 만듭니다. `ulimit -c unlimited`에서 하나씩 보내 확인했습니다.
 
 | 시그널 | 번호 | 종료 코드 | core | 흔한 원인 |
 |--------|------|-----------|------|-----------|
 | SIGSEGV | 11 | 139 | 생김 | NULL 역참조, 매핑되지 않은 주소 |
-| SIGABRT | 6 | 134 | 생김 | `abort()`, `assert()`, uncaught C++ exception |
-| SIGFPE | 8 | 136 | 생김 | x86의 정수 0 나누기 (arm64 `SDIV`/`UDIV`는 0을 돌려줌, Ch 2) |
+| SIGABRT | 6 | 134 | 생김 | `abort()`, `assert()`, 잡지 않은 C++ 예외 |
+| SIGFPE | 8 | 136 | 생김 | x86의 정수 0 나누기 |
 | SIGBUS | 7 | 135 | 생김 | 잘린 mmap 파일 접근, 정렬 위반 |
 | SIGILL | 4 | 132 | 생김 | 손상된 코드, 잘못된 함수 포인터 |
 | SIGSYS | 31 | 159 | 생김 | seccomp 위반 |
@@ -58,324 +64,15 @@ core가 만들어지려면 네 단계를 모두 통과해야 합니다. 하나�
 | SIGTERM | 15 | 143 | 없음 | 기본 동작이 Term |
 | SIGINT | 2 | 130 | 없음 | 기본 동작이 Term |
 
-종료 코드는 128 + 시그널 번호입니다. 번호는 x86과 ARM이 같지만 `signal(7)`의 번호 표에서 Alpha·SPARC·MIPS는 다릅니다. 예를 들어 SIGBUS는 Alpha·SPARC·MIPS에서 10이고, SIGSYS는 Alpha·SPARC·MIPS에서 12입니다.
+종료 코드는 셸이 128에 시그널 번호를 더해 보여 주는 값입니다.
 
-처음 측정할 때 SIGQUIT는 종료 코드 0으로 core가 없었습니다. 비대화형 bash가 백그라운드(`&`)로 띄운 자식은 SIGINT와 SIGQUIT를 무시한 채 시작하기 때문입니다. 모든 시그널을 `SIG_DFL`로 되돌린 뒤 `pause()`하는 작은 프로그램으로 다시 재서 위 표의 값을 얻었습니다. 시그널 동작이 상속된다는 점은 서비스 관리자나 셸 스크립트가 띄운 프로세스에서 core가 안 나는 원인이 되기도 합니다.
+프로그램이 SIGSEGV를 직접 잡으면 이야기가 달라집니다. 크래시 리포터나 언어 런타임이 핸들러를 등록하고, 그 안에서 로그를 찍은 뒤 `_exit()`를 부르면 core가 생기지 않습니다. 이때 systemd 로그는 `code=exited`입니다. 핸들러가 기본 동작을 되살리고 시그널을 다시 일으키면 core가 남습니다.
 
-`abort()`를 직접 부르는 코드입니다.
+무시(`SIG_IGN`)는 경우가 나뉩니다. 잘못된 메모리 접근처럼 CPU가 일으킨 오류라면, 커널이 무시 설정을 기본 동작으로 되돌리고 죽입니다. 하지만 `kill -QUIT`처럼 다른 프로세스가 보낸 시그널은 그대로 무시됩니다. 비대화형 bash가 `&`로 띄운 자식이 그런 경우로, SIGINT와 SIGQUIT를 무시한 채 시작합니다. 멈춘 서비스에 SIGQUIT를 보내 core를 뜨려 한다면 먼저 확인할 일입니다.
 
-```c title="abort-core-signal.c"
-#include <stdlib.h>
+### 2. dumpable
 
-int main(void) {
-    abort();
-}
-```
-
-uncaught C++ exception도 같은 길로 갑니다. `throw std::runtime_error("boom")`만 있는 프로그램은 `terminate called after throwing an instance of 'std::runtime_error'`를 찍고 종료 코드 134(SIGABRT)로 core를 남겼습니다.
-
-## ulimit -c
-
-Debian 13 cloud 이미지에 root로 로그인한 셸의 기본값입니다. soft 한도는 0이고 hard 한도는 unlimited라서, 사용자가 직접 올릴 수 있습니다.
-
-```text
-$ ulimit -c
-0
-$ ulimit -Hc
-unlimited
-$ ulimit -c unlimited
-$ ulimit -c
-unlimited
-```
-
-`ulimit`은 그 셸과 자식에게만 적용됩니다. 새 로그인 셸은 PAM이 `/etc/security/limits.conf`와 `limits.d/*.conf`에서 다시 읽은 값으로 시작합니다.
-
-아래 셸 출력은 이 장의 측정을 모은 스크립트(`/root/c1.sh`)로 돌린 것이라 오류 줄 앞에 스크립트 이름과 줄 번호가 붙습니다. 한도를 아주 작게 잡으면 core가 잘립니다. `ulimit -c 4`(4 KiB)로 같은 프로그램을 죽이자 286,720바이트였던 core가 4,128바이트로 남았고, 셸은 그래도 `(core dumped)`를 찍었습니다.
-
-```text
-$ bash -c "ulimit -c unlimited; ./segv"
-/root/c1.sh: line 21:  2147 Segmentation fault      (core dumped) bash -c "ulimit -c unlimited; ./segv"
-$ bash -c "ulimit -c 4; ./segv"
-/root/c1.sh: line 22:  2148 Segmentation fault      (core dumped) bash -c "ulimit -c 4; ./segv"
-$ ls -l core.*
--rw------- 1 root root 286720 Nov 16 05:46 core.2147
--rw------- 1 root root   4128 Nov 16 05:46 core.2148
-```
-
-셸의 `(core dumped)`는 `wait()` 상태의 core 비트(`WCOREDUMP`)를 옮긴 것입니다. 커널이 dump를 시작했다는 뜻일 뿐, 쓸 수 있는 core가 원하는 곳에 저장됐다는 증거는 아닙니다.
-
-### 영구 설정
-
-`/etc/security/limits.conf` 또는 `/etc/security/limits.d/*.conf`에 줄을 추가합니다.
-
-```text
-*       soft    core    unlimited
-*       hard    core    unlimited
-```
-
-`soft`는 프로세스에 실제로 적용되는 값이고, 사용자는 `ulimit`으로 soft를 hard까지 올릴 수 있습니다. `hard`는 root가 아니면 올릴 수 없는 상한입니다.
-
-### systemd 서비스
-
-systemd가 띄운 서비스는 로그인 셸을 거치지 않으므로 PAM limits도, 셸의 `ulimit`도 받지 않습니다. 한도는 systemd의 `DefaultLimitCORE=`와 unit의 `LimitCORE=`가 정합니다. 서비스마다 다르게 잡으려면 unit에 적습니다.
-
-```ini
-[Service]
-LimitCORE=infinity
-```
-
-Debian 13에서는 기본값이 패키지 설치 여부에 따라 달라집니다. 기본 이미지에서 `systemctl show -p DefaultLimitCORE -p DefaultLimitCORESoft`는 `infinity`와 `0`이었습니다. 서비스의 soft 한도가 0이라 파일 방식 core가 생기지 않습니다. `systemd-coredump` 패키지를 설치하자 둘 다 `infinity`가 됐고, unit에 아무것도 적지 않은 서비스도 `LimitCORESoft=infinity`로 떴습니다.
-
-```text
-$ systemctl show server.service -p LimitCORE -p LimitCORESoft
-LimitCORE=infinity
-LimitCORESoft=infinity
-```
-
-이 값은 패키지가 설치하는 `/usr/lib/systemd/system.conf.d/20-coredump-debian.conf`의 `DefaultLimitCORE=infinity`에서 옵니다. 같은 패키지가 로그인 셸용으로 `/etc/security/limits.d/20-coredump-debian.conf`(soft core infinity)도 설치합니다.
-
-## core_pattern
-
-core가 어디로 갈지는 `/proc/sys/kernel/core_pattern` 한 줄이 정합니다. 커널 기본값은 `core`이고, Debian 13 기본 이미지도 그대로였습니다. `core_uses_pid`가 1이라서 실제 파일 이름은 `core.<pid>`가 됩니다. 패턴에 `%p`가 없고 `core_uses_pid`가 0이 아니면 커널이 `.PID`를 붙입니다(kernel `sysctl/kernel.rst`).
-
-```text
-$ cat /proc/sys/kernel/core_pattern
-core
-$ cat /proc/sys/kernel/core_uses_pid
-1
-```
-
-### 두 가지 형식
-
-#### 1. 파일 경로
-
-경로에 `%` 서식 지정자를 섞으면 커널이 dump 시점에 값을 채웁니다. 지정자를 거의 다 넣어 실행 파일 이름이 긴 프로그램을 죽여 봤습니다.
-
-```text
-# echo "/var/crash/core.%e.%p.%P.%s.%t.%E.%c.%d.%C" > /proc/sys/kernel/core_pattern
-# bash -c "ulimit -c unlimited; exec ./a_really_long_program_name"
-# ls /var/crash/
-core.a_really_long_p.2154.2154.11.1794807999.!root!c1!a_really_long_program_name.18446744073709551615.1.1
-```
-
-`%e`는 15글자에서 잘렸고(`a_really_long_p`), `%E`는 `/`를 `!`로 바꾼 전체 경로입니다. `%c`는 unlimited인 `RLIMIT_CORE`를 64비트 최댓값 18446744073709551615로 찍었습니다. 상대 경로는 죽는 프로세스의 현재 디렉터리·mount namespace·root 기준으로 해석됩니다(`core(5)`).
-
-#### 2. 파이프
-
-`|`로 시작하면 커널이 그 프로그램을 실행하고 core를 표준 입력으로 흘려 보냅니다. `core(5)`의 설명대로 핸들러는 root 권한으로, 초기 namespace에서, 작업 디렉터리 `/`로 실행됩니다. 인자와 입력 크기를 기록하는 핸들러로 확인했습니다.
-
-```bash title="/usr/local/bin/core-handler"
-#!/bin/sh
-# core_pattern 파이프 핸들러가 받는 인자와 stdin 크기를 기록
-{ echo "argv: $*"; echo "uid=$(id -u) cwd=$(pwd)"; echo "bytes=$(wc -c)"; } > /var/crash/handler.log
-```
-
-`ulimit -c 0`인 셸에서 죽였는데도 286,720바이트가 전부 들어왔습니다. 파이프 방식은 `RLIMIT_CORE`를 적용하지 않습니다. 한도는 `%c`로 핸들러에 넘어가고, 그 값을 따를지는 핸들러가 정합니다.
-
-```text
-# echo "|/usr/local/bin/core-handler %p %P %i %I %e %s %c" > /proc/sys/kernel/core_pattern
-# bash -c "ulimit -c 0; exec ./segv"
-# cat /var/crash/handler.log
-argv: 2159 2159 2159 2159 segv 11 0
-uid=0 cwd=/
-bytes=286720
-```
-
-### 서식 지정자
-
-아래 표는 Linux 6.12 `Documentation/admin-guide/sysctl/kernel.rst`의 목록입니다. man-pages 6.9.1의 `core(5)`에는 `%f`와 `%C`가 아직 없습니다.
-
-| 토큰 | 의미 |
-|------|------|
-| `%p` | PID (프로세스가 속한 PID namespace 기준) |
-| `%P` | PID (초기 PID namespace 기준) |
-| `%i` | dump를 일으킨 스레드의 TID (namespace 기준) |
-| `%I` | 같은 TID (초기 namespace 기준) |
-| `%u` / `%g` | 실제 UID / GID (초기 user namespace 기준) |
-| `%s` | 시그널 번호 |
-| `%t` | dump 시각 (UNIX epoch 초) |
-| `%h` | 호스트 이름 |
-| `%e` | `comm` 값, 최대 15글자 |
-| `%f` | 실행 파일 이름 |
-| `%E` | 실행 파일 경로 (`/` → `!`) |
-| `%c` | `RLIMIT_CORE` soft 한도 |
-| `%C` | 태스크가 돌던 CPU |
-| `%d` | dump 모드 (`PR_GET_DUMPABLE` 값) |
-
-목록에 없는 `%X` 조합은 지정자와 문자가 함께 버려집니다.
-
-### 컨테이너 / namespace
-
-PID namespace 안에서 죽은 프로세스는 `%p`와 `%P`가 다릅니다. 이번에는 핸들러가 받은 인자를 덮어쓰지 않고 한 줄씩 덧붙이게(`echo "argv: $* bytes=$(wc -c)" >> /var/crash/handler-ns.log`) 바꾸고, `unshare -p -f --mount-proc`로 만든 namespace 안에서 같은 프로그램을 죽였습니다.
-
-```text
-# unshare -p -f --mount-proc bash -c "ulimit -c 0; ./segv; echo inner-exit=\$?"
-bash: line 1:     2 Segmentation fault      (core dumped) ./segv
-inner-exit=139
-# cat /var/crash/handler-ns.log
-argv: 2 2171 2 2171 segv 11 0 bytes=286720
-```
-
-namespace 안의 셸은 PID 2를 보고, 핸들러는 `%p` 2와 `%P` 2171을 받았습니다. 핸들러는 초기 namespace에서 실행되므로 `/proc/<pid>`를 찾으려면 `%P`를 써야 합니다. 컨테이너마다 1, 2 같은 작은 PID가 반복되므로 파일 이름에도 `%P`가 겹치지 않습니다.
-
-`core_pattern`은 커널 전체에 하나뿐이고 namespace별 사본이 없습니다. 호스트 root가 `unshare -p -m -u -f`로 새 PID·mount·UTS namespace를 만들고 그 안에서 값을 쓰자 호스트의 `core_pattern`이 바뀌었습니다. 반대로 일반 사용자가 `unshare -U -r`로 만든 user namespace의 "root"는 같은 파일에 `Permission denied`를 받았습니다. 컨테이너 안에서 `core_pattern`을 바꿀 수 있다면 그것은 호스트 설정을 바꾸는 것입니다.
-
-### 파이프 핸들러의 대기 — core_pipe_limit
-
-핸들러가 `/proc/<pid>`에서 정보를 더 읽으려면 그동안 죽는 프로세스가 회수되지 않아야 합니다. `core_pipe_limit`이 이 동작을 정합니다. `core(5)`에 따르면 0은 "병렬 수 제한 없음, 핸들러 종료를 기다리지 않음"이고 커널 기본값이 0입니다. 1 이상이면 그 수만큼만 동시에 처리하고, 넘는 dump는 커널 로그를 남기고 건너뜁니다.
-
-stdin을 다 읽은 뒤 2초 쉬고 `/proc/<pid>/comm`을 읽는 핸들러로 두 값을 비교했습니다.
-
-```text
-limit=0 segv-exit-after=0.00s bytes=286720 comm=cat: /proc/2194/comm: No such file or directory
-limit=1 segv-exit-after=2.00s bytes=286720 comm=segv
-```
-
-0이면 핸들러가 stdin을 다 읽는 순간 프로세스가 회수되어 `/proc/2194`가 사라집니다. 1이면 커널이 핸들러 종료까지 기다리므로 죽은 프로세스의 종료가 2초 늦어지고 `/proc`이 남아 있습니다.
-
-한도를 넘는 경우도 재현했습니다. 3초 동안 stdin을 읽지 않는 핸들러를 걸고 `core_pipe_limit=1`에서 세 프로세스를 동시에 죽이자 하나만 처리되고 둘은 버려졌습니다.
-
-```text
-[  210.259659] coredump: 2218(segv): over core_pipe_limit, skipping core dump
-[  210.259679] coredump: 2219(segv): over core_pipe_limit, skipping core dump
-```
-
-이 실험에서 limit=0일 때도 세 프로세스가 모두 3.01초 뒤에 끝났습니다(limit=1일 때도 3.01초). 커널이 core를 파이프에 쓰는 동안은 핸들러가 읽어 주기를 기다리기 때문입니다. "기다리지 않는다"는 말은 stdin을 다 쓴 뒤 핸들러의 종료를 기다리지 않는다는 뜻입니다. 핸들러가 stdin을 읽지 않고 멈추면 죽는 프로세스도 그 자리에 묶입니다.
-
-## systemd-coredump
-
-Debian 13 cloud 이미지에는 `systemd-coredump`가 깔려 있지 않습니다. `apt install systemd-coredump`(257.13-1~deb13u1)만으로 바뀌는 값을 정리하면 다음과 같습니다.
-
-| 항목 | 설치 전 | 설치 후 | 설정 파일 |
-| --- | --- | --- | --- |
-| `kernel.core_pattern` | `core` | `\|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F` | `/usr/lib/sysctl.d/50-coredump.conf` |
-| `kernel.core_pipe_limit` | 0 | 16 | 같은 파일 |
-| `fs.suid_dumpable` | 0 | 2 | 같은 파일 |
-| 서비스 기본 soft core 한도 | 0 | infinity | `system.conf.d/20-coredump-debian.conf` |
-| 로그인 셸 soft core 한도 | 0 | infinity | `limits.d/20-coredump-debian.conf` |
-
-패턴 끝의 `%F`는 Linux 6.12의 지정자 목록에 없으므로 이 커널에서는 버려집니다.
-
-core는 `/var/lib/systemd/coredump/`에 zstd로 압축되어 저장됩니다. 파일 이름은 `core.<comm>.<uid>.<boot id>.<pid>.<마이크로초 시각>.zst`입니다.
-
-```text
-$ ls -l /var/lib/systemd/coredump/
--rw-r----- 1 root root 16468 Nov 16 05:52 core.server.0.cae0f96507a64bf391aea4deff2b3dc8.2766.1794808364000000.zst
--rw-r----- 1 root root 16435 Nov 16 05:52 core.server.0.cae0f96507a64bf391aea4deff2b3dc8.2806.1794808364000000.zst
-```
-
-286,720바이트짜리 core가 16 KiB로 줄었습니다. 오래된 파일은 `/usr/lib/tmpfiles.d/systemd.conf`의 `d /var/lib/systemd/coredump 0755 root root 2w` 줄에 따라 2주 뒤 `systemd-tmpfiles`가 지웁니다.
-
-### 설정
-
-`/etc/systemd/coredump.conf`에는 컴파일 기본값이 주석으로 들어 있습니다. 바꿀 때는 `/etc/systemd/coredump.conf.d/*.conf`에 drop-in을 둡니다.
-
-```ini
-[Coredump]
-#Storage=external
-#Compress=yes
-# On 32-bit, the default is 1G instead of 32G.
-#ProcessSizeMax=32G
-#ExternalSizeMax=32G
-#JournalSizeMax=767M
-#MaxUse=
-#KeepFree=
-#EnterNamespace=no
-```
-
-`coredump.conf(5)`(systemd 257)의 정의입니다.
-
-| 키 | 기본값 | 의미 |
-| --- | --- | --- |
-| `Storage=` | `external` | `external`은 별도 파일, `journal`은 journal 안, `none`은 저장 안 함 |
-| `ProcessSizeMax=` | 64비트 32G | 이보다 큰 core는 스택 트레이스를 만들지 않음 |
-| `ExternalSizeMax=` | 64비트 32G | 파일로 저장할 최대 크기 |
-| `JournalSizeMax=` | 767M | journal에 저장할 최대 크기. journal 레코드 상한이라 올릴 수 없음 |
-| `MaxUse=` | 디스크의 10%, 최대 4GiB | 넘으면 오래된 core부터 삭제 |
-| `KeepFree=` | 디스크의 15%, 최대 4GiB | 최소 여유 공간 |
-
-`Storage=none`과 `ProcessSizeMax=0`을 함께 주면 로그 한 줄만 남기고 모든 처리를 끕니다. 설정은 core가 들어올 때마다 새로 뜨는 `systemd-coredump@.service`가 읽으므로 재시작할 데몬이 없습니다.
-
-### `RLIMIT_CORE`=0이면 systemd-coredump도 버린다
-
-파이프 방식이라 커널은 한도를 무시하지만, systemd-coredump는 `%c`로 받은 한도를 따릅니다. `ulimit -c 0` 셸에서 죽은 2762번은 목록에 `none`으로 남았고, journal에 이유가 찍혔습니다.
-
-```text
-systemd-coredump[2764]: Resource limits disable core dumping for process 2762 (server).
-systemd-coredump[2764]: Process 2762 (server) of user 0 terminated abnormally without generating a coredump.
-```
-
-### coredumpctl 명령
-
-`ulimit -c 0` 셸, `ulimit -c unlimited` 셸, systemd 서비스에서 같은 프로그램을 한 번씩 죽인 뒤의 목록입니다.
-
-```text
-$ coredumpctl list
-TIME                         PID UID GID SIG     COREFILE EXE                   SIZE
-Mon 2026-11-16 05:52:44 UTC 2762   0   0 SIGSEGV none     /usr/local/bin/server    -
-Mon 2026-11-16 05:52:44 UTC 2766   0   0 SIGSEGV present  /usr/local/bin/server  16K
-Mon 2026-11-16 05:52:44 UTC 2806   0   0 SIGSEGV present  /usr/local/bin/server  16K
-```
-
-`info`는 메타데이터와 함께 systemd-coredump가 저장 시점에 뽑은 스택 트레이스를 보여 줍니다.
-
-```text
-$ coredumpctl info 2806
-           PID: 2806 (server)
-           UID: 0 (root)
-           GID: 0 (root)
-        Signal: 11 (SEGV)
-     Timestamp: Mon 2026-11-16 05:52:44 UTC (3s ago)
-  Command Line: /usr/local/bin/server --config=prod.yaml
-    Executable: /usr/local/bin/server
- Control Group: /system.slice/server.service
-          Unit: server.service
-         Slice: system.slice
-       Boot ID: cae0f96507a64bf391aea4deff2b3dc8
-    Machine ID: d48c9f0766684929b9f173997f262078
-      Hostname: localhost
-       Storage: /var/lib/systemd/coredump/core.server.0.cae0f96507a64bf391aea4deff2b3dc8.2806.1794808364000000.zst (present)
-  Size on Disk: 16K
-       Message: Process 2806 (server) of user 0 dumped core.
-
-                Stack trace of thread 2806:
-                #0  0x0000aaaad9c8076c main (/usr/local/bin/server + 0x76c)
-                #1  0x0000ffffadf4225c n/a (libc.so.6 + 0x2225c)
-                #2  0x0000ffffadf4233c __libc_start_main (libc.so.6 + 0x2233c)
-                #3  0x0000aaaad9c80670 _start (/usr/local/bin/server + 0x670)
-                ELF object binary architecture: AARCH64
-```
-
-`debug`는 저장된 core와 실행 파일로 GDB를 띄웁니다. `--debugger-arguments`로 GDB 옵션을 넘기면 비대화형으로도 쓸 수 있습니다. `dump -o`는 압축을 풀어 일반 ELF core로 꺼냅니다.
-
-```text
-$ coredumpctl debug 2806 --debugger-arguments="-batch -ex bt"
-...
-Program terminated with signal SIGSEGV, Segmentation fault.
-#0  main () at /root/c1/server.c:1
-1	int main(void) { *(volatile int *)0 = 0; return 0; }
-$ coredumpctl dump 2806 -o /root/c1/core.server
-$ file /root/c1/core.server
-/root/c1/core.server: ELF 64-bit LSB core file, ARM aarch64, version 1 (SYSV), SVR4-style, from '/usr/local/bin/server --config=prod.yaml', real uid: 0, effective uid: 0, real gid: 0, effective gid: 0, execfn: '/usr/local/bin/server', platform: 'aarch64'
-```
-
-`debug`가 debuginfo를 네트워크에서 받는지는 GDB의 debuginfod 설정이 정합니다([Ch 4](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation)).
-
-### Filter
-
-`coredumpctl`의 위치 인자는 PID, 실행 파일 이름(COMM), 경로(EXE) 가운데 하나이고, `=`가 들어간 인자는 journal match로 넘어갑니다(`coredumpctl(1)`). 그래서 journal 필드 이름을 써야 하고, `PID=`·`COMM=` 같은 짧은 이름은 매치되지 않습니다.
-
-| 명령 | 결과 |
-| --- | --- |
-| `coredumpctl list 2766` | 2766 한 줄 |
-| `coredumpctl list server` | 세 줄 모두 |
-| `coredumpctl list COREDUMP_PID=2766` | 2766 한 줄 |
-| `coredumpctl list --since=-1h COREDUMP_UNIT=server.service` | 서비스로 죽은 2806 한 줄 |
-| `coredumpctl list PID=2766`, `COMM=server`, `EXE=/usr/local/bin/server` | `No coredumps found.` |
-
-## PR_SET_DUMPABLE
-
-프로세스는 스스로 dumpable 상태를 끌 수 있습니다. 비밀번호나 키를 메모리에 들고 있는 프로그램이 이 방법으로 core에 비밀이 남는 것을 막습니다. 인자를 주면 dumpable을 끄고, 이어서 값 2를 시도한 뒤 죽는 프로그램입니다.
+프로세스마다 메모리를 밖에 내보여도 되는지 나타내는 값이 있습니다. 비밀번호나 키를 다루는 프로그램은 이것을 스스로 끕니다.
 
 ```c title="nodump.c"
 #include <stdio.h>
@@ -399,215 +96,401 @@ PR_GET_DUMPABLE=0, set 2 -> -1
 Segmentation fault
 ```
 
-dumpable을 끈 쪽은 core가 없고, 값 2는 거부됐습니다(-1). `PR_SET_DUMPABLE(2const)`에 따르면 2는 Linux 2.6.13~2.6.17에서만 받았고 보안 문제로 빠졌습니다.
+끈 쪽은 core가 없습니다. 값 2도 있지만 프로그램이 직접 고를 수는 없어서, 값 2는 거부됐습니다(-1).
 
-### suid_dumpable
+값 2는 커널이 정합니다. setuid 프로그램, file capability가 붙은 프로그램, 읽기 권한 없이 실행만 되는 프로그램을 띄우면 커널이 dumpable을 `fs.suid_dumpable` 값으로 바꿉니다. root로 시작한 daemon이 스스로 `setuid()`를 불러 권한을 내려놓을 때도 그렇습니다. unit의 `User=`는 다릅니다. systemd가 사용자를 바꾼 뒤에 프로그램을 실행하므로 dumpable이 1로 시작합니다. 일반 사용자가 root 소유 setuid 프로그램을 실행해 비교했습니다.
 
-setuid 프로그램을 실행하면 커널이 dumpable을 `fs.suid_dumpable` 값으로 바꿉니다. 일반 사용자 u1이 root 소유 setuid 프로그램(`/usr/local/bin/suidsegv`, mode 4755)을 실행해 세 조합을 비교했습니다. `/tmp`는 `nosuid`로 마운트되어 있어서 setuid 비트가 무시되므로 시험 파일은 `/usr/local/bin`에 뒀습니다.
-
-| `suid_dumpable` | `core_pattern` | 결과 |
+| `fs.suid_dumpable` | `core_pattern` | 결과 |
 | --- | --- | --- |
 | 0 | `core` | core 없음 |
-| 2 | `core` (상대 경로) | core 없음, 커널 로그 "coredump: 2276(suidsegv): this process can only dump core to a fully qualified path, skipping core dump" |
-| 2 | `/var/crash/core.%e.%p` | `core.suidsegv.2288` 생성, 소유자 root(그룹 u1), mode 0600 |
+| 2 | `core` (상대 경로) | core 없음. 커널 로그 `this process can only dump core to a fully qualified path, skipping core dump` |
+| 2 | `/var/crash/core.%e.%p` | core 생김. 소유자 root, 권한 0600 |
 
-값 2(`suidsafe`)는 "root만 읽는 파일"이 아니라 "절대 경로나 파이프로만 dump 허용"입니다. 결과 파일이 root 소유가 되어 실행한 사용자가 읽지 못하는 것은 그 결과입니다. 상대 경로 패턴이 걸린 상태에서 값을 2로 바꾸면 커널이 먼저 경고합니다.
+값 2는 절대 경로나 파이프로만 dump를 허용한다는 뜻입니다. 이때 커널은 죽는 프로세스가 아니라 root의 권한으로, 호스트의 `/`에서 경로를 찾아 엽니다. 다른 사용자의 파일을 덮지 않으려고, 같은 이름의 파일이 이미 있으면 포기합니다. 그래서 이름에 PID를 넣습니다. 서비스가 1024보다 작은 포트를 쓰려고 실행 파일에 `setcap`을 걸었다면 이 관문에 해당합니다. 그런 서비스에서 core가 없다면 `sysctl fs.suid_dumpable`부터 봅니다.
 
-```text
-coredump: 2027(bash): Unsafe core_pattern used with fs.suid_dumpable=2: pipe handler or fully qualified core dump path required. Set kernel.core_pattern before fs.suid_dumpable.
+### 3. 한도 (파일 방식)
+
+`RLIMIT_CORE`는 core 파일의 최대 크기입니다. 프로세스에 적용되는 soft 값과, 일반 사용자가 올릴 수 있는 상한인 hard 값이 있습니다. Debian 13 기본 이미지에서 soft는 0, hard는 unlimited였습니다. 커널은 soft가 한 페이지(보통 4 KB)보다 작으면 포기합니다.
+
+셸의 `ulimit -c unlimited`는 그 셸과 자식에만 적용됩니다. systemd가 띄운 서비스는 셸을 거치지 않으므로 unit에 적습니다.
+
+```ini
+[Service]
+LimitCORE=infinity
 ```
 
-systemd-coredump 패키지는 `suid_dumpable=2`와 파이프 패턴을 같은 sysctl 파일에서 함께 켭니다. 파이프는 값 2의 조건을 만족하므로 setuid 프로그램의 core도 핸들러로 들어갑니다.
+로그인하는 사용자에게 계속 적용하려면 `/etc/security/limits.d/`에 `* soft core unlimited`를 둡니다.
+
+0이 아니라고 충분한 것도 아닙니다. 한도를 4 KB로 두고 같은 프로그램을 죽이면 286,720바이트여야 할 core가 4,128바이트에서 잘립니다. 커널은 실제로 쓴 바이트만 한도와 비교하고 정렬 때문에 건너뛴 자리는 세지 않으므로, 파일이 한도보다 조금 클 수 있습니다. 셸은 두 번 모두 `(core dumped)`를 찍었습니다.
+
+```text
+$ ls -l core.*
+-rw------- 1 root root 286720 Nov 16 05:46 core.2147
+-rw------- 1 root root   4128 Nov 16 05:46 core.2148
+```
+
+> ⚠️ core에는 프로세스 메모리가 그대로 들어갑니다. 비밀번호, 토큰, 고객 데이터도 함께입니다. 한도를 열기 전에 저장할 디렉터리의 권한과 지울 날짜를 정합니다.
+
+### 4. 저장할 곳 (파일 방식)
+
+`/proc/sys/kernel/core_pattern`이 파일 이름을 정합니다. 커널 기본값은 `core`이고, `core_uses_pid`가 1이면 `core.<pid>`가 됩니다. 경로가 상대적이면 **죽는 프로세스의 작업 디렉터리**에 생깁니다.
+
+dumpable이 1이면 커널은 이 파일을 죽는 프로세스의 권한으로 엽니다. 디렉터리가 없거나 쓸 수 없으면 끝이고, 로그도 없습니다. 절대 경로로 적어도 그 프로세스가 보는 파일 시스템 안에서 찾습니다. 그래서 `/tmp/core.%p`로 정한 서버에서 unit에 `PrivateTmp=yes`가 있으면 core는 그 서비스 전용 `/tmp`에 생깁니다. `ProtectSystem=strict`이면 대부분의 디렉터리가 읽기 전용이라 열지 못합니다. 디스크가 가득 차면 파일은 생기지만 잘립니다.
+
+`/proc`에 쓴 값은 재부팅하면 사라집니다. 남기려면 `/etc/sysctl.d/`에 파일로 적습니다. systemd가 부팅할 때 이 디렉터리를 읽습니다. 디렉터리의 권한 1733은 누구나 파일을 만들 수 있지만 목록은 root만 보게 합니다.
+
+```bash
+sysctl kernel.core_pattern                      # write down the old value first
+sudo install -d -m 1733 /var/crash
+echo 'kernel.core_pattern=/var/crash/core.%e.%P' | sudo tee /etc/sysctl.d/60-core.conf
+sudo sysctl -p /etc/sysctl.d/60-core.conf
+```
+
+> ⚠️ 이 값은 서버의 모든 프로세스와 컨테이너에 적용됩니다. 이미 `|`로 시작하는 값이 있으면 그 핸들러가 더는 core를 받지 못하므로, 바꾸기 전에 누가 쓰는지 확인합니다. 되돌릴 때는 이 파일을 지우고 적어 둔 값을 `sysctl -w`로 다시 넣습니다.
+
+이름에는 지정자를 넣을 수 있습니다. 거의 다 넣어 본 결과입니다.
+
+```text
+# echo "/var/crash/core.%e.%p.%P.%s.%t.%E.%c.%d.%C" > /proc/sys/kernel/core_pattern
+# bash -c "ulimit -c unlimited; exec ./a_really_long_program_name"
+# ls /var/crash/
+core.a_really_long_p.2154.2154.11.1794807999.!root!c1!a_really_long_program_name.18446744073709551615.1.1
+```
+
+| 지정자 | 의미 |
+|------|------|
+| `%p` / `%P` | PID. 프로세스가 속한 PID namespace 기준 / 호스트 기준 |
+| `%i` / `%I` | dump를 일으킨 스레드의 TID. 같은 구분 |
+| `%u` / `%g` | 실제 UID / GID |
+| `%s` / `%t` | 시그널 번호 / dump 시각(UNIX epoch 초) |
+| `%h` | 호스트 이름 |
+| `%e` | `comm` 값. 15글자에서 잘림 |
+| `%f` / `%E` | 실행 파일 이름 / 전체 경로(`/`는 `!`로 바뀜) |
+| `%c` / `%d` / `%C` | soft 한도 / dumpable 값 / 실행 중이던 CPU |
+| `%F` | 파이프 방식에서 죽는 프로세스를 가리키는 pidfd의 번호. 6.12.116에는 있고 6.12에는 없음 |
+
+namespace는 PID 번호나 마운트를 프로세스 무리마다 따로 보이게 하는 커널 기능이고, 컨테이너가 이것으로 만들어집니다. 컨테이너마다 PID 1, 2가 반복되므로 파일 이름에는 `%P`를 씁니다. `core_pattern` 자체는 호스트에 하나뿐입니다. 컨테이너 안에서 바꿀 수 있다면 호스트 설정을 바꾸는 것입니다.
+
+### 파이프 방식은 관문이 다르다
+
+`core_pattern`이 `|`로 시작하면 커널이 그 뒤의 프로그램을 호스트의 root로 실행하고 core를 표준 입력으로 보냅니다. 받은 인자와 크기를 기록하는 핸들러를 걸고, 한도를 0으로 둔 채 죽였습니다.
+
+```bash title="/usr/local/bin/core-handler"
+#!/bin/sh
+# log the arguments and the stdin size that a core_pattern handler receives
+{ echo "argv: $*"; echo "uid=$(id -u) cwd=$(pwd)"; echo "bytes=$(wc -c)"; } > /var/crash/handler.log
+```
+
+```text
+# echo "|/usr/local/bin/core-handler %p %P %i %I %e %s %c" > /proc/sys/kernel/core_pattern
+# bash -c "ulimit -c 0; exec ./segv"
+# cat /var/crash/handler.log
+argv: 2159 2159 2159 2159 segv 11 0
+uid=0 cwd=/
+bytes=286720
+```
+
+한도가 0인데 전부 들어왔습니다. 커널은 파이프에 한도를 적용하지 않고 `%c`로 알려 주기만 합니다. 디렉터리 권한도 죽은 프로세스와 상관이 없습니다. 따를지 말지는 핸들러가 정합니다.
+
+대신 `core_pipe_limit`이라는 관문이 있습니다. 동시에 처리할 dump 수이고, 넘으면 버립니다. 다행히 이 경우는 커널 로그가 남습니다.
+
+```text
+[  210.259659] coredump: 2218(segv): over core_pipe_limit, skipping core dump
+```
+
+값 0은 수를 제한하지 않는 대신, 핸들러가 끝날 때까지 기다리지도 않습니다. core를 다 읽은 뒤 2초 쉬고 `/proc/<pid>/comm`을 읽는 핸들러로 차이를 쟀습니다.
+
+```text
+limit=0 segv-exit-after=0.00s bytes=286720 comm=cat: /proc/2194/comm: No such file or directory
+limit=1 segv-exit-after=2.00s bytes=286720 comm=segv
+```
+
+핸들러를 직접 만들어 `/proc/<pid>`를 읽으려면 1 이상이 필요합니다. 어느 값이든 핸들러가 표준 입력을 읽지 않고 멈추면, 죽는 프로세스도 그 자리에 묶이고 서비스 재시작도 밀립니다.
+
+## 서비스 하나를 끝까지 따라가기
+
+처음의 서비스로 돌아갑니다. unit은 이렇고, 서버는 `systemd-coredump`를 설치하지 않은 Debian 13입니다.
+
+```ini
+[Service]
+User=app
+ExecStart=/usr/local/bin/app
+```
+
+로그가 `code=killed, status=11/SEGV`였으니 커널의 관문에서 막혔습니다. 관문을 하나씩 추측하지 않고 한꺼번에 읽는 스크립트를 만들었습니다. 다시 떠 있는 서비스의 `/proc/<pid>`를 읽어, 지금 SIGSEGV를 만나면 어느 관문에서 막힐지 찾습니다. 프로세스를 멈추거나 건드리지 않습니다.
+
+<details>
+<summary>corecheck.py</summary>
+
+```python title="corecheck.py"
+#!/usr/bin/env python3
+"""corecheck.py PID - would this running process leave a core if it hit SIGSEGV now?
+Run as root. A second argument replaces / so that a saved copy of /proc can be checked."""
+import os
+import sys
+
+pid, root = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "/"
+proc = os.path.join(root, "proc", pid)
+blocked = []
+
+def read(*parts):
+    with open(os.path.join(*parts)) as f:
+        return f.read()
+
+def gate(name, ok, detail):
+    print(f"{'pass' if ok else 'STOP'}  {name:<10}{detail}")
+    if not ok:
+        blocked.append(name)
+
+status = dict(line.split(":\t", 1) for line in read(proc, "status").splitlines() if ":\t" in line)
+euid, egid = int(status["Uid"].split()[1]), int(status["Gid"].split()[1])
+groups = {egid, *map(int, status["Groups"].split())}
+soft = next(l for l in read(proc, "limits").splitlines() if l.startswith("Max core file size")).split()[4]
+pattern = read(root, "proc/sys/kernel/core_pattern").strip()
+allowed = soft == "unlimited" or int(soft) >= os.sysconf("SC_PAGE_SIZE")
+
+caught = int(status["SigCgt"], 16) >> (11 - 1) & 1            # bit N-1 is signal N
+gate("signal", not caught, "SIGSEGV has a handler; read what it does" if caught else "SIGSEGV keeps its default action")
+
+owner = os.stat(os.path.join(proc, "limits")).st_uid          # root owns it unless dumpable is 1
+as_root = False                                               # with dumpable 2 the kernel itself writes, as root
+if euid == 0:
+    print("  ?   dumpable  cannot be told from outside for a root process")
+elif owner != euid and pattern.startswith(("|", "/")) and read(root, "proc/sys/fs/suid_dumpable").strip() == "2":
+    as_root = True
+    print("  ?   dumpable  2 leaves a core (setuid, setcap, dropped root), 0 does not (PR_SET_DUMPABLE)")
+else:
+    gate("dumpable", owner == euid, "1" if owner == euid else "not 1: setuid, setcap, dropped root or PR_SET_DUMPABLE")
+
+if pattern.startswith("|"):
+    handler = pattern[1:].split()[0]
+    gate("handler", os.access(os.path.join(root, handler.lstrip("/")), os.X_OK), handler)
+    if "systemd-coredump" in handler:
+        gate("limit", allowed, f"soft {soft}: systemd-coredump follows it")
+    else:
+        print(f"  ?   limit     soft {soft}: the kernel ignores it, the handler may not")
+else:
+    gate("limit", allowed, f"soft {soft}")
+    base = os.path.join(proc, "root" if pattern.startswith("/") else "cwd")   # as the process sees them
+    folder = os.path.dirname(pattern).strip("/")
+    where = os.path.join(root if as_root else base, folder)
+    shown = os.path.dirname(pattern) or os.readlink(os.path.join(proc, "cwd"))
+    if not os.path.isdir(where):
+        gate("directory", False, f"{shown} does not exist for this process")
+    else:
+        def may(path, want):                                  # want: 1 = pass through, 3 = also create files
+            st = os.stat(path)
+            shift = 6 if st.st_uid == euid else 3 if st.st_gid in groups else 0
+            return euid == 0 or as_root or st.st_mode >> shift & want == want
+        names = folder.split("/")
+        ok = may(where, 3) and all(may(os.path.join(base, *names[:i]), 1) for i in range(1, len(names)))
+        ok = ok and not os.statvfs(where).f_flag & os.ST_RDONLY
+        gate("directory", ok, f"{shown} is {'' if ok else 'not '}writable for uid {0 if as_root else euid}")
+
+print("no core: " + ", ".join(blocked) if blocked else "no blocker found; kill it once on a test host to be sure")
+sys.exit(bool(blocked))
+```
+
+</details>
+
+실제 서버에서는 `sudo python3 corecheck.py $(systemctl show -P MainPID app.service)`로 실행합니다. 아래는 위 unit이 만들 상태를 흉내 낸 `/proc` 파일을 두고 돌린 출력입니다. 실제 서비스의 기록이 아닙니다.
+
+```text
+# python3 corecheck.py 700        # as shipped: LimitCORE not set
+pass  signal    SIGSEGV keeps its default action
+pass  dumpable  1
+STOP  limit     soft 0
+STOP  directory / is not writable for uid 990
+no core: limit, directory
+# python3 corecheck.py 700        # after LimitCORE=infinity
+pass  signal    SIGSEGV keeps its default action
+pass  dumpable  1
+pass  limit     soft unlimited
+STOP  directory / is not writable for uid 990
+no core: directory
+# python3 corecheck.py 700        # after WorkingDirectory=/var/lib/app
+pass  signal    SIGSEGV keeps its default action
+pass  dumpable  1
+pass  limit     soft unlimited
+pass  directory /var/lib/app is writable for uid 990
+no blocker found; kill it once on a test host to be sure
+```
+
+첫 결과에 막힌 곳이 둘입니다. 검색에서 흔히 나오는 대로 `LimitCORE=infinity`만 넣고 기다렸다면, 다음에 죽었을 때도 core가 없었을 것입니다. systemd 서비스의 작업 디렉터리는 따로 적지 않으면 `/`이고, `app` 사용자는 여기에 쓸 수 없기 때문입니다. 두 관문을 함께 엽니다.
+
+```ini
+[Service]
+User=app
+ExecStart=/usr/local/bin/app
+LimitCORE=infinity
+StateDirectory=app
+WorkingDirectory=/var/lib/app
+```
+
+`StateDirectory=app`은 `/var/lib/app`을 `app` 사용자 소유로 만들어 줍니다. 프로그램이 상대 경로로 파일을 여닫는다면 `WorkingDirectory`를 바꿀 때 함께 영향을 받으니 확인합니다. 서비스가 여럿이면 unit마다 고치기보다 다음 절의 `systemd-coredump`가 낫습니다.
+
+unit을 고친 뒤 `systemctl daemon-reload`와 `systemctl restart app.service`를 실행하고, `corecheck.py`를 새 PID로 다시 돌립니다. 그다음 한 번 일부러 죽여 확인합니다. 시험 서버에서 `systemctl kill -s SEGV app.service`를 보내고, 로그가 `code=dumped`로 바뀌었는지와 파일이 생겼는지를 봅니다.
+
+막힌 곳이 없다는 출력은 core가 남는다는 보장이 아닙니다. 스크립트가 보지 못하는 것이 있습니다.
+
+- ACL이나 SELinux 같은 추가 권한
+- 디스크 여유 공간과 `RLIMIT_FSIZE`
+- `systemd-coredump`의 `Storage=none`과 크기 제한
+- root 프로세스의 dumpable. 사용자를 바꾼 프로세스도 `fs.suid_dumpable`이 2이면 밖에서 0과 2를 구분할 수 없어 `?`로 적습니다.
+
+컨테이너 안이 아니라 호스트에서 실행합니다. 핸들러가 호스트에서 돌고, `core_pattern`도 호스트의 값이기 때문입니다. `STOP  signal`은 핸들러가 있다는 뜻일 뿐이라, 핸들러가 시그널을 다시 일으키면 core가 남습니다.
+
+## systemd-coredump에 맡기기
+
+`apt install systemd-coredump` 한 번으로 네 관문의 설정이 함께 바뀝니다. 설치 전후를 읽은 값입니다.
+
+| 항목 | 설치 전 | 설치 후 |
+| --- | --- | --- |
+| `kernel.core_pattern` | `core` | 파이프(아래) |
+| `kernel.core_pipe_limit` | 0 | 16 |
+| `fs.suid_dumpable` | 0 | 2 |
+| 서비스의 기본 soft 한도 | 0 | infinity |
+| 로그인 셸의 soft 한도 | 0 | infinity |
+
+```text
+|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F
+```
+
+core는 root만 관리하는 `/var/lib/systemd/coredump/`에 압축되어 모입니다. 286,720바이트가 약 16 KB가 됐습니다. 디렉터리 관문이 사라지고, setuid 프로그램도 남습니다. 프로세스가 죽은 자리와 무관하게 `coredumpctl`로 찾을 수 있다는 점도 큽니다.
+
+**한도 관문은 남아 있습니다.** 커널은 한도를 무시하지만 systemd-coredump가 `%c`를 보고 따릅니다. `ulimit -c 0` 셸, `ulimit -c unlimited` 셸, 서비스에서 한 번씩 죽인 목록입니다.
+
+```text
+$ coredumpctl list
+TIME                         PID UID GID SIG     COREFILE EXE                   SIZE
+Mon 2026-11-16 05:52:44 UTC 2762   0   0 SIGSEGV none     /usr/local/bin/server    -
+Mon 2026-11-16 05:52:44 UTC 2766   0   0 SIGSEGV present  /usr/local/bin/server  16K
+Mon 2026-11-16 05:52:44 UTC 2806   0   0 SIGSEGV present  /usr/local/bin/server  16K
+```
+
+첫 줄은 `none`이고, journal에 이유가 있습니다.
+
+```text
+systemd-coredump[2764]: Resource limits disable core dumping for process 2762 (server).
+systemd-coredump[2764]: Process 2762 (server) of user 0 terminated abnormally without generating a coredump.
+```
+
+`COREFILE`이 `missing`이면 저장했다가 지운 것입니다. `/etc/systemd/coredump.conf.d/`에 둔 설정으로 크기와 보관량을 바꿉니다. 자주 바꾸는 값만 적습니다.
+
+| 키 | 기본값 | 의미 |
+| --- | --- | --- |
+| `Storage=` | `external` | `external`은 파일로, `journal`은 journal 안에, `none`은 저장하지 않음 |
+| `ProcessSizeMax=` | 32G (64비트) | 이보다 큰 core는 스택 트레이스를 만들지 않음 |
+| `ExternalSizeMax=` | 32G (64비트) | 파일로 저장할 최대 크기 |
+| `MaxUse=` | 디스크의 10%, 최대 4 GB | 넘으면 오래된 core부터 지움 |
+| `KeepFree=` | 디스크의 15%, 최대 4 GB | 남겨 둘 여유 공간 |
+
+보관량과 별개로 2주가 지난 파일은 `systemd-tmpfiles`가 지웁니다. 조사할 core는 `coredumpctl dump -o`로 꺼내 둡니다. `coredumpctl`로 목록을 거를 때는 PID나 실행 파일 이름을 그대로 적거나, `COREDUMP_UNIT=app.service`처럼 journal 필드 이름을 씁니다. `PID=2766` 같은 짧은 이름은 `No coredumps found.`로 끝나므로 core가 없다고 오해하기 쉽습니다.
 
 ## coredump_filter — 영역 선택
 
-core에 메모리를 전부 담을 필요는 없습니다. 실행 파일이나 공유 라이브러리처럼 디스크에 이미 있는 내용은 다시 구할 수 있기 때문입니다. `/proc/<pid>/coredump_filter`는 어떤 종류의 매핑을 담을지 고르는 비트마스크입니다. Debian 13 VM의 기본값은 `0x33`이었습니다.
+core가 남았는데 필요한 메모리가 빠져 있을 수도 있습니다. `/proc/<pid>/coredump_filter`가 어떤 종류의 메모리를 담을지 비트로 고릅니다. Debian 13의 기본값은 `0x33`입니다.
 
-```text
-$ cat /proc/self/coredump_filter
-00000033
-```
+| 비트 | 영역 | `0x33`에 포함 |
+|------|------|---|
+| 0 | anonymous private (heap, stack) | 예 |
+| 1 | anonymous shared | 예 |
+| 2 | file-backed private (`.so`의 코드, `MAP_PRIVATE` 파일) | |
+| 3 | file-backed shared | |
+| 4 | ELF headers | 예 |
+| 5 | private huge pages | 예 |
+| 6 | shared huge pages | |
+| 7 / 8 | private / shared DAX pages | |
 
-`core(5)`의 비트 정의입니다.
+파일에서 온 내용은 디스크에서 다시 구할 수 있어 뺍니다. 다만 `MAP_PRIVATE` 매핑이라도 프로그램이 쓴 적이 있으면 비트 0으로 담깁니다. 장치 레지스터를 매핑한 영역은 어떤 비트를 켜도 담기지 않습니다.
 
-| 비트 | 영역 |
-|------|------|
-| 0 | anonymous private (heap, stack, `malloc`) |
-| 1 | anonymous shared |
-| 2 | file-backed private (`.so`의 코드, `MAP_PRIVATE` 파일) |
-| 3 | file-backed shared |
-| 4 | ELF headers (Linux 2.6.24부터) |
-| 5 | private huge pages (2.6.28부터) |
-| 6 | shared huge pages (2.6.28부터) |
-| 7 | private DAX pages (4.4부터) |
-| 8 | shared DAX pages (4.4부터) |
-
-기본 `0x33`은 비트 0, 1, 4, 5입니다. 비트 4는 `CONFIG_CORE_DUMP_DEFAULT_ELF_HEADERS`가 켜진 커널에서만 기본으로 켜집니다. `core(5)`는 MMIO 페이지는 항상 빠지고 vDSO는 항상 들어간다고 적습니다.
-
-필터와 `madvise(MADV_DONTDUMP)`가 크기를 얼마나 바꾸는지 쟀습니다. 시험 프로그램은 anonymous 메모리를 N MiB 채우고, 256 MiB 파일을 `MAP_PRIVATE`로 매핑해 모두 읽은 뒤 `abort()`합니다.
+anonymous 메모리를 채우고 256 MB 파일을 `MAP_PRIVATE`로 읽은 뒤 `abort()`하는 프로그램으로 크기를 쟀습니다.
 
 | 필터 | anonymous | 옵션 | core 크기 |
 | --- | --- | --- | --- |
-| `0x33` | 64 MiB | | 67,395,584 B |
-| `0x37` (비트 2 추가) | 64 MiB | | 337,743,872 B |
-| `0x33` | 1024 MiB | | 1,074,028,544 B |
-| `0x33` | 1024 MiB | `MADV_DONTDUMP` | 286,720 B |
+| `0x33` | 64 MB | | 67,395,584 B |
+| `0x37` (비트 2 추가) | 64 MB | | 337,743,872 B |
+| `0x33` | 1024 MB | | 1,074,028,544 B |
+| `0x33` | 1024 MB | `MADV_DONTDUMP` | 286,720 B |
 
-비트 2를 켜자 읽어 둔 256 MiB 파일이 core에 그대로 들어왔습니다. 기본 필터가 큰 파일 매핑을 이미 빼고 있다는 뜻입니다. 반대로 heap에 올린 큰 캐시는 기본 필터에 걸리므로, 크기를 줄이려면 그 영역에 `MADV_DONTDUMP`를 걸어야 합니다.
+큰 캐시를 heap에 두는 프로그램은 필터로 줄일 수 없습니다. 그 영역에만 `madvise(MADV_DONTDUMP)`를 겁니다. 비트 0을 끄면 스택까지 사라져 콜스택을 볼 수 없습니다.
 
-### 실행 파일과 동시 설정
-
-`core(5)`에 따르면 필터는 `fork()`로 상속되고 `execve()` 뒤에도 유지됩니다. 그래서 셸에서 값을 쓰고 프로그램을 `exec`하면 그 프로그램에 적용됩니다. 위 측정도 이렇게 했습니다.
+필터는 `fork()`와 `execve()`를 지나도 이어지므로 셸에서 값을 쓰고 실행하면 됩니다. systemd 서비스는 unit에 `CoredumpFilter=default private-file-backed`처럼 적습니다. 이 서비스의 필터는 `00000037`이었습니다.
 
 ```bash
 sh -c 'echo 0x37 > /proc/self/coredump_filter; exec ./big 64 data.bin'
 ```
 
-### systemd에서의 filter 설정
+## core가 재시작을 늦추는 만큼
 
-systemd 서비스는 `CoredumpFilter=`로 값을 줍니다(`systemd.exec(5)`). 이름이나 16진수를 공백으로 나열하고, `default`는 커널 기본값입니다. `CoredumpFilter=default private-file-backed`를 준 서비스의 `/proc/<pid>/coredump_filter`는 `00000037`이었습니다.
+core를 쓰는 동안 프로세스는 끝나지 않고, systemd도 서비스를 다시 띄우지 않습니다. 2 GB를 채우고 `abort()`하는 프로그램으로 쟀습니다. 메모리를 채우는 시간이 포함되어 있으므로 `0x00` 행과의 차이를 봅니다.
 
-## 가장 흔한 함정 — 왜 core가 안 떨어지나
+| 필터 | core 크기 | 실행 전체 시간 (세 번) |
+| --- | --- | --- |
+| `0x00` | 24,576 B | 0.23 s, 0.09 s, 0.10 s |
+| `0x33` | 2,147,770,368 B | 5.28 s, 3.59 s, 1.63 s |
 
-이 장에서 실제로 core가 안 생긴 경우를 순서대로 모았습니다.
-
-1. 셸의 soft 한도가 0입니다(`ulimit -c`). Debian 13 기본 이미지가 이 상태입니다.
-2. 서비스의 soft 한도가 0입니다(`systemctl show -p LimitCORESoft`). systemd-coredump가 없는 Debian 13의 기본입니다.
-3. 파이프 핸들러가 받았지만 `%c`가 0이라 버렸습니다(`coredumpctl list`의 `none`과 journal).
-4. 파일 방식 패턴이 쓸 수 없는 디렉터리를 가리킵니다.
-5. 프로세스가 `PR_SET_DUMPABLE 0`이거나 setuid 실행 중이고 `suid_dumpable`이 막고 있습니다.
-6. `core_pipe_limit`을 넘었습니다(`dmesg`의 "over core_pipe_limit").
-7. 시그널이 Core 동작이 아니거나, 부모가 그 시그널을 무시하도록 물려줬습니다.
-
-한도 하나만 바꿔 같은 프로그램을 죽이면 차이가 바로 보입니다.
-
-```text
-$ printf "int main(void) { *(volatile int *)0 = 0; return 0; }\n" > segv.c && gcc -g -o segv segv.c
-$ bash -c "ulimit -c 0; ./segv"
-/root/c1.sh: line 109:  2387 Segmentation fault      bash -c "ulimit -c 0; ./segv"
-$ bash -c "ulimit -c unlimited; ./segv"
-/root/c1.sh: line 110:  2388 Segmentation fault      (core dumped) bash -c "ulimit -c unlimited; ./segv"
-```
-
-`(core dumped)`가 붙어도 파일이 원하는 곳에 있다는 보장은 없습니다(앞의 4 KiB 예). 파이프 방식이면 셸은 언제나 `(core dumped)`를 찍고, 실제 저장 여부는 핸들러 쪽에서 봐야 합니다.
-
-```bash
-# 어디 떨어졌나
-cat /proc/sys/kernel/core_pattern
-ls -la core* 2>/dev/null
-coredumpctl list --since=-5min
-journalctl -b -t systemd-coredump | tail
-dmesg | grep -i coredump
-```
+이 가상 머신에서는 약 1.5~5초가 더 걸렸습니다. 디스크마다 다르므로 자기 서버에서 재야 합니다. 재시작이 급한 서비스라면 core를 끄기 전에, 큰 캐시에 `MADV_DONTDUMP`를 거는 쪽을 먼저 봅니다. 살아 있는 프로세스에서 `gcore`로 뜰 때도 멈춥니다. 메모리 1 GB를 쓰는 프로세스가 1.8초 멈췄습니다.
 
 ## ASan / TSan과 core
 
-[Sanitizer](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)는 오류를 찾으면 보고서를 찍고 종료합니다. 기본 종료는 `_exit()`라서 core가 없습니다. GCC 14 libasan(`libasan8 14.2.0-19`)에 `ASAN_OPTIONS=help=1`을 주면 관련 옵션의 설명과 현재 값이 나옵니다.
-
-```text
-	disable_coredump
-		- Disable core dumping. By default, disable_coredump=1 on 64-bit to avoid dumping a 16T+ core file. Ignored on OSes that don't dump core by default and for sanitizers that don't reserve lots of virtual memory. (Current Value: true)
-	use_madv_dontdump
-		- If set, instructs kernel to not store the (huge) shadow in core file. (Current Value: true)
-	abort_on_error
-		- If set, the tool calls abort() instead of _exit() after printing the error report. (Current Value: false)
-```
-
-use-after-free 한 줄짜리 프로그램(`gcc -g -fsanitize=address`)을 `ulimit -c unlimited`에서 옵션만 바꿔 돌렸습니다.
+[ASan](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)으로 빌드한 프로그램은 앞의 관문을 다 열어도 core가 없습니다. 막는 쪽이 커널이 아니라 라이브러리이기 때문입니다. 해제한 메모리를 읽는 프로그램을 `ulimit -c unlimited`에서 옵션만 바꿔 돌렸습니다.
 
 | `ASAN_OPTIONS` | 종료 코드 | core |
 | --- | --- | --- |
 | (없음) | 1 | 없음 |
 | `abort_on_error=1` | 134 | 없음 |
-| `abort_on_error=1:disable_coredump=0` | 134 | 48,123,904 B (실제 할당 6,760 KiB) |
-| `abort_on_error=1:disable_coredump=0:use_madv_dontdump=0` | — | 120초 뒤에도 쓰는 중, 겉보기 7,138,235,662,336 B·디스크 84 KiB에서 강제 종료 |
+| `abort_on_error=1:disable_coredump=0` | 134 | 48,123,904 B (디스크 사용 6,760 KB) |
+| 위에 `use_madv_dontdump=0` 추가 | — | 120초 뒤에도 쓰는 중이라 강제 종료 |
 
-core를 얻으려면 두 옵션이 다 필요합니다. libasan은 시작할 때 자기 프로세스의 soft core 한도를 0으로 내립니다. `ulimit -c unlimited` 셸에서 띄운 ASan 프로그램이 자기 `/proc/<pid>/limits`를 읽자 `Max core file size 0 unlimited`(soft 0, hard unlimited)였고, `disable_coredump=0`을 주면 `unlimited unlimited`로 남았습니다. 그런데 `disable_coredump=0`만 주면 보고서 뒤 `_exit(1)`로 끝나 시그널이 없으므로 core도 없습니다. `abort_on_error=1`이 SIGABRT를 내야 합니다.
+첫 줄은 시그널 관문입니다. 보고서를 찍고 `_exit()`로 끝나므로 시그널이 없습니다. 둘째 줄은 한도 관문입니다. libasan이 시작할 때 자기 soft 한도를 0으로 내립니다. 그래서 두 옵션이 다 필요합니다.
 
-### ASan shadow 메모리
+마지막 옵션은 켜지 않습니다. ASan이 메모리 상태를 기록하려고 예약한 거대한 주소 영역까지 core에 담게 되어, 강제로 끝냈을 때 겉보기 크기가 7.1 TB였습니다.
 
-ASan은 응용 메모리 8바이트마다 shadow 1바이트를 둡니다. 64비트에서는 shadow용 가상 주소를 테라바이트 단위로 예약하고, 기본값 `use_madv_dontdump=1`이 이 영역에 `MADV_DONTDUMP`를 걸어 core에서 뺍니다. 이 옵션을 끄자 커널이 예약 영역 전체를 core에 쓰기 시작했고, 120초가 지나도 끝나지 않았습니다. 그 시점에 디스크에 실제로 쓰인 것은 84 KiB였지만 파일의 겉보기 크기는 7.1 TB였습니다. `use_madv_dontdump=0`은 shadow를 core에서 꼭 봐야 하는 경우가 아니면 켜지 않습니다.
+## 가장 흔한 함정 — 왜 core가 안 떨어지나
 
-## 코어 생성에 시간
+증거에서 원인으로 가는 순서입니다. 위에서부터 봅니다.
 
-core를 쓰는 동안 프로세스는 회수되지 않고, systemd는 서비스를 재시작하지 않습니다. 큰 프로세스일수록 이 시간이 서비스 중단 시간에 더해집니다. anonymous 메모리 2 GiB를 채우고 `abort()`하는 프로그램을 ext4 루트에 core를 쓰게 해서 쟀습니다.
+| 증거 | 막힌 곳 | 고치는 법 |
+|---|---|---|
+| `code=exited` | 시그널. 핸들러나 ASan이 `_exit()`로 끝냄 | 핸들러가 시그널을 다시 일으키게 함. ASan은 두 옵션 |
+| `code=killed`이고 `9/KILL`, `15/TERM` | 시그널. core를 만들지 않는 종류 | 죽인 쪽을 찾음. 멈춤을 조사하려면 `gcore` |
+| `code=killed`, `11/SEGV`, 커널 로그에 `core_pipe_limit` | 파이프 처리 수 | 값을 올리거나, 연달아 죽는 원인을 먼저 고침 |
+| `code=killed`, `11/SEGV`, 커널 로그에 `fully qualified path` | dumpable 2와 상대 경로 | `core_pattern`을 절대 경로나 파이프로 |
+| `code=killed`, `11/SEGV`, 커널 로그에 `pipe failed` | 핸들러를 실행하지 못함 | `core_pattern`에 적힌 프로그램이 있는지 확인 |
+| `code=killed`, `11/SEGV`, 커널 로그 없음 | dumpable 0, 한도, 디렉터리 중 하나 | `corecheck.py`로 셋을 구분 |
+| `code=dumped`, `coredumpctl`이 `none` | 핸들러가 한도 0을 따름 | unit에 `LimitCORE=infinity` |
+| `code=dumped`, `coredumpctl`이 `missing` | 저장 뒤 지워짐 | `MaxUse=`, `KeepFree=`를 늘리고 바로 꺼냄 |
+| `code=dumped`인데 파일 방식 | 다른 곳에 있거나 잘림 | 작업 디렉터리, `PrivateTmp`, 파일 크기와 한도 확인 |
 
-| 필터 | core 크기 | 실행 전체 시간 |
-| --- | --- | --- |
-| `0x00` | 24,576 B | 0.23 s, 0.09 s, 0.10 s |
-| `0x33` | 2,147,770,368 B | 5.28 s, 3.59 s, 1.63 s |
+한 번에 모으는 명령입니다.
 
-두 필터를 번갈아 세 번씩 실행했습니다. 시간에는 메모리를 채우는 시간이 들어 있으므로 `0x00` 행이 기준선입니다. 이 VM에서 2 GiB core를 쓰는 데 기준선보다 약 1.5~5초가 더 들었고, 실행마다 차이가 컸습니다. 디스크가 느리거나 파이프 핸들러가 압축까지 하면 더 길어집니다.
-
-줄이는 방법은 세 가지입니다.
-
-- **gcore** — 살아 있는 프로세스를 잠깐 멈추고 core를 뜹니다. RSS 1 GiB 프로세스에 `gcore`를 걸자 2.12초 걸렸고, 10 ms마다 깨는 루프가 본 최대 공백은 1.808초였습니다. 그만큼 프로세스가 멈췄습니다.
-
-  ```text
-  $ gcore -o /root/c1/gc $pid
-  Saved corefile /root/c1/gc.2456
-  [Inferior 1 (process 2456) detached]
-  $ ls -l gc.2456
-  -rw-r--r-- 1 root root 1076008496 Nov 16 05:49 gc.2456
-  ```
-
-- **파이프 핸들러에서 압축** — systemd-coredump가 286,720바이트를 16 KiB로 줄인 것처럼, 디스크에 쓰는 양을 줄입니다.
-- **필터와 `MADV_DONTDUMP`** — 앞 절의 표처럼 필요 없는 영역을 처음부터 뺍니다.
-
-## fork된 자식의 core
-
-자식만 죽으면 core는 자식 PID로 생기고 부모는 계속 돕니다. 부모가 `waitpid()`로 받는 상태에도 core 비트가 실립니다.
-
-```c title="forkcrash.c"
-#include <stdio.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-int main(void) {
-    pid_t pid = fork();
-    if (pid == 0) {
-        *(volatile int *)0 = 0;   /* only the child dies */
-    }
-    int st;
-    waitpid(pid, &st, 0);
-    printf("parent %d: child %d signaled=%d sig=%d core=%d\n", getpid(), pid,
-           WIFSIGNALED(st), WTERMSIG(st), WCOREDUMP(st));
-    return 0;
-}
+```bash
+journalctl -u app.service | grep 'exited, code='   # how did it die?
+journalctl -k | grep -i coredump                   # did the kernel complain?
+sysctl kernel.core_pattern fs.suid_dumpable kernel.core_pipe_limit
+coredumpctl list                                   # only with systemd-coredump
 ```
 
-```text
-$ ./forkcrash
-parent 2640: child 2641 signaled=1 sig=11 core=128
-$ ls core.*
-core.2641
-$ gdb -q -batch -ex bt ./forkcrash core.2641
-#0  main () at forkcrash.c:8
-8	        *(volatile int *)0 = 0;   /* only the child dies */
-```
-
-`WCOREDUMP`는 0이 아닌 값(여기서는 128)이면 참입니다. 자식의 core에는 `fork()` 시점에 복사된 부모의 메모리가 들어 있으므로, 콜스택이 부모와 같은 `main`에서 출발합니다.
+자식 프로세스만 죽었다면 `exited, code=` 줄이 없습니다. 부모는 계속 돌고, core는 자식의 PID로 생깁니다. `systemd-coredump`를 쓴다면 `coredumpctl list`에 그 PID가 보입니다. 파일 방식이라면 부모가 `waitpid()`로 받은 상태를 `WCOREDUMP()`로 확인해 로그에 남기게 합니다.
 
 ## 정리
 
-- core는 Core 동작 시그널, dumpable 상태, 한도, `core_pattern` 네 가지를 모두 통과해야 생깁니다.
-- 파일 방식은 `RLIMIT_CORE`를 따르고 파이프 방식은 따르지 않습니다. 대신 systemd-coredump는 `%c`가 0이면 버립니다.
-- PID namespace 안의 프로세스는 `%p`와 `%P`가 다르고, 핸들러는 `%P`로 `/proc`을 찾습니다. `core_pattern`은 커널 전체에 하나입니다.
-- `core_pipe_limit`이 0이면 핸들러가 `/proc/<pid>`를 읽을 수 없고, 1 이상이면 한도를 넘는 dump가 버려집니다.
-- Debian 13에서 `systemd-coredump` 설치는 core_pattern·core_pipe_limit(16)·suid_dumpable(2)·기본 core 한도를 한꺼번에 바꿉니다.
-- 기본 필터 `0x33`은 파일 매핑을 빼고 heap은 담습니다. heap의 큰 영역은 `MADV_DONTDUMP`로 뺍니다.
-- ASan 프로그램의 core에는 `abort_on_error=1`과 `disable_coredump=0`이 둘 다 필요합니다.
-- 큰 프로세스의 core는 쓰는 시간만큼 재시작을 늦춥니다. `gcore`도 RSS 1 GiB 프로세스를 1.8초 멈췄습니다.
+- `code=killed`면 커널의 관문에서, `code=dumped`면 그 뒤에서 사라졌습니다. 여기서 볼 곳이 반으로 줄어듭니다.
+- dumpable, 한도, 디렉터리에서 막히면 로그가 없습니다. 설정을 직접 읽습니다.
+- `LimitCORE=infinity`만으로는 모자랄 수 있습니다. 파일 방식에서는 죽는 프로세스가 쓸 수 있는 디렉터리도 필요합니다.
+- 파이프 방식은 커널이 한도를 무시하지만 systemd-coredump가 다시 따릅니다.
+- 다음에 죽기를 기다리지 말고, 고친 뒤 시험 서버에서 한 번 죽여 확인합니다.
 
 ## 다음 장 예고
 
-Ch 2에서는 이렇게 만들어진 ELF core 파일을 열어 봅니다. PT_NOTE 안의 NT_PRSTATUS, NT_FILE, NT_SIGINFO가 무엇을 담는지 같은 core로 따라갑니다.
+Ch 2에서는 이렇게 만든 core 파일을 열어, 죽은 이유와 레지스터와 메모리가 파일의 어디에 들어 있는지 따라갑니다.
 
 ## 관련 항목
 
-- [Ch 2: ELF core 포맷](/blog/tools/debugging/postmortem/chapter02-elf-core-format)
-- [Ch 3: GDB로 Core 분석](/blog/tools/debugging/postmortem/chapter03-gdb-core-analysis)
-- [Sanitizers Ch 2: ASan·UBSan](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)
+- [Ch 2: ELF core 포맷](/blog/tools/debugging/postmortem/chapter02-elf-core-format) — 이 장에서 만든 core의 내부 구조
+- [GDB·LLDB Ch 7: core dump](/blog/tools/debugging/gdb-lldb/chapter07-core-dump) — core를 열어 원인을 좁히는 순서
+- [Ch 4: debuginfod와 자동화](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation) — 운영 서버의 core를 자동으로 분석하는 방법
+- [Linux 6.12.116 `fs/coredump.c`](https://github.com/gregkh/linux/blob/v6.12.116/fs/coredump.c) — `do_coredump()`와 `format_corename()`
 - [`core(5)`](https://man7.org/linux/man-pages/man5/core.5.html), [`signal(7)`](https://man7.org/linux/man-pages/man7/signal.7.html), [`PR_SET_DUMPABLE(2const)`](https://man7.org/linux/man-pages/man2/PR_SET_DUMPABLE.2const.html)
-- [`coredump.conf(5)`](https://www.freedesktop.org/software/systemd/man/latest/coredump.conf.html), [`coredumpctl(1)`](https://www.freedesktop.org/software/systemd/man/latest/coredumpctl.html), [`systemd.exec(5)` CoredumpFilter=](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#CoredumpFilter=)
-- [Linux 6.12 kernel sysctl 문서: core_pattern](https://docs.kernel.org/6.12/admin-guide/sysctl/kernel.html#core-pattern), [suid_dumpable](https://docs.kernel.org/6.12/admin-guide/sysctl/fs.html#suid-dumpable)
+- [`coredump.conf(5)`](https://www.freedesktop.org/software/systemd/man/257/coredump.conf.html), [`systemd.exec(5)`](https://www.freedesktop.org/software/systemd/man/257/systemd.exec.html) — `LimitCORE=`, `WorkingDirectory=`, `CoredumpFilter=`

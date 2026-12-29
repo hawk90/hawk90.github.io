@@ -247,6 +247,54 @@ try {
   expect(dumpable.includes('PR_SET_DUMPABLE, 0') && dumpable.includes('PR_GET_DUMPABLE'), 'dumpable example must clear and read the flag');
   record('01', 'named Linux C sample source checked; Linux headers/runtime unavailable, so no compile or execution');
 
+  // corecheck.py runs on made-up /proc trees; one state per gate, then the three states printed in the post.
+  const corecheck = write('corecheck.py', code(ch1, 'python', 'corecheck.py'));
+  const uid = process.getuid();
+  const systemdPattern = '|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F';
+  const writable = fs.mkdtempSync(path.join(tmp, 'app-'));
+  const probe = ({ soft = 'unlimited', pattern = 'core', caught = '0', cwd = writable, shift = 0, handler = true }) => {
+    const top = fs.mkdtempSync(path.join(tmp, 'proc-'));
+    const proc = path.join(top, 'proc/700');
+    fs.mkdirSync(proc, { recursive: true });
+    fs.mkdirSync(path.join(top, 'proc/sys/kernel'), { recursive: true });
+    fs.mkdirSync(path.join(top, 'usr/lib/systemd'), { recursive: true });
+    fs.writeFileSync(path.join(proc, 'status'), `Name:\tapp\nUid:\t${Array(4).fill(uid + shift).join('\t')}\nGid:\t${Array(4).fill(process.getgid()).join('\t')}\nGroups:\t${process.getgid()} \nSigCgt:\t${caught.padStart(16, '0')}\n`);
+    fs.writeFileSync(path.join(proc, 'limits'), `Limit                     Soft Limit           Hard Limit           Units     \nMax core file size        ${soft.padEnd(20)} unlimited            bytes     \n`);
+    fs.writeFileSync(path.join(top, 'proc/sys/kernel/core_pattern'), `${pattern}\n`);
+    fs.symlinkSync(cwd, path.join(proc, 'cwd'));
+    fs.symlinkSync(top, path.join(proc, 'root'));
+    if (handler) fs.writeFileSync(path.join(top, 'usr/lib/systemd/systemd-coredump'), '#!/bin/sh\n', { mode: 0o755 });
+    const outcome = run('python3', [corecheck, '700', top]);
+    return { ...outcome, last: outcome.output.trimEnd().split('\n').at(-1) };
+  };
+  if (uid !== 0) {
+    const wide = fs.mkdtempSync(path.join(tmp, 'wide-'));
+    fs.chmodSync(wide, 0o777);
+    const closed = fs.mkdtempSync(path.join(tmp, 'closed-'));
+    fs.chmodSync(closed, 0o555);
+    for (const [state, last] of [
+      [{}, 'nothing found that stops a core'],
+      [{ soft: '0' }, 'no core: limit'],
+      [{ cwd: '/' }, 'no core: directory'],
+      [{ cwd: closed }, 'no core: directory'],
+      [{ pattern: '/nowhere/core.%p' }, 'no core: directory'],
+      [{ caught: '400' }, 'no core: signal'],
+      [{ caught: '800' }, 'nothing found that stops a core'],
+      [{ shift: 1, cwd: wide }, 'no core: dumpable'],
+      [{ pattern: systemdPattern, cwd: '/' }, 'nothing found that stops a core'],
+      [{ pattern: systemdPattern, soft: '0' }, 'no core: limit'],
+      [{ pattern: systemdPattern, handler: false }, 'no core: handler'],
+    ]) {
+      const outcome = probe(state);
+      expect(outcome.last === last && outcome.status === (last.startsWith('no core') ? 1 : 0), `corecheck.py ${JSON.stringify(state)}: ${outcome.output}`);
+    }
+    const printed = ch1.match(/^```text\n(# python3 corecheck\.py 700[\s\S]*?)^```$/m)?.[1].split('\n').filter((line) => line && !line.startsWith('#')).join('\n');
+    const actual = [{ soft: '0', cwd: '/' }, { cwd: '/' }, {}].map((state) => probe(state).output.trimEnd()).join('\n')
+      .replaceAll(writable, '/var/lib/app').replaceAll(`uid ${uid}`, 'uid 990');
+    expect(printed === actual, `corecheck.py output in the post differs:\n${actual}`);
+    record('01', 'corecheck.py judged eleven made-up /proc states and reproduced the printed case; not run on a Linux host');
+  }
+
   expect(ch5.includes('실제 장치 대신 QEMU의 가상 CXL 장치를 썼습니다') && ch5.includes('일으켜 보지 못해 커널 소스로 예상한 것'), 'chapter05 runtime caveat missing');
   expect(ch6.includes('FM이 메모리를 붙이고 떼는 부분은 실행하지 못했습니다') && ch6.includes('실제 제품의 로그가 아니며') && ch6.includes('**링크를 실제로 끊지는 않았습니다.**') && !ch6.includes('kernel 6.5+ 필요'), 'chapter06 synthetic-evidence caveat missing');
   record('05', 'QEMU vmcore source and unobserved device-loss case explicitly stated; no hardware validation claimed');
