@@ -41,30 +41,49 @@ function run(command, args, cwd) {
     return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', error: result.error?.message };
 }
 
-// Chapter 2: a Python stand-in for a chip that a real OpenOCD attaches to. The recorded
-// transcripts in the post must equal a fresh run. Set OPENOCD to a 0.12.0 binary.
-const bench = ['fakechip.py', 'fake.cfg', 'z1.py', 'layers.sh'];
+// Chapters 2 and 3: a Python stand-in for a chip that a real OpenOCD attaches to. The recorded
+// transcripts in the posts must equal a fresh run. Set OPENOCD to a 0.12.0 binary.
+const benches = {
+    'layers.sh': { files: ['fakechip.py', 'fake.cfg', 'z1.py', 'layers.sh'] },
+    'cases.sh': { files: ['fakef4.py', 'board.cfg', 'flash-plan.tcl', 'cases.sh'], borrowed: 'fakechip.py' },
+};
 
 function outputBlocks(markdown) {
     return [...markdown.matchAll(/^```text\n([\s\S]*?)^```$/gm)].map(match => match[1].trimEnd());
 }
 
-function checkBench(blocks, markdown) {
+function checkBench(name, blocks, markdown) {
     const openocd = process.env.OPENOCD;
     if (!openocd) return { mode: 'openocd-bench', status: 'SKIPPED', output: 'OPENOCD is not set' };
     const temp = mkdtempSync(join(tmpdir(), 'embedded-debug-bench-'));
+    const printed = outputBlocks(markdown);
+    const execute = (label, command, args) => {
+        const result = spawnSync(command, args, { cwd: temp, encoding: 'utf8', timeout: 900000, env: { ...process.env, OPENOCD: openocd } });
+        assert.equal(result.status, 0, `${label}: ${result.stderr || result.error}`);
+        return result.stdout.trimEnd().replace(/[ \t]+$/gm, '');
+    };
+    const same = (label, actual) =>
+        assert(printed.includes(actual), `${label}: the output in the post differs from this run:\n${actual}`);
     try {
-        for (const name of bench) writeFileSync(join(temp, name), blocks.find(block => block.title === name).source);
-        const printed = outputBlocks(markdown);
-        const command = markdown.match(/^python3 z1\.py (.+)$/m);
-        assert(command, 'the z1.py command is missing from the post');
-        for (const [name, run_] of [['z1.py', ['python3', ['z1.py', ...command[1].split(' ')]]], ['layers.sh', ['bash', ['layers.sh']]]]) {
-            const result = spawnSync(run_[0], run_[1], { cwd: temp, encoding: 'utf8', timeout: 60000, env: { ...process.env, OPENOCD: openocd } });
-            assert.equal(result.status, 0, `${name}: ${result.stderr || result.error}`);
-            const actual = result.stdout.trimEnd().replace(/[ \t]+$/gm, '');
-            assert(printed.includes(actual), `${name}: the output in the post differs from this run:\n${actual}`);
+        const { files, borrowed } = benches[name];
+        for (const file of files) {
+            const block = blocks.find(candidate => candidate.title === file);
+            assert(block, `${file} is missing from the post`);
+            writeFileSync(join(temp, file), block.source);
         }
-        return { mode: 'openocd-bench', status: 'PASS', output: 'z1.py and layers.sh print what the post shows' };
+        if (borrowed) {
+            const chapter2 = readFileSync(resolve(defaults[1]), 'utf8');
+            writeFileSync(join(temp, borrowed), extractNamedBlocks(chapter2, defaults[1]).find(block => block.title === borrowed).source);
+            const makeImage = markdown.match(/^python3 -c "(.+)"$/m);
+            assert(makeImage, 'the command that makes fw.bin is missing from the post');
+            execute('fw.bin', 'python3', ['-c', makeImage[1]]);
+        } else {
+            const command = markdown.match(/^python3 z1\.py (.+)$/m);
+            assert(command, 'the z1.py command is missing from the post');
+            same('z1.py', execute('z1.py', 'python3', ['z1.py', ...command[1].split(' ')]));
+        }
+        same(name, execute(name, 'bash', [name]));
+        return { mode: 'openocd-bench', status: 'PASS', output: `${files.join(', ')}: the post shows what this run prints` };
     } finally {
         rmSync(temp, { recursive: true, force: true });
     }
@@ -81,7 +100,7 @@ function check(block, articlePath, markdown) {
         assert.equal(result.status, 0, `${block.title}: ${result.stderr || result.error}`);
         return { mode: 'bash-syntax', output: '' };
     }
-    if (block.title === 'fake.cfg') return { mode: 'used-by-openocd-bench', output: '' };
+    if (['fake.cfg', 'board.cfg'].includes(block.title)) return { mode: 'used-by-openocd-bench', output: '' };
     const temp = mkdtempSync(join(tmpdir(), 'embedded-debug-verify-'));
     try {
         if (block.language === 'js' || block.language === 'javascript') {
@@ -126,10 +145,11 @@ proc program {args} {
 }
 proc echo {args} { lappend ::events "echo:[join $args { }]" }
 `;
-            const happy = `${wrapper}\n${block.source}\nif {$::events ne {reset:init {program:firmware.elf verify} reset:run {echo:verified and running: firmware.elf}}} { puts stderr "unexpected call sequence: $::events"; exit 2 }\n`;
+            const call = 'flash_verified firmware.elf';
+            const happy = `${wrapper}\n${block.source}\n${call}\nif {$::events ne {{program:firmware.elf verify} reset:run {echo:verified and running: firmware.elf}}} { puts stderr "unexpected call sequence: $::events"; exit 2 }\n`;
             let result = spawnSync('tclsh', ['-'], { cwd: temp, encoding: 'utf8', input: happy, timeout: 15000 });
             assert.equal(result.status, 0, `${block.title} success path: ${result.stderr || result.error || result.stdout}`);
-            const failure = `${wrapper}\nset ::fail_program 1\nif {![catch {\n${block.source}\n} message]} { puts stderr "expected program failure"; exit 3 }\nif {[lsearch -exact $::events reset:run] >= 0} { puts stderr "reset run followed failed program"; exit 4 }\n`;
+            const failure = `${wrapper}\nset ::fail_program 1\n${block.source}\nif {![catch {${call}} message]} { puts stderr "expected program failure"; exit 3 }\nif {[lsearch -exact $::events reset:run] >= 0} { puts stderr "reset run followed failed program"; exit 4 }\n`;
             result = spawnSync('tclsh', ['-'], { cwd: temp, encoding: 'utf8', input: failure, timeout: 15000 });
             assert.equal(result.status, 0, `${block.title} failure path: ${result.stderr || result.error || result.stdout}`);
             return { mode: 'tcl-mock-success-and-failure', output: 'program success reaches reset run; program failure does not' };
@@ -153,9 +173,10 @@ for (const inputPath of paths) {
             article.namedExamples.push({ title: block.title, line: block.start, status: 'FAIL', error: error.message });
         }
     }
-    if (blocks.some(block => bench.includes(block.title))) {
+    const bench = Object.keys(benches).find(name => blocks.some(block => block.title === name));
+    if (bench) {
         try {
-            article.bench = checkBench(blocks, markdown);
+            article.bench = checkBench(bench, blocks, markdown);
         } catch (error) {
             failures++;
             article.bench = { status: 'FAIL', error: error.message };
