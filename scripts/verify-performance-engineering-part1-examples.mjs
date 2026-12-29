@@ -68,6 +68,9 @@ for (const name of ['gateway.py', 'curve.py']) {
   assert.equal(model.status, 0, model.output);
   assert.ok(metrics.includes(`$ python3 ${name}\n${model.output}`), `${name} output differs from 1-02:\n${model.output}`);
 }
+// the diagnosis needs one queue that both loses and delays, and draining must cure the delay
+assert.match(metrics, /^bursts, queue 12 .*late 1000 .*lost 4000$/m);
+assert.match(metrics, /^bursts, take all .*max +2\.4 ms .*late +0 .*lost 0$/m);
 log.push('1-02: gateway.py and curve.py output PASS');
 
 // 1-03: grain.py output, short.c on the host, cycles.h for Cortex-M4 when CMSIS_DEVICE_INCLUDE is set.

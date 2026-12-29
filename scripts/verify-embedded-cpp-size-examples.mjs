@@ -67,6 +67,13 @@ const why = run('python3', ['why.py', 'pr.map', 'd_print_comp_inner']);
 assert.match(why, /cp-demangle\.o[\s\S]*wanted by app\.o: std::__throw_out_of_range_fmt/);
 assert.match(run('python3', ['why.py', 'fixed.map', '_malloc_r']), /wanted by app\.o: snprintf/);
 run('python3', ['why.py', 'fixed.map', 'd_print_comp_inner'], {}, 1);
+// -Os puts main in .text.startup.main and std::terminate in .text.unlikely.*: both must be found
+assert.match(run('python3', ['why.py', 'pr.map', 'main']), /main is in app\.o/);
+assert.match(run('python3', ['why.py', 'pr.map', '_ZSt9terminatev']), /eh_terminate\.o/);
+build('lto', ['-flto', V, T, A], {});
+run('python3', ['why.py', 'lto.map', 'main'], {}, 1);
+assert.match(run('python3', ['why.py', 'lto.map', 'd_print_comp_inner']), /cp-demangle\.o[\s\S]*__throw_out_of_range_fmt/);
+assert.match(run('arm-none-eabi-objdump', ['--disassemble=_GLOBAL__sub_I__ZN9__gnu_cxx9__freeresEv', 'pr.elf']), /mov\.w\s+r4, #1088/);   // emergency pool, before main()
 assert.match(run('python3', ['members.py', 'pr.map', 'base.map']), /\+30608 {2}libstdc\+\+\.a\(cp-demangle\.o\)/);
 const gate = (elf, status) => run('bash', ['size_gate.sh', elf, 'base.elf', '256', '256'], {}, status);
 assert.match(gate('pr.elf', 1), /flash 51944 of 256[\s\S]*__cxa_throw/);
