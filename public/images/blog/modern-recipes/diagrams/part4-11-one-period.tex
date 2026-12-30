@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  prep/.style={draw=conbord, fill=confill, line width=0.8pt, text=inkc, align=center, anchor=south west, inner sep=2pt},
+  work/.style={draw=absbord, fill=absfill, line width=0.8pt, text=inkc, align=center, anchor=south west, inner sep=2pt},
+  slp/.style={draw=hibord, fill=hifill, line width=0.8pt, text=inkc, align=center, anchor=south west, inner sep=2pt},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  row/.style={font=\sffamily\bfseries, text=inkc, anchor=west},
+  axis/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=1pt}
+]
+\node[row] at (0,3.0) {Stop};
+\node[prep, minimum width=1.4cm, minimum height=2.0cm] at (0,0) {클록};
+\node[work, minimum width=3.0cm, minimum height=2.0cm] at (1.4,0) {일\\40 mA};
+\node[slp,  minimum width=9.4cm, minimum height=0.8cm] at (4.4,0) {자는 동안 0.31 mA};
+\draw[axis] (0,0) -- (14.4,0) node[tag, below] {시간};
+
+\node[row] at (0,-1.8) {Standby};
+\node[prep, minimum width=4.6cm, minimum height=2.0cm] at (0,-4.8) {리셋부터 다시 시작\\클록, 초기화};
+\node[work, minimum width=3.0cm, minimum height=2.0cm] at (4.6,-4.8) {일\\40 mA};
+\node[slp,  minimum width=6.2cm, minimum height=0.6cm] at (7.6,-4.8) {자는 동안 0.0033 mA};
+\draw[axis] (0,-4.8) -- (14.4,-4.8) node[tag, below] {시간};
+\end{tikzpicture}
+\end{document}
