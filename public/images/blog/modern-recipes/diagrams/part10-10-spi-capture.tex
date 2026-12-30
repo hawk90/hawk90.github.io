@@ -3,31 +3,31 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\usetikzlibrary{positioning,arrows.meta}
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog, x=1cm, y=1cm,
-  sig/.style={draw=hibord, line width=1pt},
-  lbl/.style={font=\sffamily\scriptsize, anchor=east},
-  ann/.style={font=\sffamily\scriptsize, anchor=west}
+  sck/.style={draw=absbord, line width=1pt},
+  good/.style={draw=clibord, line width=1pt},
+  bad/.style={draw=hibord, line width=1pt},
+  lbl/.style={font=\sffamily\small, anchor=east, text=inkc},
+  val/.style={font=\ttfamily\small, text=inkc},
+  guide/.style={draw=mutec, dashed, line width=0.5pt}
 ]
+% MOSI sends 1 0 0 1 (first four bits of 0x9F); rising edges at x = 2, 5, 8, 11
+\foreach \x in {2,5,8,11} \draw[guide] (\x,1.2) -- (\x,-5.2);
+\node[lbl] at (-0.3,0.5) {SCK};
+\draw[sck] (0,0) -- (2,0) -- (2,1) -- (3.5,1) -- (3.5,0) -- (5,0) -- (5,1) -- (6.5,1) -- (6.5,0)
+  -- (8,0) -- (8,1) -- (9.5,1) -- (9.5,0) -- (11,0) -- (11,1) -- (12.5,1) -- (12.5,0) -- (13,0);
+\node[font=\sffamily\small, text=inkc] at (6.5,1.7) {flash는 점선(상승 에지)에서 읽음};
 
-% CS signal trace (active low)
-\node[lbl] at (-0.2, 2.0) {CS};
-\draw[sig] (0, 2.5) -- (1, 2.5) -- (1, 1.5) -- (7, 1.5) -- (7, 2.5) -- (8.5, 2.5);
-
-% Captured frame annotations between CS Low/High
-\node[ann, font=\ttfamily\scriptsize] at (1.5, 0.9) {MOSI: 0x05};
-\node[ann, font=\ttfamily\scriptsize] at (4.5, 0.9) {MISO: 0xFF};
-\node[font=\sffamily\scriptsize, text=mutec, anchor=west] at (7.4, 0.9) {(read status command)};
-
-\node[ann, font=\ttfamily\scriptsize] at (1.5, -0.2) {MOSI: 0x00};
-\node[ann, font=\ttfamily\scriptsize] at (4.5, -0.2) {MISO: 0x03};
-\node[font=\sffamily\scriptsize, text=mutec, anchor=west] at (7.4, -0.2) {(BUSY=1, WEL=1)};
-
-% Setup label
-\node[font=\sffamily\footnotesize, anchor=west] at (-0.2, 3.5)
-  {신호 4개: MOSI, MISO, SCK, CS \quad 설정: 8 bits/transfer, MSB first, CPOL, CPHA};
-
+% correct: changes just after the falling edge
+\node[lbl] at (-0.3,-1.5) {MOSI, CPHA = 0};
+\draw[good] (0,-2) -- (0.5,-2) -- (0.5,-1) -- (3.8,-1) -- (3.8,-2) -- (9.8,-2) -- (9.8,-1) -- (13,-1);
+% wrong: changes just after the rising edge
+\node[lbl] at (-0.3,-4.0) {MOSI, CPHA = 1};
+\draw[bad] (0,-4.5) -- (2.3,-4.5) -- (2.3,-3.5) -- (5.3,-3.5) -- (5.3,-4.5) -- (11.3,-4.5) -- (11.3,-3.5) -- (13,-3.5);
+\foreach \x/\v in {2/1,5/0,8/0,11/1} \node[val, fill=white, inner sep=2pt] at (\x,-2.5) {\v};
+\foreach \x/\v in {2/0,5/1,8/0,11/0} \node[val, fill=white, inner sep=2pt] at (\x,-5.2) {\v};
 \end{tikzpicture}
 \end{document}
