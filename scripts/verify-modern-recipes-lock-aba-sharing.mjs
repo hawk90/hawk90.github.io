@@ -41,7 +41,7 @@ gcc -std=gnu11 -O2 -pthread readscale.c -o readscale -lurcu
 ./readscale rcu 2
 ./readscale rwlock 2
 cd /root/review/atomic
-sed -e 's/N = 200000000/N = 2000000/' -e 's/M = 20000000/M = 1000000/' cost.cpp > cost-smoke.cpp
+sed -e 's/GOOD_ROUNDS = 201/GOOD_ROUNDS = 5/' cost.cpp > cost-smoke.cpp
 for arch in llsc lse; do
   if [ "$arch" = llsc ]; then flags='-march=armv8-a -mno-outline-atomics'; else flags='-march=armv8.1-a'; fi
   g++ -std=c++17 -O2 -pthread $flags cost-smoke.cpp -o cost-$arch

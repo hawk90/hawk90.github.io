@@ -2,7 +2,7 @@
 title: "Atomic Operation 비용 분석 — Fence·Cache Line·Contention"
 slug: "embedded/modern-recipes/part9-06-atomic-cost"
 date: 2026-04-18T09:05:00
-description: "memory_order별 ARM 명령어 차이, LSE vs LL/SC, hot spinning 회피까지 atomic 연산의 실측 비용을 정리합니다."
+description: "스레드 네 개가 함께 올리는 카운터 하나가 얼마나 느린지, memory order를 relaxed로 바꾸면 나아지는지 측정합니다. 카운터를 올리는 간격으로 손해를 계산해 그대로 둘지 나눌지 정합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 106
 tags: [recipes, concurrency, atomic]
@@ -11,29 +11,21 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Atomic은 *공짜가 아닙니다*. 하지만 비싼 곳은 흔히 생각하는 곳이 아닙니다."** 이 글은 memory order마다 AArch64 명령이 어떻게 바뀌는지 컴파일러 출력으로 보고, 실제로 시간이 드는 곳이 memory order보다 *같은 cache line을 여러 코어가 쓰는 순간*이라는 것을 측정으로 확인합니다.
+> **공유 카운터가 느리면 memory order보다 얼마나 자주 올리는지부터 봅니다.** 이 글의 측정에서 카운터를 올리는 사이에 일이 있으면, 스레드 네 개가 함께 올린 카운터는 `relaxed`든 `seq_cst`든 한 번에 73~168 ns를 더 썼고, 스레드마다 따로 둔 카운터는 거의 0이었습니다.
 
 ## 어떤 상황에서 쓰나
 
-카운터, flag, ring buffer의 head/tail처럼 작은 공유 변수를 lock 없이 다룰 때 atomic을 씁니다. 이때 "seq_cst는 비싸니 relaxed로", "LSE가 빠르다", "spin할 때는 `yield`" 같은 조언을 자주 듣는데, 각각이 이 글의 측정 환경에서 맞는지 하나씩 확인합니다. 우편함에 비유하면 memory order는 "편지를 넣는 순서를 지키는가"이고, cache line 경합은 "우편함 하나를 여러 사람이 동시에 열려는가"입니다. 이 글의 측정에서는 후자가 훨씬 비쌌습니다.
+작업 스레드 네 개가 패킷을 처리하고, 처리한 개수를 `std::atomic<long>` 하나에 셉니다. 스레드를 늘려도 처리량이 기대만큼 오르지 않습니다. 검색해 보면 조언이 셋 나옵니다.
 
-## 핵심 개념
+- 기본값 `seq_cst`는 비싸니 `relaxed`로 바꾼다.
+- 새 CPU의 atomic 명령을 쓰도록 컴파일 옵션을 바꾼다.
+- 카운터를 스레드마다 나눈다.
 
-2026-11-28에 확인한 [C++ working draft의 atomic order 정의](https://eel.is/c++draft/atomics.order)에서 `memory_order` 열거형은 `relaxed = 0, acquire = 2, release = 3, acq_rel = 4, seq_cst = 5`입니다. 이 열거형은 C++17로 빌드한 아래 코드의 전체 enum 목록을 뜻하지 않습니다. 1번 자리였던 `consume`은 이 열거형에 없습니다. C11(N1570 7.17.3p1)에는 `memory_order_consume`이 아직 있습니다.
+**무엇부터 바꿔야 할까요? 바꿀 필요는 있을까요?** 앞의 둘은 한 줄만 고치면 되고, 셋째는 자료 구조와 읽는 쪽까지 바꿔야 합니다. 이 글은 셋을 같은 조건에서 재고, 자기 프로그램의 숫자를 넣어 결정하는 계산으로 끝냅니다.
 
-| memory_order | 보장 ([atomics.order]p1) |
-|---|---|
-| relaxed | 순서를 정하지 않음. 그 객체에 대한 원자성만 |
-| acquire | load가 acquire 연산이 됨 |
-| release | store가 release 연산이 됨 |
-| acq_rel | RMW가 둘 다 |
-| seq_cst | 위에 더해 모든 seq_cst 연산이 하나의 전체 순서 S를 이룸(p4) |
+## 한 줄 고치면 명령이 바뀌나
 
-### AArch64에서 무엇으로 컴파일되나
-
-아래 명령 매핑은 특정 compiler·옵션의 결과입니다. 예를 들어 Apple clang에서는 기본 CPU 설정의 확장이 남을 수 있어 `-march`만으로 baseline LL/SC를 얻는다고 가정하지 않고 `-mcpu=generic`과 생성 코드를 함께 확인합니다.
-
-연산 하나에 함수 하나씩 만들어 Debian 13 arm64 guest의 g++ 14.2.0으로 네 가지 `-march`에 대해 컴파일했습니다. 아래 표는 주소 계산(`adrp`/`add`)과 `ret`을 뺀 명령입니다.
+order를 바꿔서 빨라지려면 우선 CPU가 실행하는 명령이 달라져야 합니다. 연산마다 함수를 하나씩 만들어 확인합니다.
 
 ```cpp
 // orders.cpp — one function per (operation, memory order)
@@ -53,254 +45,300 @@ void fence_seq_cst() { std::atomic_thread_fence(std::memory_order_seq_cst); }
 ```
 
 ```bash
-#!/bin/bash
-# print the memory-access instructions each function compiles to, per -march
-for m in "-march=armv8-a -mno-outline-atomics" "-march=armv8-a" "-march=armv8.1-a" "-march=armv8.3-a+rcpc"; do
-  echo "### g++ -std=c++17 -O2 $m -c orders.cpp"
-  g++ -std=c++17 -O2 $m -c orders.cpp -o o.o
-  objdump -d --no-show-raw-insn -C o.o | python3 -c '
-import re,sys
-cur=None; ins=[]
-def flush():
-    if cur: print(f"{cur:14s} " + "; ".join(ins))
-for l in sys.stdin:
-    m=re.match(r"^[0-9a-f]+ <(\w+)\(", l)
-    if m: flush(); cur=m.group(1); ins=[]; continue
-    p=l.split("\t")
-    if len(p)>=2 and cur:
-        op=" ".join(x.strip() for x in p[1:]).split("//")[0].strip()
-        if re.match(r"(adrp|nop|ret|stp|ldp|mov\s+x29|mov\s+x0, #0x1)\b",op) or re.match(r"add\s+x\d+, x\d+, #0x0$",op): continue
-        ins.append(re.sub(r"\s+"," ",op))
-flush()'
-done
+g++ -std=c++17 -O2 -march=armv8.1-a -c orders.cpp -o orders.o
+objdump -d --no-show-raw-insn -C orders.o
 ```
 
-```text
-$ g++ --version | head -1 && bash orders.sh
-g++ (Debian 14.2.0-19) 14.2.0
-### g++ -std=c++17 -O2 -march=armv8-a -mno-outline-atomics -c orders.cpp
-load_relaxed   ldr x0, [x0]
-load_acquire   ldar x0, [x0]
-load_seq_cst   ldar x0, [x0]
-store_relaxed  str x0, [x1]
-store_release  stlr x0, [x1]
-store_seq_cst  stlr x0, [x1]
-add_relaxed    ldxr x0, [x1]; add x2, x0, #0x1; stxr w3, x2, [x1]; cbnz w3, 68 <add_relaxed()+0x8>
-add_seq_cst    ldaxr x0, [x1]; add x2, x0, #0x1; stlxr w3, x2, [x1]; cbnz w3, 88 <add_seq_cst()+0x8>
-fence_seq_cst  dmb ish
-### g++ -std=c++17 -O2 -march=armv8-a -c orders.cpp
-load_relaxed   ldr x0, [x0]
-load_acquire   ldar x0, [x0]
-load_seq_cst   ldar x0, [x0]
-store_relaxed  str x0, [x1]
-store_release  stlr x0, [x1]
-store_seq_cst  stlr x0, [x1]
-add_relaxed    bl 0 <__aarch64_ldadd8_relax>
-add_seq_cst    bl 0 <__aarch64_ldadd8_acq_rel>
-fence_seq_cst  dmb ish
-### g++ -std=c++17 -O2 -march=armv8.1-a -c orders.cpp
-load_relaxed   ldr x0, [x0]
-load_acquire   ldar x0, [x0]
-load_seq_cst   ldar x0, [x0]
-store_relaxed  str x0, [x1]
-store_release  stlr x0, [x1]
-store_seq_cst  stlr x0, [x1]
-add_relaxed    ldadd x0, x0, [x1]
-add_seq_cst    ldaddal x0, x0, [x1]
-fence_seq_cst  dmb ish
-### g++ -std=c++17 -O2 -march=armv8.3-a+rcpc -c orders.cpp
-load_relaxed   ldr x0, [x0]
-load_acquire   ldapr x0, [x0]
-load_seq_cst   ldar x0, [x0]
-store_relaxed  str x0, [x1]
-store_release  stlr x0, [x1]
-store_seq_cst  stlr x0, [x1]
-add_relaxed    ldadd x0, x0, [x1]
-add_seq_cst    ldaddal x0, x0, [x1]
-fence_seq_cst  dmb ish
-```
+`-march`를 바꿔 가며 g++ 14.2.0(Debian 13 arm64)이 낸 명령을 모았습니다. 주소를 계산하는 명령은 뺐습니다. `rcpc`는 뒤에 설명할 `ldapr` 명령이 있는 CPU라는 표시입니다.
 
-읽을 점은 네 가지입니다.
+| 연산 | `armv8-a` | `armv8.1-a` | `armv8.3-a+rcpc` |
+|---|---|---|---|
+| load `relaxed` | `ldr` | `ldr` | `ldr` |
+| load `acquire` | `ldar` | `ldar` | `ldapr` |
+| load `seq_cst` | `ldar` | `ldar` | `ldar` |
+| store `relaxed` | `str` | `str` | `str` |
+| store `release` | `stlr` | `stlr` | `stlr` |
+| store `seq_cst` | `stlr` | `stlr` | `stlr` |
+| `fetch_add` `relaxed` | `ldxr`/`stxr` 반복 | `ldadd` | `ldadd` |
+| `fetch_add` `seq_cst` | `ldaxr`/`stlxr` 반복 | `ldaddal` | `ldaddal` |
+| fence `seq_cst` | `dmb ish` | `dmb ish` | `dmb ish` |
 
-- **seq_cst store는 `stlr` 하나입니다.** release store와 같은 명령이고, `dmb`가 붙지 않았습니다. seq_cst load도 `ldar`로 acquire load와 같습니다. 즉 GCC 14는 AArch64에서 seq_cst load/store를 별도 barrier 없이 이 두 명령으로 구현합니다. 실제로 [9-04](/blog/embedded/modern-recipes/part9-04-hazard-pointer)의 store buffering 실험(Apple clang 21, M2 Pro)에서 seq_cst 판은 500만 번 중 두 load가 함께 0을 본 적이 없었고, acquire load가 `ldapr`로 컴파일된 release/acquire 판은 4,986,231번 봤습니다.
-- **RCpc(`+rcpc`)가 있으면 acquire load만 `ldapr`로 바뀝니다.** seq_cst load는 여전히 `ldar`입니다. 이 표의 load 함수에서는 acquire와 seq_cst가 다른 명령으로 내려갑니다. 이 결과를 다른 연산·compiler·target까지 일반화하지 않습니다.
-- **`fetch_add`는 ARMv8.0에서 `ldxr`/`stxr` 재시도 루프, ARMv8.1에서 `ldadd`/`ldaddal` 한 명령입니다.**
-- **`-march=armv8-a`만 주면 GCC 14는 `__aarch64_ldadd8_relax` 같은 함수를 부릅니다.** GCC 14.2 문서는 `-moutline-atomics`가 "on by default"이고, 이 helper가 실행 시점에 LSE를 쓸 수 있는지 보고 아니면 load/store-exclusive를 쓴다고 적습니다. `-march=armv8.1-a`나 `+lse`를 주면 LSE 명령을 직접 씁니다([GCC 14.2.0 AArch64 옵션](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/AArch64-Options.html), `-moutline-atomics`).
+`armv8-a` 열은 `-mno-outline-atomics`를 함께 준 결과입니다. 표에서 셋을 읽습니다.
 
-## 코드 / 실제 사용 예
+- **`seq_cst` store를 `release`로 낮춰도 같은 `stlr`입니다.** 64비트 Arm에서 이 변경은 속도를 바꾸지 못합니다. load도 `ldapr`가 없는 CPU라면 `acquire`와 `seq_cst`가 같습니다. x86-64나 32비트 Arm은 다르므로 [PE 4-08의 표](/blog/embedded/performance-engineering/part4-08-memory-ordering)에서 확인합니다.
+- **`fetch_add`는 order마다 명령이 다릅니다.** 읽고 더해서 쓰는 과정을 하나로 묶는 연산이라, 바꿔 볼 만한 곳은 여기입니다.
+- **ARMv8.1에는 더하기 전용 명령이 있습니다.** 그 전 CPU는 읽은 뒤 아무도 건드리지 않았을 때만 쓰고, 실패하면 다시 돕니다. 이 방식을 LL/SC(Load-Linked/Store-Conditional), ARMv8.1의 새 명령들을 LSE(Large System Extensions)라고 합니다.
 
-### memory_order 사용
+`-march=armv8-a`만 주면 GCC 14는 `__aarch64_ldadd8_relax` 같은 함수를 부릅니다. 이 함수가 실행 중에 CPU를 보고 LSE와 LL/SC 가운데 하나를 고릅니다([`-moutline-atomics`](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/AArch64-Options.html), 기본으로 켜짐). 여러 CPU에서 돌 바이너리라면 그대로 두고, CPU가 정해진 제품이면 `-mcpu=`에 그 이름을 줍니다.
 
-다른 스레드에 데이터를 넘기는 표준 패턴은 데이터를 쓴 뒤 flag를 release로 세우고, 받는 쪽은 flag를 acquire로 본 뒤 데이터를 읽는 것입니다.
+## 카운터 하나에 얼마를 더 내나
+
+명령이 다르다고 걸리는 시간이 꼭 달라지지는 않습니다. 이제 시간을 잽니다. 흔한 시험은 `fetch_add`만 계속 도는 반복문인데, 실제 프로그램은 패킷을 처리하다가 한 번씩 올립니다. 그래서 **카운터를 올리는 사이의 일**을 0에서 약 1 µs까지 바꿔 가며, 카운터가 없을 때보다 늘어난 시간을 봅니다.
+
+비교하는 것은 셋입니다. 함께 쓰는 카운터를 `relaxed`로, `seq_cst`로, 그리고 스레드마다 따로 둔 카운터로 올립니다.
+
+<details>
+<summary>cost.cpp — 측정 프로그램 전체</summary>
 
 ```cpp
-std::atomic<bool> ready{false};
-std::atomic<int>  data{0};
-
-/* producer */
-data.store(42, std::memory_order_relaxed);
-ready.store(true, std::memory_order_release);
-
-/* consumer */
-while (!ready.load(std::memory_order_acquire)) {}
-int v = data.load(std::memory_order_relaxed);   /* v == 42 */
-```
-
-Release store와 그 값을 읽은 acquire load가 synchronizes-with 관계를 만들어 `data` 쓰기가 읽기보다 happens-before가 됩니다. 이 패턴을 TSan으로 돌린 결과는 [9-02](/blog/embedded/modern-recipes/part9-02-wait-free)의 flag 예제에 있습니다. 위 baseline 컴파일에서는 `stlr`/`ldar`이고 RCpc target의 acquire load는 `ldapr`가 될 수 있습니다. 같은 명령으로 내려가더라도 언어 수준의 acquire/release와 seq_cst 보장이 같아지는 것은 아닙니다. Flag를 재사용한다면 payload 소유권을 돌려주는 별도 handshake도 필요합니다.
-
-### fetch_add — LSE vs LL/SC, 그리고 실제 비용
-
-같은 측정 프로그램을 LL/SC(`-march=armv8-a -mno-outline-atomics`)와 LSE(`-march=armv8.1-a`)로 각각 빌드해 같은 guest에서 두 번씩 돌렸습니다. 아래 로그는 기존 guest 실행 기록입니다. 앞부분은 한 스레드가 같은 연산을 2억 번 반복한 평균 처리 시간이고 단일 연산의 dependency latency나 WCET는 아닙니다. 뒷부분은 스레드 4개가 카운터를 올린 처리량입니다.
-
-```cpp
-// cost.cpp — single-thread cost per operation, and 4-thread contention on one counter
+// cost.cpp - what one more atomic count costs when threads share the counter
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
-#include <mutex>
+#include <ctime>
 #include <thread>
 #include <vector>
 
-std::atomic<long> a;
-constexpr long N = 200000000;
+using namespace std;
+constexpr auto RLX = memory_order_relaxed, SEQ = memory_order_seq_cst;
+constexpr int GOOD_ROUNDS = 201, MAX_ROUNDS = 40000;
 
-template <class F>
-void time_it(const char *name, F f)
+struct alignas(128) cell { atomic<long> v{0}; };   // 128 B: line size of the test Mac
+static cell total, shard[8];
+
+static double read_ns(clockid_t c)
 {
-    auto t0 = std::chrono::steady_clock::now();
-    for (long i = 0; i < N; i++) f(i);
-    std::chrono::duration<double, std::nano> d = std::chrono::steady_clock::now() - t0;
-    std::printf("  %-28s %6.2f ns/op\n", name, d.count() / N);
+    timespec t;
+    clock_gettime(c, &t);
+    return (double)t.tv_sec * 1e9 + (double)t.tv_nsec;
 }
 
-struct alignas(128) shard { std::atomic<long> v; };
+static uint32_t work(uint32_t s, int steps)     // private work: touches no shared memory
+{
+    for (int i = 0; i < steps; i++) s = s * 1664525u + 1013904223u;
+    return s;
+}
+
+// ns per loop, or -1 if a thread was taken off its core: then they did not really overlap
+template <class F> static double one_run(int threads, int steps, long loops, F count)
+{
+    atomic<int> ready{0};
+    atomic<bool> go{false};
+    vector<double> wall(threads), cpu(threads);
+    vector<thread> pool;
+    for (int t = 0; t < threads; t++)
+        pool.emplace_back([&, t] {
+            uint32_t s = (uint32_t)t;
+            ready++;
+            while (!go.load()) {}
+            double w = read_ns(CLOCK_MONOTONIC), c = read_ns(CLOCK_THREAD_CPUTIME_ID);
+            for (long i = 0; i < loops; i++) { s = work(s, steps); count(t); }
+            cpu[t] = read_ns(CLOCK_THREAD_CPUTIME_ID) - c;
+            wall[t] = read_ns(CLOCK_MONOTONIC) - w;
+            volatile uint32_t keep = s; (void)keep;
+        });
+    while (ready.load() != threads) this_thread::yield();
+    go = true;
+    for (auto &th : pool) th.join();
+    double sum = 0;
+    for (int t = 0; t < threads; t++) {
+        if (wall[t] - cpu[t] > 0.03 * wall[t]) return -1;
+        sum += wall[t];
+    }
+    return sum / threads / (double)loops;
+}
+
+enum { NONE, SHARED_RLX, SHARED_SEQ, OWN, KINDS };
+
+static double run_kind(int kind, int threads, int steps, long loops)
+{
+    switch (kind) {
+    case SHARED_RLX: return one_run(threads, steps, loops, [](int) { total.v.fetch_add(1, RLX); });
+    case SHARED_SEQ: return one_run(threads, steps, loops, [](int) { total.v.fetch_add(1, SEQ); });
+    case OWN:        return one_run(threads, steps, loops, [](int t) { shard[t].v.fetch_add(1, RLX); });
+    default:         return one_run(threads, steps, loops, [](int) { __asm__ volatile("" ::: "memory"); });
+    }
+}
+
+static double median(vector<double> v)
+{
+    nth_element(v.begin(), v.begin() + (long)v.size() / 2, v.end());
+    return v[v.size() / 2];
+}
 
 int main()
 {
-    long sink = 0;
-    std::printf("single thread, %ld ops each\n", N);
-    time_it("load relaxed",        [&](long) { sink += a.load(std::memory_order_relaxed); });
-    time_it("load acquire",        [&](long) { sink += a.load(std::memory_order_acquire); });
-    time_it("store relaxed",       [](long i) { a.store(i, std::memory_order_relaxed); });
-    time_it("store release",       [](long i) { a.store(i, std::memory_order_release); });
-    time_it("store seq_cst",       [](long i) { a.store(i, std::memory_order_seq_cst); });
-    time_it("fetch_add relaxed",   [](long) { a.fetch_add(1, std::memory_order_relaxed); });
-    time_it("fetch_add seq_cst",   [](long) { a.fetch_add(1, std::memory_order_seq_cst); });
-    time_it("fence seq_cst",       [](long) { std::atomic_thread_fence(std::memory_order_seq_cst); });
-
-    constexpr int T = 4;
-    constexpr long M = 20000000;
-    std::mutex mtx;
-    long plain = 0;
-    static shard shards[T];
-    auto run = [&](const char *name, auto body) {
-        std::vector<std::thread> th;
-        auto t0 = std::chrono::steady_clock::now();
-        for (int t = 0; t < T; t++) th.emplace_back([&, t] { for (long i = 0; i < M; i++) body(t); });
-        for (auto &x : th) x.join();
-        std::chrono::duration<double> d = std::chrono::steady_clock::now() - t0;
-        std::printf("  %-28s %7.1f M incs/s\n", name, T * M / d.count() / 1e6);
-    };
-    std::printf("%d threads x %ld increments\n", T, M);
-    a.store(0, std::memory_order_relaxed);
-    run("shared fetch_add relaxed", [](int) { a.fetch_add(1, std::memory_order_relaxed); });
-    run("std::mutex + plain ++", [&](int) { std::lock_guard<std::mutex> g(mtx); plain++; });
-    run("per-thread shard fetch_add", [](int t) { shards[t].v.fetch_add(1, std::memory_order_relaxed); });
-    long shard_total = 0;
-    for (auto &s : shards) shard_total += s.v.load(std::memory_order_relaxed);
-    const long expected = T * M;
-    std::printf("(sink %ld; shared %ld, mutex %ld, shards %ld, expected %ld)\n",
-                sink, a.load(), plain, shard_total, expected);
-    return a.load() != expected || plain != expected || shard_total != expected;
+    printf("threads  work ns   extra ns per count: shared relaxed  shared seq_cst  own counter\n");
+    for (int threads : {1, 2, 4})
+        for (int steps : {0, 100, 300, 1000}) {
+            long loops = 400000 / (steps + 10);         // well under one scheduler slice
+            vector<double> d[KINDS];
+            for (int r = 0; r < MAX_ROUNDS && (int)d[0].size() < GOOD_ROUNDS; r++) {
+                double ns[KINDS];
+                bool ok = true;                         // keep a round only if all four ran undisturbed
+                for (int k = 0; k < KINDS && ok; k++) ok = (ns[k] = run_kind(k, threads, steps, loops)) > 0;
+                if (!ok) continue;
+                for (int k = 0; k < KINDS; k++) d[k].push_back(k == NONE ? ns[k] : ns[k] - ns[NONE]);
+            }
+            if ((int)d[0].size() < GOOD_ROUNDS) { fputs("too few undisturbed rounds\n", stderr); return 1; }
+            printf("%7d %8.0f %35.1f %15.1f %12.1f\n", threads, median(d[NONE]),
+                   median(d[SHARED_RLX]), median(d[SHARED_SEQ]), median(d[OWN]));
+        }
+    return 0;
 }
 ```
 
+</details>
+
+네 가지를 붙여서 한 회로 재고, 어느 스레드든 도중에 코어에서 밀려났으면 그 회를 버립니다. 스레드가 쉬는 동안은 경합도 없어 값이 작게 나오기 때문입니다. 표의 값은 그렇게 남은 201회의 중앙값입니다.
+
 ```text
-# Debian 13 arm64 guest (QEMU -accel hvf, 6 vCPU, Apple M2 Pro host), g++ 14.2.0;  14:15:52 up  1:11,  2 users,  load average: 0.71, 0.66, 0.84
-$ ./cost_llsc   # built with -march=armv8-a -mno-outline-atomics, round 1
-single thread, 200000000 ops each
-  load relaxed                   0.31 ns/op
-  load acquire                   0.31 ns/op
-  store relaxed                  0.31 ns/op
-  store release                  0.31 ns/op
-  store seq_cst                  0.31 ns/op
-  fetch_add relaxed              2.17 ns/op
-  fetch_add seq_cst              4.64 ns/op
-  fence seq_cst                  0.32 ns/op
-4 threads x 20000000 increments
-  shared fetch_add relaxed       118.0 M incs/s
-  std::mutex + plain ++           35.0 M incs/s
-  per-thread shard fetch_add    1819.5 M incs/s
-(sink 0)
-$ ./cost_llsc   # built with -march=armv8-a -mno-outline-atomics, round 2
-single thread, 200000000 ops each
-  load relaxed                   0.31 ns/op
-  load acquire                   0.31 ns/op
-  store relaxed                  0.33 ns/op
-  store release                  0.31 ns/op
-  store seq_cst                  0.31 ns/op
-  fetch_add relaxed              2.11 ns/op
-  fetch_add seq_cst              4.65 ns/op
-  fence seq_cst                  0.32 ns/op
-4 threads x 20000000 increments
-  shared fetch_add relaxed       214.3 M incs/s
-  std::mutex + plain ++           35.8 M incs/s
-  per-thread shard fetch_add    1830.4 M incs/s
-(sink 0)
-$ ./cost_lse   # built with -march=armv8.1-a, round 1
-single thread, 200000000 ops each
-  load relaxed                   0.31 ns/op
-  load acquire                   0.31 ns/op
-  store relaxed                  0.31 ns/op
-  store release                  0.31 ns/op
-  store seq_cst                  0.31 ns/op
-  fetch_add relaxed              2.10 ns/op
-  fetch_add seq_cst              4.09 ns/op
-  fence seq_cst                  0.31 ns/op
-4 threads x 20000000 increments
-  shared fetch_add relaxed        70.7 M incs/s
-  std::mutex + plain ++           28.7 M incs/s
-  per-thread shard fetch_add    1867.4 M incs/s
-(sink 0)
-$ ./cost_lse   # built with -march=armv8.1-a, round 2
-single thread, 200000000 ops each
-  load relaxed                   0.31 ns/op
-  load acquire                   0.30 ns/op
-  store relaxed                  0.30 ns/op
-  store release                  0.30 ns/op
-  store seq_cst                  0.30 ns/op
-  fetch_add relaxed              2.05 ns/op
-  fetch_add seq_cst              3.99 ns/op
-  fence seq_cst                  0.31 ns/op
-4 threads x 20000000 increments
-  shared fetch_add relaxed        82.0 M incs/s
-  std::mutex + plain ++           30.1 M incs/s
-  per-thread shard fetch_add    1888.5 M incs/s
-(sink 0)
+$ clang++ -std=c++17 -O2 -mcpu=generic -march=armv8-a cost.cpp -o cost-llsc && ./cost-llsc
+threads  work ns   extra ns per count: shared relaxed  shared seq_cst  own counter
+      1        0                                 1.7             4.2          1.9
+      1       98                                 0.0             0.0          0.0
+      1      295                                 0.0             0.0          0.0
+      1      982                                 0.0             0.0          0.0
+      2        1                                 6.1            13.6          1.8
+      2       99                                62.3            61.7          0.0
+      2      295                                67.4            51.9          0.0
+      2      975                                70.7            55.6          0.0
+      4        0                                22.5            53.9          1.9
+      4       99                               145.4           148.1          0.1
+      4      297                               164.9           167.8          0.2
+      4      990                                80.2            79.5          0.0
 ```
 
-결과는 흔한 조언과 다른 곳이 많습니다.
+Apple M2 Pro(macOS 27.2.1, Apple clang 21.0.0)에서 LL/SC로 빌드한 두 번째 실행입니다. `-march=armv8.1-a`로 바꾼 LSE판까지 두 번씩 돌려, 스레드 네 개의 범위를 모았습니다. 단위는 ns입니다. 스레드가 둘일 때는 사이에 일이 있는 줄이 3~84 ns로 크게 흔들려 비교에서 뺐습니다.
 
-- **경합 없는 한 스레드에서 load·store는 memory order와 상관없이 약 0.3 ns였습니다.** `seq_cst` store도 `stlr`이므로 release store와 같았고, 루프 안의 `dmb ish`(fence seq_cst)도 약 0.3 ns였습니다. "seq_cst는 DMB 때문에 비싸다"는 이 측정에서는 나타나지 않았습니다.
-- **`fetch_add`는 relaxed 약 2.1 ns, seq_cst 약 4.0~4.7 ns였습니다.** RMW부터는 memory order가 비용에 보입니다.
-- **스레드 4개가 공유 카운터 하나를 올리면 LL/SC 판이 118~214, LSE 판이 71~82 M incs/s였습니다.** 이 guest에서는 LSE가 경합 상황에서 오히려 느렸습니다. "LSE가 contention에 강하다"는 이 측정으로는 뒷받침되지 않습니다.
-- **스레드마다 자기 shard를 올리면 1,820~1,890 M incs/s로, 공유 카운터보다 열 배 이상 빨랐습니다.** `std::mutex`는 29~36 M incs/s였습니다. 이 workload에서는 cache line 공유를 줄인 판의 처리량 차이가 컸습니다. Order·명령 선택의 비용이 없다는 뜻은 아닙니다.
+스레드를 어느 코어에 둘지, 다른 프로그램이 얼마나 도는지는 고정하지 않았습니다. 그래서 두 번의 범위가 좁아도 빌드끼리의 차이를 명령의 차이로 읽지 않습니다.
 
-이 숫자는 hvf 가상 머신 안의 기존 값입니다. Counter 초기화와 종료 검사를 보완한 코드로 이번 검토에서 재측정한 성능 수치는 아닙니다. CPU affinity·P/E core 배치·주파수·동시 host 부하를 고정하지 않았으므로 LSE와 LL/SC의 원인별 비용을 분리한 실험도 아닙니다. 반복 처리 시간에는 loop·clock·thread 시작과 join 비용이 섞이며, `dmb`의 비용은 앞선 memory 작업과 경합에 달립니다. 실제 보드에서 생성 코드와 workload를 함께 확인해야 합니다.
+| 사이의 일 | LL/SC `relaxed` | LL/SC `seq_cst` | LSE `relaxed` | LSE `seq_cst` | 따로 둔 카운터 |
+|---:|---:|---:|---:|---:|---:|
+| 없음 | 23 | 54 | 37~40 | 71~72 | 2 |
+| 약 100 ns | 144~145 | 143~148 | 145~146 | 109~132 | 0 |
+| 약 300 ns | 163~165 | 164~168 | 73 | 74~76 | 0 |
+| 약 1 µs | 80~81 | 78~80 | 75~76 | 76~77 | 0 |
 
-### 컴파일러 옵션
+처음의 조언 셋에 답이 나옵니다.
 
-대상 CPU가 LSE를 확실히 지원하면 `-march=armv8.1-a`(또는 `+lse`, 해당 CPU의 `-mcpu=`)로 LSE를 직접 쓰고, 여러 CPU에서 같은 바이너리를 돌려야 하면 GCC 기본값인 `-moutline-atomics`가 실행 시점에 고릅니다. 위 표에서 `-march=armv8-a`의 `bl __aarch64_ldadd8_relax`가 그 경로입니다. 함수 호출이 하나 더 들어가므로, 경합 없는 hot loop라면 그 호출 비용도 재 봅니다.
+**`relaxed`로 바꾸면 빨라지나?** 빈 반복문에서는 두 배쯤 빨라집니다. 사이에 일이 있으면 차이가 거의 사라집니다. "`seq_cst`는 두 배 비싸다"는 측정은 카운터만 올리는 프로그램의 이야기입니다.
 
-```bash
-g++ -O2 -march=armv8.1-a main.cpp                       # LSE instructions inline
-g++ -O2 -march=armv8-a main.cpp                         # GCC default: -moutline-atomics helpers
-g++ -O2 -march=armv8-a -mno-outline-atomics main.cpp    # LL/SC loops only
+**LSE로 바꾸면 빨라지나?** 약 300 ns에서는 절반이고, 빈 반복문에서는 오히려 느리고, 나머지는 비슷합니다. 어느 쪽이 낫다고 미리 말할 수 없습니다.
+
+**나누면 빨라지나?** 모든 줄에서 그렇습니다. 사이에 일이 있으면 따로 둔 카운터의 비용은 측정에 잡히지 않을 만큼 작습니다.
+
+약 1 µs에서 비용이 다시 80 ns 안팎으로 줄어든 이유는 이 측정만으로 알 수 없습니다. 그래서 간격이 길어지면 얼마나 줄어드는지 어림하지 않고, 뒤의 계산에는 가장 나쁜 값을 씁니다.
+
+한 스레드만 쓸 때도 비용은 0에 가깝습니다. 그러니 이 CPU에서 **비싼 것은 atomic 명령이 아니라 함께 쓰는 일입니다.**
+
+### 왜 빈 반복문이 더 싸게 나오나
+
+이상한 점이 하나 있습니다. 쉬지 않고 두드릴 때보다 드물게 올릴 때 한 번의 비용이 더 큽니다. 코어가 카운터를 올리려면 카운터가 든 cache line을 자기 캐시로 가져와 혼자 가져야 합니다. 시간이 드는 것은 이 이동입니다.
+
+![빈 반복문에서는 코어 A가 cache line을 받아 카운터를 여러 번 올린 뒤 코어 B로 넘긴다. 카운터를 올리는 사이에 패킷 처리가 있으면 한 번 올릴 때마다 line이 두 코어 사이를 오간다](/images/blog/modern-recipes/diagrams/part9-06-line-moves.svg)
+
+`fetch_add`가 돌려준 값이 자기가 마지막으로 받은 값보다 정확히 1 크면, 그 사이에 다른 스레드가 끼어들지 않은 것입니다. 네 스레드로 세어 보니 빈 반복문에서는 84~90%가 그랬고, 사이에 약 100 ns의 일이 있으면 4~11%였습니다. 빈 반복문은 이동 한 번의 비용을 여러 번으로 나눠 내므로 싸 보입니다.
+
+<details>
+<summary>streak.cpp — 끼어든 스레드가 있었는지 세는 프로그램</summary>
+
+```cpp title="streak.cpp"
+// streak.cpp - how often a thread gets the counter twice in a row
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+alignas(128) std::atomic<long> total;
+alignas(128) std::atomic<long> own;
+std::atomic<bool> go;
+
+int main()
+{
+    for (int steps : {0, 100, 1000}) {
+        total = 0; own = 0; go = false;
+        long loops = 20000000 / (steps / 4 + 1);
+        std::vector<std::thread> pool;
+        for (int t = 0; t < 4; t++)
+            pool.emplace_back([&, t, steps, loops] {
+                uint32_t s = (uint32_t)t;
+                long last = -2, hits = 0;
+                while (!go) {}
+                for (long i = 0; i < loops; i++) {
+                    for (int k = 0; k < steps; k++) s = s * 1664525u + 1013904223u;
+                    long v = total.fetch_add(1, std::memory_order_relaxed);
+                    hits += v == last + 1;
+                    last = v;
+                }
+                own += hits;
+                volatile uint32_t keep = s; (void)keep;
+            });
+        go = true;
+        for (auto &th : pool) th.join();
+        printf("steps %d: nobody in between %.0f %%\n", steps, 100.0 * own / total);
+    }
+}
 ```
 
-### Spin loop의 hot read
+</details>
 
-다른 스레드를 기다리며 flag를 계속 읽는 spin loop가 *같은 cache line에 쓰는 다른 스레드*를 얼마나 늦추는지 Mac에서 쟀습니다. Writer는 2억 번 store하고, spinner는 (1) 없음, (2) writer와 같은 line의 flag를 계속 읽음, (3) 같은 line을 읽되 매번 `yield`, (4) 다른 line의 flag를 읽음, 네 경우입니다.
+그래서 카운터만 올리는 벤치마크로는 실제 프로그램의 손해를 알 수 없습니다. 사이의 일까지 넣고 재야 합니다.
+
+## 바꿀지 계산으로 정하기
+
+스레드 하나가 카운터를 올리는 간격을 W, 공유해서 더 내는 시간을 C라고 하면, 처리량에서 잃는 몫은 C ÷ (W + C)입니다. 표의 가장 나쁜 값 168 ns를 넣은 계산입니다.
+
+| 스레드마다 올리는 간격 W | 잃는 몫 | 판단 |
+|---:|---:|---|
+| 100 ns (초당 1,000만 번) | 63% | 나눈다 |
+| 1 µs (초당 100만 번) | 14% | 재 보고 나눈다 |
+| 10 µs (초당 10만 번) | 1.7% | 그대로 둔다 |
+| 1 ms (초당 천 번) | 0.02% | 그대로 둔다 |
+
+간격은 처리량으로 구합니다. 스레드 네 개가 초당 40만 패킷을 처리하면 스레드마다 초당 10만 번, 간격은 10 µs입니다. 공유 카운터를 넣은 채 잰 간격에는 C가 이미 들어 있으므로 C ÷ (잰 간격)으로 계산합니다. 간격이 C보다 훨씬 길면 두 계산이 거의 같습니다. 300 ns처럼 짧으면 36%와 56%로 갈립니다.
+
+패킷마다 카운터를 세 개 올리면 C도 세 번 냅니다. 이때는 셋을 한 line에 모으면 이동이 줄 수 있으므로 그 모양대로 다시 잽니다.
+
+C는 CPU와 스레드 수에 따라 달라지므로 168 ns를 보드에 그대로 쓰지 않습니다. `cost.cpp`를 대상에서 돌립니다. Linux에서는 `g++ -std=c++17 -O2 -pthread`로 빌드하고, `{1, 2, 4}`를 제품의 스레드 수로, 128을 대상의 cache line 크기에 맞게 바꿉니다. 크기를 찾는 법은 [9-09](/blog/embedded/modern-recipes/part9-09-false-sharing#몇-바이트를-띄우나)에 있습니다. 스레드가 여덟보다 많으면 `shard[8]`의 8도 함께 늘립니다. `too few undisturbed rounds`가 나오면 스레드가 코어보다 많거나 다른 프로그램이 코어를 쓰고 있는 것입니다. 값은 중앙값이므로 마감 시간이 있는 코드의 최악값으로 쓰지 않습니다.
+
+나누기로 했다면 방법은 [9-09](/blog/embedded/modern-recipes/part9-09-false-sharing#카운터를-둘-곳-고르기)에 있습니다. 스레드마다 지역 변수로 세다가 가끔 자기 칸에 내보내는 방법까지 비교합니다. 합계를 읽는 쪽은 칸을 모두 더해야 하고, 더하는 동안에도 값이 올라가므로 정확한 한 순간의 값은 아닙니다. 한도를 정확히 지켜야 하는 카운터라면 나눌 수 없습니다.
+
+## order는 속도가 아니라 뜻으로 고른다
+
+패킷 카운터에는 그래도 `relaxed`를 씁니다. 빨라서가 아니라, 이 값으로 다른 데이터의 준비를 알리지 않는다는 뜻이 코드에 드러나기 때문입니다. 반대로 속도를 기대하고 아무 데나 `relaxed`를 넣으면 버그가 됩니다.
+
+```cpp
+// OK: nothing else depends on this counter
+packets.fetch_add(1, std::memory_order_relaxed);
+
+// Bad: the reader may see ready == true and still read old data
+result = compute();
+ready.store(true, std::memory_order_relaxed);
+
+// Good: whoever sees true with an acquire load also sees result
+result = compute();
+ready.store(true, std::memory_order_release);
+```
+
+| 값의 쓰임 | order |
+|---|---|
+| 통계. 다른 데이터와 상관없음 | `relaxed` |
+| 데이터를 넘기는 표시 | 쓰는 쪽 `release`, 읽는 쪽 `acquire` |
+| 두 스레드가 자기 표시를 쓰고 상대 표시를 읽음 | `seq_cst` |
+
+둘째 줄을 `relaxed`로 잘못 써서 검사 도구에 걸린 예는 [9-05](/blog/embedded/modern-recipes/part9-05-cas-patterns)에 있습니다. 셋째 줄은 `release`와 `acquire`로 부족합니다. [9-04의 실험](/blog/embedded/modern-recipes/part9-04-hazard-pointer#왜-releaseacquire로는-부족한가)에서 두 스레드가 모두 상대의 표시를 못 본 일이 500만 번 중 498만 번 넘게 나왔습니다. 헷갈리면 기본값인 `seq_cst`로 둡니다. 앞의 표처럼 64비트 Arm의 store에서는 `release`와 같은 명령입니다.
+
+`volatile`은 이 표에 없습니다. 컴파일러가 읽기와 쓰기를 없애지 못하게 할 뿐이고, `volatile long packets; packets++;`는 두 스레드가 동시에 올리면 하나를 잃습니다.
+
+## 읽으며 기다리는 스레드도 line을 가져간다
+
+쓰는 스레드가 하나뿐이어도 다른 스레드가 같은 line을 계속 읽으면 느려집니다. 상태 표시를 카운터 옆에 두고 `while`로 기다리는 코드가 그렇습니다. 한 스레드가 2억 번 store하는 동안 다른 스레드가 무엇을 읽는지만 바꿨습니다. 같은 Mac에서 세 번 잰 범위입니다.
+
+| 기다리는 스레드 | store 한 번 |
+|---|---:|
+| 없음 | 0.30 ns |
+| 같은 line의 표시를 계속 읽음 | 0.51~0.55 ns |
+| 같은 line을 읽되 매번 `yield` 명령 | 0.51~0.56 ns |
+| 다른 line의 표시를 계속 읽음 | 0.30~0.31 ns |
+
+`yield`를 넣어도 나아지지 않았고, 표시를 다른 line으로 옮기자 원래대로 돌아왔습니다. 여기서도 고칠 것은 명령이 아니라 자리입니다. 기다림이 길다면 읽지 않고 잠드는 편이 낫습니다. 그 선택은 [9-07](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex)이 다룹니다.
+
+<details>
+<summary>spin.cpp — 측정 프로그램</summary>
 
 ```cpp
 // spin.cpp — how a spinning reader slows a writer that stores to the same cache line
@@ -339,134 +377,39 @@ int main(int argc, char **argv)
 }
 ```
 
-```text
-host: Apple M2 Pro (8P+4E), macOS 27.2.1, Apple clang 21.0.0
-$ clang++ -std=c++17 -O2 spin.cpp -o spin
-spinner=none      writer 0.30 ns per store
-spinner=hot       writer 0.55 ns per store
-spinner=yield     writer 0.51 ns per store
-spinner=otherline writer 0.30 ns per store
-spinner=none      writer 0.30 ns per store
-spinner=hot       writer 0.51 ns per store
-spinner=yield     writer 0.56 ns per store
-spinner=otherline writer 0.30 ns per store
-spinner=none      writer 0.30 ns per store
-spinner=hot       writer 0.54 ns per store
-spinner=yield     writer 0.53 ns per store
-spinner=otherline writer 0.31 ns per store
-```
-
-같은 line을 읽는 spinner가 있으면 writer의 store 한 번이 약 0.30 ns에서 0.51~0.56 ns로 늘었습니다. 이 로그에서는 `yield`의 개선이 일관되지 않았고, spinner가 다른 line을 읽는 판은 baseline과 비슷했습니다. Spinner가 실제로 읽기 loop에 진입했다는 시작 handshake나 core affinity가 없으므로 겹쳐 실행된 시간과 배치를 통제한 실험은 아닙니다. 이 Mac에서 효과가 있었던 처방은 `yield`가 아니라 *기다리는 flag를 남이 자주 쓰는 데이터와 다른 cache line에 두는 것*이었습니다. Cache line 배치는 [9-09](/blog/embedded/modern-recipes/part9-09-false-sharing)에서 더 다룹니다.
-
-### Per-CPU counter (sharding)
-
-위 `cost.cpp`의 `shard` 배열이 그 형태입니다. 각 shard를 이 예가 선택한 128 B 경계로 정렬해 스레드마다 다른 line을 쓰게 하고, 합계가 필요할 때만 모두 읽어 더합니다. 측정에서 공유 카운터보다 열 배 넘게 빨랐습니다. 합계는 다른 스레드가 올리는 중에 읽으면 그 순간의 근삿값입니다.
-
-### relaxed counter의 함정
-
-```cpp
-/* OK: a statistics counter that nothing else depends on */
-total.fetch_add(1, std::memory_order_relaxed);
-
-/* NOT OK: a flag that tells another thread "data is ready" */
-ready.store(true, std::memory_order_relaxed);    /* reader may see the flag but stale data */
-```
-
-Relaxed는 그 객체에 대한 원자성만 주고 다른 메모리와의 순서는 정하지 않습니다([atomics.order]p1.1). 데이터를 넘기는 flag라면 release/acquire가 필요하고, relaxed로 둔 CAS가 실제로 TSan race를 낸 실행은 [9-05](/blog/embedded/modern-recipes/part9-05-cas-patterns)에 있습니다.
-
-### Atomic 크기와 lock-freedom
-
-어떤 atomic이 lock-free인지는 대상 ISA뿐 아니라 정렬·compiler·ABI·runtime 구현에 달립니다. `arm-none-eabi-gcc` 16.2.0에서 `__atomic_always_lock_free(N, 0)`을 컴파일 시점에 계산하게 하고 어셈블리의 상수를 읽었습니다.
-
 ```bash
-#!/bin/bash
-# evaluate the builtin at compile time and read the constants from the assembly
-for t in "-mthumb -mcpu=cortex-m0plus" "-mthumb -mcpu=cortex-m3" "-mthumb -mcpu=cortex-m4" "-march=armv7-a"; do
-  printf 'int lf4 = __atomic_always_lock_free(4, 0);\nint lf8 = __atomic_always_lock_free(8, 0);\n' > lf_const.c
-  v=$(arm-none-eabi-gcc -O2 $t -S lf_const.c -o - | awk '/^lf4:/{getline; a=($1==".word")?$2:0} /^lf8:/{getline; b=($1==".word")?$2:0} END{print "4-byte=" (a==""?0:a) "  8-byte=" (b==""?0:b)}')
-  echo "arm-none-eabi-gcc $t: $v"
-done
+clang++ -std=c++17 -O2 spin.cpp -o spin
+for m in none hot yield otherline; do ./spin $m; done
 ```
 
-```text
-arm-none-eabi-gcc -mthumb -mcpu=cortex-m0plus: 4-byte=0  8-byte=0
-arm-none-eabi-gcc -mthumb -mcpu=cortex-m3: 4-byte=1  8-byte=0
-arm-none-eabi-gcc -mthumb -mcpu=cortex-m4: 4-byte=1  8-byte=0
-arm-none-eabi-gcc -march=armv7-a: 4-byte=1  8-byte=1
-```
+</details>
 
-이 compile-time 결과는 해당 compiler 옵션에서의 보장 여부입니다. [`__atomic_always_lock_free`](https://gcc.gnu.org/onlinedocs/gcc/_005f_005fatomic-Builtins.html)가 0이라는 것은 항상 lock-free라고 정적으로 보장할 수 없다는 뜻입니다. 특정 객체의 모든 load/store가 반드시 lock을 쓴다는 판정은 아닙니다. 예를 들어 이 toolchain의 Cortex-M0+ 32비트 load/store는 일반 명령이지만 RMW는 helper를 호출할 수 있습니다. 실제 객체의 `is_lock_free()`, 연산별 생성 코드와 최종 링크를 확인합니다. Helper 호출 자체만으로 내부에 lock이 있다고 단정하지 않으며, lock-free여도 wait-free나 시간 상한은 별도 분석입니다. 16바이트 atomic도 같은 AArch64 위에서 컴파일러에 따라 달랐습니다([9-05](/blog/embedded/modern-recipes/part9-05-cas-patterns)의 tagged pointer).
+## Cortex-M에서는 질문이 다르다
 
-## 측정 / 성능 비교
+코어가 하나인 MCU에는 line을 빼앗아 갈 다른 코어가 없습니다. 거기서는 비용보다 **그 연산이 이 코어에 있는지**를 먼저 봅니다. `arm-none-eabi-gcc` 16.2.0에서 `relaxed`로 빌드한 결과입니다.
 
-위 두 측정을 한 표로 모았습니다.
+| 연산 | Cortex-M0+ | Cortex-M4, M7, M33 |
+|---|---|---|
+| 32비트 load | `ldr` | `ldr` |
+| 32비트 `fetch_add` | `__atomic_fetch_add_4` 호출 | `ldrex`/`strex` 반복 |
+| 64비트 load | `__atomic_load_8` 호출 | `__atomic_load_8` 호출 |
+| 64비트 `fetch_add` | `__atomic_fetch_add_8` 호출 | `__atomic_fetch_add_8` 호출 |
 
-| 항목 | 측정값 | 환경 |
-| --- | --- | --- |
-| load / store (relaxed·acquire·release·seq_cst) | 약 0.30~0.33 ns | guest, 단일 스레드 반복 |
-| `atomic_thread_fence(seq_cst)` (`dmb ish`) | 약 0.31~0.32 ns | 같음 |
-| `fetch_add` relaxed / seq_cst | 약 2.1 / 4.0~4.7 ns | 같음, LL/SC·LSE 비슷 |
-| 4스레드 공유 `fetch_add` | LL/SC 118~214, LSE 71~82 M/s | guest, 6 vCPU |
-| 4스레드 `std::mutex` | 29~36 M/s | 같음 |
-| 4스레드 shard | 1,820~1,890 M/s | 같음 |
-| 같은 line을 hot spin할 때 writer store | 0.30 → 0.51~0.56 ns | Mac, `yield`도 같음 |
-
-guest는 Debian 13 arm64(QEMU `-accel hvf`, vCPU 6개, Apple M2 Pro host)와 g++ 14.2.0, Mac은 Apple M2 Pro와 Apple clang 21.0.0입니다.
-
-## 자주 보는 함정
-
-> ⚠️ "기본값 seq_cst는 가장 비싸다"고 단정
-
-```cpp
-std::atomic<int> a;
-a.store(1);    /* seq_cst: on AArch64 this was the same stlr as a release store */
-```
-
-AArch64에서는 seq_cst load/store가 acquire/release와 같은 명령이었습니다. RMW에서는 seq_cst가 약 2배였습니다. 약한 order를 고르는 이유는 비용보다 *의도를 드러내는 것*이고, 약하게 바꿀 때는 그 order로 충분한지를 먼저 확인합니다.
-
-> ⚠️ `volatile`로 동기화
-
-```cpp
-volatile int flag;    /* not atomic, no happens-before */
-```
-
-`volatile`은 atomic이 아니므로, 서로 다른 스레드의 충돌 접근 중 하나가 write이고 happens-before가 없으면 data race이고(N1570 5.1.2.4p25), [9-01](/blog/embedded/modern-recipes/part9-01-lock-free-ring)의 실행에서는 실제로 틀린 바이트를 읽었습니다.
-
-> ⚠️ 32비트 MCU에서 64비트 atomic
-
-```cpp
-std::atomic<int64_t> x;   /* Cortex-M3/M4: not always lock-free, becomes a library call */
-```
-
-위 표처럼 M3·M4에서 8바이트는 lock-free가 아니었습니다. ISR과 공유한다면 해당 연산의 구현이 ISR에서 안전한지도 확인해야 합니다. 두 32비트 atomic으로 나누기만 하면 한 시점의 64비트 snapshot이 보장되지 않습니다. [9-02](/blog/embedded/modern-recipes/part9-02-wait-free)의 sequence 검증처럼 일관성 계약이 필요하고, 높은 우선순위 reader가 writer를 선점한 채 무한 재시도하지 않도록 해야 합니다.
-
-> ⚠️ `yield`를 넣었으니 spin이 무해하다고 믿음
-
-```cpp
-while (locked.load(std::memory_order_relaxed)) __asm__ volatile("yield");   /* still reads the line */
-```
-
-위 측정에서 `yield`는 같은 line을 쓰는 writer를 늦추는 정도를 줄이지 못했습니다. 기다리는 변수를 다른 line에 두는 것이 효과가 있었습니다.
-
-> ⚠️ "LSE면 경합에 강하다"고 가정
-
-이 guest에서는 4스레드 공유 카운터에서 LSE 판이 LL/SC 판보다 느렸습니다. 이 결과만으로 명령 선택이 경합 비용에 영향을 주지 않는다고 할 수는 없습니다. Shard로 분리할 수 있는 통계인지, 전역 순서나 즉시 합계가 필요한 값인지 먼저 판단합니다.
+호출이라고 적힌 칸은 링크할 때 ``undefined reference to `__atomic_fetch_add_8'``로 드러날 수 있습니다. 링크 옵션을 더해 없애기 전에 그 함수가 안에서 무엇을 하는지 봅니다. 잠금을 쓰는 구현이면, 잠금을 쥔 태스크를 끊고 들어온 인터럽트 핸들러가 같은 함수를 부를 때 풀리지 않는 잠금을 기다리게 됩니다. 인터럽트를 잠깐 막고 읽거나, 하위 32비트만 세고 태스크에서 넘침을 더하는 편이 분명합니다. 코드별 명령은 [9-02](/blog/embedded/modern-recipes/part9-02-wait-free#cortex-m-single-word-atomic)에 있습니다.
 
 ## 정리
 
-- AArch64에서 seq_cst load/store는 `ldar`/`stlr`로 acquire/release와 같은 명령이었고, RCpc가 있으면 acquire load만 `ldapr`로 바뀌었습니다.
-- `fetch_add`는 ARMv8.0에서 LL/SC 루프, ARMv8.1에서 `ldadd`이고, GCC 14의 `-march=armv8-a` 기본값은 실행 시점에 고르는 helper 호출입니다.
-- 기존 guest에서 반복 처리 시간은 load·store·fence 약 0.3 ns/op, fetch_add 약 2~4.7 ns/op였습니다. Primitive의 단일 latency·WCET·다른 target의 비용을 뜻하지 않습니다.
-- 비용을 좌우한 것은 cache line 공유였습니다. 공유 카운터는 shard보다 열 배 넘게 느렸고, 같은 line을 hot spin하면 writer가 1.7배쯤 느려졌습니다.
-- `yield`와 LSE는 이 측정에서 경합 비용을 줄이지 못했습니다.
-- Compile-time lock-free 보장과 연산별 구현을 구분하고, ISR에서는 실제 helper·정렬·최종 링크·응답 시간 계약까지 확인합니다.
+1. 스레드마다 카운터를 올리는 간격 W를 구합니다.
+2. 대상에서 `cost.cpp`로 C를 재고 C ÷ (W + C)를 계산합니다. 카운터를 넣은 채 잰 간격이면 C ÷ 간격입니다.
+3. 무시할 만하면 카운터 하나에 `relaxed`로 두고, 크면 스레드마다 나눕니다.
+4. order는 뜻에 맞게 고릅니다. 컴파일 옵션과 order를 바꿔 빨라졌다는 결과는 사이의 일까지 넣고 다시 잽니다.
 
-다음 편은 [9-07: Spinlock vs Mutex](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex)입니다.
+## 다음 편
+
+[9-07: Spinlock vs Mutex](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex)에서는 값이 둘이라 atomic 하나로 끝나지 않을 때 어떤 잠금을 쓸지 고릅니다.
 
 ## 관련 항목
 
-- [9-05: CAS 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns)
-- [9-07: Spinlock vs Mutex](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex)
-- [9-09: False sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing)
-- [PE 4-08: Memory Ordering](/blog/embedded/performance-engineering/part4-08-memory-ordering)
-- [PE 4-09: Cache Coherency](/blog/embedded/performance-engineering/part4-09-cache-coherency)
+- [9-05: CAS 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns) — 더하기가 아닌 갱신을 atomic으로 만드는 법
+- [9-09: False sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing) — 나눈 카운터를 어디에 두어야 하는가
+- [PE 4-08: Memory Ordering](/blog/embedded/performance-engineering/part4-08-memory-ordering) — x86-64와 32비트 Arm에서 order마다 나오는 명령
