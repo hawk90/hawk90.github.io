@@ -287,7 +287,7 @@ sync와 unmap은 장치를 멈추지 않습니다. 전송이 끝났다는 사실
 
 `dma_alloc_coherent()`로 받은 메모리에서는 sync가 필요 없습니다. 대신 쓰는 순서를 지켜야 합니다. CPU가 descriptor를 채우는 도중에 장치가 "준비됨" 비트를 먼저 보면 반쯤 쓴 descriptor를 읽어 갑니다. 그래서 내용을 쓴 다음 `dma_wmb()`를 두고 소유권 비트를 씁니다. 장치가 돌려준 비트를 확인한 뒤 내용을 읽을 때는 `dma_rmb()`를 둡니다([memory-barriers.txt 1914~1952행](https://github.com/torvalds/linux/blob/v6.12/Documentation/memory-barriers.txt#L1914-L1952)).
 
-그다음 장치에 일이 생겼다고 알리는 레지스터(doorbell)는 `writel()`로 씁니다. `writel()`은 앞선 메모리 쓰기가 끝나기를 기다린 뒤 장치로 나가므로, 그 사이에 barrier를 더 두지 않아도 됩니다. `dma_wmb()`는 레지스터 쓰기와의 순서를 보장하지 않으므로, 이 자리에 순서 보장이 약한 `writel_relaxed()`를 쓰면 안 됩니다([같은 문서 2578~2583행](https://github.com/torvalds/linux/blob/v6.12/Documentation/memory-barriers.txt#L2578-L2583)). 쓰기가 장치에 도착했는지까지 확인하는 방법은 [11-03](/blog/embedded/modern-recipes/part11-03-pcie-bar#mmio-순서와-barrier)에 있습니다.
+그다음 장치에 일이 생겼다고 알리는 레지스터(doorbell)는 `writel()`로 씁니다. `writel()`은 앞선 메모리 쓰기가 끝나기를 기다린 뒤 장치로 나가므로, 그 사이에 barrier를 더 두지 않아도 됩니다. `dma_wmb()`는 레지스터 쓰기와의 순서를 보장하지 않으므로, 이 자리에 순서 보장이 약한 `writel_relaxed()`를 쓰면 안 됩니다([같은 문서 2578~2583행](https://github.com/torvalds/linux/blob/v6.12/Documentation/memory-barriers.txt#L2578-L2583)). 쓰기가 장치에 도착했는지까지 확인하는 방법은 [11-03](/blog/embedded/modern-recipes/part11-03-pcie-bar#시작-신호가-데이터를-앞지르지-않게)에 있습니다.
 
 ## 작은 descriptor는 dma_pool에서
 
