@@ -1,7 +1,7 @@
-// Execute the named examples directly from the article, without modifying sources.
+// Execute the examples of CMake Ch 2 directly from the article, without modifying sources.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,86 +9,74 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const article = readFileSync(resolve(root, 'src/content/blog/tools/build/cmake/chapter02-language.md'), 'utf8');
 const work = mkdtempSync(join(tmpdir(), 'cmake-language-check-'));
-function run(command, args) {
-  const result = execFileSync(command, args, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  console.log(`$ ${command} ${args.join(' ')}\n${result.trim()}`);
-  return result;
+const blocks = [...article.matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```/gm)];
+function examples(name, count) {
+  const found = blocks.filter((block) => block[1] === name).map((block) => block[2]);
+  assert.equal(found.length, count, `Expected ${count} article example(s): ${name}`);
+  return found;
 }
-for (const name of ['language-check.cmake', 'CMakeLists.txt', 'main.cpp']) {
-  const blocks = [...article.matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```/gm)];
-  const matches = blocks.filter((block) => block[1] === name);
-  assert.equal(matches.length, 1, `Unique article example required: ${name}`);
-  writeFileSync(join(work, name), matches[0][2]);
-}
-console.log(`Workspace: ${work}`);
-run('cmake', ['--version']);
-run('ninja', ['--version']);
-const scriptOutput = run('cmake', ['-P', 'language-check.cmake']);
-const expected = [
-  '-- path=[C:/Program Files/MyApp]', '-- paths=2', '-- bool=[OFF]:false',
-  '-- bool=[]:false', '-- bool=[SOME_VALUE]:true', '-- VAR=true',
-  '-- expanded=false', '-- equal=1', '-- CMP0135=NEW',
-].join('\n');
-assert.equal(scriptOutput.trim(), expected);
+const run = (command, args, cwd = work) =>
+  execFileSync(command, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
-for (const config of ['Debug', 'Release']) {
-  const dir = `build-${config.toLowerCase()}`;
-  run('cmake', ['-S', '.', '-B', dir, '-G', 'Ninja', `-DCMAKE_BUILD_TYPE=${config}`]);
-  // file(GENERATE) runs before building, not while compiling the target.
-  const generated = readFileSync(join(work, dir, `config-${config}.txt`), 'utf8');
-  const state = config === 'Debug' ? 'ON' : 'OFF';
-  assert.equal(generated, `Config: ${config}\nDebug: ${state}\n`);
-  run('cmake', ['--build', dir, '--verbose']);
-  assert.equal(run(join(work, dir, 'app'), []).trim(), `DEBUG_MODE=${state}`);
+console.log(`Workspace: ${work}\n${run('cmake', ['--version'])}`);
+const [mainSource] = examples('main.cpp', 1);
+const [broken, fixed] = examples('CMakeLists.txt', 2);
+const swap = (text, from, to) => {
+  assert.equal(text.split(from).length, 2, `Expected one occurrence: ${from}`);
+  return text.replace(from, () => to);
+};
+function project(name, lists) {
+  const dir = join(work, name);
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'main.cpp'), mainSource);
+  writeFileSync(join(dir, 'CMakeLists.txt'), lists);
+  return dir;
 }
-run('cmake', ['-S', '.', '-B', 'build-multi', '-G', 'Ninja Multi-Config']);
-for (const config of ['Debug', 'Release']) {
-  const state = config === 'Debug' ? 'ON' : 'OFF';
-  assert.equal(readFileSync(join(work, 'build-multi', `config-${config}.txt`), 'utf8'),
-    `Config: ${config}\nDebug: ${state}\n`);
-  run('cmake', ['--build', 'build-multi', '--config', config, '--verbose']);
-  assert.equal(run(join(work, 'build-multi', config, 'app'), []).trim(), `DEBUG_MODE=${state}`);
+function single(name, lists, type) {
+  const dir = project(name, lists);
+  run('cmake', ['-S', '.', '-B', 'build', '-G', 'Ninja', `-DCMAKE_BUILD_TYPE=${type}`], dir);
+  run('cmake', ['--build', 'build'], dir);
+  return run(join(dir, 'build/app'), []).trim().split('\n');
 }
+function multi(name, lists, args = []) {
+  const dir = project(name, lists);
+  run('cmake', ['-S', '.', '-B', 'build', '-G', 'Ninja Multi-Config', ...args], dir);
+  return ['Debug', 'Release'].map((config) => {
+    run('cmake', ['--build', 'build', '--config', config], dir);
+    return run(join(dir, 'build', config, 'app'), []).trim().split('\n');
+  });
+}
+const all = (level) => [`log level ${level}`, 'sensor temp', 'sensor humid', 'temp unit: C'];
 
-// Negative and edge cases behind the article's warnings.
-const ref = (name) => '$' + '{' + name + '}';
-writeFileSync(join(work, 'edge-cases.cmake'), `
-cmake_minimum_required(VERSION 3.25)
-set(MY_VAR "")
-if(${ref('MY_VAR')} STREQUAL "value")
-endif()
-`);
-assert.throws(() => execFileSync('cmake', ['-P', 'edge-cases.cmake'], { cwd: work, stdio: 'pipe' }));
-writeFileSync(join(work, 'edge-cases.cmake'), `
-cmake_minimum_required(VERSION 3.25)
-set(MY_VAR "")
-if("${ref('MY_VAR')}" STREQUAL "value")
-    message(FATAL_ERROR "Empty string must not equal value")
-endif()
-set(RESULT outside)
-function(change_result)
-    set(RESULT inside)
-endfunction()
-change_result()
-if(NOT RESULT STREQUAL "outside")
-    message(FATAL_ERROR "Function leaked its variable")
-endif()
-function(return_result OUT)
-    set(${ref('OUT')} returned PARENT_SCOPE)
-endfunction()
-return_result(RESULT)
-if(NOT RESULT STREQUAL "returned")
-    message(FATAL_ERROR "PARENT_SCOPE did not return the value")
-endif()
-set(PATHS "C:/Program Files/MyApp;D:/SDK")
-set(COUNT 0)
-foreach(P IN LISTS PATHS)
-    math(EXPR COUNT "${ref('COUNT')} + 1")
-endforeach()
-if(NOT COUNT EQUAL 2)
-    message(FATAL_ERROR "Expected two list iterations")
-endif()
-message(STATUS "Edge cases passed")
-`);
-assert.match(run('cmake', ['-P', 'edge-cases.cmake']), /Edge cases passed/);
-console.log('PASS: article output, four compiled configurations, generation timing, empty argument, scope and list cases.');
+// The broken file, then the three fixes in the article's order.
+assert.deepEqual(single('broken', broken, 'Debug'), ['log level 0', 'sensor temp']);
+let step = swap(swap(broken, 'set(${out} 3)', 'set(${out} 3 PARENT_SCOPE)'), 'set(${out} 1)', 'set(${out} 1 PARENT_SCOPE)');
+assert.deepEqual(single('scope', step, 'Debug'), ['log level 3', 'sensor temp']);
+step = swap(step, 'add_sensors(app ${SENSORS})', 'add_sensors(app "${SENSORS}")');
+assert.deepEqual(single('quoted', step, 'Debug'), ['log level 3', 'sensor temp', 'sensor humid']);
+step = swap(step, 'if(${name} STREQUAL', 'if("${name}" STREQUAL');
+assert.deepEqual(single('compare', step, 'Debug'), all(3));
+assert.deepEqual(single('lowercase-if', step, 'debug'), all(1));
+
+// CMAKE_BUILD_TYPE does not follow --config in a multi-config generator.
+assert.deepEqual(multi('multi-unset', step), [all(1), all(1)]);
+assert.deepEqual(multi('multi-debug', step, ['-DCMAKE_BUILD_TYPE=Debug']), [all(3), all(3)]);
+
+// The fixed file.
+assert.deepEqual(single('fixed-debug', fixed, 'Debug'), all(3));
+assert.deepEqual(single('fixed-lowercase', fixed, 'debug'), all(3));
+assert.deepEqual(single('fixed-release', fixed, 'Release'), all(1));
+assert.deepEqual(multi('fixed-multi', fixed), [all(3), all(1)]);
+const unquoted = project('fixed-unquoted', swap(fixed, 'add_sensors(app "${SENSORS}")', 'add_sensors(app ${SENSORS})'));
+const refused = spawnSync('cmake', ['-S', '.', '-B', 'build', '-G', 'Ninja'], { cwd: unquoted, encoding: 'utf8' });
+assert.notEqual(refused.status, 0);
+assert.match(refused.stderr, /CMakeLists\.txt:9 \(message\):\s+add_sensors: quote the sensor list[\s\S]*CMakeLists\.txt:22 \(add_sensors\)/);
+
+// The grammar script prints exactly what the article shows.
+const [grammar] = examples('language-check.cmake', 1);
+writeFileSync(join(work, 'language-check.cmake'), grammar);
+const printed = article.match(/^\$ cmake -P language-check\.cmake\n([\s\S]*?)^```/m)[1];
+const actual = spawnSync('cmake', ['-P', 'language-check.cmake'], { cwd: work, encoding: 'utf8' });
+assert.equal(actual.status, 0);
+assert.equal(actual.stderr, printed);
+console.log('PASS: broken file, three fixes, multi-config table, fixed file, unquoted call, grammar output.');
