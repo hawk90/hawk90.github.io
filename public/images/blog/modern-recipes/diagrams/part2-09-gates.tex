@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  bx/.style={draw=nodebord, fill=white, thick, minimum width=3.2cm, minimum height=1.3cm, align=center},
+  gate/.style={bx, draw=absbord, fill=absfill},
+  way/.style={-{Stealth[length=3mm]}, thick},
+  bad/.style={draw=warnbord, text=warnbord, thick, font=\small, align=center, inner sep=4pt, minimum width=3cm},
+}
+\node[bx] (n) at (0,0) {Non-secure\\[2pt]코드};
+\node[gate] (s) at (4.9,0) {SAU와 IDAU\\[2pt]CPU 안};
+\node[gate] (m) at (9.8,0) {MPC\\[2pt]메모리 앞};
+\node[bx] (r) at (14.5,0) {메모리};
+\draw[way] (n) -- node[above, font=\small] {읽기} (s);
+\draw[way] (s) -- (m);
+\draw[way] (m) -- (r);
+\node[bad] (f1) at (4.9,-1.9) {막히면\\[2pt]SecureFault};
+\node[bad] (f2) at (9.8,-1.9) {막히면\\[2pt]0 또는 버스 오류};
+\draw[way, warnbord] (s) -- (f1);
+\draw[way, warnbord] (m) -- (f2);
+\node[gate] (g) at (4.9,-4.1) {NSC의 \texttt{SG}\\[2pt]정해진 문};
+\node[bx] (f) at (9.8,-4.1) {Secure 함수};
+\draw[way] (n.south) -- (0,-4.1) -- node[above, font=\small] {함수 호출} (g.west);
+\draw[way] (g) -- (f);
+\end{tikzpicture}
+\end{document}

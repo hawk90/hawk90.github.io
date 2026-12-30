@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  part/.style={draw=nodebord, fill=white, thick, minimum width=3.4cm, minimum height=1.2cm, align=center},
+  gate/.style={draw=absbord, fill=absfill, thick, minimum width=3.6cm, minimum height=1.2cm, align=center},
+  way/.style={-{Stealth[length=3mm]}, thick},
+  note/.style={align=center},
+}
+\node[part] (cpu) at (0,0) {CPU의 드라이버};
+\node[gate] (mem) at (5.2,0) {Memory Space\\[2pt]COMMAND 비트 1};
+\node[part] (reg) at (10.4,0) {장치의 레지스터};
+\node[part] (ram) at (0,-3) {호스트 메모리};
+\node[gate] (bm) at (5.2,-3) {Bus Master\\[2pt]COMMAND 비트 2};
+\node[part] (dma) at (10.4,-3) {장치의 DMA 엔진};
+\draw[way] (cpu) -- (mem);
+\draw[way] (mem) -- (reg);
+\draw[way] (dma) -- (bm);
+\draw[way] (bm) -- (ram);
+\node[note] at (5.2,-1.15) {꺼지면 0xffffffff가 읽힘};
+\node[note] at (5.2,-4.15) {꺼지면 버퍼가 그대로 남음};
+\end{tikzpicture}
+\end{document}

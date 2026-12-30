@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bx/.style={cls, minimum width=40mm, minimum height=13mm, align=center},
+  head/.style={font=\sffamily\small\bfseries, text=inkc},
+  lab/.style={font=\sffamily\footnotesize, text=mutec}]
+\node[head] at (0,2.4) {SPL이 넣는 것};
+\node[head] at (6.2,2.4) {PHY 안};
+\node[head] at (12.6,2.4) {남는 결과};
+\node[bx, draw=clibord, fill=clifill] (fw) at (0,1.1) {firmware\\\footnotesize 1D, 2D 프로그램};
+\node[bx, draw=clibord, fill=clifill] (mb) at (0,-1.1) {message block\\\footnotesize 속도, 기준 전압, 할 단계};
+\node[bx, draw=prpbord, fill=prpfill, minimum height=20mm] (pmu) at (6.2,0) {PMU\\\footnotesize DRAM 신호를 재며\\\footnotesize 시점을 맞춤};
+\node[bx, draw=absbord, fill=absfill] (csr) at (12.6,1.1) {PHY 레지스터\\\footnotesize 신호마다 맞춘 시점};
+\node[bx, draw=hibord, fill=hifill] (cdd) at (12.6,-1.1) {CDD\\\footnotesize 명령 사이의 지연 차이};
+\node[bx, draw=impbord, fill=impfill] (ctl) at (12.6,-3.9) {컨트롤러\\\footnotesize\texttt{DRAMTMG2}, \texttt{RANKCTL}};
+\node[bx, draw=impbord, fill=impfill] (sram) at (18.6,1.1) {OCRAM\_S \texttt{0x180000}\\\footnotesize 표와 PHY 결과 719개};
+\node[bx, draw=conbord, fill=confill] (tfa) at (18.6,-3.9) {TF-A BL31\\\footnotesize 절전 복귀, 속도 전환};
+\draw[flow] (fw.east) -- ($(pmu.west)+(0,0.5)$);
+\draw[flow] (mb.east) -- ($(pmu.west)+(0,-0.5)$);
+\draw[flow] ($(pmu.east)+(0,0.5)$) -- (csr.west);
+\draw[flow] ($(pmu.east)+(0,-0.5)$) -- (cdd.west);
+\draw[flow] (cdd) -- node[left, lab] {표의 값에 더함} (ctl);
+\draw[flow] (csr) -- node[above, lab] {저장} (sram);
+\draw[flow] (sram) -- (tfa);
+\draw[flow] (ctl) -- node[above, lab] {직접 읽음} (tfa);
+\end{tikzpicture}
+\end{document}

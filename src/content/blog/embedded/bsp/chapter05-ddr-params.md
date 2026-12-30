@@ -872,4 +872,4 @@ U-Boot는 v2024.04, Linux는 v6.12의 소스입니다.
 
 - [Ch 2: SoC 데이터시트 읽기](/blog/embedded/bsp/chapter02-datasheet) — 부품의 데이터 폭과 rank를 회로도와 대조하는 목록
 - [Ch 4: Pin Mux와 Clock](/blog/embedded/bsp/chapter04-pinmux-clock) — DDR보다 먼저 되어야 하는 콘솔과 클록
-- [Bootloader Ch 26: DDR training 깊이](/blog/embedded/bootloader/chapter26-ddr-training) — `Training FAILED`가 나오기까지 펌웨어와 주고받는 메시지
+- [Bootloader Ch 26: DDR training 깊이](/blog/embedded/bootloader/chapter26-ddr-training) — training 결과가 `DRAMTMG2`에 더해지는 방식과 보드끼리 비교하는 방법

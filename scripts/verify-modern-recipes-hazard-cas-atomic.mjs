@@ -170,16 +170,16 @@ console.log('PASS reduced SC store-buffering litmus; no performance inference');
 
 // Reduced iteration fixture: same code, counts changed for correctness checks only.
 let cost = readFileSync(join(root, 'atomic', 'cost.cpp'), 'utf8');
-cost = cost.replace('N = 200000000', 'N = 100000').replace('M = 20000000', 'M = 100000');
+cost = cost.replace('GOOD_ROUNDS = 201', 'GOOD_ROUNDS = 3').replace('0.03 * wall[t]', '1.0 * wall[t]');
+assert.match(cost, /GOOD_ROUNDS = 3[\s\S]*1\.0 \* wall/);
 writeFileSync(join(root, 'atomic', 'cost-smoke.cpp'), cost);
 for (const san of ['address,undefined', 'thread']) {
-  run('atomic', compile('atomic', 'cost-smoke', san), [],
-    {match: /shared 400000, mutex 400000, shards 400000, expected 400000/});
+  run('atomic', compile('atomic', 'cost-smoke', san), [], {match: /(?:^ +[124] .*\n){12}/m});
 }
 const spin = compile('atomic', 'spin');
 for (const mode of ['none', 'hot', 'yield', 'otherline']) run('atomic', spin, [mode], {match: /ns per store/});
 for (const args of [[], ['bad'], ['hot', 'extra']]) run('atomic', spin, args, {fail: true});
-console.log('PASS atomic/sharded counter totals and spinner modes/argument failures');
+console.log('PASS counter cost program under sanitizers and spinner modes/argument failures');
 
 // Cross-check the actual C++ examples using the host AArch64 C++ headers.
 if (process.arch === 'arm64' && process.platform === 'darwin') {

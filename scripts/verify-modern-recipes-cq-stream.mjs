@@ -70,32 +70,11 @@ for(const line of [/^correct +sent 1002 finished 1002 wrong 0 SQ doorbells 251$/
  /^number in turn +sent \d+ finished \d+ /m,/^no CQ doorbell +sent 14 finished 7 wrong 0 SQ doorbells 3 +STUCK$/m,
  /^no last kick +sent 1002 finished 1000 wrong 0 SQ doorbells 250 +STUCK$/m,/^burst 8 +sent 7 finished 0 wrong 0 SQ doorbells 0 +STUCK$/m])
  assert.match(faults,line);
-put('cq_ring.c',`#include <stdatomic.h>
-#include <pthread.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#define DEPTH 64
-struct slot {atomic_uchar phase;atomic_uint_fast64_t payload;};
-static struct slot cq[DEPTH];static atomic_uint_fast64_t reclaimed;
-static unsigned long total=1000000;static int use_fence;
-static void *produce(void *unused){(void)unused;for(uint64_t i=0;i<total;++i){
- while(i-atomic_load_explicit(&reclaimed,memory_order_acquire)>=DEPTH){}
- unsigned idx=i%DEPTH;atomic_store_explicit(&cq[idx].payload,i,memory_order_relaxed);
- atomic_store_explicit(&cq[idx].phase,(unsigned char)(1^((i/DEPTH)&1)),memory_order_release);
- }return NULL;}
-int main(int argc,char **argv){if(argc!=2)return 2;use_fence=atoi(argv[1]);pthread_t writer;
- if(pthread_create(&writer,NULL,produce,NULL))return 2;uint64_t stale=0;
- for(uint64_t head=0;head<total;++head){unsigned idx=head%DEPTH;unsigned char expected=1^((head/DEPTH)&1);
- while(atomic_load_explicit(&cq[idx].phase,memory_order_relaxed)!=expected){}
- if(use_fence)atomic_thread_fence(memory_order_acquire);else atomic_signal_fence(memory_order_seq_cst);
- uint64_t v=atomic_load_explicit(&cq[idx].payload,memory_order_relaxed);if(v!=head)++stale;
- atomic_store_explicit(&reclaimed,head+1,memory_order_release);
- }pthread_join(writer,NULL);printf("fence=%d entries=%lu stale=%llu\\n",use_fence,total,(unsigned long long)stale);
- return use_fence&&stale?1:0;}
-`);
+// The printed program; only the fenced run has a guaranteed result.
 run('clang',['-std=c11','-O2','-Wall','-Wextra','-Werror','-pthread','cq_ring.c','-o','cq_ring']);
-for(const mode of ['0','1'])console.log(run(join(work,'cq_ring'),[mode]).trim());
+assert.match(articles['part11-08-dma-completion.md'],/if \(fence\)\n\s+atomic_thread_fence\(memory_order_acquire\)/);
+for(const mode of ['0','1']){const out=run(join(work,'cq_ring'),[mode,'2000000']);console.log(out.trim());
+ assert.match(out,mode==='1'?/^fence=1 entries=2000000 stale=0$/m:/^fence=0 entries=2000000 stale=\d+$/m);}
 // A deterministic bad publication control checks the stale-payload oracle independently of weak ordering.
 put('publication-control.c',`#include <stdatomic.h>
 #include <assert.h>
@@ -104,44 +83,147 @@ int main(void){atomic_uint phase=0,payload=7;atomic_store_explicit(&phase,1,memo
  atomic_store(&payload,8);assert(atomic_load(&payload)==8);}
 `);
 run('clang',['-std=c11','-fsanitize=address,undefined','publication-control.c','-o','publication-control']);run(join(work,'publication-control'),[]);
-if(process.env.RECIPES_HOST_ONLY){   // everything below needs CMSIS headers, SPDK, QEMU or the Linux guest
- console.log('PASS host part: queue pair, demo, faults, doorbell offsets, CQ ring. Evidence: '+work);process.exit(0);
-}
-const core='/private/tmp/recipes-mpmc-debug-20261129/CMSIS_5-5.9.0/CMSIS/Core/Include';
-const dev='/private/tmp/recipes-fault-uart-20261129/cmsis-device-l4-1.7.3/Include';
-run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-O2','-g','-ffreestanding','-Wall','-Wextra','-Werror','-I'+core,'-I'+dev,'-c','dma_l4.c','-o','dma_l4.o']);
-const dis=run('arm-none-eabi-objdump',['-d','dma_l4.o']);assert.match(dis,/wfi/);assert.match(dis,/cpsid/);assert.match(dis,/cpsie/);
-put('wake-test.c',`#include "dma_l4.c"
-void pr(const char *,...);static volatile uint32_t ticks;static bool simulate_done;
-uint32_t now_ms(void){return ticks;}
-void SysTick_Handler(void){++ticks;if(wait_dma_irq(1))for(;;){};if(simulate_done&&ticks==3)dma_done=true;}
-int main(void){__disable_irq();if(wait_dma_irq(1)||!__get_PRIMASK())return 1;__enable_irq();
- __set_BASEPRI(0x80);if(wait_dma_irq(1)||__get_BASEPRI()!=0x80)return 2;__set_BASEPRI(0);
- __set_FAULTMASK(1);if(wait_dma_irq(1)||__get_FAULTMASK()!=1)return 3;__set_FAULTMASK(0);
- SysTick_Config(25000);simulate_done=true;if(!wait_dma_irq(10))return 4;
- if(wait_dma_irq(2)||__get_PRIMASK())return 5;
- if(wait_dma_poll(2))return 6;
- pr("PASS synthetic completion WFI, timeout, polling timeout, handler and mask rejection\\n");return 0;}
+// STM32F407 wait code from the article on modelled registers (a board run is not claimed there).
+// Built as C++ so that every register access is a point where the DMA may finish.
+put('stm32f4xx.h',`#pragma once
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
+enum reg {CR,NDTR,PAR,M0AR,FCR,LISR,LIFCR,DR};
+uint64_t rd(reg);void wr(reg,uint64_t);void dis();void en();void dsb();void wfi();void unpend();
+template<reg R>struct Reg{operator uint64_t()const{return rd(R);}void operator=(uint64_t v){wr(R,v);}
+ void operator&=(uint64_t v){wr(R,rd(R)&v);}void operator|=(uint64_t v){wr(R,rd(R)|v);}};
+struct Stream{Reg<reg::CR>CR;Reg<reg::NDTR>NDTR;Reg<reg::PAR>PAR;Reg<reg::M0AR>M0AR;Reg<reg::FCR>FCR;};
+struct Dma{Reg<reg::LISR>LISR;Reg<reg::LIFCR>LIFCR;};struct Spi{Reg<reg::DR>DR;};
+extern Stream s0;extern Dma d2;extern Spi sp;
+#define DMA2_Stream0 (&s0)
+#define DMA2 (&d2)
+#define SPI1 (&sp)
+#define DMA_LISR_TCIF0 0x20u
+#define DMA_LISR_TEIF0 8u
+#define DMA_LIFCR_CTCIF0 0x20u
+#define DMA_LIFCR_CHTIF0 0x10u
+#define DMA_LIFCR_CTEIF0 8u
+#define DMA_LIFCR_CDMEIF0 4u
+#define DMA_LIFCR_CFEIF0 1u
+#define DMA_SxCR_EN 1u
+#define DMA_SxCR_TCIE 0x10u
+#define DMA_SxCR_TEIE 4u
+#define DMA_SxCR_MINC 0x400u
+#define DMA_SxCR_CHSEL_Pos 25
+#define DMA2_Stream0_IRQn 56
+#define NVIC_ClearPendingIRQ(n) unpend()
+#define __disable_irq() dis()
+#define __enable_irq() en()
+#define __DSB() dsb()
+#define __ISB()
+#define __WFI() wfi()
+#define uint32_t uint64_t   /* the article stores pointers in it; the host has 64-bit pointers */
 `);
-let io=readFileSync('/private/tmp/recipes-fault-uart-review/io.c','utf8');
-io=io.replace('const uintptr_t vectors[]={','const uintptr_t vectors[16]={').replace('(uintptr_t)HardFault_Handler};','(uintptr_t)HardFault_Handler, [15]=(uintptr_t)SysTick_Handler};').replace('__attribute__((section(".vectors"),used))','void SysTick_Handler(void);\n__attribute__((section(".vectors"),used))');put('io.c',io);
-put('mps2.ld',`ENTRY(Reset_Handler)
-MEMORY { FLASH (rx) : ORIGIN = 0, LENGTH = 1M
- RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 128K }
-SECTIONS {
- .text : { KEEP(*(.vectors)) *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
- .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > RAM AT > FLASH
- _sidata = LOADADDR(.data);
- .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
- _estack = ORIGIN(RAM) + LENGTH(RAM);
-}
+put('dma-wait-test.cpp',`#include SRC
+Stream s0;Dma d2;Spi sp;
+static uint64_t r[8],ms,what;static int cnt,at,left,mask,pend,fired,slept;static char buf[8];
+#define CHECK(c) do{if(!(c)){printf("FAIL line %d: %s (completion at %d)\\n",__LINE__,#c,at);exit(1);}}while(0)
+static void isr(){if(pend&&!mask){pend=0;int m=mask;mask=1;DMA2_Stream0_IRQHandler();mask=m;}}
+static void flag(uint64_t f){r[LISR]|=f;if(((f&0x20)&&(r[CR]&0x10))||((f&8)&&(r[CR]&4)))pend=1;}
+static void fire(){if(!(r[CR]&1)||left)return;fired=1;r[CR]&=~1ull;
+ CHECK((r[CR]>>25&7)==3&&(r[CR]&0x400)&&r[M0AR]==(uint64_t)buf&&r[PAR]==(uint64_t)&sp.DR&&r[NDTR]==8);flag(what);}
+static void pt(){CHECK(++cnt<100000);if(cnt==at)fire();isr();}
+uint64_t rd(reg n){pt();if(n==CR&&left&&!--left){r[CR]&=~1ull;flag(0x20);}return r[n];}   /* EN falls late and sets TCIF */
+void wr(reg n,uint64_t v){pt();if(n==LIFCR){r[LISR]&=~v;return;}
+ if(n==CR&&(r[CR]&1)&&!(v&1)){left=3;r[CR]=v|1;return;}
+ if(n!=DR&&(v||n!=CR))CHECK(!(r[CR]&1)||n==CR);
+ if(n==CR&&(v&1)&&!(r[CR]&1))CHECK(!r[LISR]);
+ r[n]=v;pt();}
+void dis(){pt();mask=1;pt();}void en(){pt();mask=0;isr();pt();}void dsb(){pt();}void unpend(){pend=0;}
+uint64_t now_ms(){static unsigned calls;pt();return ms+=(++calls%4==0);}
+void wfi(){pt();if(pend)return;if((r[CR]&1)&&at>cnt){cnt=at-1;pt();return;}slept=1;ms+=500;}
+static void fresh(int a,uint64_t w){for(auto&x:r)x=0;ms=what=0;cnt=left=mask=pend=fired=slept=0;at=a;what=w;rx_stop();cnt=0;}
+int main(){
+ for(int irq=0;irq<2;irq++)for(unsigned w:{0x20u,8u})for(int a=1;a<60;a++){
+  fresh(a,w);rx_start(buf,8,irq);if(!(r[CR]&1)&&!fired)CHECK(!"never enabled");
+  if(!fired&&cnt>=at)continue;                      /* that point came before EN */
+  rx_result got=irq?rx_wait_irq(1000):rx_wait_poll(1000);
+  CHECK(got==(w==8?RX_ERROR:RX_OK));CHECK(fired&&!slept);if(irq)CHECK(!r[LISR]);
+  at=0;rx_start(buf,8,irq);CHECK((irq?rx_wait_irq(10):rx_wait_poll(10))==RX_TIMEOUT);   /* the old result is gone */
+ }
+ for(int irq=0;irq<2;irq++){                          /* no completion: time out, stop, start again */
+  fresh(0,0x20);rx_start(buf,8,irq);CHECK((irq?rx_wait_irq(10):rx_wait_poll(10))==RX_TIMEOUT);
+  mask=1;rx_stop();CHECK(!(r[CR]&1)&&!left&&!r[LISR]&&!pend);mask=0;
+  rx_start(buf,8,irq);CHECK((irq?rx_wait_irq(10):rx_wait_poll(10))==RX_TIMEOUT);rx_stop();
+ }
+ fresh(0,0x20);rx_start(buf,8,1);mask=1;fire();CHECK(pend);rx_stop();CHECK(!pend);mask=0;  /* finished while stopping */
+ fresh(0,0x20);rx_start(buf,8,1);DMA2_Stream0_IRQHandler();CHECK(rx_wait_irq(10)==RX_TIMEOUT);   /* interrupt without a flag */
+ puts("PASS dma_wait: completion at every register access, error, timeout, restart");}
 `);
-run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-O1','-g','-ffreestanding','-fno-builtin','-nostdlib','-I'+core,'-I'+dev,'-T','mps2.ld','io.c','wake-test.c','-lgcc','-o','wake.elf']);
-assert.match(run('qemu-system-arm',['-M','mps2-an386','-display','none','-serial','none','-monitor','none','-semihosting-config','enable=on,target=native','-kernel','wake.elf']),/PASS synthetic/);
+{
+ const source=readFileSync(join(work,'dma_wait.c'),'utf8');
+ // The test must notice each of these mistakes.
+ const enable='    DMA2_Stream0->CR  |= DMA_SxCR_EN;\n';
+ const mistakes=[
+  ['        __disable_irq();',''],
+  ['    rx_stop();                                  /* clears',' /* clears'],
+  [enable,enable+'    rx_done = rx_error = false;\n'],
+  [enable,enable+'    DMA2->LIFCR = S0_ALL;\n'],
+  ['if (s & DMA_LISR_TCIF0) rx_done','rx_done'],
+  ['    uint32_t s = DMA2->LISR;\n    DMA2->LIFCR = S0_ALL;\n','    uint32_t s = DMA2->LISR;\n'],
+  ['    while (DMA2_Stream0->CR & DMA_SxCR_EN) {}',''],
+  ['    NVIC_ClearPendingIRQ(DMA2_Stream0_IRQn);\n',''],
+  ['        if (s & DMA_LISR_TCIF0) return RX_OK;\n','        return RX_OK;\n'],
+  ['        if (s & DMA_LISR_TEIF0) return RX_ERROR;\n',''],
+  ['        if (now_ms() - start >= timeout_ms) return RX_TIMEOUT;\n',''],
+  ['(3u << DMA_SxCR_CHSEL_Pos)','(4u << DMA_SxCR_CHSEL_Pos)'],
+ ];
+ put('dma_wait_ok.c',source);
+ mistakes.forEach(([from,to],i)=>{
+  assert.equal(source.split(from).length,2,`mistake ${i} no longer matches the article: ${from}`);
+  put(`dma_wait_bad${i}.c`,source.replace(from,()=>to));
+ });
+ const names=['dma_wait_ok',...mistakes.map((_,i)=>`dma_wait_bad${i}`)];
+ run('sh',['-c',`printf '%s\\n' ${names.join(' ')} | xargs -P 4 -I@ clang++ -std=c++17 -O1 -w -I. '-DSRC="@.c"' dma-wait-test.cpp -o @`],{timeout:180000});
+ assert.match(run(join(work,'dma_wait_ok'),[]),/PASS dma_wait/);
+ mistakes.forEach(([from],i)=>{
+  const bad=spawnSync(join(work,`dma_wait_bad${i}`),[],{encoding:'utf8',timeout:20000});
+  assert.equal(bad.status,1,`the test missed mistake ${i}: ${from.trim()}\n${bad.stdout}`);
+ });
+ console.log(`PASS DMA wait: completion at every register access; ${mistakes.length} planted mistakes are caught`);
+}
+assert.match(run('python3',['-I','wait_model.py']),/^check, sleep +sleeps through it at: check -> sleep\nmask, check, sleep +never misses\nclear after start +sleeps through it at: start -> clear$/m);
+const napi=articles['part11-08-dma-completion.md'].match(/static int my_napi_poll[\s\S]*?\n}/)[0];
+put('napi-test.c',`#include <stddef.h>
+#include <stdbool.h>
+#include <assert.h>
+struct napi_struct{int unused;};struct my_queue{struct napi_struct napi;int available,complete,unmask,reaped;bool permit;};
+#define container_of(p,t,m) ((t*)((char*)(p)-offsetof(t,m)))
+static int my_reap_rx(struct my_queue *q,int b){++q->reaped;return q->available<b?q->available:b;}
+static bool napi_complete_done(struct napi_struct *p,int done){struct my_queue *q=container_of(p,struct my_queue,napi);(void)done;++q->complete;return q->permit;}
+static void my_unmask_rx_irq(struct my_queue *q){++q->unmask;}
+${napi}
+int main(void){struct my_queue q={.available=3,.permit=true};assert(!my_napi_poll(&q.napi,0));assert(!q.reaped&&!q.complete&&!q.unmask);
+ assert(my_napi_poll(&q.napi,3)==3&&!q.complete);assert(my_napi_poll(&q.napi,64)==3&&q.unmask==1);
+ q.permit=false;q.available=0;assert(!my_napi_poll(&q.napi,64)&&q.unmask==1);}
+`);
+const callbacks=articles['part11-08-dma-completion.md'].match(/void HAL_UART_RxHalfCpltCallback[\s\S]*?void HAL_UART_RxCpltCallback[\s\S]*?\n}/)[0];
+put('callback-test.c',`#include <assert.h>
+#include <stddef.h>
+typedef struct{int unused;}UART_HandleTypeDef;UART_HandleTypeDef huart2,other;static unsigned n;
+void notify_rx_half(size_t offset,size_t len){assert(len==2048&&offset+len<=4096);assert(offset==(n%2?2048:0));++n;}
+${callbacks}
+int main(void){HAL_UART_RxHalfCpltCallback(&other);HAL_UART_RxCpltCallback(&other);assert(!n);
+ HAL_UART_RxHalfCpltCallback(&huart2);HAL_UART_RxCpltCallback(&huart2);assert(n==2);}
+`);
+for(const f of ['napi-test','callback-test']){
+ run('clang',['-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',f+'.c','-o',f]);run(join(work,f),[]);
+}
+console.log('PASS RX-only NAPI budget/completion branches and UART half/full callback routing models');
+if(process.env.RECIPES_HOST_ONLY){   // everything below needs SPDK, QEMU or the Linux guest
+ console.log('PASS host part: queue pair, demo, faults, doorbell offsets, CQ ring, DMA wait. Evidence: '+work);process.exit(0);
+}
 const share='/private/tmp/recipes-linux-guest-20261129/share/cq-stream';mkdirSync(share,{recursive:true});
 for(const f of ['qpair.h','demo.c','faults.sh','phase-test.c','doorbell_offset.c','offset-test.c','cq_ring.c','uring_read.c'])copyFileSync(join(work,f),join(share,f));
 assert.ok(Math.abs(1e6/10/2048-48.828125)<1e-9);assert.ok(Math.abs(8e9*128/130*16/8-15.753846153846154e9)<1);
-console.log('PASS ring/offset sanitizers, publication control, Cortex-M compile + QEMU synthetic wait paths, IRQ-rate/link arithmetic');
+console.log('PASS ring/offset sanitizers, publication control, DMA wait paths on stubs, IRQ-rate/link arithmetic');
 console.log('Evidence: '+work);
 const spdkBlock=[...articles['part11-09-pcie-streaming.md'].matchAll(/^```c\n([\s\S]*?)^```/gm)].map(m=>m[1]).find(s=>s.startsWith('// spdk_owner.c'));
 put('spdk_owner.c',spdkBlock);
@@ -251,33 +333,6 @@ for p in pathlib.Path('/sys/class/net').iterdir():
 print('PASS guest rings/sanitizers, real io_uring reads, DMA IRQ/poll/timeout, MSI fallback and unwind, coalescing capability checks')
 `);
 copyFileSync(join(work,'guest-run.py'),join(share,'guest-run.py'));
-const napi=articles['part11-08-dma-completion.md'].match(/static int my_napi_poll[\s\S]*?\n}/)[0];
-put('napi-test.c',`#include <stddef.h>
-#include <stdbool.h>
-#include <assert.h>
-struct napi_struct{int unused;};struct my_queue{struct napi_struct napi;int available,complete,unmask,reaped;bool permit;};
-#define container_of(p,t,m) ((t*)((char*)(p)-offsetof(t,m)))
-static int my_reap_rx(struct my_queue *q,int b){++q->reaped;return q->available<b?q->available:b;}
-static bool napi_complete_done(struct napi_struct *p,int done){struct my_queue *q=container_of(p,struct my_queue,napi);(void)done;++q->complete;return q->permit;}
-static void my_unmask_rx_irq(struct my_queue *q){++q->unmask;}
-${napi}
-int main(void){struct my_queue q={.available=3,.permit=true};assert(!my_napi_poll(&q.napi,0));assert(!q.reaped&&!q.complete&&!q.unmask);
- assert(my_napi_poll(&q.napi,3)==3&&!q.complete);assert(my_napi_poll(&q.napi,64)==3&&q.unmask==1);
- q.permit=false;q.available=0;assert(!my_napi_poll(&q.napi,64)&&q.unmask==1);}
-`);
-const callbacks=articles['part11-08-dma-completion.md'].match(/void HAL_UART_RxHalfCpltCallback[\s\S]*?void HAL_UART_RxCpltCallback[\s\S]*?\n}/)[0];
-put('callback-test.c',`#include <assert.h>
-#include <stddef.h>
-typedef struct{int unused;}UART_HandleTypeDef;UART_HandleTypeDef huart2,other;static unsigned n;
-void notify_rx_half(size_t offset,size_t len){assert(len==2048&&offset+len<=4096);assert(offset==(n%2?2048:0));++n;}
-${callbacks}
-int main(void){HAL_UART_RxHalfCpltCallback(&other);HAL_UART_RxCpltCallback(&other);assert(!n);
- HAL_UART_RxHalfCpltCallback(&huart2);HAL_UART_RxCpltCallback(&huart2);assert(n==2);}
-`);
-for(const f of ['napi-test','callback-test']){
- run('clang',['-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',f+'.c','-o',f]);run(join(work,f),[]);
-}
-console.log('PASS RX-only NAPI budget/completion branches and UART half/full callback routing models');
 
 // Native guest lifecycle reproduction; requires the pinned SPDK/DPDK build described in the report.
 mkdirSync(join(work,'spdk-native'),{recursive:true});

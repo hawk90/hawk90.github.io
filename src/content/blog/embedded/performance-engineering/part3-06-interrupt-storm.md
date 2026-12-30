@@ -189,7 +189,7 @@ Linux 네트워크 드라이버가 쓰는 구조의 이름이 NAPI입니다. [�
 | 할 일이 남으면 다시 옵니다 | 남았으면 정확히 `budget`을 돌려줍니다. 그러면 커널이 다시 부릅니다 |
 | 비었을 때만 엽니다 | `napi_complete_done()`이 성공한 뒤에만 인터럽트를 엽니다 |
 
-다시 열 때의 재확인도 실제 드라이버에 있습니다. [`virtio_net.c`의 `virtqueue_napi_complete()`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/virtio_net.c#L711-L727)는 `napi_complete_done()`이 성공한 뒤 `virtqueue_poll()`로 큐를 한 번 더 봅니다. 이 함수도 [큐를 보기 직전에 메모리 배리어](https://github.com/torvalds/linux/blob/v6.12/drivers/virtio/virtio_ring.c#L2483-L2493)를 둡니다. 새 항목이 있으면 NAPI를 다시 예약합니다. 드라이버 코드의 전체 골격은 [Modern Recipes 11-08](/blog/embedded/modern-recipes/part11-08-dma-completion)에서 e1000e를 예로 봅니다.
+다시 열 때의 재확인도 실제 드라이버에 있습니다. [`virtio_net.c`의 `virtqueue_napi_complete()`](https://github.com/torvalds/linux/blob/v6.12/drivers/net/virtio_net.c#L711-L727)는 `napi_complete_done()`이 성공한 뒤 `virtqueue_poll()`로 큐를 한 번 더 봅니다. 이 함수도 [큐를 보기 직전에 메모리 배리어](https://github.com/torvalds/linux/blob/v6.12/drivers/virtio/virtio_ring.c#L2483-L2493)를 둡니다. 새 항목이 있으면 NAPI를 다시 예약합니다. NAPI poll 함수의 모양은 [Modern Recipes 11-08](/blog/embedded/modern-recipes/part11-08-dma-completion)에 있습니다.
 
 ### 실제로 몇 개씩 모이나
 
@@ -515,7 +515,7 @@ poll로 바꾸면 이제 장치 레지스터를 반복해서 읽게 됩니다. �
 ## 관련 항목
 
 - [3-05: 인터럽트 지연 시간](/blog/embedded/performance-engineering/part3-05-interrupt-latency) — 인터럽트 하나의 진입 비용과 재는 법
-- [Modern Recipes 11-08: DMA 완료 통지](/blog/embedded/modern-recipes/part11-08-dma-completion) — NAPI poll 함수를 실제 드라이버로 보고, coalescing 값을 바꿔 봅니다
+- [Modern Recipes 11-08: DMA 완료 통지](/blog/embedded/modern-recipes/part11-08-dma-completion) — 기다리는 방법을 고르는 계산, NAPI poll 함수, coalescing 값 바꾸기
 - [Modern Recipes 7-13: IRQ affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity) — 인터럽트를 여러 CPU로 나누기
 - [Modern Recipes 10-07: 인터럽트 디버깅](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) — 상태 비트를 지우지 않아 인터럽트가 끝없이 걸리는 경우
 - [Practical RTOS Internals 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — 방법 3의 메인 루프 자리에 태스크를 두는 구조

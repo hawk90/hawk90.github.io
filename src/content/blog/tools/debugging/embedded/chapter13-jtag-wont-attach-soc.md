@@ -78,7 +78,7 @@ SoC는 전력을 아끼려고 디버그 로직에도 전원 도메인을 따로 
 
 칩 회사들은 이 잠금을 여러 단계로 제공합니다. 예를 들어 NXP i.MX 계열은 fuse 설정으로 JTAG을 열어 두거나, 키 기반 인증(secure JTAG)을 요구하거나, 완전히 막는 모드 중 하나를 고를 수 있습니다. 그래서 디버거가 안 붙는 샘플을 받으면, 그 칩의 디버그 잠금 모드가 무엇으로 설정돼 있는지부터 확인합니다.
 
-진단 방법은 두 가지입니다. 하나는 리셋 직후 바로 코어를 멈추는 방법입니다. OpenOCD의 `reset halt`처럼 리셋과 동시에 halt를 걸면, 펌웨어가 문을 잠그기 전에 들어갈 수 있는 칩이 있습니다. 다른 하나는 fuse와 보안 설정 확인입니다. fuse 구조와 디버그 영구 비활성화는 [Bootloader Internals Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)에서 다뤘습니다.
+진단 방법은 두 가지입니다. 하나는 리셋 직후 바로 코어를 멈추는 방법입니다. OpenOCD의 `reset halt`처럼 리셋과 동시에 halt를 걸면, 펌웨어가 문을 잠그기 전에 들어갈 수 있는 칩이 있습니다. 다른 하나는 fuse와 보안 설정 확인입니다. fuse를 읽고 비교하는 법은 [Bootloader Internals Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)에서 다뤘습니다.
 
 인증 문제는 보안팀과의 협업이 필요한 영역이기도 합니다. 개발 단계에서 디버그를 다시 여는 방법(인증된 디버그 잠금 해제 절차 등)이 칩마다 정해져 있고, 이 절차와 권한은 대개 별도 문서와 승인으로 관리됩니다.
 
@@ -150,5 +150,5 @@ HW 쪽에서 함께 볼 신호도 정리해 둡니다. 디버거 로그만으로
 - [Ch 14: JTAG 없이 Hang 잡기](/blog/tools/debugging/embedded/chapter14-hang-without-jtag)
 - [Ch 2: JTAG·SWD·CoreSight 분석](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — DP·AP 구조의 기초
 - [Modern Embedded Recipes: JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) — MCU 수준의 점검
-- [Bootloader Internals Ch 23: BootROM·eFuse·OTP](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — 디버그 영구 비활성화
+- [Bootloader Internals Ch 23: BootROM·eFuse·OTP](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — fuse를 읽는 법, 디버그를 막는 fuse를 태우기 전에 확인할 것
 - [Driver-RTL Co-simulation Ch 16: 디버그 훅을 테이프아웃 전에 심기](/blog/tools/emulation/driver-cosim/chapter16-pre-to-post-handoff)

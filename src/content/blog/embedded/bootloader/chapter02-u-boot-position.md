@@ -174,7 +174,7 @@ U-Boot v2024.04 `doc/board/emulation/qemu-riscv.rst`는 U-Boot SPL과 함께 쓰
 
 ## 다음 편
 
-[Ch 3: 빌드 시스템 — Kconfig, Makefile, defconfig](/blog/embedded/bootloader/chapter03-build-system)에서는 U-Boot 소스 트리의 빌드 시스템을 다룹니다. `make qemu_arm64_defconfig`로 시작해 옵션을 바꾸고, defconfig 파일이 어떻게 동작하는지 봅니다.
+[Ch 3: 빌드 시스템 — Kconfig, Makefile, defconfig](/blog/embedded/bootloader/chapter03-build-system)에서는 U-Boot 소스 트리의 빌드 시스템을 다룹니다. defconfig에 적은 옵션 하나가 `.config`, 오브젝트, 바이너리까지 가는 길을 따라가며 어디서 사라지는지 찾습니다.
 
 ## 근거 자료
 

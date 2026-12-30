@@ -56,11 +56,9 @@ br2-acme/
 │   ├── post-build.sh
 │   └── rootfs-overlay/
 │       ├── data/.empty
-│       └── etc/
-│           ├── hostname
-│           └── init.d/
-│               ├── S01overlay
-│               └── S99led-blink
+│       └── etc/init.d/
+│           ├── S01overlay
+│           └── S99led-blink
 └── package/acme-led-blink/
     ├── Config.in
     ├── acme-led-blink.mk
@@ -74,6 +72,7 @@ br2-acme/
 본체의 `beaglebone_defconfig`를 적용하고 바꿀 줄만 더합니다. 바꿀 줄은 `$HOME/acme-bbb.config`에 적습니다.
 
 ```text
+BR2_TARGET_GENERIC_HOSTNAME="acme-bbb"
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_ACME_PATH)/board/acme/bbb/rootfs-overlay"
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_ACME_PATH)/board/acme/bbb/post-build.sh"
 BR2_ROOTFS_POST_SCRIPT_ARGS="-c $(BR2_EXTERNAL_ACME_PATH)/board/acme/bbb/genimage.cfg"
@@ -188,9 +187,9 @@ config BR2_PACKAGE_ACME_LED_BLINK
 
 ## Step 5: overlay
 
-[Ch 7](/blog/embedded/buildroot/chapter07-board-customize)의 overlay에는 네 가지를 둡니다. `etc/hostname`에는 `acme-bbb`를 적습니다. `data/`는 data 파티션을 연결할 빈 폴더입니다. squashfs는 읽기 전용이라 부팅한 뒤에는 폴더를 만들 수 없습니다. 연결하는 스크립트는 [Ch 8](/blog/embedded/buildroot/chapter08-filesystems)의 `S01overlay`를 `etc/init.d/`에 두고, 장치 이름을 `/dev/mmcblk0p3`로 바꿉니다.
+[Ch 7](/blog/embedded/buildroot/chapter07-board-customize)의 overlay에는 세 가지를 둡니다. 호스트 이름은 여기에 두지 않고 Step 2의 `BR2_TARGET_GENERIC_HOSTNAME`으로 정했습니다. 그래야 `/etc/hosts`에도 같은 이름이 들어갑니다. `data/`는 data 파티션을 연결할 빈 폴더입니다. squashfs는 읽기 전용이라 부팅한 뒤에는 폴더를 만들 수 없습니다. 연결하는 스크립트는 [Ch 8](/blog/embedded/buildroot/chapter08-filesystems)의 `S01overlay`를 `etc/init.d/`에 두고, 장치 이름을 `/dev/mmcblk0p3`로 바꿉니다.
 
-네 번째는 부팅할 때 패키지를 실행하는 `etc/init.d/S99led-blink`입니다. 두 스크립트에는 실행 권한을 줘야 합니다.
+세 번째는 부팅할 때 패키지를 실행하는 `etc/init.d/S99led-blink`입니다. 두 스크립트에는 실행 권한을 줘야 합니다.
 
 ```bash
 #!/bin/sh

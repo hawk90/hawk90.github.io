@@ -166,7 +166,7 @@ UMS가 도는 동안 PC는 보드의 파티션을 자기 디스크처럼 씁니�
 - [Ch 11: 네트워크 부트](/blog/embedded/bootloader/chapter11-network-boot) — network download
 - [Ch 13: 환경 변수와 bootcmd](/blog/embedded/bootloader/chapter13-env-bootcmd) — boot command 설정
 - [Ch 17: A/B 업데이트](/blog/embedded/bootloader/chapter17-ab-update) — update layout과 rollback
-- [Ch 23: BootROM 내부](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — SoC ROM 및 boot configuration
+- [Ch 23: BootROM·eFuse·OTP](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — ROM이 이미지를 찾는 위치와 fuse를 태우는 순서
 - [Ch 30: Bootloader CI](/blog/embedded/bootloader/chapter30-bootloader-ci) — 자동화 검증
 - [U-Boot v2024.04 `drivers/fastboot/fb_getvar.c`](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/fastboot/fb_getvar.c)
 - [U-Boot v2024.04 `cmd/usb_mass_storage.c`](https://github.com/u-boot/u-boot/blob/v2024.04/cmd/usb_mass_storage.c)

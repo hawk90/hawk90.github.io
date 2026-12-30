@@ -7,31 +7,30 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  cstep/.style={cls, minimum width=70mm, minimum height=11mm, align=center, font=\sffamily\small, inner sep=4pt},
-  build/.style={cstep, draw=nodebord, fill=nodefill},
-  hook/.style={cls, minimum width=78mm, minimum height=13mm, draw=hibord, fill=hifill, font=\sffamily\bfseries\small, align=center, inner sep=4pt},
-  done/.style={cstep, draw=impbord, fill=impfill, font=\sffamily\bfseries\small},
-  side/.style={font=\sffamily\footnotesize, text=mutec, anchor=west, text width=58mm, align=left}
-]
-
-\node[build] (tc)    at (0, 13.5) {toolchain build};
-\node[build] (pkg)   at (0, 11.0) {package build\\[2pt]\footnotesize cross-compile + install to \texttt{\$(TARGET\_DIR)}};
-\node[hook]  (ovl)   at (0, 8.3)  {\textsc{BR2\_ROOTFS\_OVERLAY}\\[2pt]\footnotesize 디렉터리 트리 \textit{그대로} 복사};
-\node[hook]  (pb)    at (0, 5.5)  {\textsc{BR2\_ROOTFS\_POST\_BUILD\_SCRIPT}\\[2pt]\footnotesize \texttt{\$(TARGET\_DIR)} 마지막 수정};
-\node[build] (fakr)  at (0, 2.8)  {fakeroot + rootfs format 생성\\[2pt]\footnotesize ext4, squashfs, cpio, …};
-\node[hook]  (pi)    at (0, 0)    {\textsc{BR2\_ROOTFS\_POST\_IMAGE\_SCRIPT}\\[2pt]\footnotesize \texttt{output/images/} 안에서 조립};
-\node[done]  (img)   at (0, -2.4) {\texttt{output/images/} 완성};
-
-\node[side] at (ovl.east) {\,정적 파일.\\[2pt]\,권한·삭제 표현 불가};
-\node[side] at (pb.east)  {\,build-date, revision,\\[2pt]\,permission, 동적 conf};
-\node[side] at (pi.east)  {\,\texttt{genimage} 호출,\\[2pt]\,SD 카드 layout 조립};
-
-\draw[flow] (tc)   -- (pkg);
-\draw[flow] (pkg)  -- (ovl);
-\draw[flow] (ovl)  -- (pb);
-\draw[flow] (pb)   -- (fakr);
-\draw[flow] (fakr) -- (pi);
-\draw[flow] (pi)   -- (img);
-
+  st/.style={cls, minimum width=62mm, minimum height=11mm, align=center},
+  val/.style={cls, minimum width=54mm, minimum height=9mm, align=center, draw=nodebord, fill=nodefill},
+  head/.style={font=\sffamily\small\bfseries, text=inkc},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, align=left, anchor=west}]
+\node[head] at (0,1.3) {쓰는 순서};
+\node[head] at (8,1.3) {\texttt{/etc/hostname}은 이때};
+\node[st, draw=clibord, fill=clifill] (a) at (0,0) {패키지\\\footnotesize 기본 뼈대와 프로그램};
+\node[st, draw=clibord, fill=clifill] (b) at (0,-1.8) {System configuration\\\footnotesize menuconfig의 호스트 이름, 암호};
+\node[st, draw=hibord, fill=hifill] (c) at (0,-3.6) {overlay\\\footnotesize 폴더를 그대로 복사};
+\node[st, draw=hibord, fill=hifill] (d) at (0,-5.4) {post-build\\\footnotesize 스크립트로 수정, 삭제};
+\node[st, draw=prpbord, fill=prpfill] (e) at (0,-7.8) {device table\\\footnotesize 소유자와 권한};
+\node[st, draw=prpbord, fill=prpfill] (f) at (0,-9.6) {post-fakeroot\\\footnotesize 포맷마다 한 번};
+\node[st, draw=impbord, fill=impfill] (g) at (0,-12) {post-image\\\footnotesize SD 카드 이미지로 묶기};
+\node[val] (vb) at (8,-1.8) {\texttt{edge-01}};
+\node[val] (vc) at (8,-3.6) {\texttt{edge-old}};
+\node[val] (vd) at (8,-5.4) {\texttt{edge-0042}};
+\node[val] (ve) at (8,-7.8) {\texttt{edge-0042}, 권한 \texttt{600}};
+\foreach \x/\y in {a/b,b/c,c/d,d/e,e/f,f/g} \draw[flow] (\x) -- (\y);
+\foreach \x/\y in {b/vb,c/vc,d/vd,e/ve} \draw[dashed, mutec] (\x) -- (\y);
+\node[lab] at (11.2,-3.6) {\texttt{output/target/}를 고침};
+\node[lab] at (11.2,-8.7) {포맷별 복사본을 고침};
+\node[lab] at (11.2,-12) {\texttt{output/images/}에서 작업\\루트 파일시스템은 이미 완성};
+\draw[mutec] (11,0.5) -- (11,-5.9);
+\draw[mutec] (11,-7.3) -- (11,-10.1);
+\draw[mutec] (11,-11.5) -- (11,-12.5);
 \end{tikzpicture}
 \end{document}

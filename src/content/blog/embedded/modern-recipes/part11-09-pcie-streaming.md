@@ -131,7 +131,7 @@ $ python3 record_budget.py
 
 PCIe의 메모리 쓰기는 보내고 끝입니다. CPU는 도착을 기다리지 않습니다. 이런 쓰기를 posted write라고 합니다. 읽기는 다릅니다. 카드의 답이 돌아올 때까지 그 명령이 끝나지 않으므로, CPU는 왕복 시간을 그대로 기다립니다.
 
-그래서 방향을 뒤집습니다. CPU가 카드에 가서 묻는 대신, 카드가 상태와 길이를 호스트 메모리의 완료 링에 써 줍니다. CPU는 자기 메모리만 읽습니다. 링의 모양과 새 항목을 알아보는 법은 [11-08](/blog/embedded/modern-recipes/part11-08-dma-completion)에 있습니다.
+그래서 방향을 뒤집습니다. CPU가 카드에 가서 묻는 대신, 카드가 상태와 길이를 호스트 메모리의 완료 링에 써 줍니다. CPU는 자기 메모리만 읽습니다. 링의 모양과 새 항목을 알아보는 법은 [11-07](/blog/embedded/modern-recipes/part11-07-cq-sq)에 있습니다.
 
 카드 설계를 바꾸기 전에 읽기가 정말 비싼지 재 봅니다. 읽어도 상태가 바뀌지 않는 레지스터를 고릅니다.
 
@@ -453,7 +453,7 @@ VM 출력은 Apple M2 Pro 위의 QEMU 11.1.3(`-M virt -accel hvf`), Debian 13 ar
 
 ## 관련 항목
 
-- [11-03: PCIe BAR](/blog/embedded/modern-recipes/part11-03-pcie-bar) — BAR의 크기와 주소를 읽는 법
+- [11-03: PCIe BAR](/blog/embedded/modern-recipes/part11-03-pcie-bar) — `0xffffffff`가 읽히거나 DMA 버퍼가 그대로일 때 볼 곳
 - [11-07: CQ·SQ](/blog/embedded/modern-recipes/part11-07-cq-sq) — 명령 링과 doorbell 횟수
 - [11-08: DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) — 완료 링과 인터럽트를 섞는 법
 - [PCIe Ch 5: Interrupts](/blog/embedded/hardware/pcie/chapter05-interrupts) — MSI-X 테이블과 CPU 배치

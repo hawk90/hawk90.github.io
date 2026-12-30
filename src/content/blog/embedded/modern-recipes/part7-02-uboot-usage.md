@@ -358,6 +358,6 @@ health
 
 - [7-01: i.MX8M Mini EVK Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) — `booti` 뒤에 커널이 콘솔에 남기는 줄로 멈춘 단계를 찾는 방법
 - [7-05: 커널 빌드](/blog/embedded/modern-recipes/part7-05-kernel-build) — TFTP 폴더에 넣을 `Image`를 만드는 과정
-- [7-14: 루트 파일시스템 (Buildroot 기초)](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot) — `initramfs`와 루트 파티션을 만드는 방법
+- [7-14: 루트 파일시스템 (Buildroot 기초)](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot) — 루트 파일시스템 이미지를 만들고 내 프로그램을 넣는 방법
 - [Bootloader 11장](/blog/embedded/bootloader/chapter11-network-boot) — TFTP가 주고받는 패킷과 PXE
 - [Bootloader 13장](/blog/embedded/bootloader/chapter13-env-bootcmd) — 출하한 보드의 환경 변수를 고치는 방법

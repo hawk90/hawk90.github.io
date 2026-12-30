@@ -7,39 +7,25 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  bx/.style={cls, minimum width=46mm, minimum height=14mm, align=center, font=\sffamily\small, inner sep=4pt},
-  rom/.style={bx, draw=nodebord, fill=nodefill},
+  bx/.style={cls, minimum width=36mm, minimum height=17mm, align=center},
+  rom/.style={bx, draw=neutbord, fill=neutfill},
   tfa/.style={bx, draw=conbord, fill=confill},
-  optee/.style={bx, draw=prpbord, fill=prpfill},
-  uboot/.style={bx, draw=clibord, fill=clifill},
-  kern/.style={bx, draw=hibord, fill=hifill, font=\sffamily\bfseries\small},
-  lab/.style={font=\sffamily\footnotesize, text=mutec, anchor=west},
-  el/.style={font=\sffamily\bfseries\footnotesize, text=inkc, anchor=east}
-]
-
-\node[rom]   (rom) at (0, 11) {BootROM\\[2pt]\footnotesize mask ROM (BL0)};
-\node[tfa]   (b1)  at (0, 8.6) {BL1\\[2pt]\footnotesize trusted ROM code};
-\node[tfa]   (b2)  at (0, 6.2) {BL2\\[2pt]\footnotesize trusted boot firmware};
-\node[tfa]   (b31) at (0, 3.8) {BL31\\[2pt]\footnotesize EL3 runtime (PSCI/SMC)};
-\node[optee] (b32) at (8.0, 3.8) {BL32 (선택)\\[2pt]\footnotesize OP-TEE secure OS};
-\node[uboot] (b33) at (0, 1.4) {BL33\\[2pt]\footnotesize U-Boot Proper};
-\node[kern]  (lk)  at (0, -1.0) {Linux Kernel};
-
-% Side labels (project / EL) — kept short to avoid running into BL32
-\node[lab] at (rom.east) {\,SoC mask ROM};
-\node[lab] at (b1.east)  {\,TF-A · EL3 secure};
-\node[lab] at (b2.east)  {\,TF-A · EL3 / EL1-S};
-\node[lab] at (b31.east) {\,TF-A · EL3 runtime};
-\node[lab] at (b32.east) {\,EL1-S};
-\node[lab] at (b33.east) {\,U-Boot · EL2 non-secure};
-\node[lab] at (lk.east)  {\,EL2 $\to$ EL1};
-
-\draw[flow] (rom) -- (b1);
-\draw[flow] (b1) -- (b2);
-\draw[flow] (b2) -- (b31);
-\draw[uses, dashed, draw=prpbord] (b31) -- (b32);
-\draw[flow] (b31) -- (b33);
-\draw[flow] (b33) -- (lk);
-
+  ub/.style={bx, draw=clibord, fill=clifill},
+  role/.style={font=\sffamily\footnotesize, text=mutec},
+  row/.style={font=\sffamily\small\bfseries, text=inkc, anchor=west}]
+\foreach \x/\t in {0/첫 코드, 4.8/이미지를 올림, 9.6/EL3에 상주, 14.4/Linux를 부팅}
+  \node[role] at (\x,2.5) {\t};
+\node[row] at (-1.8,1.55) {QEMU virt (EL2 없음)};
+\node[tfa] (a1) at (0,0) {BL1 · EL3\\\footnotesize ROM\\\footnotesize\texttt{0x0}};
+\node[tfa] (a2) at (4.8,0) {BL2 · secure EL1\\\footnotesize SRAM\\\footnotesize\texttt{0x0e05b000}};
+\node[tfa] (a3) at (9.6,0) {BL31 · EL3\\\footnotesize SRAM\\\footnotesize\texttt{0x0e090000}};
+\node[ub] (a4) at (14.4,0) {U-Boot · EL1\\\footnotesize DRAM\\\footnotesize\texttt{0x60000000}};
+\node[row] at (-1.8,-1.85) {i.MX 8M Mini};
+\node[rom] (b1) at (0,-3.4) {BootROM\\\footnotesize ROM};
+\node[ub] (b2) at (4.8,-3.4) {U-Boot SPL · EL3\\\footnotesize TCM\\\footnotesize\texttt{0x7E1000}};
+\node[tfa] (b3) at (9.6,-3.4) {BL31 · EL3\\\footnotesize OCRAM\\\footnotesize\texttt{0x920000}};
+\node[ub] (b4) at (14.4,-3.4) {U-Boot · EL2\\\footnotesize DRAM\\\footnotesize\texttt{0x40200000}};
+\foreach \a/\b in {a1/a2,a2/a3,a3/a4,b1/b2,b2/b3,b3/b4} \draw[flow] (\a) -- (\b);
+\node[role, anchor=west] at (-1.8,-5.0) {색: 빨강 TF-A, 노랑 U-Boot, 회색 SoC. QEMU에서 BL31로 뛰는 것은 BL2의 요청을 받은 BL1입니다.};
 \end{tikzpicture}
 \end{document}
