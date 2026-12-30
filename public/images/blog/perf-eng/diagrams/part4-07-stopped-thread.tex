@@ -1,0 +1,38 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+% 출처: 본문 stacks.c 8 500000 60 100, M2 Pro, 5회 중앙값
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west},
+  b/.style={rectangle, line width=0.5pt, minimum height=6mm, inner sep=0pt, font=\sffamily\footnotesize, anchor=west},
+  run/.style={b, draw=okbord, fill=okfill},
+  stop/.style={b, draw=warnbord, fill=warnfill},
+  wait/.style={b, draw=edgec, fill=white, dashed}
+]
+\newcommand{\pair}[3]{%
+  \node[h] at (0,#1+0.8) {#2};
+  \node[t, anchor=east] at (2.3,#1) {스레드 0};
+  \node[t, anchor=east] at (2.3,#1-0.75) {나머지 7개};
+  \node[run, minimum width=14mm] at (2.5,#1) {};
+  \node[stop, minimum width=60mm] at (3.9,#1) {100 ms 멈춤};
+  \node[run, minimum width=14mm] at (9.9,#1) {};
+  #3}
+\pair{0}{mutex: lock을 쥔 채 멈춤}{
+  \node[run, minimum width=14mm] at (2.5,-0.75) {};
+  \node[wait, minimum width=60mm] at (3.9,-0.75) {lock을 기다림};
+  \node[run, minimum width=14mm] at (9.9,-0.75) {};
+  \node[t, anchor=west] at (11.6,-0.38) {그동안 1번, 쌓인 노드 0개};}
+\pair{-2.7}{hazard: 노드 하나를 보호한 채 멈춤}{
+  \node[run, minimum width=88mm] at (2.5,-3.45) {계속 진행};
+  \node[t, anchor=west] at (11.6,-3.08) {그동안 34만 번, 쌓인 노드 512개};}
+\pair{-5.4}{epoch: 들어왔다는 표시를 한 채 멈춤}{
+  \node[run, minimum width=88mm] at (2.5,-6.15) {계속 진행};
+  \node[t, anchor=west] at (11.6,-5.78) {그동안 40만 번, 쌓인 노드 40만 개};}
+\end{tikzpicture}
+\end{document}
