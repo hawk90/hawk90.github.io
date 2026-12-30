@@ -812,7 +812,7 @@ target_link_libraries(B PRIVATE common)
 
 ## 관련 항목
 
-- [Ch 2: CMake 언어](/blog/tools/build/cmake/chapter02-language) — 타겟 명령에 들어가는 변수·제너레이터 식
+- [Ch 2: CMake 언어](/blog/tools/build/cmake/chapter02-language) — 타겟 명령에 들어가는 변수·제너레이터 표현식
 - [Ch 4: 옵션과 캐시 변수](/blog/tools/build/cmake/chapter04-options) — 타겟 구성을 사용자가 고를 수 있게 만들기
 - [Ch 8: Modern CMake 베스트 프랙티스](/blog/tools/build/cmake/chapter08-best-practices) — 타겟 중심 설계를 프로젝트 규모로 확장한 정리
 - [GNU Make 규칙 분석](/blog/tools/build/gnu-make/chapter02-rules) — Make의 타겟은 파일, CMake의 타겟은 속성 묶음이라는 차이
