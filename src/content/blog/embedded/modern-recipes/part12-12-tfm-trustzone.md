@@ -396,7 +396,7 @@ SAU->RLAR = ((END - 1) & SAU_RLAR_LADDR_Msk) | SAU_RLAR_ENABLE_Msk;    /* right 
 - ECDSA가 필요하면 profile은 Medium부터입니다. PS가 필요 없으면 `profile_medium_arotless`도 됩니다.
 - 회귀 시험을 통과한 이미지도 공개된 키로 서명된 시험용입니다. 난수의 씨앗, 서명 키, 장치 키, OTP, security counter를 바꾸고 디버그 포트를 닫은 뒤 출하합니다.
 
-다음 편 [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread)에서는 장치가 스마트홈 네트워크에 들어갈 때의 인증과 통신을 봅니다.
+다음 편 [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread)에서는 배터리로 도는 도어록이 스마트홈에 등록되고 명령을 받기까지를 따라가며, 응답이 늦는 이유와 등록이 멈춘 단계를 찾습니다.
 
 ## 참고 자료
 

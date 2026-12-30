@@ -298,7 +298,7 @@ void rx_task_fn(void *arg) {
 
 `rx_task`를 만든 뒤에 UART 인터럽트를 켭니다. 순서가 바뀌면 ISR이 비어 있는 핸들로 알림을 보냅니다. `woken`은 깨운 task의 우선순위가 지금 끊긴 task보다 높을 때 `pdTRUE`가 됩니다. 이 값을 `portYIELD_FROM_ISR()`에 넘겨야 ISR이 끝나자마자 그 task로 넘어가고, 빠뜨리면 [6-03](/blog/embedded/modern-recipes/part6-03-scheduler-internals)에서 본 것처럼 다음 tick까지 늦어질 수 있습니다.
 
-task가 처리하는 동안 byte가 여러 개 들어와도 알림은 다음 `ulTaskNotifyTake()` 한 번에 합쳐집니다. 그래도 `while`이 ring이 빌 때까지 꺼내므로 남는 byte가 없습니다. 이것을 `if`로 쓰면 알림이 합쳐진 만큼 byte가 ring에 쌓입니다. CAN 수신에 같은 구조를 쓴 예는 [5-10](/blog/embedded/modern-recipes/part5-10-can-communication)의 `CAN1_RX0_IRQHandler`입니다.
+task가 처리하는 동안 byte가 여러 개 들어와도 알림은 다음 `ulTaskNotifyTake()` 한 번에 합쳐집니다. 그래도 `while`이 ring이 빌 때까지 꺼내므로 남는 byte가 없습니다. 이것을 `if`로 쓰면 알림이 합쳐진 만큼 byte가 ring에 쌓입니다. CAN 수신에서 ISR이 프레임을 큐에 넣고 메인 루프가 꺼내는 예는 [5-10](/blog/embedded/modern-recipes/part5-10-can-communication)에 있습니다.
 
 이 절과 앞 절들의 조각은 V11.2.0 헤더로 컴파일만 확인했고 UART 보드에서 돌리지는 않았습니다.
 

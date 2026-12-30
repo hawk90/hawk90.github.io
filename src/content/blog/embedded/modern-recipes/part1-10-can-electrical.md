@@ -284,5 +284,5 @@ SJW를 지정하지 않으면 Linux 기본값은 `max(1, min(phase_seg1, phase_s
 - 이전 편: [1-09: PWM 신호 생성 분석](/blog/embedded/modern-recipes/part1-09-pwm-signal)
 - [1-11: RS-485·RS-422 차동 신호 분석](/blog/embedded/modern-recipes/part1-11-rs485-rs422)
 - [1-12: LVDS 차동 신호 분석](/blog/embedded/modern-recipes/part1-12-lvds-differential)
-- [5-10: CAN 통신 구현 — bxCAN·Filter·Mailbox·CAN-FD](/blog/embedded/modern-recipes/part5-10-can-communication)
+- [5-10: CAN 통신 구현](/blog/embedded/modern-recipes/part5-10-can-communication) — 비트 시간을 레지스터에 쓰고, 보낸 프레임이 도착했는지 확인하고, 실패에서 복구하기
 - [10-10: 통신 프로토콜 분석 — Logic Analyzer와 Protocol Decoder](/blog/embedded/modern-recipes/part10-10-protocol-analyzer)
