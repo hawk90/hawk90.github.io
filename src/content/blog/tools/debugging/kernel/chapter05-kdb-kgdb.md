@@ -2,7 +2,7 @@
 title: "kdb·kgdb 인터랙티브 커널 디버깅 — Source-level Step·Breakpoint"
 slug: "tools/debugging/kernel/chapter05-kdb-kgdb"
 date: 2026-05-25T09:05:00
-description: "별 머신 또는 시리얼로 커널을 step-debug. kgdb 셋업, gdb 연결, 실전 흐름."
+description: "커널 함수 한 곳에서 멈추고 인자와 스택을 보는 법을 다룹니다. 직접 빌드한 v6.12에 gdb와 kdb를 붙이고, next가 인터럽트로 빠지는 이유와 대신 쓸 방법을 봅니다."
 tags: [kernel, kgdb, kdb, serial, vm-debug]
 series: "Kernel Debugging"
 seriesOrder: 5
@@ -10,34 +10,44 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-ftrace·eBPF는 *관찰*만 합니다. 실행을 멈추고 변수를 들여다보려면 **kgdb**가 필요합니다. 커널은 자기 자신을 디버깅하면서 동시에 디버거의 입출력을 처리할 수 없으므로, 디버거는 시리얼 같은 별도 경로로 붙습니다. 이 장은 v6.12 소스로 KGDB를 켜고 빌드한 커널을 QEMU arm64 `virt`에서 띄우고, 호스트 Mac의 gdb와 타깃 콘솔의 kdb로 실제로 멈춰 본 기록입니다.
+커널 함수가 이상한 인자를 받는 것 같습니다. `printk`를 넣고 다시 빌드하기를 몇 번 반복했지만, 볼 값이 자꾸 늘어납니다. 그 함수에서 커널을 멈추고 구조체를 직접 볼 수 있다면 빠를 것입니다. 이때 쓰는 것이 kgdb입니다.
+
+이 장은 `do_sys_openat2()`에서 커널을 멈추고 인자를 읽는 과정을 끝까지 따라갑니다. 커널은 직접 빌드한 v6.12이고, QEMU arm64에서 돌렸습니다. 실제 보드에서는 실행하지 않았습니다.
 
 :::tldr
-kgdb는 커널 안의 gdb stub이고, `kgdboc`가 그 stub을 시리얼 포트에 연결합니다. 진입은 SysRq `g`, 부팅 인자 `kgdbwait`, 또는 oops입니다. 배포판 커널에는 대개 꺼져 있어서 직접 빌드해야 합니다.
+kgdb는 커널 안에서 gdb의 요청을 받아 메모리와 레지스터를 읽어 주는 코드(gdb stub)이고, 시리얼 포트로 붙습니다. 원하는 함수에서 멈춰 스택과 커널 구조체를 보는 데는 잘 맞습니다. 멈추면 시스템 전체가 서므로 운영 장비에는 쓰지 않습니다. arm64에서 `next`는 인터럽트 코드로 빠질 수 있으니, 지금의 breakpoint를 끄고 다음에 볼 줄에 새로 건 뒤 `continue`합니다.
 :::
 
-## 두 가지 모드
+## 정말 멈춰야 하나
 
-| 모드 | 사용 |
+kgdb는 준비가 많이 듭니다. 커널을 다시 빌드하고 시리얼도 따로 이어야 합니다. 먼저 다른 방법으로 되는지 봅니다.
+
+| 상황 | 쓸 도구 |
 |------|------|
-| **kdb** | 타깃 콘솔에서 바로 쓰는 셸 (`bt`, `ps`, `md`, `lsmod` …) |
-| **kgdb** | 호스트 gdb가 gdb remote protocol로 원격 연결 |
+| 어떤 값이 오가는지만 알면 됨 | [Ch 3](/blog/tools/debugging/kernel/chapter03-ftrace-tracepoints)의 kprobe, [Ch 4](/blog/tools/debugging/kernel/chapter04-ebpf-kernel)의 bpftrace. 커널을 세우지 않음 |
+| 운영 장비에서 이미 죽음 | [Ch 6](/blog/tools/debugging/kernel/chapter06-crash-drgn)의 vmcore 분석 |
+| 재현되고, 커널이 QEMU 안에서 돎 | QEMU의 gdb stub(`-s`). KGDB 설정 없이 붙음 |
+| 재현되고, 실제 하드웨어가 필요함 | kgdb |
+| gdb를 붙일 수 없고 콘솔만 있음 | kdb |
 
-둘은 같은 디버그 코어 위에 있어서 함께 켤 수 있습니다. v6.12 `Documentation/dev-tools/kgdb.rst`(587~628행)에 따르면 kdb 프롬프트에서 `kgdb`를 치거나, kdb 프롬프트가 떠 있을 때 gdb를 연결하면 gdb가 처음 보내는 패킷을 알아보고 kgdb 모드로 바뀝니다.
+QEMU로 재현할 수 있다면 `-s`가 더 간단합니다. 커널 문서의 [Debugging kernel and modules via gdb](https://www.kernel.org/doc/html/v6.12/dev-tools/gdb-kernel-debugging.html)가 이 방법을 설명합니다. 이 장은 보드에서도 쓸 수 있는 kgdb를 QEMU로 연습합니다.
 
-## 빌드 옵션
+kgdb와 kdb는 같은 디버그 코어를 씁니다. **kgdb**는 호스트의 gdb와 대화하고, **kdb**는 시리얼 터미널에서 바로 쓰는 셸입니다.
 
-먼저 배포판 커널에 kgdb가 있는지 봅니다. Ch 1의 Debian 6.12 arm64 커널은 `/boot/config-6.12.116+deb13-arm64`에 `# CONFIG_KGDB is not set`이 있었습니다.
+## kgdb가 되는 커널 만들기
 
-그래서 v6.12 소스(`linux-6.12.tar.xz`)를 게스트 안에서 `make defconfig`로 시작해 다음을 바꿔 빌드했습니다. 커널 이름은 `6.12.0-kdbg`입니다.
+배포판 커널에는 대개 꺼져 있습니다. 설정 파일에서 먼저 확인합니다.
+
+```bash
+grep -E 'CONFIG_KGDB|CONFIG_DEBUG_INFO_REDUCED' /boot/config-$(uname -r)
+```
+
+이 시리즈의 Debian 13 arm64 커널은 `# CONFIG_KGDB is not set`이었습니다. 그래서 v6.12 소스에서 `make defconfig` 뒤에 다음을 바꿔 빌드했습니다.
 
 ```text
 CONFIG_KGDB=y
 CONFIG_KGDB_SERIAL_CONSOLE=y
 CONFIG_KGDB_KDB=y
-CONFIG_KDB_KEYBOARD=y
-CONFIG_KGDB_HONOUR_BLOCKLIST=y
-CONFIG_CONSOLE_POLL=y
 CONFIG_SERIAL_8250_PCI=y
 CONFIG_DEBUG_INFO_DWARF5=y
 # CONFIG_DEBUG_INFO_REDUCED is not set
@@ -45,22 +55,25 @@ CONFIG_GDB_SCRIPTS=y
 CONFIG_FRAME_POINTER=y
 # CONFIG_RANDOMIZE_BASE is not set
 # CONFIG_ARM64_PTR_AUTH_KERNEL is not set
-CONFIG_PREEMPT=y
-CONFIG_KASAN=y            # Ch 7용
-CONFIG_PROVE_LOCKING=y    # Ch 7용
 ```
 
-kgdb.rst(56~92행)가 권하는 것은 `CONFIG_DEBUG_INFO`, `CONFIG_FRAME_POINTER`, 그리고 `CONFIG_KGDB_SERIAL_CONSOLE`입니다. 아래 세 줄은 첫 빌드에서 실패를 겪고 추가했습니다.
+앞의 세 줄이 디버거와 시리얼 연결입니다. `CONFIG_SERIAL_8250_PCI`는 아래 QEMU 구성의 둘째 포트에 필요합니다. `is not set`으로 적은 세 옵션은 끄지 않으면 이런 증상이 납니다.
 
-- **`CONFIG_DEBUG_INFO_REDUCED`**: arm64 `defconfig`는 이것을 켜 둡니다. 첫 빌드에서 커널의 gdb 스크립트가 `Reduced debug information will prevent GDB from having complete types.`라는 오류를 냈습니다.
-- **`CONFIG_ARM64_PTR_AUTH_KERNEL`**: 역시 defconfig에서 켜져 있습니다. 첫 빌드에서 gdb `bt`가 셋째 프레임(#2)에서 `0x43ac80008047bf34 in ?? ()`, `Backtrace stopped: previous frame identical to this frame (corrupt stack?)`로 끊겼습니다. 복귀 주소의 위쪽 비트에 서명(PAC)이 들어가 있어서, 정상 커널 주소(`0xffff8000…`)로 보이지 않았던 것입니다. 끄고 다시 빌드하자 아래처럼 전체 스택이 나왔습니다.
-- **`CONFIG_RANDOMIZE_BASE`**: kgdb.rst(374~380행)는 KASLR이 gdb의 심볼 해석을 혼란스럽게 하므로 끄라고 권합니다(부팅 인자 `nokaslr`도 같은 효과).
+- **`DEBUG_INFO_REDUCED`**: 구조체 정보가 빠집니다. 커널의 gdb 스크립트가 `Reduced debug information will prevent GDB from having complete types.`를 냅니다. arm64 defconfig는 이 옵션을 켭니다.
+- **`RANDOMIZE_BASE`**: 부팅할 때마다 커널 주소를 바꾸는 KASLR(Kernel Address Space Layout Randomization)입니다. gdb가 아는 주소와 어긋납니다. 다시 빌드하지 않고 부팅 인자 `nokaslr`로 꺼도 됩니다.
+- **`ARM64_PTR_AUTH_KERNEL`**: 복귀 주소의 위쪽 비트에 서명을 넣습니다. gdb가 이 값을 주소로 읽어 `bt`가 `0x43ac80008047bf34 in ?? ()`에서 끊겼습니다.
 
-kgdb.rst(71~76행)는 `CONFIG_STRICT_KERNEL_RWX`가 software breakpoint를 막을 수 있으니 끄라고도 하지만, arm64에서는 이 옵션이 항상 켜져 있었습니다(`.config`에 `CONFIG_STRICT_KERNEL_RWX=y`). 그 영향은 아래 breakpoint 절에서 봅니다.
+[Ch 7](/blog/tools/debugging/kernel/chapter07-panic-oops)의 실험에도 같은 커널을 쓰므로 `CONFIG_KASAN`, `CONFIG_PROVE_LOCKING`, `CONFIG_PREEMPT`도 함께 켰습니다. kgdb만 쓴다면 필요 없습니다.
 
-## QEMU + 자체 커널
+> ⚠️ 이 커널은 보안 기능을 끈 디버그 전용입니다. 시리얼에 접근한 사람은 누구나 시스템을 멈추고 메모리를 읽고 바꿀 수 있습니다. 운영 장비에 올리지 않습니다.
 
-QEMU `virt`의 PL011 UART(`ttyAMA0`)는 콘솔로 두고, kgdb용으로 PCI 16550 시리얼을 하나 더 달아 호스트 TCP 4460번에 연결했습니다. 디스크는 Ch 1의 Debian 루트 파일 시스템을 그대로 씁니다.
+## 포트를 둘로 나누기
+
+디버거에 들어가면 모든 CPU가 멈춥니다. 네트워크도 서므로 ssh로는 디버거와 대화할 수 없습니다. kgdb는 시리얼 포트를 직접 읽고 쓰는 `kgdboc` 드라이버로 호스트와 통신합니다.
+
+![타깃 커널에서 시리얼 두 개가 나온다. ttyAMA0은 콘솔 로그 전용이고, ttyS0은 kgdboc 전용으로 디버그 호스트의 gdb나 kdb 터미널과 양방향으로 이어진다](/images/blog/kernel-debug/diagrams/ch05-kgdb-serial-link.svg)
+
+위 그림처럼 콘솔과 디버거의 포트를 나누면 로그가 gdb 통신에 섞이지 않습니다. QEMU에서는 콘솔(`ttyAMA0`)은 파일로, 둘째 시리얼(`ttyS0`)은 호스트의 TCP 4460번으로 뺐습니다. 디스크 `vm.qcow2`는 [Ch 1](/blog/tools/debugging/kernel/chapter01-user-kernel-boundary)의 Debian 이미지입니다. 호스트는 Apple Silicon Mac이라 `-accel hvf`를 썼습니다. arm64 Linux라면 `-accel kvm`, x86 PC라면 `-accel tcg -cpu max`로 바꿉니다. 이 두 가지는 실행해 보지 않았습니다.
 
 ```bash
 qemu-system-aarch64 -M virt,gic-version=3 -accel hvf -cpu host -smp 4 -m 4g \
@@ -71,7 +84,7 @@ qemu-system-aarch64 -M virt,gic-version=3 -accel hvf -cpu host -smp 4 -m 4g \
   -serial file:serial-kdbg.log -display none -monitor none
 ```
 
-부팅 로그에서 kgdb가 그 포트를 잡은 것을 확인했습니다.
+부팅 로그에 `kgdboc`가 등록됐는지 봅니다. 이 줄이 없으면 SysRq `g`를 눌러도 디버거에 들어가지 않습니다.
 
 ```text
 [    0.412241] 0000:00:03.0: ttyS0 at I/O 0x10a0 (irq = 17, base_baud = 115200) is a 16550A
@@ -80,15 +93,17 @@ $ cat /sys/module/kgdboc/parameters/kgdboc
 ttyS0,115200
 ```
 
-부팅 인자의 뜻은 kgdb.rst의 해당 절에 있습니다.
+보드에서는 UART를 USB-시리얼 케이블로 호스트에 잇고, gdb에서 `set serial baud 115200` 다음에 `target remote /dev/ttyUSB0`으로 붙습니다. UART가 하나뿐이면 `console=ttyS0,115200 kgdboc=ttyS0,115200`처럼 함께 쓸 수 있습니다. 이때는 터미널 프로그램을 닫고 나서 gdb를 연결합니다. 같은 포트를 둘이 읽으면 패킷이 깨집니다.
 
-- `kgdboc=ttyS0,115200`(131행 "Kernel parameter: kgdboc"): kgdb를 그 tty에 연결합니다.
-- `kgdbwait`(300~312행): 부팅 중 디버거 연결을 기다립니다. I/O 드라이버가 built-in이어야 하고 `kgdboc=` 뒤에 와야 하며, 모듈이면 아무 일도 하지 않습니다. 이 장은 `kgdbwait`를 쓰지 않았습니다.
-- `kgdbcon`(315행): gdb가 붙어 있는 동안 printk를 gdb로 보냅니다. kdb는 쓰지 않는 기능입니다.
+## 들어가고, 붙고, 스택 보기
 
-## 호스트 gdb 연결
+순서가 중요합니다. 먼저 타깃을 디버거에 넣고, 그다음 gdb를 연결합니다. 반대로 하면 stub이 아직 듣고 있지 않아 `Remote replied unexpectedly to 'vMustReplyEmpty': timeout`이 납니다.
 
-타깃에서 `echo g > /proc/sysrq-trigger`로 디버거에 들어간 뒤, 호스트 Mac의 `aarch64-elf-gdb`(GDB 18.1)로 연결했습니다. vmlinux의 소스 경로는 게스트의 `/root/linux-6.12`이므로 호스트의 같은 v6.12 트리로 바꿔 줍니다.
+```bash
+echo g > /proc/sysrq-trigger
+```
+
+이 명령을 치는 순간 시스템 전체가 멈춥니다. 붙을 호스트를 준비해 두고 실행합니다. 호스트에서는 타깃과 같은 빌드의 `vmlinux`를 엽니다. 빌드한 경로가 호스트와 다르면 `substitute-path`로 바꿉니다.
 
 ```text
 $ aarch64-elf-gdb -q ./vmlinux
@@ -109,11 +124,17 @@ arch_kgdb_breakpoint () at ./arch/arm64/include/asm/kgdb.h:21
 #18 0xffff800080011d3c in el0t_64_sync () at arch/arm64/kernel/entry.S:598
 ```
 
-`echo g`의 `write(2)`가 `__handle_sysrq(key=103 'g')`를 거쳐 `kgdb_breakpoint()`의 `brk` 명령에서 멈췄습니다. 인자 값과 소스 줄까지 user-space gdb와 같은 모양입니다. 사용자 공간 버퍼(`0xaaaac82b8c10`)는 gdb가 읽지 못했습니다.
+`echo g`의 쓰기가 `__handle_sysrq()`를 지나 `kgdb_breakpoint()`에서 멈췄습니다. 여기까지 나오면 연결, 심볼, 스택 해석이 모두 맞은 것입니다.
 
-### CPU와 task가 thread로 보인다
+들어가는 길은 이 밖에도 셋입니다.
 
-`info threads`는 CPU마다 `shadowCPUn` 스레드 하나, 그리고 모든 task를 하나씩 thread로 보여 줍니다. 아래는 첫 빌드에서 얻은 목록의 앞부분입니다.
+- **부팅 중**: 부팅 인자에 `kgdbwait`를 넣습니다. `kgdboc=` 뒤에 써야 하고, 드라이버가 커널에 내장돼 있어야 합니다. 모듈이면 아무 일도 하지 않습니다.
+- **코드의 한 지점**: `#include <linux/kgdb.h>` 뒤에 `kgdb_breakpoint();`를 넣습니다. 디버거가 준비되지 않은 커널이 이 줄을 만나면 oops가 나니 확인이 끝나면 지웁니다.
+- **키보드나 시리얼 break**: SysRq `g`를 직접 누릅니다. 이 길은 `kernel.sysrq` 설정을 따르며 값이 1이어야 합니다. `/proc/sysrq-trigger`는 이 설정과 무관하게 동작합니다.
+
+### CPU와 태스크가 스레드로 보입니다
+
+`info threads`는 CPU마다 `shadowCPU` 스레드를 하나씩, 그 뒤로 모든 태스크를 보여 줍니다.
 
 ```text
 (gdb) info threads
@@ -128,11 +149,11 @@ arch_kgdb_breakpoint () at ./arch/arm64/include/asm/kgdb.h:21
 * 98   Thread 795 (bash)              arch_kgdb_breakpoint () at ./arch/arm64/include/asm/kgdb.h:21
 ```
 
-CPU 0과 2는 idle 루프(`cpuidle_idle_call`, `default_idle_call`)에, CPU 1은 `__daif_local_save_flags`에, CPU 3은 `echo g`를 실행한 bash의 `kgdb_breakpoint`에 있었습니다. 다른 CPU를 모두 세우는 것은 roundup(`kgdb_roundup_cpus()`, `kernel/debug/debug_core.c:241`)이고, 기본으로 켜져 있습니다(131~137행). 잠든 task는 모두 `__switch_to`에 있습니다. thread 번호를 바꿔 `bt`하면 그 task의 커널 스택을 봅니다.
+멈춘 순간 CPU가 무엇을 하고 있었는지는 앞의 `shadowCPU` 네 줄로 봅니다. 잠든 태스크는 모두 `__switch_to`에 있습니다. 어디서 잠들었는지 알려면 `thread 5`처럼 옮긴 뒤 `bt`를 칩니다. 락을 기다리며 멈춘 태스크를 찾을 때 이 방법을 씁니다.
 
-### breakpoint
+## 원하는 함수에서 멈추기
 
-`do_sys_openat2`에 breakpoint를 걸고 계속 실행하자, 처음 파일을 연 것은 systemd(PID 1)였습니다.
+이제 `do_sys_openat2()`에 breakpoint를 걸고 다시 돌립니다.
 
 ```text
 (gdb) break do_sys_openat2
@@ -151,9 +172,17 @@ Thread 5 hit Breakpoint 1, do_sys_openat2 (dfd=dfd@entry=-100, filename=0xffffc4
 $1 = {flags = 655616, mode = 0, resolve = 0}
 ```
 
-커널 구조체(`*how`)는 읽혔지만 사용자 공간 문자열 `filename`은 이번에도 읽지 못했습니다. 파일 이름이 필요하면 Ch 3의 kprobe(`+0($arg2):ustring`)나 Ch 4의 bpftrace가 더 쉽습니다.
+커널 구조체 `*how`가 읽혔습니다. `flags`는 655616, 16진수로 `0xa0100`입니다. arm64에서 이 값은 `O_CLOEXEC`(`0x80000`), `O_LARGEFILE`(`0x20000`), `O_NOCTTY`(`0x100`)를 더한 것이고, 아래 두 비트가 0이니 읽기 전용입니다. 이렇게 인자를 확인하고 `bt`로 부른 쪽까지 볼 수 있습니다.
 
-`next`는 기대대로 동작하지 않았습니다. gdb가 다음 줄에 임시 breakpoint를 넣지 못했다는 경고를 남기고, 실행이 인터럽트 진입 경로로 빠졌습니다.
+그런데 멈춘 것은 systemd(PID 1)였습니다. 커널의 breakpoint는 모든 프로세스에 걸립니다. 자주 불리는 함수라면 내가 보려는 호출이 아닌 것에서 계속 멈춥니다. 내 드라이버에서만 부르는 함수에 걸거나, `break do_sys_openat2 if (how->flags & 3) == 1`처럼 조건을 답니다. 쓰기 전용으로 여는 호출에서만 멈추라는 뜻입니다. 64비트 커널의 `openat()`은 `flags`에 `O_LARGEFILE`을 늘 더하므로 `how->flags == 0`이라고 적으면 맞는 일이 없습니다. 
+
+조건은 gdb가 호스트에서 계산합니다. 조건이 거짓이어도 매번 모든 CPU가 멈췄다 가므로 자주 불리는 함수에서는 매우 느립니다. arm64에서는 지나갈 때도 아래 `next`와 같은 문제를 만날 수 있습니다.
+
+`filename`은 읽지 못했습니다. 사용자 공간 주소라서 그렇습니다. 파일 이름이 필요하면 Ch 3의 kprobe(`+0($arg2):ustring`)가 낫습니다.
+
+### `next`가 엉뚱한 곳으로 가는 이유
+
+같은 자리에서 `next`를 치자 다음 줄이 아니라 인터럽트 진입 코드가 나왔습니다.
 
 ```text
 (gdb) next
@@ -164,68 +193,34 @@ Cannot insert breakpoint 0.
 Cannot access memory at address 0xffff8000832e2ba8
 ```
 
-`break`로 건 breakpoint는 동작했으므로, 이 커널에서 실용적인 방법은 멈추고 싶은 곳마다 `break`를 걸고 `continue`하는 것이었습니다. 단계 실행이 왜 실패했는지는 이 실행에서 더 조사하지 않았습니다. 위의 `STRICT_KERNEL_RWX` 권고와 관련이 있는지도 확인하지 않았습니다.
+v6.12 소스를 보면 두 가지가 겹친 결과로 설명됩니다.
+
+1. **밀린 인터럽트가 먼저 들어옵니다.** arm64의 kgdb는 단계 실행을 켤 때 인터럽트를 막지 않습니다. 커널이 멈춰 있는 동안 타이머 같은 인터럽트가 밀려 있으면, 한 명령을 실행하려는 순간 그쪽으로 들어갑니다. 같은 방식으로 한 명령을 실행하는 kprobes는 이때 인터럽트를 막습니다.
+2. **돌아올 자리에 breakpoint를 걸 수 없습니다.** gdb는 다른 함수로 들어간 것을 보고 부른 쪽에 임시 breakpoint를 걸려 합니다. `el1_interrupt()`를 부르는 쪽은 `noinstr` 함수입니다. `CONFIG_KGDB_HONOUR_BLOCKLIST=y`이면 kgdb는 이런 함수의 breakpoint를 거부합니다. 디버거가 자기 자신을 다시 부르는 사고를 막기 위해서입니다.
+
+그래서 이 옵션을 끄는 것은 해결책이 아닙니다. 지금 멈춘 breakpoint를 끄고, 다음에 볼 줄에 새로 걸고, `continue`합니다. 단계 실행을 하지 않으므로 인터럽트는 그 사이에 처리되고 원래 코드로 돌아옵니다. 이 순서는 gdb와 커널의 동작에서 정한 것이고, 여기서 실행해 확인하지는 않았습니다.
+
+```text
+(gdb) disable 1
+(gdb) tbreak fs/open.c:1410
+(gdb) continue
+```
+
+`disable 1`을 빼면 안 됩니다. breakpoint에 멈춘 자리에서 `continue`하면 gdb는 먼저 한 명령을 단계 실행해 그 자리를 넘습니다. 이때도 밀린 인터럽트로 빠지고, 돌아오면 같은 breakpoint에 다시 걸립니다. arm64에서 `continue`가 같은 breakpoint에 끝없이 걸린다는 [커널 메일링 리스트의 보고](https://lkml.iu.edu/2509.3/00562.html)가 있고, 거기서 말하는 수정은 v6.12에 들어 있지 않습니다. 다시 쓸 때는 `enable 1`로 켭니다.
+
+줄 번호는 지금 보는 함수에서 고릅니다. `tbreak`는 한 번 멈추면 지워지는 breakpoint입니다. 다른 태스크가 그 줄에 먼저 올 수도 있으니, 멈추면 `info threads`의 `*` 표시로 같은 태스크인지 확인합니다.
+
+`Cannot insert breakpoint`가 다른 상황에서 나왔다면 그 주소가 어디인지 `info symbol <주소>`로 봅니다. `noinstr`, 인터럽트 진입, `__kprobes` 코드라면 같은 이유이니, 그 함수를 부르거나 그 함수가 부르는 일반 함수에 겁니다.
 
 ### 커널 gdb 스크립트
 
-`CONFIG_GDB_SCRIPTS=y`로 빌드하면 `make scripts_gdb`가 `vmlinux-gdb.py`를 만들고, gdb에서 `lx-` 명령을 쓸 수 있습니다.
+`make scripts_gdb`를 실행하고 gdb에서 `source vmlinux-gdb.py`를 하면 `lx-` 명령이 생깁니다. `lx-ps`는 태스크 목록을, `lx-version`은 지금 붙은 커널의 버전을 보여 줍니다. `lx-version`과 `vmlinux`의 버전이 다르면 심볼이 틀린 것입니다. `No module named 'linux'`가 나오면 `vmlinux-gdb.py`를 `scripts/gdb/`와 떨어진 곳으로 옮긴 것입니다. 빌드 디렉터리에서 엽니다.
 
-```text
-(gdb) source vmlinux-gdb.py
-(gdb) lx-version
-Linux version 6.12.0-kdbg (root@localhost) (gcc (Debian 14.2.0-19) 14.2.0, GNU ld (GNU Binutils for Debian) 2.44) #2 SMP PREEMPT Mon Nov 16 10:40:59 UTC 2026
-(gdb) lx-ps
-      TASK          PID    COMM
-0xffff8000850f4340   0   swapper/0
-0xffff0000c0968000   1   systemd
-0xffff0000c0969cc0   2   kthreadd
-...
-0xffff0000c9c19cc0  468  bash
-0xffff0000ceb49cc0  469  sh
-0xffff0000c99d9cc0  471  sleep
-```
+`$lx_current()`는 arm64 kgdb에서 쓰지 못합니다. 이 함수는 현재 태스크를 `SP_EL0` 레지스터에서 읽는데, kgdb가 gdb에 넘기는 레지스터 목록에는 그것이 없습니다. 현재 태스크는 `info threads`의 `*` 줄로 봅니다.
 
-`$lx_current()` 함수는 이 조합(GDB 18.1, arm64)에서 `Argument to arithmetic operation not a number or boolean.`으로 실패했습니다.
+## oops가 나면 스스로 멈춥니다
 
-## 실 하드웨어 + 시리얼
-
-![KGDB serial link — host gdb ↔ target kgdb via USB-Serial cable](/images/blog/kernel-debug/diagrams/ch05-kgdb-serial-link.svg)
-
-실제 보드에서는 타깃의 UART를 USB-시리얼 케이블로 호스트에 잇고, 호스트 gdb가 그 tty로 붙습니다. kgdb.rst(393행)의 kdb 예시 인자는 `console=ttyS0,115200 kgdboc=ttyS0,115200 nokaslr`로, 콘솔과 kgdb가 같은 포트를 씁니다. 이 장은 실 하드웨어로 실행하지 않았습니다.
-
-```bash
-# 호스트 (실기기에서는 이 장비를 쓰지 않았음)
-gdb vmlinux
-(gdb) set serial baud 115200
-(gdb) target remote /dev/ttyUSB0
-```
-
-## 외부에서 kgdb 진입
-
-### Method 1 — magic sysrq
-
-```bash
-echo g > /proc/sysrq-trigger
-```
-
-v6.12 `sysrq.rst`는 `g`를 "Used by kgdb (kernel debugger)"로 정의합니다. 위 스택의 `sysrq_handle_dbg()`(`kernel/debug/debug_core.c:986`)가 이 키의 처리기입니다.
-
-### Method 2 — 부팅 시 wait
-
-`kgdbwait`는 부팅 중 디버거를 기다립니다(위 인자 설명). 이 장은 실행하지 않았습니다.
-
-### Method 3 — 코드에 명시 break
-
-```c
-#include <linux/kgdb.h>
-kgdb_breakpoint();
-```
-
-위 `bt`의 #1 `kgdb_breakpoint () at kernel/debug/debug_core.c:1221`이 바로 이 함수입니다. SysRq `g`도 결국 이것을 부릅니다.
-
-### Method 4 — oops
-
-kgdb가 켜진 커널에서는 oops도 디버거로 들어갑니다. Ch 7의 atomic 문맥 실험 뒤 이 커널은 `kernel BUG at mm/vmalloc.c:3097!`로 oops를 냈고, 콘솔에는 다음이 찍힌 채 멈췄습니다.
+kgdb가 켜진 커널은 oops가 나도 디버거에 들어갑니다. Ch 7의 실험 도중 실제로 그렇게 멈췄습니다.
 
 ```text
 [  217.231696] kernel BUG at mm/vmalloc.c:3097!
@@ -233,7 +228,7 @@ kgdb가 켜진 커널에서는 oops도 디버거로 들어갑니다. Ch 7의 ato
 [  217.232371] KGDB: waiting... or $3#33 for KDB
 ```
 
-이때 gdb를 붙이면 oops 순간의 스택이 그대로 보입니다.
+이때 gdb를 붙이면 죽은 순간의 스택이 그대로 있습니다.
 
 ```text
 (gdb) bt 12
@@ -246,11 +241,13 @@ kgdb가 켜진 커널에서는 oops도 디버거로 들어갑니다. Ch 7의 ato
 ...
 ```
 
-3097행은 `BUG_ON(in_interrupt());`였습니다. bash가 fork하면서 스레드 스택을 vmalloc하는 경로였는데, 앞선 실험 뒤 preempt count가 `ffffffff`였으므로(Ch 7), 그 값에서 NMI·HARDIRQ·SOFTIRQ 비트를 보는 `in_interrupt()`(`include/linux/preempt.h:115·143`)가 참이 된 것으로 읽힙니다. 원인과 첫 보고서는 Ch 7에서 봅니다.
+3097행은 `BUG_ON(in_interrupt());`입니다. bash가 fork하면서 새 스레드의 스택을 할당하던 중이었습니다. 왜 인터럽트 문맥으로 판정됐는지는 [Ch 7](/blog/tools/debugging/kernel/chapter07-panic-oops)에서 봅니다.
 
-## kdb 사용
+이 동작에는 대가가 있습니다. 아무도 붙어 있지 않으면 장비가 그 자리에서 계속 기다립니다. 원격 장비라면 고장으로 보입니다. 자동으로 재부팅해야 하는 시험 장비에는 부팅 인자 `panic=10`을 넣습니다. 이 값이 0이 아니면 커널은 oops와 panic에서 디버거에 들어가지 않습니다. SysRq `g`와 breakpoint는 그대로 동작합니다. 다만 oops만으로는 재부팅하지 않으므로 `oops=panic`도 함께 넣습니다.
 
-gdb 없이 타깃의 kgdboc 포트에서 바로 쓰는 셸이 kdb입니다. 이 장에서는 TCP 4460번 포트에 스크립트로 붙어 명령을 보냈습니다. SysRq `g`를 쓰자 다음 프롬프트가 떴습니다.
+## gdb가 없을 때 — kdb
+
+kdb는 gdb와 `vmlinux` 없이 씁니다. `kgdboc` 포트에 터미널로 붙은 채 SysRq `g`를 쓰면 프롬프트가 나옵니다.
 
 ```text
 Entering kdb (current=0xffff0000c670d640, pid 390) on processor 0 due to Keyboard Entry
@@ -288,90 +285,51 @@ kdbg_demo               4096/    4096/       0/    8192  0xffff80007f6f28c0    0
 [0]kdb> go
 ```
 
-`md4c4`는 "4바이트 단위로 4개"이고, `jiffies` 같은 심볼 이름을 주소 대신 쓸 수 있었습니다. `go`를 치자 시스템이 다시 돌았고, ssh 세션도 그대로 살아 있었습니다. `help`가 보여 준 명령 중 자주 쓰는 것을 추리면 다음과 같습니다(출력의 Description을 옮김).
+`bt`는 멈춘 CPU의 스택, `ps`는 태스크 목록, `md4c4 jiffies`는 `jiffies` 주소부터 4바이트씩 4개입니다. 심볼 이름을 주소 대신 쓸 수 있습니다. `go`를 치면 시스템이 다시 돕니다. 소스 줄과 지역 변수는 보여 주지 못합니다.
 
-| kdb 명령 | help의 설명 |
+처음에는 이 정도면 됩니다. 나머지는 `help`로 봅니다.
+
+| 알고 싶은 것 | kdb 명령 |
 |----------|------|
-| `bt [<vaddr>]` | Stack traceback |
-| `btp <pid>` | Display stack for process <pid> |
-| `bta [<state_chars>\|A]` | Backtrace all processes whose state matches |
-| `btc` | Backtrace current process on each cpu |
-| `ps [<state_chars>\|A]` | Display active task list |
-| `cpu <cpunum>` | Switch to new cpu |
-| `md <vaddr>` (`mdWcN`) | Display Memory Contents |
-| `mds <vaddr>` | Display Memory Symbolically |
-| `mm <vaddr> <contents>` | Modify Memory Contents |
-| `rd` | Display Registers |
-| `bp`·`bl`·`bc` | Set / Display / Clear breakpoints |
-| `ss` | Single Step |
-| `lsmod` | List loaded kernel modules |
-| `dmesg [lines]` | Display syslog buffer |
-| `summary` | Summarize the system |
-| `ftdump` | Dump ftrace log |
-| `kgdb` | Enter kgdb mode |
-| `go [<vaddr>]` | Continue Execution |
-| `reboot` | Reboot the machine immediately |
+| 모든 CPU가 지금 하는 일 | `btc` |
+| 특정 태스크가 잠든 곳 | `btp <pid>` |
+| 멈추기 직전의 로그 | `dmesg 50` |
+| 메모리를 심볼과 함께 보기 | `mds <주소>` |
+| 함수에서 멈추기 | `bp <함수>`. 목록은 `bl`, 지우기는 `bc <번호>` |
+| 켜 둔 ftrace의 기록 | `ftdump` |
+| gdb로 넘어가기 | `kgdb`, 또는 프롬프트에서 gdb를 바로 연결 |
 
-`ftdump`이 있다는 점이 눈에 띕니다. Ch 3의 ftrace 버퍼를, 시스템이 멈춘 상태에서 kdb로 꺼낼 수 있다는 뜻입니다. 이 장에서는 실행하지 않았습니다.
+`mm`은 커널 메모리를 고치고 `reboot`는 디스크를 정리하지 않고 바로 재부팅합니다. 보기만 할 때는 치지 않습니다.
 
-## ramoops — 사후 분석
+gdb에서 kdb로 돌아올 때는 gdb에 `maintenance packet 3`을 치고 gdb를 강제로 종료한 뒤 터미널로 붙습니다.
 
-kgdb를 붙일 수 없는 장비에서는 panic 직전 로그를 재부팅 뒤까지 남기는 pstore가 대안입니다. 메모리 영역에 남기는 백엔드가 ramoops이고, 설정은 v6.12 `Documentation/admin-guide/ramoops.rst`에 있습니다. Debian 6.12 커널은 `CONFIG_PSTORE=y`, `CONFIG_PSTORE_RAM=m`이고, 이 게스트에서는 대신 EFI 변수 백엔드인 `efi_pstore` 모듈이 로드돼 있었습니다(Ch 7의 `Modules linked in`). 이 장은 ramoops를 설정해 보지 않았습니다. 예약 메모리 주소와 크기는 보드의 메모리 맵에 맞춰 정해야 하는 값이라 여기서 예시 값을 싣지 않습니다.
+## 안 될 때와 끝낼 때
 
-## Ethernet transport
-
-v6.12 트리에서 `kgdboe`라는 문자열은 `drivers/tty/serial/kgdboc.c`에만 있고 `Documentation/`에는 없습니다. mainline이 제공하는 I/O 드라이버는 시리얼(`kgdboc`)과 키보드 입력이며, 네트워크로 붙는 방법은 이 장의 범위 밖입니다.
-
-## 실전 — 한 흐름
-
-이 장에서 실제로 한 순서를 정리하면 다음과 같습니다.
-
-1. 타깃: `echo g > /proc/sysrq-trigger` → kdb 프롬프트. `bt`, `ps`, `dmesg`로 빠르게 상태를 봅니다.
-2. 호스트: `target remote` → kdb가 gdb 패킷을 보고 kgdb로 바뀜. `info threads`로 CPU와 task 확인.
-3. 의심 함수에 `break`, `continue`. 멈추면 `bt`, `info args`, `p *구조체`.
-4. 끝나면 `detach`. 타깃은 그대로 계속 돕니다.
-5. oops가 나면 kgdb가 스스로 멈춰 기다리므로, 같은 방법으로 붙어 스택을 봅니다.
-
-## kgdb의 한계
-
-| 문제 | 이 장에서 확인한 것 |
+| 증상 | 확인할 것 |
 |------|------|
-| 배포판 커널에 없음 | Debian 6.12 arm64는 `CONFIG_KGDB` not set |
-| 정지 중 시스템 전체가 멈춤 | roundup으로 모든 CPU 정지. 네트워크·타이머 모두 멈춤 |
-| 사용자 공간 메모리 | `filename`, `buf` 같은 사용자 포인터는 gdb가 읽지 못함 |
-| 단계 실행 | `next`가 임시 breakpoint를 넣지 못하고 인터럽트 경로로 빠짐 |
-| arm64 PAC | 복귀 주소 서명 때문에 `bt`가 끊김. `ARM64_PTR_AUTH_KERNEL` 끔 |
-| arm64 defconfig의 축소 debug info | 커널 gdb 스크립트가 거부. `DEBUG_INFO_REDUCED` 끔 |
+| `echo g`를 해도 멈추지 않음 | 부팅 로그의 `KGDB: Registered I/O driver kgdboc`. 없으면 `CONFIG_KGDB_SERIAL_CONSOLE`과 `kgdboc=`의 tty 이름 |
+| gdb 연결이 timeout | 타깃을 디버거에 먼저 넣었는지, 다른 터미널이 포트를 잡고 있는지 |
+| 함수 이름과 줄이 엉뚱함 | `vmlinux`가 같은 빌드인지, `nokaslr`인지 |
+| `bt`가 `?? ()`에서 끊김 | arm64라면 `CONFIG_ARM64_PTR_AUTH_KERNEL` |
+| `next` 뒤 `Cannot insert breakpoint 0.` | 지금의 breakpoint를 `disable`, 다음 줄에 `tbreak`, 그리고 `continue` |
+| `continue`해도 같은 자리에 다시 멈춤 | 다른 태스크가 부른 것인지 `info threads`로 확인. 같은 태스크라면 그 breakpoint를 `disable` |
+| 사용자 포인터가 `Cannot access memory` | kprobe나 bpftrace로 문자열을 읽음 |
+| 장비가 말없이 멈춤 | oops로 디버거에 들어가 기다리는지. 시리얼의 `waiting... or $3#33 for KDB` |
 
-평소에는 ftrace·eBPF로 보고, 재현할 수 있고 상태를 직접 만져 봐야 하는 버그에 kgdb를 씁니다. 운영 장비에서는 vmcore + crash/drgn(다음 장)이 더 현실적입니다.
-
-## 자주 만나는 함정
-
-| 증상 | 원인 (이 장에서 확인한 것) |
-|------|------|
-| `Remote replied unexpectedly to 'vMustReplyEmpty': timeout` | 이 장에서는 SysRq `g`로 디버거에 들어가기 전에 연결했을 때 났음. `g` 뒤에 연결 |
-| `bt`가 `0x43ac… in ?? ()`에서 끊김 | arm64 PAC. `CONFIG_ARM64_PTR_AUTH_KERNEL` 끄고 재빌드 |
-| `Reduced debug information will prevent GDB …` | `CONFIG_DEBUG_INFO_REDUCED=y` (arm64 defconfig 기본) |
-| `Python Exception … No module named 'linux'` | `vmlinux-gdb.py`가 `scripts/gdb/`와 같은 트리 구조에 있어야 함 |
-| 사용자 포인터가 `Cannot access memory` | kgdb에서 사용자 공간 메모리가 읽히지 않음. kprobe·bpftrace로 |
-| `next` 후 `Cannot insert breakpoint 0.` | 단계 실행 대신 `break` + `continue` |
+조사가 끝나면 gdb에서 `detach`를 칩니다. 커널이 걸어 둔 breakpoint를 모두 지우고 다시 돕니다. gdb 프로세스만 강제로 끄면 타깃은 멈춘 채 남습니다. 이때는 다시 `target remote`로 붙어 `detach`합니다. 오래 멈춰 있던 시스템은 네트워크 연결이 끊기고 시계가 어긋날 수 있으니, 시간에 민감한 시험은 재부팅하고 다시 시작합니다.
 
 ## 정리
 
-- kgdb는 커널 안의 gdb stub이고 `kgdboc`가 시리얼에 연결합니다. kdb는 같은 stub 위의 콘솔 셸입니다.
-- Debian 6.12 arm64 커널에는 KGDB가 없어 v6.12를 직접 빌드했습니다. arm64 defconfig에서는 `DEBUG_INFO_REDUCED`와 `ARM64_PTR_AUTH_KERNEL`도 꺼야 gdb가 제대로 동작했습니다.
-- QEMU에서는 PCI 16550 하나를 TCP로 빼서 kgdb 전용으로 쓰면 콘솔과 섞이지 않습니다.
-- 진입은 SysRq `g`, `kgdb_breakpoint()`, `kgdbwait`, 그리고 oops입니다.
-- `break`/`continue`/`bt`/`p`는 user-space gdb처럼 동작했고, 사용자 공간 메모리와 `next`는 동작하지 않았습니다.
+- 값만 보려면 커널을 세우지 않는 kprobe나 bpftrace를 씁니다. 재현되는 버그에서 여러 구조체를 따라가야 할 때 kgdb를 씁니다.
+- 포트를 나누고, 타깃을 먼저 멈춘 뒤 gdb를 붙입니다.
+- `break`로 멈추고, 넘어갈 때는 그 breakpoint를 끈 뒤 `continue`합니다. arm64에서 `next`는 밀린 인터럽트로 빠지고, 그 코드에는 breakpoint를 걸 수 없습니다.
+- kgdb가 켜진 커널은 oops에서 사람을 기다립니다. 무인 장비라면 `panic=`과 `oops=panic`을 정합니다.
 
-## 다음 장 예고
+다음 [Ch 6](/blog/tools/debugging/kernel/chapter06-crash-drgn)은 멈춘 시스템이 아니라 저장된 메모리 덤프를 분석합니다.
 
-Ch 6 — crash + drgn. 멈춘 시스템이 아니라 저장된 vmcore를 사후 분석합니다.
+## 참고 자료
 
-## 관련 항목
-
-- [Ch 4: eBPF for kernel debugging](/blog/tools/debugging/kernel/chapter04-ebpf-kernel)
-- [Ch 6: crash + drgn](/blog/tools/debugging/kernel/chapter06-crash-drgn)
-- [GDB and LLDB Ch 8: 원격 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging) — RSP 프로토콜
-- [`Documentation/dev-tools/kgdb.rst` (v6.12)](https://www.kernel.org/doc/html/v6.12/dev-tools/kgdb.html)
-- [`Documentation/admin-guide/ramoops.rst` (v6.12)](https://www.kernel.org/doc/html/v6.12/admin-guide/ramoops.html)
+- [Using kgdb, kdb and the kernel debugger internals (v6.12)](https://www.kernel.org/doc/html/v6.12/dev-tools/kgdb.html) — 부팅 인자, kdb와 gdb 전환
+- [Linux Magic System Request Key Hacks (v6.12)](https://www.kernel.org/doc/html/v6.12/admin-guide/sysrq.html) — `g` 키와 `kernel.sysrq`
+- Linux v6.12 소스: `kernel/debug/debug_core.c`, `kernel/debug/gdbstub.c`, `kernel/kprobes.c`, `arch/arm64/kernel/kgdb.c`, `scripts/gdb/linux/cpus.py`
+- [GDB and LLDB Ch 8: 원격 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging) — gdb와 stub이 주고받는 패킷
