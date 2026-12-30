@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  who/.style={font=\sffamily\small\bfseries, text=inkc},
+  ask/.style={abs, minimum width=40mm, minimum height=13mm, align=center},
+  gate/.style={con, minimum width=44mm, minimum height=13mm, align=center},
+  far/.style={cls, minimum width=42mm, minimum height=13mm, align=center},
+  cut/.style={dashed, draw=warnbord, text=warnbord}
+]
+\node[who] at (0,1.5) {요청};
+\node[who] at (6.2,1.5) {커널의 검사};
+\node[who] at (13.4,1.5) {장치};
+\node[ask] (a1) at (0,0)      {\texttt{echo 1 > commit}};
+\node[gate] (a2) at (6.2,0)   {CPU 캐시를\\[2pt]비울 수 있는가};
+\node[far] (a3) at (13.4,0)   {decoder 레지스터};
+\node[ask] (b1) at (0,-2.4)    {\texttt{cxl list -H}};
+\node[gate] (b2) at (6.2,-2.4) {장치가 알려 준\\[2pt]명령인가};
+\node[far] (b3) at (13.4,-2.4) {mailbox};
+\draw[arr] (a1) -- (a2);
+\draw[arr] (b1) -- (b2);
+\draw[arr, cut] (a2) -- node[small, above, text=warnbord] {\texttt{-ENXIO}} node[small, below, text=warnbord] {가지 않음} (a3);
+\draw[arr, cut] (b2) -- node[small, above, text=warnbord] {\texttt{-ENOTTY}} node[small, below, text=warnbord] {가지 않음} (b3);
+\node[who] at (0,-4.6) {커널};
+\node[who] at (6.2,-4.6) {AER mask};
+\node[who] at (13.4,-4.6) {장치};
+\node[ask] (c1) at (0,-6.1)    {\texttt{dmesg}에\\[2pt]아무것도 없음};
+\node[gate] (c2) at (6.2,-6.1) {internal error가\\[2pt]가려져 있는가};
+\node[far] (c3) at (13.4,-6.1) {상태 bit는\\[2pt]켜져 있음};
+\draw[arr] (c3) -- node[small, above] {오류 보고} (c2);
+\draw[arr, cut] (c2) -- node[small, above, text=warnbord] {막힘} (c1);
+\end{tikzpicture}
+\end{document}
