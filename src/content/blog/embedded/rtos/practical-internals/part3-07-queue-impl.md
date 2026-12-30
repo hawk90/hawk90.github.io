@@ -37,7 +37,7 @@ topics: ["embedded", "embedded/rtos"]
 
 이 화면으로 두 가지에 답해 봅시다. **누가 누구를 기다리는가**, 그리고 **다음에 꺼낼 값은 9, 2, 3 가운데 무엇인가**입니다. `pcReadFrom`은 `pcHead`에서 8바이트 뒤, 곧 3이 든 칸을 가리킵니다. 그러나 다음에 나오는 값은 3이 아닙니다.
 
-[1-09](/blog/embedded/rtos/practical-internals/part1-09-queues)에서 큐를 언제 쓰는지와 구조체의 모양을 봤습니다. 이 글은 그 필드들이 send와 receive 때 어떻게 움직이는지 따라갑니다. 커널은 FreeRTOS V11.2.0이고, 줄 번호는 따로 적지 않으면 그 버전의 [`queue.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/queue.c)입니다.
+[1-09](/blog/embedded/rtos/practical-internals/part1-09-queues)에서 큐를 언제 쓰는지 봤습니다. 이 글은 큐 구조체 `Queue_t`의 필드들이 send와 receive 때 어떻게 움직이는지 따라갑니다. 커널은 FreeRTOS V11.2.0이고, 줄 번호는 따로 적지 않으면 그 버전의 [`queue.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/queue.c)입니다.
 
 ## 큐의 상태를 찍어 봅니다
 

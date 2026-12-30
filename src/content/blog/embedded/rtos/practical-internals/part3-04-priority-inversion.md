@@ -895,7 +895,7 @@ qemu-system-arm -M mps2-an385 -icount shift=5 -display none -monitor none \
 ## 관련 항목
 
 - [1-08: Mutex 개념](/blog/embedded/rtos/practical-internals/part1-08-mutex) — 소유자 기록과 FreeRTOS mutex의 기본 사용법
-- [3-03: Mutex 내부 구현](/blog/embedded/rtos/practical-internals/part3-03-mutex-impl) — 올라간 우선순위가 언제 내려오는지, mutex를 하나와 둘 쥐었을 때의 비교
+- [3-03: Mutex 내부 구현](/blog/embedded/rtos/practical-internals/part3-03-mutex-impl) — 멈춘 task에서 출발해 mutex를 쥔 task를 찾는 방법
 - [3-05: Priority Inheritance 구현](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) — 우선순위를 올리고 되돌리는 코드, 여러 잠금에서의 한계
 - [3-06: Priority Ceiling Protocol](/blog/embedded/rtos/practical-internals/part3-06-priority-ceiling) — 잠금 두 개를 하나의 대기로 줄이는 규약
 - [Recipe 6-10: Priority Inversion](/blog/embedded/modern-recipes/part6-10-priority-inversion) — 현장에서 난 역전을 기록으로 진단하고 고치는 절차

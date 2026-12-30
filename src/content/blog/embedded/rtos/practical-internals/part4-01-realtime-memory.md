@@ -87,7 +87,7 @@ O(N)은 "상한이 없다"는 뜻이 아니라 "상한이 heap 상태에 달렸�
 
 100 MHz Cortex-M3에서 명령어 하나를 1 cycle로 낙관적으로 잡아도 22,605개는 약 226 µs입니다. 1 ms 주기의 약 23%이고, 그동안 scheduler가 멈춰 있으므로 우선순위가 더 높은 task도 기다립니다. free block이 10개쯤인 평소 상태의 약 2.3 µs만 재고 넘어가면 이 차이를 볼 수 없습니다.
 
-명령어 수는 실제 시간이 아닙니다. flash 대기, 분기, 인터럽트 때문에 실물에서는 더 걸립니다. 빌드 설정에도 좌우됩니다. 같은 코드를 `-Os`로 빌드하면 free block당 13개로 늘었고, `-O2`에서 `configASSERT`를 끄면 7개로 줄어 최악이 약 14,400개가 됐습니다. 제품에서는 최대 free block 상태를 같은 방법으로 만들고, 보드의 cycle counter(`DWT->CYCCNT`, [2-10](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency#dwt-cycle-counter--cortex-m))로 다시 잽니다. 평소 상태에서 한 번 잰 평균이나 최댓값은 상한이 아닙니다.
+명령어 수는 실제 시간이 아닙니다. flash 대기, 분기, 인터럽트 때문에 실물에서는 더 걸립니다. 빌드 설정에도 좌우됩니다. 같은 코드를 `-Os`로 빌드하면 free block당 13개로 늘었고, `-O2`에서 `configASSERT`를 끄면 7개로 줄어 최악이 약 14,400개가 됐습니다. 제품에서는 최대 free block 상태를 같은 방법으로 만들고, 보드의 cycle counter(`DWT->CYCCNT`, [2-10](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency#짧은-구간은-cycle-counter로))로 다시 잽니다. 평소 상태에서 한 번 잰 평균이나 최댓값은 상한이 아닙니다.
 
 이 측정은 scheduler를 시작하기 전에 했습니다. 실제 시스템에서는 `xTaskResumeAll()`이 밀린 tick과 깨어난 task를 처리하는 시간도 더해집니다.
 
