@@ -7,46 +7,27 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  cstep/.style={cls, minimum width=42mm, minimum height=16mm, align=center, font=\sffamily\small, inner sep=4pt, text width=40mm},
-  defc/.style={cstep, draw=clibord, fill=clifill},
-  buildc/.style={cstep, draw=impbord, fill=impfill},
-  imgc/.style={cstep, draw=absbord, fill=absfill},
-  ddc/.style={cstep, draw=conbord, fill=confill},
-  bootc/.style={cstep, draw=hibord, fill=hifill, font=\sffamily\bfseries\small},
-  cmd/.style={font=\sffamily\scriptsize\ttfamily, text=mutec, align=center, text width=42mm, anchor=north}
+  who/.style={cls, minimum width=31mm, minimum height=13mm, inner sep=3pt},
+  what/.style={cls, minimum width=33mm, minimum height=17mm, inner sep=3pt},
+  lab/.style={font=\sffamily\small, text=mutec, anchor=east, align=right}
 ]
+\node[lab] at (-2.0, 0)    {읽는 쪽};
+\node[lab] at (-2.0, -2.6) {SD 카드에서\\[2pt]읽는 것};
 
-\node[defc]  (def)  at (0, 6)     {\textbf{defconfig}\\[2pt]\footnotesize \texttt{acme\_bbb\_defconfig}\\[2pt]\footnotesize 외부 트리에서 관리};
-\node[buildc](bld)  at (5.0, 6)   {\textbf{make}\\[2pt]\footnotesize cross-toolchain,\\[2pt]\footnotesize kernel, U-Boot, BusyBox};
-\node[imgc]  (img)  at (10.0, 6)  {\textbf{post-image}\\[2pt]\footnotesize \texttt{genimage} → \\[2pt]\footnotesize \texttt{sdcard.img} (401 MB)};
-\node[ddc]   (dd)   at (15.0, 6)  {\textbf{dd}\\[2pt]\footnotesize \texttt{dd if=sdcard.img}\\[2pt]\footnotesize \texttt{of=/dev/sdb bs=4M}};
-\node[bootc] (boot) at (20.0, 6)  {\textbf{Power on}\\[2pt]\footnotesize USER 버튼 + 전원\\[2pt]\footnotesize SD 우선 부팅};
+\node[who, draw=nodebord, fill=nodefill] (rom) at (0, 0)    {칩의 ROM};
+\node[who, draw=clibord, fill=clifill]  (spl) at (3.8, 0)   {\texttt{MLO}};
+\node[who, draw=clibord, fill=clifill]  (ub)  at (7.6, 0)   {U-Boot};
+\node[who, draw=clibord, fill=clifill]  (ub2) at (11.4, 0)  {U-Boot};
+\node[who, draw=impbord, fill=impfill]  (krn) at (15.2, 0)  {커널};
 
-\draw[flow] (def) -- (bld);
-\draw[flow] (bld) -- (img);
-\draw[flow] (img) -- (dd);
-\draw[flow] (dd) -- (boot);
+\node[what] (f1) at (0, -2.6)    {\texttt{MLO}};
+\node[what] (f2) at (3.8, -2.6)  {\texttt{u-boot.img}};
+\node[what, draw=conbord, fill=confill] (f3) at (7.6, -2.6)
+  {\texttt{extlinux/}\\[2pt]\texttt{extlinux.conf}};
+\node[what] (f4) at (11.4, -2.6) {\texttt{zImage}\\[2pt]DTB};
+\node[what] (f5) at (15.2, -2.6) {2번 파티션\\[2pt]\footnotesize squashfs};
 
-\node[cmd] at ([yshift=-6mm]def.south)  {Ch 3,\,6};
-\node[cmd] at ([yshift=-6mm]bld.south)  {Ch 5,\,7,\,9};
-\node[cmd] at ([yshift=-6mm]img.south)  {Ch 7,\,8};
-\node[cmd, font=\sffamily\scriptsize] at ([yshift=-6mm]dd.south)   {host에서 실행};
-\node[cmd] at ([yshift=-6mm]boot.south) {\texttt{acme-bbb login:}};
-
-% Sub-flow under boot — boot chain on the board
-\node[cls, draw=nodebord, fill=nodefill, minimum width=18mm, minimum height=8mm, font=\sffamily\scriptsize, align=center]
-  (br) at (14.5, 1.6) {BootROM};
-\node[cls, draw=nodebord, fill=nodefill, minimum width=14mm, minimum height=8mm, font=\sffamily\scriptsize, align=center]
-  (mlo) at (16.7, 1.6) {MLO};
-\node[cls, draw=nodebord, fill=nodefill, minimum width=18mm, minimum height=8mm, font=\sffamily\scriptsize, align=center]
-  (ub) at (18.9, 1.6) {U-Boot};
-\node[cls, draw=nodebord, fill=nodefill, minimum width=18mm, minimum height=8mm, font=\sffamily\scriptsize, align=center]
-  (kn) at (21.1, 1.6) {Linux};
-
-\draw[arr] (br) -- (mlo);
-\draw[arr] (mlo) -- (ub);
-\draw[arr] (ub) -- (kn);
-\draw[flow, dashed] ([yshift=-6mm]boot.south) -- (kn.north);
-
+\foreach \a/\b in {rom/spl, spl/ub, ub/ub2, ub2/krn} \draw[flow] (\a) -- (\b);
+\foreach \a/\b in {rom/f1, spl/f2, ub/f3, ub2/f4, krn/f5} \draw[flow, dashed] (\a) -- (\b);
 \end{tikzpicture}
 \end{document}
