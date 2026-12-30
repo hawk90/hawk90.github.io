@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  box/.style={draw=absbord, fill=white, line width=0.6pt, text=inkc, align=center, text width=3.2cm, minimum height=1.25cm, inner sep=3pt},
+  hot/.style={box, draw=hibord, fill=hifill},
+  pc/.style={box, draw=impbord, fill=impfill},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  flow/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=1pt}
+]
+\node[hot] (isr)  at (0,1.1)  {ISR\\[2pt]\texttt{LOG(...)}};
+\node[hot] (task) at (0,-1.1) {\texttt{main()}, 태스크\\[2pt]\texttt{LOG(...)}};
+\node[box, fill=absfill] (ring) at (5.6,0) {RAM의 링 버퍼\\[2pt]16바이트 × 64칸};
+\node[box] (flush) at (11.2,0) {한가할 때\\[2pt]\texttt{log\_flush()}};
+\node[pc] (cat) at (11.2,-3.2) {PC의 \texttt{logcat.py}\\[2pt]번호를 문장으로};
+\node[pc] (elf) at (5.6,-3.2) {ELF의 \texttt{.logfmt}\\[2pt]문장 원본};
+\draw[flow] (isr.east)  -- (ring.north west);
+\draw[flow] (task.east) -- (ring.south west);
+\draw[flow] (ring.east) -- node[tag, above=2pt] {나중에} (flush.west);
+\draw[flow] (flush.south) -- node[tag, right=3pt] {UART, SWO, RTT} (cat.north);
+\draw[flow] (elf.east) -- (cat.west);
+\node[tag] at (0,2.3) {급한 쪽};
+\node[tag] at (5.6,1.2) {리셋해도 남음};
+\end{tikzpicture}
+\end{document}
