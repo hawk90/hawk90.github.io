@@ -17,17 +17,17 @@
 ]
 
 % ── Stage 1: ROM → first firmware ──
-\node[hdr] at (-2.8, 7.6) {① ROM에서 다음 firmware로};
-\node[sub] at (-2.8, 7.05) {근거: SoC reference manual · 보드 문서};
+\node[hdr] at (-2.8, 7.6) {① ROM에서 다음 펌웨어로};
+\node[sub] at (-2.8, 7.05) {근거: SoC 레퍼런스 매뉴얼 · 보드 문서};
 
 \node[rom] (sel) at (0, 5.4) {%
-  \textbf{boot source 선택}\\[2pt]
-  reset 설정 · straps ·\\[1pt] 비휘발성 설정};
+  \textbf{부팅 장치 선택}\\[2pt]
+  리셋 설정 · 부트 핀 ·\\[1pt] 비휘발성 설정};
 \node[lay] (img1) at (6.6, 5.4) {%
-  \textbf{첫 firmware stage 이미지}\\[2pt]
-  ROM 전용 header · 고정 위치 ·\\[1pt] packaging format (SoC별)};
+  \textbf{첫 펌웨어 이미지}\\[2pt]
+  ROM 전용 헤더 · 고정 위치 ·\\[1pt] 묶는 형식 (SoC별)};
 \node[mem] (fw) at (13.2, 5.4) {%
-  \textbf{다음 firmware 실행}\\[2pt]
+  \textbf{다음 펌웨어 실행}\\[2pt]
   \scriptsize (이후 DRAM 초기화 등, 9장)};
 
 \draw[flow] (sel) -- node[font=\sffamily\scriptsize, text=mutec, above] {읽음} (img1);
@@ -35,26 +35,27 @@
 
 % ── Stage 2: U-Boot → OS files ──
 \node[hdr] at (-2.8, 2.6) {② U-Boot에서 OS 파일로};
-\node[sub] at (-2.8, 2.05) {근거: board defconfig · DTS · U-Boot 버전별 command 문서};
+\node[sub] at (-2.8, 2.05) {근거: 보드 defconfig · DTS · U-Boot 버전별 명령 문서};
 
 \node[ub] (drv) at (0, 0.2) {%
-  \textbf{저장 장치 driver · command}\\[2pt]
+  \textbf{저장 장치 드라이버 · 명령}\\[2pt]
   \scriptsize eMMC · SD → \texttt{mmc}\\[1pt]
   \scriptsize SATA (SCSI 경로일 때) → \texttt{scsi}\\[1pt]
+  \scriptsize NVMe → \texttt{nvme} · virtio-blk → \texttt{virtio}\\[1pt]
   \scriptsize raw NAND → \texttt{nand} · SPI NOR → \texttt{sf}};
 \node[lay] (img2) at (6.6, 0.2) {%
   \textbf{저장 레이아웃}\\[2pt]
-  raw offset · GPT/MBR 파티션 ·\\[1pt] filesystem · platform container};
+  고정 위치 · GPT/MBR 파티션 ·\\[1pt] 파일 시스템 · 부트 이미지};
 \node[mem] (ram) at (13.2, 0.2) {%
   \textbf{RAM에 적재}\\[2pt]
-  kernel · DTB · initramfs\\[2pt]
+  커널 · DTB · initramfs\\[2pt]
   \scriptsize 예: \texttt{load mmc <dev>:<part> ...}};
 
 \draw[flow] (drv) -- node[font=\sffamily\scriptsize, text=mutec, above] {읽기} (img2);
 \draw[flow] (img2) -- (ram);
 
 
-\node[caption, text width=160mm] at (6.6, -1.9) {ROM이 읽는 위치와 U-Boot가 OS 파일을 읽는 위치는 따로 문서화합니다. 주소 · offset · Fuse 값은 SoC와 보드별 자료로 확인합니다.};
+\node[caption, text width=160mm] at (6.6, -1.9) {①은 SoC가 정하고 ②는 U-Boot의 설정이 정합니다. 두 위치는 서로 모릅니다.};
 
 \end{tikzpicture}
 \end{document}
