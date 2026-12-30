@@ -114,7 +114,7 @@ fakeroot 안에서 `chown`을 하면 디스크의 파일은 바뀌지 않습니�
 - `BR2_ROOTFS_DEVICE_TABLE_SUPPORTS_EXTENDED_ATTRIBUTES=y`. 꺼져 있으면 `makedevs: line … not supported`로 멈춥니다.
 - 이 옵션을 켜기 전에 이미 빌드했다면 `make host-makedevs-dirclean`. 표를 읽는 도구를 다시 컴파일해야 합니다.
 
-ext4 이미지에서는 `debugfs`로 확인합니다. Ch 7에서 같은 권한을 `busybox`에 붙였을 때의 결과입니다.
+ext4 이미지에서는 `debugfs`로 확인합니다. QEMU용 빌드에서 같은 권한을 `busybox`에 붙였을 때의 결과입니다.
 
 ```text
 $ output/host/sbin/debugfs -R "ea_list /bin/busybox" output/images/rootfs.ext2

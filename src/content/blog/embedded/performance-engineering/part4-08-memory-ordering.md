@@ -136,7 +136,7 @@ __asm__ volatile("dmb sy"    ::: "memory");   /* full system */
 | `fetch_add` relaxed | 3.88 ns | 7.67 ns | 33.11 ns |
 | `fetch_add` seq_cst | 4.56 ns | 17.43 ns | 65.81 ns |
 
-1 thread에서는 relaxed가 5회 2.28~6.14 ns, seq_cst가 4.55~4.61 ns로 relaxed 쪽이 더 흔들려 차이를 말할 수 없었지만, 4 thread가 같은 counter를 두드리면 seq_cst가 relaxed의 두 배였습니다. x86-64에서는 두 연산이 모두 `lock xaddl`로 같은 명령이라 이런 차이가 생길 여지가 없습니다(표 참조). x86-64 쪽 시간은 이 글에서 재지 않았습니다.
+1 thread에서는 relaxed가 5회 2.28~6.14 ns, seq_cst가 4.55~4.61 ns로 relaxed 쪽이 더 흔들려 차이를 말할 수 없었지만, 4 thread가 다른 일 없이 같은 counter만 두드리면 seq_cst가 relaxed의 두 배였습니다. 사이에 다른 일이 있으면 이 차이는 거의 사라집니다([Recipe 9-06](/blog/embedded/modern-recipes/part9-06-atomic-cost)). x86-64에서는 두 연산이 모두 `lock xaddl`로 같은 명령이라 이런 차이가 생길 여지가 없습니다(표 참조). x86-64 쪽 시간은 이 글에서 재지 않았습니다.
 
 ## Release-Consume Pattern (deprecated)
 
@@ -216,7 +216,7 @@ atomic_ulong counter;
 counter++;   /* atomic_fetch_add(&counter, 1) == seq_cst */
 ```
 
-통계 counter처럼 다른 데이터의 공개와 무관하면 `memory_order_relaxed`를 명시합니다. 위 표에서 4 thread일 때 seq_cst는 relaxed의 두 배였습니다.
+통계 counter처럼 다른 데이터의 공개와 무관하면 `memory_order_relaxed`를 명시합니다. 위 표처럼 4 thread가 counter만 두드릴 때 seq_cst는 relaxed의 두 배였습니다.
 
 > ⚠️ Store에 acquire, load에 release
 

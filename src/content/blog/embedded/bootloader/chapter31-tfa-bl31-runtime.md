@@ -169,7 +169,7 @@ Res:  0xffffffffffffffff 0x0 0x0 0x0
 
 ## 관련 항목
 
-- [Ch 4: 부트 단계 — BL1 → SPL → TPL → U-Boot Proper](/blog/embedded/bootloader/chapter04-boot-stages)
+- [Ch 4: 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages) — 멈춘 PC가 어느 단계의 것인지 찾기
 - [Ch 25: ARM TF-A 통합 — BL1·BL2·BL31·BL32·BL33](/blog/embedded/bootloader/chapter25-tfa-optee) — 같은 빌드로 본 부팅 흐름과 reset 경로
 - [Ch 32: PSCI와 SMCCC ABI](/blog/embedded/bootloader/chapter32-psci-smccc)
 - [TF-A v2.15.0 — docs/getting_started/rt-svc-writers-guide.rst](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/docs/getting_started/rt-svc-writers-guide.rst) — `DECLARE_RT_SVC()` 사용법

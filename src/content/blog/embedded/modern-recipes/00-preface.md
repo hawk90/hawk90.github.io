@@ -142,7 +142,7 @@ C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트�
 | 2-06 | [Cortex-M7 캐시와 DMA](/blog/embedded/modern-recipes/part2-06-arm-cache) | write-back·clean·invalidate 순서 |
 | 2-07 | [MPU 활용](/blog/embedded/modern-recipes/part2-07-arm-mpu) | region·attributes·fault analysis |
 | 2-08 | [MMU 기초](/blog/embedded/modern-recipes/part2-08-arm-mmu) | page table·TLB·virtual address |
-| 2-09 | [TrustZone-M 기초](/blog/embedded/modern-recipes/part2-09-trustzone-m) | Secure/Non-Secure·SAU·NSC |
+| 2-09 | [TrustZone-M 기초](/blog/embedded/modern-recipes/part2-09-trustzone-m) | Secure에서 Non-secure로 넘어가기·SFSR로 원인 찾기 |
 | 2-10 | [Memory Barrier 실전](/blog/embedded/modern-recipes/part2-10-memory-barrier) | DMB·DSB·ISB |
 
 ### Part 3: 빌드 툴체인 (12편)
@@ -241,10 +241,10 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 7-08 | [Platform 드라이버](/blog/embedded/modern-recipes/part7-08-platform-driver) | DT match·probe·resource 획득 |
 | 7-09 | [mmap 네 가지 모드](/blog/embedded/modern-recipes/part7-09-mmap) | anonymous·file-backed·shared·huge page |
 | 7-10 | [epoll 실전](/blog/embedded/modern-recipes/part7-10-epoll) | LT vs ET·ONESHOT·EXCLUSIVE |
-| 7-11 | [UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) | user-space driver·IOMMU |
+| 7-11 | [UIO·VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio) | UIO와 VFIO 고르기·인터럽트가 멈추는 원인 |
 | 7-12 | [sysfs·configfs](/blog/embedded/modern-recipes/part7-12-sysfs) | kobject·attribute·configfs |
 | 7-13 | [IRQ Affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity) | smp_affinity·isolcpus·irqbalance |
-| 7-14 | [루트 파일시스템 (Buildroot)](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot) | BR2_*·overlay·post-build·QEMU 부팅 확인 |
+| 7-14 | [루트 파일시스템 (Buildroot)](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot) | `make` 뒤에도 옛 프로그램이 도는 이유·overlay·부팅 스크립트 |
 
 ### Part 8: 메모리와 성능 (12편)
 
@@ -276,7 +276,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 9-03 | [RCU 기초](/blog/embedded/modern-recipes/part9-03-rcu-basics) | grace period·reader 비용 |
 | 9-04 | [Hazard Pointer](/blog/embedded/modern-recipes/part9-04-hazard-pointer) | 메모리 회수·ABA 회피 |
 | 9-05 | [Compare-And-Swap 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns) | strong vs weak·exponential backoff |
-| 9-06 | [Atomic operation 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost) | memory order별 비용·LSE 명령어 |
+| 9-06 | [Atomic operation 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost) | 공유 카운터의 비용·나눌지 정하는 계산 |
 | 9-07 | [Spinlock vs Mutex 결정](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) | 인터럽트와 공유하는 잠금·PREEMPT_RT·MCS lock |
 | 9-08 | [ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem) | tagged pointer·hazard pointer |
 | 9-09 | [False sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing) | alignas·padding·per-CPU |
@@ -309,7 +309,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 |---|---|---|
 | 11-01 | [FPGA 기초](/blog/embedded/modern-recipes/part11-01-fpga-basics) | LUT·FF·BRAM·DSP slice |
 | 11-02 | [Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage) | 빠진 클록 제약·비동기 입력·build.tcl |
-| 11-03 | [PCIe BAR 매핑](/blog/embedded/modern-recipes/part11-03-pcie-bar) | config space·enumeration·MMIO |
+| 11-03 | [PCIe BAR 매핑](/blog/embedded/modern-recipes/part11-03-pcie-bar) | `0xffffffff`와 DMA 진단 |
 | 11-04 | [AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi) | AXI4·AXI4-Lite·AXI-Stream |
 | 11-05 | [PS-PL 통신 (Zynq)](/blog/embedded/modern-recipes/part11-05-ps-pl-communication) | GP/HP/ACP·coherent vs non-coherent |
 | 11-06 | [Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox) | doorbell·ack·sequence 검사 |

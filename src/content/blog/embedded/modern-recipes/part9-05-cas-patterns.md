@@ -506,7 +506,7 @@ while (cur && !top.compare_exchange_weak(cur, cur->next)) {}   /* cur may be fre
 - 이 Mac에서 backoff는 일관되게 이기지 않았습니다. 공유 카운터 경합은 sharding으로 줄입니다.
 - 데이터를 공개하는 CAS가 relaxed면 TSan이 race를 보고했습니다. 성공 쪽은 release로 둡니다.
 
-다음 편은 [9-06: Atomic 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost)입니다. Memory order마다 ARM 명령이 어떻게 달라지는지 봅니다.
+다음 편은 [9-06: Atomic 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost)입니다. 공유 카운터 하나가 얼마나 느린지, memory order를 바꾸면 나아지는지 잽니다.
 
 ## 관련 항목
 
