@@ -7,46 +7,40 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  hdr/.style={font=\sffamily\bfseries\small, text=inkc, align=center},
-  addrlbl/.style={font=\sffamily\footnotesize\ttfamily, text=mutec, anchor=east},
-  rightlbl/.style={font=\sffamily\footnotesize, text=inkc, anchor=west},
-  slot/.style={rectangle, draw=nodebord, line width=0.5pt, fill=nodefill, minimum width=42mm, minimum height=10mm, inner sep=2pt, font=\sffamily\footnotesize, align=center},
-  topslot/.style={slot, fill=confill, draw=conbord},
-  frameslot/.style={slot, fill=hifill, draw=hibord, minimum height=14mm},
-  endslot/.style={slot, fill=neutfill, draw=neutbord, minimum height=4mm, font=\sffamily\scriptsize},
-  overflowslot/.style={slot, fill=warnfill, draw=warnbord, minimum height=10mm, font=\sffamily\footnotesize\bfseries},
-  heapslot/.style={slot, fill=neutfill, draw=neutbord, minimum height=10mm, font=\sffamily\footnotesize}
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\small\bfseries, text=inkc, align=center},
+  used/.style={draw=absbord, fill=absfill},
+  free/.style={draw=nodebord, fill=white},
+  bad/.style={draw=warnbord, fill=warnfill}
 ]
-
-\node[hdr] at (0, 5.4) {Cortex-M Stack — grows downward};
-
-% Top: stack base
-\node[topslot] (top) at (0, 4.2) {stack base (high)};
-\node[addrlbl] at (top.west) {0x20002000};
-\node[rightlbl] at (top.east) {top of task stack};
-
-% Current frame
-\node[frameslot, below=0mm of top] (frame) {current frame \\[2pt] \footnotesize (SP here)};
-\node[rightlbl] at (frame.east) {grows toward low addr};
-
-% Stack end
-\node[endslot, below=0mm of frame] (end) {stack end (low, 1 KB)};
-\node[addrlbl] at (end.west) {0x20001000};
-
-% Overflow region — adjacent task TCB / heap
-\node[overflowslot, below=2mm of end] (other) {other task TCB};
-\node[addrlbl] at (other.west) {0x20000FF0};
-\node[rightlbl] at (other.east) {overflow corrupts here};
-
-\node[heapslot, below=0mm of other] (heap) {heap};
-
-% Arrow showing growth direction
-\draw[arr, draw=focusc, line width=0.7pt] ($(top.east)+(1.6,-0.2)$) -- ($(frame.east)+(1.6,0)$)
-  node[midway, right, font=\sffamily\scriptsize, text=focusc] {SP};
-
-% Caption
-\node[font=\sffamily\footnotesize, text=mutec, anchor=north, text width=12cm, align=center]
-  at (0, -3.8) {\textit{침범 첫 byte부터 fault가 나지 않는다 — CPU는 모름. 소프트웨어/MPU 검사가 필요.}};
-
+% left: everything written
+\node[head] at (0,6.9) {넘친 만큼 다 씀};
+\draw[used] (-2,1.4) rectangle (2,6.3);
+\draw[used] (-2,0) rectangle (2,1.4);
+\draw[bad] (-2,-1.9) rectangle (2,0);
+\draw[free] (-2,-2.9) rectangle (2,-1.9);
+\node[small] at (0,3.8) {이 task가 쓴 곳};
+\node[small, text=warnbord] at (0,0.7) {끝의 네 word도 덮임};
+\node[small, text=warnbord] at (0,-0.95) {이웃 메모리를 덮음};
+\node[small] at (0,-2.4) {이웃 메모리};
+% right: array mostly untouched
+\node[head] at (6.6,6.9) {큰 배열을 잡고 조금만 씀};
+\draw[used] (4.6,4.9) rectangle (8.6,6.3);
+\draw[free] (4.6,1.4) rectangle (8.6,4.9);
+\draw[free] (4.6,0) rectangle (8.6,1.4);
+\draw[free] (4.6,-1.0) rectangle (8.6,0);
+\draw[bad] (4.6,-1.9) rectangle (8.6,-1.0);
+\draw[free] (4.6,-2.9) rectangle (8.6,-1.9);
+\node[small] at (6.6,5.6) {이 task가 쓴 곳};
+\node[small] at (6.6,3.15) {잡았지만 안 쓴 배열};
+\node[small] at (6.6,0.7) {끝의 네 word는 그대로};
+\node[small, text=warnbord] at (6.6,-1.45) {이웃 메모리를 덮음};
+\node[small] at (6.6,-2.4) {이웃 메모리};
+% stack limit
+\draw[line width=1.2pt, dashed, draw=warnbord] (-2.4,0) -- (9.0,0);
+\node[small, anchor=west] at (9.2,0) {스택의 끝(pxStack)};
+\node[small, anchor=west] at (9.2,6.3) {높은 주소. 여기서 시작};
+\node[small, anchor=west] at (9.2,-2.6) {낮은 주소};
+\draw[arr] (9.8,5.8) -- (9.8,0.6) node[midway, right, small, align=left] {깊이 부를수록\\[2pt]아래로 내려감};
 \end{tikzpicture}
 \end{document}
