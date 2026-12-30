@@ -73,6 +73,25 @@ assert.match(metrics, /^bursts, queue 12 .*late 1000 .*lost 4000$/m);
 assert.match(metrics, /^bursts, take all .*max +2\.4 ms .*late +0 .*lost 0$/m);
 log.push('1-02: gateway.py and curve.py output PASS');
 
+// 1-06: the simulation is seeded, and compare.py must tell its four answers apart by exit code.
+const bench = fs.readFileSync(path.join(root, base, 'part1-06-benchmark.md'), 'utf8');
+const ab = fs.mkdtempSync(path.join(scratch, 'benchmark-'));
+for (const m of bench.matchAll(/^\x60\x60\x60\w+ title="([\w.]+)"\n([\s\S]*?)^\x60\x60\x60$/gm)) fs.writeFileSync(path.join(ab, m[1]), m[2]);
+const simulated = run('python3', ['simulate.py'], { cwd: ab });
+assert.equal(simulated.status, 0, simulated.output);
+assert.ok(bench.includes(`$ python3 simulate.py\n${simulated.output}`), `simulate.py output differs from 1-06:\n${simulated.output}`);
+for (const [scale, wobble, status, verdict] of [[0.9, 0, 0, /: faster$/m], [1, 0, 0, /: within the limit$/m], [1.1, 0, 1, /: slower$/m], [1, 0.2, 2, /: cannot tell$/m], [0, 0, 2, /zero, negative or not a number/]]) {
+  fs.writeFileSync(path.join(ab, 'runs.txt'), Array.from({ length: 20 }, (_, i) => `100 ${100 * scale + (i % 2 ? 100 : -100) * wobble}\n`).join(''));
+  const judged = run('python3', ['compare.py', '--file', 'runs.txt'], { cwd: ab });
+  assert.equal(judged.status, status, judged.output);
+  assert.match(judged.output, verdict);
+}
+for (const broken of ['', '100 101\n100', '100 101 102\n', '100 abc\n', '100 inf\n'.repeat(20)]) {
+  fs.writeFileSync(path.join(ab, 'runs.txt'), broken);
+  assert.equal(run('python3', ['compare.py', '--file', 'runs.txt'], { cwd: ab }).status, 2, `broken input must not read as slower: ${broken}`);
+}
+log.push('1-06: simulate.py output and compare.py verdicts PASS');
+
 // 1-03: grain.py output, short.c on the host, cycles.h for Cortex-M4 when CMSIS_DEVICE_INCLUDE is set.
 const measurement = fs.readFileSync(path.join(root, base, 'part1-03-measurement.md'), 'utf8');
 const clocks = fs.mkdtempSync(path.join(scratch, 'measurement-'));
@@ -145,9 +164,10 @@ for (const f of files) {
   const after = frontmatter(current);
   for (const key of ['slug', 'date', 'series', 'seriesOrder', 'draft', 'title']) assert.equal(after[key], before[key], `${f}: ${key} changed`);
   if (f === 'part1-05-realtime.md') assert.match(after.description, /관측한 최댓값/, '1-05 description must match the rewritten question');
+  else if (f === 'part1-06-benchmark.md') assert.match(after.description, /자기 자신과 비교/, '1-06 description must match the rewritten question');
   else assert.equal(after.description, before.description, `${f}: unexpected description change`);
 }
-log.push('metadata invariant: slug/date/series/order/draft/title preserved; descriptions unchanged except 1-05');
+log.push('metadata invariant: slug/date/series/order/draft/title preserved; descriptions unchanged except 1-05 and 1-06');
 
 assert.match(preface, /본문은 6개 Part 56편입니다/);
 const counts = [1, 2, 3, 4, 5, 6].map((p) => fs.readdirSync(path.join(root, base)).filter((f) => f.startsWith(`part${p}-`)).length);
