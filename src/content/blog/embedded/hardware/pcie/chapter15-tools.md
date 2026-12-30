@@ -2,7 +2,7 @@
 title: "Ch 15: Tools — lspci·setpci·pcimem·protocol analyzer"
 slug: "embedded/hardware/pcie/chapter15-tools"
 date: 2026-05-19T09:15:00
-description: "pciutils 3.13.0의 조회·dump 해석, Linux v6.12 AER 통계와 실제 장비 시험의 경계를 정리합니다."
+description: "손에 없는 PCIe 카드의 오류를 파일 하나로 읽고, 같은 오류를 내 장비에 넣어 드라이버가 복구하는지 시험합니다. lspci, setpci, aer_inject가 보여 주는 값이 장치의 것인지 커널이나 파일의 것인지 구분합니다."
 series: "PCIe Deep Dive"
 seriesOrder: 15
 tags: [pcie, lspci, setpci, pcimem, debug-tools]
@@ -10,36 +10,84 @@ draft: false
 topics: ["embedded", "embedded/hardware"]
 ---
 
-## 조회와 제어를 먼저 나누기
+## 한 줄 요약
 
-PCIe 진단은 topology·장치 ID·현재 설정·커널 로그를 같은 시점에 모으는 데서 시작합니다. 읽는 도구와 쓰는 도구, 저장된 dump를 해석하는 동작과 실제 장치에 접근하는 동작을 나눠야 합니다. 이 장은 이 시리즈에서 실제로 쓴 도구를 정리하고, 각 도구가 보여 주지 않는 것을 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12.116, pciutils 3.13.0)에서 확인합니다. 재검증은 같은 topology의 커널 6.12.118에서 수행했습니다.
+> **도구의 출력을 읽기 전에 그 값이 어디에서 왔는지부터 봅니다.** 같은 `lspci`라도 장치를 읽을 때가 있고 파일을 읽을 때가 있습니다. 오류를 주입한 뒤라면 커널이 꾸며 낸 값을 읽을 수도 있습니다.
 
-기준 문서는 [pciutils v3.13.0 `lspci.man`](https://github.com/pciutils/pciutils/blob/v3.13.0/lspci.man)·[`setpci.man`](https://github.com/pciutils/pciutils/blob/v3.13.0/setpci.man)과 Linux v6.12 소스입니다.
+## 어떤 문제를 푸는가
 
-## lspci의 범위
+고객의 서버에서 네트워크 카드가 가끔 멎습니다. 카드는 고객에게 있고 나에게는 없습니다. 고객은 커널 로그는 깨끗하다고 하고, 파일 하나를 보내 줄 수 있다고 합니다. 알고 싶은 것은 두 가지입니다. 그 카드에 어떤 오류가 남았는가, 그리고 우리 드라이버가 그 오류를 만났을 때 살아나는가?
 
-`lspci.man`(76-90행)의 dump 옵션 설명과 시리즈 VM의 NVMe(01:00.0)에서 센 출력 줄 수입니다.
+장치가 내 앞에 있을 때 무엇부터 물을지는 [Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting)에서 다룹니다. 이 장은 장치가 **없을 때** 도구로 어디까지 할 수 있는지 봅니다. 먼저 파일을 제대로 받아 읽고, 같은 오류를 내 시험 장비에 넣어 봅니다. 끝에는 소프트웨어로는 볼 수 없어 측정 장비가 필요한 경우를 정리합니다.
 
-| 옵션 | man page 설명 | 출력 줄 수 |
-|------|------|------|
-| `-x` | 표준 부분(앞 64바이트, CardBus bridge는 128바이트) | 6 (제목 1 + 16바이트 줄 4 + 빈 줄 1) |
-| `-xxx` | PCI config 전체(256바이트). root만 가능하고 일부 장치는 읽기만으로 멈출 수 있다고 경고 | 18 (16바이트 줄 16) |
-| `-xxxx` | PCI-X 2.0·PCI Express의 확장 공간을 최대 4096바이트까지 요청 | 258 (16바이트 줄 256) |
+![도구마다 닿는 곳이 다르다. lspci -F는 저장된 파일, aer_dev_와 aer_inject는 커널, lspci와 setpci와 pcimem은 커널을 지나 장치의 레지스터, protocol analyzer는 link 위의 신호와 패킷에 닿는다](/images/blog/hardware/pcie/diagrams/ch15-where-values-come-from.svg)
 
-표의 줄 수는 이 NVMe의 관측값이며 모든 장치의 고정 출력 길이는 아닙니다. 접근 방식·장치·권한에 따라 실제로 읽히는 범위가 줄 수 있습니다. 권한도 결과를 바꿉니다. 같은 장치를 일반 사용자로 `lspci -vv` 하면 capability 부분이 `Capabilities: <access denied>`로 나옵니다. Linux v6.12 `pci_read_config()`(`drivers/pci/pci-sysfs.c:670-682`)가 초기 user namespace에 대한 `CAP_SYS_ADMIN`을 검사해, 권한이 없으면 일반 장치는 앞 64바이트(CardBus는 128바이트)로 sysfs `config` 읽기를 제한하기 때문입니다([Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)). 이 시리즈의 `lspci` 출력은 모두 root로 얻었습니다.
+그림의 `aer_dev_`는 커널이 장치마다 처리한 오류를 세어 두는 sysfs 파일들의 앞부분입니다. `/sys/bus/pci/devices/<장치>/aer_dev_fatal` 같은 이름이고, 장치의 레지스터가 아니라 커널이 센 값입니다. 실제 출력은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
 
-`lspci`의 해석이 레지스터와 다르게 보이는 경우도 이 시리즈에서 두 번 봤습니다. 64-bit prefetchable bridge window를 `[32-bit]`로 표시한 것([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space))과, OS가 보고한 주소가 BAR 레지스터에 없을 때 붙는 `[virtual]` 표시([Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio))입니다. 판단의 근거가 되는 값은 `-xxx` 같은 원본 바이트로 확인합니다.
+파일을 읽는 실험은 pciutils 3.13.0을 macOS에서 빌드해 했습니다. 카드에 오류를 넣은 로그는 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12)에서 얻었습니다. 커널 소스는 Linux v6.12입니다.
 
-### `-F` — 저장된 dump 해석하기
+## 고객에게 무엇을 달라고 하나
 
-`lspci -F FILE`은 장치 대신 `-x` 계열 출력을 저장한 파일을 읽습니다. 실제 NVMe의 4 KiB dump를 저장하고, Device Control(PCI Express Capability 0x80 + 8 = 0x88)의 두 바이트만 `10 28`(0x2810)로 바꾼 사본을 만들어 둘 다 해석했습니다.
+`lspci -vv`의 결과를 붙여 달라고 하기 쉽습니다. 사람이 읽기에는 좋지만, 고객의 `lspci`가 모르는 항목은 거기서 사라집니다. 원본 바이트를 받으면 내 컴퓨터의 최신 `lspci`로 몇 번이든 다시 해석할 수 있습니다. 고객에게는 이 한 줄을 부탁합니다.
 
 ```bash
-lspci -s 01:00.0 -xxxx > nvme.dump
-# 0x88-0x89를 10 28로 바꾼 사본 nvme-devctl2810.dump를 Python으로 만듦
-lspci -F nvme.dump -vv | grep -A2 "DevCtl:"
-lspci -F nvme-devctl2810.dump -vv | grep -A2 "DevCtl:"
+sudo lspci -s 03:00.0 -xxxx > nic.txt
 ```
+
+> ⚠️ `lspci.man`은 config 공간을 끝까지 읽으면 멈추는 장치가 있다고 경고합니다. 운영 중인 서버라면 멈춰도 되는 시간에 실행합니다.
+
+`sudo`와 `x` 네 개가 모두 중요합니다. 오류 비트 둘(`CmpltAbrt`, `MalfTLP`)을 켠 시험용 config 공간을 만들어 세 가지로 저장하고, 파일마다 `lspci -F nic.txt -vv`로 읽어 봤습니다.
+
+| 고객이 보낸 것 | 파일의 줄 수 | `lspci -F -vv`에 보이는 것 |
+|------|------|------|
+| `-x`, 또는 `sudo` 없이 `-xxxx` | 6 | `Capabilities: <access denied>` |
+| `sudo`로 `-xxx` | 18 | `DevCtl`까지 보임. **오류 기록 `UESta` 줄이 없음** |
+| `sudo`로 `-xxxx` | 258 | `UESta: ... CmpltAbrt+ ... MalfTLP+` |
+| `-vv`의 글자 출력 | 제각각 | `Unassigned class [ffff]: Illegal Vendor ID Device ffff (rev ff)` |
+
+둘째 줄과 넷째 줄이 위험합니다. 오류를 기록하는 AER(Advanced Error Reporting)은 256바이트 뒤에 있습니다. `-xxx`는 256바이트까지만 저장하므로 `lspci`는 AER이 있는지도 모르고, 빠졌다는 말도 하지 않습니다. 오류가 없는 카드로 잘못 읽게 됩니다. 넷째는 더 그럴듯합니다. `ffff`는 장치가 응답하지 않을 때 나오는 값과 똑같습니다. 카드가 죽은 것이 아니라 바이트가 없는 파일을 읽은 것입니다.
+
+그래서 파일을 받으면 **줄 수부터 셉니다.** PCIe 장치 하나를 끝까지 저장했다면 258줄입니다. 제목 한 줄, 16바이트씩 256줄, 빈 줄 하나입니다.
+
+일반 사용자가 앞의 64바이트만 읽는 것은 Linux가 막기 때문입니다. sysfs의 `config` 파일은 관리자 권한(`CAP_SYS_ADMIN`)이 없으면 거기서 끊습니다([`pci-sysfs.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci-sysfs.c#L670-L682)).
+
+## 파일에서 오류 읽기
+
+258줄짜리 파일에서 두 레지스터를 봅니다.
+
+```bash
+lspci -F nic.txt -vv | grep -E 'Control:|DevCtl:'
+lspci -F nic.txt -vv | grep -A2 'UESta:'
+```
+
+```text
+	Control: I/O- Mem+ BusMaster+ SpecCycle- MemWINV- VGASnoop- ParErr- Stepping- SERR- FastB2B- DisINTx-
+		DevCtl:	CorrErr- NonFatalErr- FatalErr- UnsupReq-
+		UESta:	DLP- SDES- TLP- FCP- CmpltTO- CmpltAbrt+ UnxCmplt- RxOF- MalfTLP+
+			ECRC- UnsupReq- ACSViol- UncorrIntErr- BlockedTLP- AtomicOpBlocked- TLPBlockedErr-
+			PoisonTLPBlocked- DMWrReqBlocked- IDECheck- MisIDETLP- PCRC_CHECK- TLPXlatBlocked-
+```
+
+`UESta`의 `+`는 카드가 기록한 오류입니다. 형식이 잘못된 패킷(`MalfTLP`)과 요청을 중간에 끊은 기록(`CmpltAbrt`)이 있습니다. `UESta`는 세 줄이라 첫 줄만 보면 둘째 줄의 `UnsupReq` 같은 오류를 놓칩니다. `DevCtl`의 `-` 넷과 `Control`의 `SERR-`가 함께 보이면 카드가 오류를 위로 알리도록 허락받지 못한 것입니다. 치명적인 오류와 그렇지 않은 오류는 둘 중 하나만 켜져도 알립니다. 고객이 "커널 로그는 깨끗하다"고 한 것과 맞습니다. 이유는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
+
+파일로는 알 수 없는 것도 있습니다. 두 오류가 언제 생겼는지, 지금도 생기는지는 모릅니다. 비트는 누가 지울 때까지 남기 때문입니다. 그래서 고객에게 지우고 다시 확인하는 절차([Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting#남은-기록은-언제-생긴-것인지-말해-주지-않습니다))를 부탁하고, 두 번째 파일을 받습니다.
+
+레지스터 하나의 원래 숫자가 필요하면 `setpci`로도 같은 파일을 읽을 수 있습니다.
+
+```bash
+setpci -A dump -O dump.name=nic.txt -s 03:00.0 CAP_EXP+8.w ECAP_AER+4.l
+```
+
+```text
+0000
+00048000
+```
+
+`-A dump`를 빠뜨리면 내 컴퓨터의 `03:00.0`을 읽습니다. 파일에는 쓸 수 없고, 쓰려고 하면 `Writing to dump files is not supported.`로 거절합니다.
+
+### 해석이 맞는지 시험하기
+
+`lspci -F`가 파일만 본다는 것은 바이트를 바꿔 보면 분명합니다. VM의 NVMe를 저장한 파일에서 Device Control 두 바이트만 `10 28`(0x2810)로 바꿨습니다.
 
 ```text
 80: 10 60 02 00 20 80 00 10 00 00 04 00 00 00 00 00
@@ -56,61 +104,70 @@ lspci -F nvme-devctl2810.dump -vv | grep -A2 "DevCtl:"
 0000
 ```
 
-0x2810을 [Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)의 `pci_regs.h` 정의로 풀면 Relaxed Ordering(0x0010)과 No Snoop(0x0800)이 켜지고, Max_Payload_Size(bit 7:5)는 0이라 128바이트, Max_Read_Request_Size(bit 14:12)는 2라 512바이트입니다. lspci 해석과 같습니다. 마지막 줄은 같은 시각 실제 장치의 DevCtl이 그대로 0000이라는 확인입니다. `-F`로 본 값은 그 파일의 내용일 뿐이고 장치의 현재 상태가 아닙니다.
+바꾼 파일에서는 Relaxed Ordering과 No Snoop이 켜지고 MaxReadReq가 512바이트로 보입니다. 같은 때 실제 장치의 값은 그대로 `0000`입니다. 파일을 여러 개 주고받을 때는 언제, 어느 장치에서 저장했는지 파일 이름에 적어 둡니다. `lspci`는 그 차이를 알려 주지 않습니다.
 
-이 절의 합성 dump 검사는 decoder의 필드 해석만 확인합니다. 별도로 [Ch 10의 QEMU NVMe 실험](/blog/embedded/hardware/pcie/chapter10-linux-basics#qemu-nvme-한-대로-연결해서-확인하기)에서는 guest의 `lspci`·sysfs 결과를 같은 장치의 I/O·IRQ·완료 trace와 대조했습니다. 두 실험 모두 실장치 PHY나 link 오류율 측정은 아닙니다.
+## 같은 오류를 내 장비에 넣기
 
-## setpci와 BAR 직접 접근
+이제 두 번째 질문입니다. 우리 드라이버는 `MalfTLP`를 만나면 살아나는가? 실제로 잘못된 패킷을 만드는 것은 어렵습니다. Linux의 `aer_inject` 모듈은 오류가 온 것처럼 커널을 속여 그 뒤의 복구를 진짜로 실행합니다.
 
-`setpci`는 config 레지스터를 이름이나 offset으로 읽고 씁니다. 이 시리즈에서 쓴 형태를 모았습니다.
+> ⚠️ 치명적 오류를 넣으면 그 카드의 link가 정말로 reset됩니다. 루트 파일시스템이 있는 디스크나 원격 접속에 쓰는 카드에는 넣지 않습니다. 같은 port 아래의 다른 장치도 함께 영향을 받습니다. 시험용 장비나 VM에서만 합니다.
 
-| 형태 | 예 | 쓴 곳 |
-|------|------|------|
-| 레지스터 이름 읽기 | `setpci -s 02:00.0 HEADER_TYPE`, `CAPABILITIES` | [Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space) capability walk |
-| capability 기준 offset | `setpci -s 00:03.0 CAP_EXP+10.w` | [Ch 6](/blog/embedded/hardware/pcie/chapter06-power-management) LnkCtl 확인 |
-| 값만 쓰기 | `setpci -s 06:00.0 BASE_ADDRESS_0=ffffffff` | [Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio) BAR sizing (드라이버 없는 장치) |
-| mask 쓰기 `값:마스크` | `setpci -s 03:00.0 COMMAND=0100:0100` | [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling) SERR# 비트만 켜기 |
+먼저 조건을 확인합니다.
 
-`값:마스크`는 읽은 값과 mask로 새 값을 계산한 뒤 register 전체를 쓰는 read-modify-write입니다([pciutils `setpci.c`](https://github.com/pciutils/pciutils/blob/v3.13.0/setpci.c)). 하드웨어의 원자적 bit update가 아니며, mask 밖에 읽힌 1도 다시 쓰므로 W1C/RW1C status에는 뜻하지 않은 clear를 일으킬 수 있습니다. 예제의 COMMAND는 일반 RW 비트를 대상으로 했습니다. 재검증에서는 `setpci -vD`의 demo 출력과 live 값 불변을 확인한 뒤 실제 SERR# 비트를 바꾸고 원래 COMMAND 값으로 복원했습니다. 시리즈 VM에서 QEMU가 쓰기를 무시한 비트(Extended Tag, ASPM Control, Retrain Link, Target Link Speed)를 여러 번 만났습니다. 쓴 뒤에는 반드시 다시 읽어 확인했습니다.
+- 커널에 모듈이 있어야 합니다. `CONFIG_PCIEAER_INJECT`가 `m`이나 `y`입니다. Debian 13의 6.12 커널은 `m`입니다.
+- 카드와 root port에 모두 AER이 있고, 커널이 AER을 맡고 있어야 합니다.
+- 넣으려는 오류가 카드의 mask에 막혀 있지 않아야 합니다. 막혀 있으면 쓰기가 `Invalid argument`로 실패하고 로그에 `The uncorrectable error(s) is masked by device`가 남습니다.
 
-BAR를 직접 읽고 쓰는 도구(pcimem 같은)는 sysfs `resourceN` 파일을 mmap합니다. [Linux v6.12 `sysfs-pci.rst`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/PCI/sysfs-pci.rst)가 그 인터페이스입니다. 초기 실험에서는 QEMU monitor의 `xp`로 게스트 물리 주소를 읽었습니다([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)). `/dev/mem` 접근 제한과 PCI sysfs `resourceN` mmap 가능 여부는 별개입니다. 재검증에서는 driver가 없는 EDU의 Memory decode를 잠시 켜고 `resource0`를 mmap한 C helper로 ID `010000ed`를 읽었습니다. 4바이트 정렬 접근으로 liveness에 `12345678`을 쓰자 `edcba987`이 읽혔고, 원래 값과 COMMAND를 복원했습니다. 이 결과는 `pcimem` 도구 자체를 실행한 것은 아니며 같은 sysfs MMIO 인터페이스를 시험한 것입니다.
+모듈은 구조체 하나를 받습니다. 커널 문서가 권하는 [`aer-inject`](https://github.com/intel/aer-inject) 도구를 써도 되고, 다음처럼 직접 써도 됩니다.
 
-## AER 통계의 실제 경로
+```c title="inject.c"
+/* inject.c: fake one uncorrectable AER error. Run as root on a test machine only.
+ * usage: inject DOMAIN:BUS:DEV.FN STATUS_HEX [FILE]   (FILE defaults to /dev/aer_inject) */
+#include <fcntl.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
 
-AER 누적 통계는 [Linux v6.12 sysfs ABI `sysfs-bus-pci-devices-aer_stats`](https://github.com/torvalds/linux/blob/adc218676eef25575469234709c2d87185ca223a/Documentation/ABI/testing/sysfs-bus-pci-devices-aer_stats)의 `aer_dev_correctable`·`aer_dev_nonfatal`·`aer_dev_fatal`, root port의 `aer_rootport_total_err_*`입니다. [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 root port에 오류를 주입한 뒤 읽은 값입니다.
+struct aer_error_inj {                  /* copied from drivers/pci/pcie/aer_inject.c, v6.12 */
+    uint8_t bus, dev, fn;
+    uint32_t uncor_status, cor_status;
+    uint32_t header_log[4];
+    uint32_t domain;
+};
+_Static_assert(offsetof(struct aer_error_inj, domain) == 28, "layout differs from the kernel");
 
-```text
-aer_dev_nonfatal: UnsupReq 1 TOTAL_ERR_NONFATAL 1  24
-aer_dev_fatal: MalfTLP 1 TOTAL_ERR_FATAL 1  24
-```
+int main(int argc, char **argv) {
+    unsigned domain, bus, dev, fn;
+    if (argc < 3 || sscanf(argv[1], "%x:%x:%x.%x", &domain, &bus, &dev, &fn) != 4) {
+        fprintf(stderr, "usage: %s 0000:03:00.0 40000\n", argv[0]);
+        return 2;
+    }
+    struct aer_error_inj e = { .bus = bus, .dev = dev, .fn = fn, .domain = domain };
+    e.uncor_status = strtoul(argv[2], NULL, 16);
 
-(0이 아닌 항목과 전체 줄 수만 뽑은 결과.) 이 숫자는 커널이 처리한 오류만 셉니다. [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)의 igb처럼 장치가 오류를 기록했지만 메시지를 보내지 않으면 여기에 남지 않습니다. 장치의 AER status 레지스터(`UESta`·`CESta`)와 이 통계를 함께 봐야 하는 이유입니다.
-
-## 오류 주입 — 두 가지 경로
-
-이 시리즈는 오류를 두 경로로 넣었습니다. 둘은 보여 주는 범위가 다릅니다.
-
-| 경로 | 어디에 넣나 | 무엇을 시험하나 |
-|------|------|------|
-| QEMU `pcie_aer_inject_error` ([Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)) | QEMU가 장치의 AER 레지스터에 기록하고 ERR 메시지를 보냄 | 모델의 AER status·enable·메시지 전달과 커널 처리 경로. wire상의 오류 검출은 제외 |
-| Linux `aer_inject` 모듈 | 커널이 config 읽기를 가로채 가짜 AER status를 보여 줌 | 커널 AER 처리와 드라이버 callback |
-
-사용한 Debian 6.12.118 커널은 `CONFIG_PCIEAER_INJECT=m`입니다. `modprobe aer_inject`로 `/dev/aer_inject`가 생기고, `drivers/pci/pcie/aer_inject.c:34-45`의 `struct aer_error_inj`(bus, dev, fn, uncor_status, cor_status, header log 네 개, domain)를 써 넣으면 됩니다. 검토한 커널 소스의 구조체 정의를 그대로 추출해 C helper를 빌드했습니다. 이 arm64 native layout에서는 `sizeof=32`, `domain` offset 28을 compile-time assert로 확인했습니다. 고정된 공개 UAPI 구조체로 가정하지 않고, 실행 커널의 구현과 크기·권한·mask 조건을 대조합니다.
-
-```c
-struct aer_error_inj e = { 0 };
-e.bus = 3; e.dev = 0; e.fn = 0;
-e.uncor_status = 0x40000;            /* PCI_ERR_UNC_MALF_TLP */
-int fd = open("/dev/aer_inject", O_WRONLY);
-if (fd < 0) { perror("open"); return 1; }
-ssize_t n = write(fd, &e, sizeof(e));
-if (n != (ssize_t)sizeof(e)) {
-    perror("write"); close(fd); return 1;
+    int fd = open(argc > 3 ? argv[3] : "/dev/aer_inject", O_WRONLY);
+    if (fd < 0) { perror("open"); return 1; }
+    ssize_t n = write(fd, &e, sizeof(e));
+    if (n != (ssize_t)sizeof(e)) { perror("write"); return 1; }
+    return close(fd) == 0 ? 0 : 1;
 }
-if (close(fd) != 0) { perror("close"); return 1; }
 ```
 
-(`swinj.c`의 `main`에서 인자 처리와 구조체 정의를 뺀 발췌입니다. 짧은 write는 실패 처리합니다.) QEMU 경로로는 메시지가 나가지 않던 igb에 Fatal Malformed TLP를 넣었습니다.
+이 구조체는 공식 인터페이스로 약속된 것이 아니라 모듈의 내부 정의입니다. 커널 버전을 바꾸면 그 버전의 `aer_inject.c`와 비교합니다. 세 번째 인자에 일반 파일을 주면 장치에 쓰지 않고 바이트만 확인할 수 있습니다. 장치에 쓰기 전에 이렇게 먼저 봅니다. `40000`은 16진수이고 Malformed TLP의 비트입니다. 아래 첫 실행은 32바이트를 씁니다. 앞 8바이트가 `0300 0000 0000 0400`이고 나머지가 모두 0이면 맞습니다.
+
+```bash
+gcc -Wall -o inject inject.c
+: > out.bin && ./inject 0000:03:00.0 40000 out.bin && xxd out.bin
+sudo modprobe aer_inject
+sudo ./inject 0000:03:00.0 40000
+sudo dmesg | tail
+```
+
+### 로그에서 볼 것
+
+시리즈 VM의 igb에 같은 오류를 넣었을 때의 로그입니다.
 
 ```text
 pcieport 0000:00:05.0: aer_inject: Injecting errors 00000000/00040000 into device 0000:03:00.0
@@ -122,35 +179,86 @@ pcieport 0000:00:05.0: AER: device recovery successful
 igb 0000:03:00.0 ens3: igb: ens3 NIC Link is Up 1000 Mbps Full Duplex, Flow Control: RX/TX
 ```
 
-[Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에서 재현하지 못한 "callback을 가진 드라이버"의 사슬이 여기서 끝까지 돕니다. igb의 `igb_io_error_detected()`(`igb_main.c:9577-9597`)가 frozen 상태에서 장치를 내리고 `PCI_ERS_RESULT_NEED_RESET`을 돌려주자 root port link가 reset됐고, `igb_io_slot_reset()`이 `pci_enable_device_mem()`으로 장치를 다시 켜(`enabling device`) 복원한 뒤 `RECOVERED`를 돌려줬습니다. 마지막 줄은 `igb_io_resume()` 뒤 모델의 링크가 다시 올라왔다는 기록입니다. 6.12.118 재검증에서도 Fatal 때 Root Port reset·recovery successful·igb driver 유지, Non-Fatal 때 reset 없이 recovery successful을 확인했습니다. 외부 peer와 데이터 송수신을 시험하지 않았으므로 이 로그를 정상 트래픽 복구 완료로 해석하지 않습니다.
+네 줄을 확인합니다.
 
-Non-Fatal Unsupported Request(`uncor_status=0x100000`)를 넣으면 같은 `error_detected`가 `Non-correctable non-fatal error reported.`를 남기고 `PCI_ERS_RESULT_CAN_RECOVER`를 돌려줘 reset 없이 끝났습니다. Correctable Bad TLP(`cor_status=0x40`)를 e1000e에 넣으면 `type=Data Link Layer`로 기록만 됐습니다.
+1. `Injecting errors`는 주입이 받아들여졌다는 뜻입니다.
+2. `Root Port link has been reset (0)`은 커널이 link를 다시 세웠다는 뜻입니다. 괄호 안의 0이 성공입니다.
+3. `enabling device`는 드라이버의 `slot_reset()`이 카드를 다시 켠 것입니다. 드라이버가 복구 함수를 갖고 있지 않으면 대신 `can't recover (no error_detected callback)`이 나옵니다.
+4. `device recovery successful`은 드라이버가 끝까지 대답했다는 뜻입니다.
 
-software 주입은 링크 reset 같은 실제 동작까지 일으키지만, 장치가 오류를 감지하고 메시지를 보내는 단계는 건너뜁니다. igb가 QEMU 경로로는 침묵하고 software 경로로는 복구까지 간 차이가 바로 그 단계입니다.
+**여기서 합격이라고 하면 안 됩니다.** `recovery successful`은 함수들이 성공을 돌려줬다는 뜻이고, 카드가 일을 다시 한다는 뜻은 아닙니다. 시험할 때는 다른 컴퓨터와 데이터를 주고받는 중에 오류를 넣고, 몇 초 안에 전송이 이어지는지 봅니다. 위의 실험에서는 link가 다시 올라온 것까지만 봤고 데이터는 보내지 않았습니다.
 
-이번 topology에는 DPC Capability가 없어 DPC 주입은 실행하지 않았습니다.
+치명적이지 않은 오류도 따로 넣어 봅니다. `40000` 대신 `100000`(Unsupported Request)을 주면 igb는 link를 reset하지 않고 `Non-correctable non-fatal error reported.`만 남기고 계속 돕니다. 드라이버 안에서 지나는 길이 다르므로 하나가 된다고 다른 하나도 되는 것은 아닙니다. 어떤 오류가 치명적인지는 카드의 `UESvrt` 레지스터가 정합니다.
 
-## Protocol analyzer
+### 시험이 끝나면 모듈을 내립니다
 
-링크 위 TLP·DLLP·ordered set을 직접 보는 장비는 이 작업에서 쓰지 않았습니다. 이 시리즈에서 소프트웨어로 본 링크 정보는 LnkSta·LnkSta2 레지스터([Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer)), AER의 Data Link 계열 비트([Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)), 컨트롤러 드라이버가 찍는 LTSSM 상태까지였습니다. 이 소프트웨어 실험은 실제 wire의 TLP/DLLP·전기 신호·PHY 오류율을 관측하지 않습니다. 그런 주장은 별도의 장비 측정 근거가 필요합니다.
+`aer_inject`는 오류를 넣은 카드의 config 읽기를 가로챕니다. `UESta`, `CESta`, `HeaderLog`를 읽으면 카드 대신 모듈이 기억하는 값을 돌려줍니다([`aer_inject.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pcie/aer_inject.c#L217-L246)). 복구 과정에서 이 값이 지워져도 가로채기는 그대로입니다. 그 뒤에 카드에 **진짜** 오류가 기록되어도 `lspci`에는 모듈의 값이 보입니다. `lspci`도 커널을 거쳐 읽기 때문입니다.
 
-## 도구 결과에서 다음 단계로
+```bash
+sudo rmmod aer_inject
+sudo lspci -s 03:00.0 -vv | grep -A2 UESta
+```
 
-| 현재 증거 | 이 시리즈에서 쓴 다음 확인 |
+주입 뒤 `lspci`가 깨끗하다고 안심하지 말고, 모듈을 내린 뒤에 다시 읽습니다. 이 동작은 소스에서 확인한 것이고 VM에서 따로 재 보지는 않았습니다.
+
+### 이 시험이 건너뛰는 것
+
+`aer_inject`는 커널부터 시험합니다. 카드가 오류를 찾아내고 root port에 알리는 앞 단계는 건너뜁니다. 고객의 카드는 바로 그 단계가 막혀 있었습니다(`DevCtl`이 모두 `-`이고 `SERR-`). 그러니 이 시험을 통과해도 고객의 장애가 풀린 것은 아닙니다. 보고가 켜져야 복구도 시작됩니다.
+
+앞 단계까지 시험하려면 QEMU monitor의 `pcie_aer_inject_error`를 씁니다. QEMU의 가상 카드가 오류를 기록하고 메시지를 보내는 데서 시작합니다. 다만 QEMU의 igb는 보고 비트를 켤 수 없어 커널까지 오지 않습니다. 이 과정은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
+
+## 장치의 레지스터를 직접 읽고 쓰기
+
+config 공간의 레지스터는 `setpci`로 다룹니다. 이름, capability 기준 위치, 값과 mask를 줄 수 있습니다.
+
+| 하는 일 | 예 |
 |------|------|
-| `lspci`에 장치가 없음 | `lspci -tv`의 bus 범위, 위 bridge의 Bus 레지스터, ECAM 읽기가 모두 1인지 ([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space)) |
-| LnkSta가 LnkCap보다 낮음 | 장치 쪽 LnkCap, LBMS·DLLLA 비트 ([Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals), [Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer)) |
-| AER 로그가 없음 | 장치 `UESta`·`CESta`와 `DevCtl` reporting enable ([Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)) |
-| 드라이버가 bound | `/proc/iomem`·`/proc/interrupts`의 자원과 실제 인터럽트 증가 ([Ch 5](/blog/embedded/hardware/pcie/chapter05-interrupts)) |
-| 커널 로그가 "enabling ..."이라고 함 | 해당 레지스터를 `lspci -vv`로 다시 읽기 ([Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)) |
+| 이름으로 읽기 | `setpci -s 02:00.0 HEADER_TYPE` |
+| capability에서 센 위치 읽기 | `setpci -s 00:03.0 CAP_EXP+10.w` |
+| 일부 비트만 바꾸기 | `setpci -s 03:00.0 COMMAND=0100:0100` |
+| 쓰지 않고 미리 보기 | 위 명령에 `-vD`를 추가 |
+
+장치가 쓰기를 무시해도 오류가 나지 않습니다. 쓴 뒤에는 다시 읽습니다. 옆의 오류 기록까지 지우는 실수와 되돌리는 방법은 [Ch 18](/blog/embedded/hardware/pcie/chapter18-register-maps#고쳐-쓰기-전에)에서 실제 명령으로 다룹니다.
+
+BAR(Base Address Register)가 가리키는 메모리 구간에 있는 카드 고유의 레지스터는 `pcimem` 같은 도구로 봅니다. sysfs의 `resource0` 파일을 메모리에 연결해 읽고 씁니다([`sysfs-pci.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/PCI/sysfs-pci.rst)). 드라이버가 아직 없는 새 카드에서 첫 레지스터를 읽을 때 유용합니다. 쓰기 전에 네 가지를 봅니다.
+
+- **드라이버가 붙어 있지 않은 카드에서만 합니다.** 드라이버와 동시에 만지면 서로의 상태를 망가뜨립니다.
+- **메모리 접근이 켜져 있어야 합니다.** 드라이버가 없으면 꺼져 있는 일이 많습니다. `lspci -vv`의 `Control:`에 `Mem-`가 보이면 읽은 값이 모두 `ffffffff`입니다.
+- **읽기만 해도 값이 바뀌는 레지스터가 있습니다.** 인터럽트 상태나 FIFO가 그렇습니다. 데이터시트에서 먼저 확인합니다.
+- **카드가 정한 폭으로 접근합니다.** 대개 4바이트입니다.
+
+값을 믿을 수 있는지는 답을 아는 레지스터로 확인합니다. QEMU의 시험용 카드 EDU에서는 ID 레지스터가 `010000ed`이고, 쓴 값을 반전해 돌려주는 레지스터에 `12345678`을 쓰면 `edcba987`이 읽혔습니다. `pcimem` 대신 같은 파일을 쓰는 작은 C 프로그램으로 확인한 결과입니다.
+
+## 소프트웨어로 볼 수 없는 것
+
+커널과 레지스터에는 **결과**만 남습니다. 어떤 패킷이 어떤 순서로 오갔는지는 남지 않습니다. protocol analyzer는 slot과 카드 사이에 끼워 link의 패킷을 기록하는 장비입니다. 비싸고 연결 자체가 신호에 영향을 주므로, 다음을 먼저 해 본 뒤에 씁니다.
+
+| 상황 | 장비 전에 할 일 | 그래도 필요한 때 |
+|------|------|------|
+| `MalfTLP`가 반복됨 | AER의 `HeaderLog` 네 숫자로 문제의 패킷 머리 부분을 확인([Ch 2](/blog/embedded/hardware/pcie/chapter02-tlp)) | 그 패킷 앞에 무엇이 오갔는지 알아야 할 때 |
+| `BadTLP`, `BadDLLP`가 늘어남 | slot과 카드를 바꿔 어느 쪽을 따라가는지 확인([Ch 8](/blog/embedded/hardware/pcie/chapter08-dllp)) | 신호 품질 문제로 좁혀졌을 때. 이때는 analyzer보다 oscilloscope |
+| link가 올라오지 않음 | 컨트롤러 드라이버의 LTSSM 상태([Ch 9](/blog/embedded/hardware/pcie/chapter09-physical-layer)) | 양쪽 설정이 맞는데 같은 상태에서 되풀이될 때 |
+
+이 장에서는 장비를 쓰지 않았습니다. 표는 레지스터로 어디까지 좁힐 수 있는지를 적은 것입니다.
+
+## 도구가 이상한 값을 보일 때
+
+| 보이는 것 | 먼저 의심할 것 | 확인 |
+|------|------|------|
+| `Illegal Vendor ID Device ffff (rev ff)` | `-F`로 읽었다면 바이트가 없는 파일. 장치에서 읽었다면 응답 없음 | 파일의 줄 수. 장치라면 [Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting) |
+| `Capabilities: <access denied>` | root가 아니거나 64바이트짜리 파일 | `sudo`로 다시 |
+| `UESta` 줄이 아예 없음 | `-xxx`로 저장한 파일, 또는 AER이 없는 카드 | `-xxxx`로 다시 받아 258줄인지 |
+| 주입 뒤에도 `UESta`가 계속 깨끗함 | `aer_inject`가 값을 대신 답함 | `rmmod aer_inject` 뒤 다시 읽기 |
+| `aer_dev_*`가 모두 0 | 보고되지 않은 오류는 세지 않음. 치명적 오류는 보고돼도 이 장치에는 세지 않음 | 카드의 `UESta`와 `DevCtl`, root port의 `aer_rootport_total_err_fatal`([Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting)) |
+| `setpci`가 조용히 끝났는데 변화 없음 | 장치가 쓰기를 무시함 | 다시 읽기 |
 
 ## 정리
 
-- `-x`는 보통 64바이트(CardBus 128), `-xxx`는 256바이트, `-xxxx`는 최대 4096바이트를 요청합니다. 실제 읽기 범위와 권한을 함께 확인합니다.
-- `lspci -F`는 파일의 내용을 해석할 뿐이고, DevCtl 0x2810을 넣은 dump와 실제 장치의 0000이 동시에 존재했습니다.
-- `setpci`의 `값:마스크` 쓰기 뒤에는 다시 읽어 반영 여부를 확인합니다.
-- AER sysfs 통계는 커널이 처리한 오류만 셉니다.
-- QEMU 주입은 장치부터, `aer_inject`는 커널부터 시험합니다. igb의 callback 사슬(`error_detected` → reset → `slot_reset` → `resume`)은 후자로 확인했습니다.
+- 고객에게는 `sudo lspci -s <장치> -xxxx`의 파일을 받고, 258줄인지 셉니다.
+- `lspci -F`와 `setpci -A dump`로 카드 없이 오류 비트와 보고 설정을 읽습니다. 언제 생긴 오류인지는 알 수 없습니다.
+- `aer_inject`로 드라이버의 복구를 시험하되, 합격은 로그가 아니라 데이터 전송이 이어지는지로 정합니다.
+- 시험이 끝나면 모듈을 내립니다. 그 전까지 `lspci`의 오류 기록은 카드의 것이 아닙니다.
+- 주입은 카드가 오류를 알리는 단계를 건너뜁니다. 보고가 켜져 있는지는 따로 확인합니다.
 
 ## 다음 편
 
@@ -158,11 +266,11 @@ software 주입은 링크 reset 같은 실제 동작까지 일으키지만, 장�
 
 ## 관련 항목
 
-- [Ch 3: Configuration Space](/blog/embedded/hardware/pcie/chapter03-config-space) — lspci 출력 영역
-- [Ch 7: Error Handling](/blog/embedded/hardware/pcie/chapter07-error-handling) — QEMU AER 주입
-- [Ch 16: Troubleshooting](/blog/embedded/hardware/pcie/chapter16-troubleshooting)
-- [Ch 18: Register Maps](/blog/embedded/hardware/pcie/chapter18-register-maps) — setpci 비트 reference
+- [Ch 7: Error Handling](/blog/embedded/hardware/pcie/chapter07-error-handling) — 카드가 오류를 기록하고도 알리지 않는 이유와 QEMU로 오류 넣기
+- [Ch 14: Linux Operations](/blog/embedded/hardware/pcie/chapter14-linux-operations) — 드라이버의 대답에 따라 복구가 갈라지는 과정
+- [Ch 18: Register Maps](/blog/embedded/hardware/pcie/chapter18-register-maps) — 읽은 숫자를 비트로 푸는 표
+- [Modern Recipes: PCIe BAR](/blog/embedded/modern-recipes/part11-03-pcie-bar) — BAR의 레지스터를 드라이버에서 읽고 쓰는 법
 
 ## 시리즈 자료 출처 안내
 
-이 글의 소스 인용은 Linux v6.12와 pciutils 3.13.0 기준이고, `swinj.c`는 Debian 13 게스트에서 빌드해 Ch 1의 시리즈 VM에서 실행했습니다. 자료 정책은 [Ch 1 footer](/blog/embedded/hardware/pcie/chapter01-fundamentals#시리즈-자료-출처-안내)에 있습니다.
+이 글의 소스 인용은 Linux v6.12와 pciutils 3.13.0 기준입니다. igb 로그는 `inject.c`와 같은 바이트를 쓰는 프로그램을 [Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals)의 시리즈 VM에서 실행해 얻었습니다. 자료 정책은 [Ch 1 footer](/blog/embedded/hardware/pcie/chapter01-fundamentals#시리즈-자료-출처-안내)에 있습니다.

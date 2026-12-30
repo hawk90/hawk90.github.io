@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bx/.style={cls, align=center, font=\small, text width=30mm, minimum height=13mm, draw=absbord, fill=absfill},
+  os/.style={bx, draw=conbord, fill=confill},
+  pr/.style={bx, draw=okbord, fill=okfill},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.6pt},
+  lab/.style={font=\footnotesize, align=center}
+]
+\node[font=\small, anchor=east] at (-2.0, 0) {Linux};
+\node[bx] (g) at (0, 0) {GDB};
+\node[os] (k) at (5.8, 0) {커널\\[2pt]\footnotesize ptrace 허락 검사};
+\node[pr] (h) at (11.6, 0) {hello};
+\draw[arr] (g.east) -- node[lab, above=2pt] {ptrace} (k.west);
+\draw[arr] (k.east) -- node[lab, above=2pt] {멈춤 · 읽기 · 쓰기} (h.west);
+\node[font=\small, anchor=east] at (-2.0, -2.4) {macOS};
+\node[bx] (l) at (0, -2.4) {LLDB};
+\node[os] (d) at (5.8, -2.4) {debugserver\\[2pt]\footnotesize macOS가 허락 검사};
+\node[pr] (m) at (11.6, -2.4) {hello};
+\draw[arr] (l.east) -- node[lab, above=2pt] {원격 프로토콜} (d.west);
+\draw[arr] (d.east) -- node[lab, above=2pt] {멈춤 · 읽기 · 쓰기} (m.west);
+\end{tikzpicture}
+\end{document}

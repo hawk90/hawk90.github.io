@@ -407,7 +407,7 @@ $1 = {int (const char *, const char *)} 0xfffff7be34e0 <step>
 
 ## 별도 debuginfo 파일
 
-배포 바이너리는 strip하고 디버그 정보를 따로 보관합니다. `.gnu_debuglink`로 찾는 방법과 build-id로 찾는 방법은 [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)과 [Ch 7](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)에서 실제로 돌려 봤습니다. Ch 7에서는 `/opt/symbols/.build-id/70/7074fb...debug`에 둔 파일을 `set debug-file-directory`로 찾았고, Debian의 debuginfod 서버에서 `coreutils`의 디버그 정보를 내려받아 `??` 프레임을 채웠습니다.
+배포 바이너리는 strip하고 디버그 정보를 따로 보관합니다. `.gnu_debuglink`로 찾는 방법은 [Ch 1](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)에서, build-id로 찾는 방법은 [Ch 7](/blog/tools/debugging/gdb-lldb/chapter07-core-dump)에서 실제로 돌려 봤습니다. Ch 7에서는 `/opt/symbols/.build-id/70/7074fb...debug`에 둔 파일을 `set debug-file-directory`로 찾았고, Debian의 debuginfod 서버에서 `coreutils`의 디버그 정보를 내려받아 `??` 프레임을 채웠습니다.
 
 ## 흔한 문제 진단
 
@@ -573,7 +573,7 @@ GCC로 빌드한 `main.c`의 `-O2` 판에서도 `square`는 길이 0인 인라�
 
 ## 관련 항목
 
-- [Ch 1: 소개와 설치](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install) — `-g3 -fno-omit-frame-pointer`
+- [Ch 1: 소개와 설치](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install) — 디버그 정보가 없을 때 나오는 증상
 - [Ch 4: 콜스택과 프레임](/blog/tools/debugging/gdb-lldb/chapter04-backtrace-frames) — CFI가 풀어 주는 것
 - [Ch 7: core dump 분석](/blog/tools/debugging/gdb-lldb/chapter07-core-dump) — build-id로 debuginfo 매칭
 - [Ch 11: 실전 팁](/blog/tools/debugging/gdb-lldb/chapter11-practical-tips) — "optimized out" 회피

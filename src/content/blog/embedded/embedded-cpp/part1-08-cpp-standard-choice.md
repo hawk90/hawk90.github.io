@@ -386,7 +386,7 @@ C++03에는 `nullptr`, `enum class`, `override`, `std::unique_ptr`, `std::array`
 
 ## 관련 항목
 
-- [Part 1-07: 링커 스크립트](/blog/embedded/embedded-cpp/part1-07-linker-scripts) — 이전 글. 커진 text가 플래시에 놓이는 방식
+- [Part 1-07: 링커 스크립트](/blog/embedded/embedded-cpp/part1-07-linker-scripts) — 이전 글. C++ 객체의 초깃값과 vtable이 놓이는 곳
 - [Part 1-02: 컴파일러 플래그](/blog/embedded/embedded-cpp/part1-02-compiler-flags) — `-std`와 함께 정할 예외·RTTI 옵션
 - [Part 1-04: 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) — `size`와 `nm`으로 앞뒤 펌웨어 비교하기
 - [Part 3-01: 동적 할당 없는 C++](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — 힙 할당이 새어 나가는지 빌드에서 막는 방법

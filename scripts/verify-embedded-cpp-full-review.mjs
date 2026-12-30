@@ -65,12 +65,13 @@ const observer=block('part4-02-etl-library.md','#include <etl/observer.h>').spli
 const router=block('part4-02-etl-library.md','#include <etl/message_router.h>').split('SensorRouter router;')[0];
 check('etl-observer-router',`#include <cassert>\nint alarms=0,temperatures=0,pressures=0;void alarm(){++alarms;}float read_temperature(){return 81;}void log_temp(float){++temperatures;}void log_pressure(float){++pressures;}\n${observer}\n${router}
 int main(){TempObserver obs;TempSensor sensor;sensor.add_observer(obs);sensor.update();assert(alarms==1);sensor.remove_observer(obs);sensor.update();assert(alarms==1);SensorRouter r;r.receive(TempMessage{25});r.receive(PressureMessage{101});assert(temperatures==1&&pressures==1);}`,{flags:['-I'+etl]});
-put('object-pool.hpp',block('part3-03-pool-allocator.md','class ObjectPool'));
+put('object_pool.h',block('part3-03-pool-allocator.md','class ObjectPool'));
+put('object-pool.hpp','#pragma once\n#include "object_pool.h"\n');
 const events=block('part4-01-intrusive-containers.md','ObjectPool<Event, 64> event_pool;');
 check('boost-pool-hooks',`#include <boost/intrusive/list.hpp>\n#include <boost/version.hpp>\n#include <cstdint>\n#include <cassert>\n#include "object-pool.hpp"\nnamespace bi=boost::intrusive;static_assert(BOOST_VERSION==108700);int handled=0;template<class T>void handle_event(const T&e){assert(e.type==7&&e.data==42);++handled;}\n${events}
 int main(){assert(event_pool.available()==64);for(int i=0;i<64;++i)post_event(7,42);post_event(7,42);assert(event_queue.size()==64&&event_pool.full());process_events();assert(handled==64&&event_pool.empty()&&event_queue.empty());post_event(7,42);process_events();assert(handled==65);}`,{flags:['-isystem',boost]});
 // Pool RAII move/reset behavior is checked against the article's actual pool.
-const poolPtr=block('part3-03-pool-allocator.md','class PoolUniquePtr');
+const poolPtr=block('part3-03-pool-allocator.md','using PoolUniquePtr').replace('#pragma once\n','');
 check('pool-owner',`#include "object-pool.hpp"\n#include <cassert>\n${poolPtr}
 struct Value{static inline int live=0;explicit Value(int)noexcept{++live;}~Value()noexcept{--live;}};
 int main(){ObjectPool<Value,2> p;{auto a=make_pool_unique(p,1);auto b=make_pool_unique(p,2);assert(p.full()&&Value::live==2);auto failed=make_pool_unique(p,3);assert(!failed);b=std::move(a);assert(!a&&b&&Value::live==1);auto c=std::move(b);assert(!b&&c);}assert(p.empty()&&Value::live==0);}`);
@@ -108,7 +109,17 @@ run(cxx,['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-std=c++17','-Wal
 console.log('PASS article UART Cortex-M4 object compilation (no MMIO execution)');
 // Real ARM final linking: article linker script, placement source and dynamic initializer.
 put('memory.ld',block('part1-07-linker-scripts.md','ENTRY(Reset_Handler)'));
-put('placement.cpp',block('part1-07-linker-scripts.md','Sensor sensor;'));
+put('placement.cpp',`extern "C" {
+__attribute__((section(".dma"), used, aligned(4))) unsigned char dma_buffer[4096];
+__attribute__((section(".ccmram"), used, aligned(8))) unsigned char cpu_scratch[4096];
+}
+struct Sensor {
+    virtual int read();
+};
+int Sensor::read() { return 42; }
+Sensor sensor;
+extern "C" int read_sensor() { return sensor.read(); }
+`);
 put('dynamic-init.cpp',block('part1-06-startup-code.md','BootValue first, second;'));
 put('startup.cpp',`extern "C" {extern unsigned char dma_buffer[],cpu_scratch[];extern unsigned _estack;int read_sensor();void Reset_Handler();}
 volatile int boot=42;int read_boot_value(){return boot;}extern "C" void early_init(){boot=101;}extern "C" void late_init(){boot=10000;}

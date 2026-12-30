@@ -261,7 +261,7 @@ gprof flat profile의 `cumulative seconds`는 표의 위쪽 행들을 더한 누
 
 > ⚠️ Debug build profile
 
-`-O0` 빌드는 inline도 벡터화도 하지 않으므로 hot path가 release와 다릅니다. 1-06의 A/B에서 벡터화를 끄는 것만으로 같은 함수가 7.6배 느려졌습니다. release와 같은 최적화 수준으로 프로파일합니다.
+`-O0` 빌드는 inline도 벡터화도 하지 않으므로 hot path가 release와 다릅니다. 1-06의 A/B에서 벡터화를 끄는 것만으로 같은 함수가 약 7.9배 느려졌습니다. release와 같은 최적화 수준으로 프로파일합니다.
 
 > ⚠️ PGO profile이 실제로 쓰였는지 확인 안 함
 

@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문 simulate.py의 drift 조건. 느려지는 폭은 보기 쉽게 키웠음
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% #1 slot, #2 y, #3 border, #4 fill: a bar that grows with time
+\newcommand{\run}[4]{\draw[draw=#3, fill=#4] (0.9*#1,#2) rectangle (0.9*#1+0.62,#2+1.0+0.13*#1);}
+\node[h] at (0,2.75) {몰아서 재면: 느려진 뒤를 new가 떠안음};
+\foreach \k in {0,...,5} {\run{\k}{0}{absbord}{absfill} \node[t] at (0.9*\k+0.31,-0.3) {old};}
+\foreach \k in {6,...,11} {\run{\k}{0}{hibord}{hifill} \node[t] at (0.9*\k+0.31,-0.3) {new};}
+\node[t, anchor=west] at (11.2,1.2) {new가 느려 보임};
+
+\node[h] at (0,-1.35) {번갈아 재면: 둘이 똑같이 느려짐};
+\foreach \k in {0,2,...,10} {\run{\k}{-4.1}{absbord}{absfill} \node[t] at (0.9*\k+0.31,-4.4) {old};}
+\foreach \k in {1,3,...,11} {\run{\k}{-4.1}{hibord}{hifill} \node[t] at (0.9*\k+0.31,-4.4) {new};}
+\node[t, anchor=west] at (11.2,-2.9) {이웃끼리는 비슷함};
+\draw[-{Stealth[length=2.4mm]}, draw=edgec] (0,-4.85) -- (10.6,-4.85) node[t, anchor=west] {잰 순서};
+\end{tikzpicture}
+\end{document}

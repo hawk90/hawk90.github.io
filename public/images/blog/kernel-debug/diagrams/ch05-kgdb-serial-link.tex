@@ -1,33 +1,21 @@
 \documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
-\usepackage{kotex}
-
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-
-\begin{tikzpicture}[blog,
-    host/.style={rectangle, rounded corners=3pt, draw=absbord, fill=absfill,
-                 minimum width=46mm, inner sep=8pt, align=center,
-                 font=\sffamily\small},
-    target/.style={host, draw=impbord, fill=impfill},
-    port/.style={font=\sffamily\scriptsize\ttfamily, inner sep=2pt},
-    cable/.style={draw=edgec, line width=0.7pt}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bx/.style={cls, align=center, font=\small, text width=44mm, minimum height=16mm},
+  lab/.style={font=\footnotesize, text=black, align=center},
+  arr/.style={{Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt},
+  one/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt}
 ]
-
-\node[host]   (left)  at (0, 0)    {디버그 호스트\\\scriptsize gdb vmlinux};
-\node[target] (right) at (7.8, 0)  {타깃 머신\\\scriptsize kgdb stub};
-
-% Cable
-\draw[cable, rounded corners=10pt]
-  (left.south) -- ++(0, -1.0)
-  -- node[font=\sffamily\scriptsize, above, midway]{USB-Serial cable}
-     ([yshift=-1cm]right.south)
-  -- (right.south);
-
-% Port labels
-\node[port] at ([yshift=-1.2cm]left.south)  {(ttyUSB0)};
-\node[port] at ([yshift=-1.2cm]right.south) {(ttyS0)};
-
+\node[bx, draw=conbord, fill=confill, minimum height=46mm] (k) at (0, 0) {타깃 커널\\[4pt]\footnotesize 디버거에 들어가면\\모든 CPU가 멈춤\\[4pt]kgdb와 kdb는\\포트를 직접 읽고 씀};
+\node[bx, draw=absbord, fill=absfill] (c) at (9.4, 1.4) {콘솔 로그\\[2pt]\footnotesize 부팅 메시지와 oops};
+\node[bx, draw=okbord, fill=okfill] (g) at (9.4, -1.4) {디버그 호스트\\[2pt]\footnotesize gdb 또는 터미널의 kdb\\한 번에 하나만 연결};
+\draw[one] (k.east |- c.west) -- node[lab, above] {ttyAMA0} node[lab, below] {콘솔 전용} (c.west);
+\draw[arr] (k.east |- g.west) -- node[lab, above] {ttyS0} node[lab, below] {kgdboc 전용} (g.west);
 \end{tikzpicture}
 \end{document}

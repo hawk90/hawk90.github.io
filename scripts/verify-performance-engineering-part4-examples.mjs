@@ -36,6 +36,20 @@ console.log('PASS slug/date/seriesOrder/draft frontmatter unchanged against HEAD
 
 const temp = mkdtempSync(path.join(os.tmpdir(), 'perf-part4-'));
 try {
+  // 4-03: the model is seeded; the logger must write the same lines before and after the fix.
+  const contention = docs.get(names[2]);
+  for (const { info, body } of fences(contention)) {
+    const title = info.match(/title="([\w.]+)"/)?.[1];
+    if (title) writeFileSync(path.join(temp, title), body);
+  }
+  const model = execFileSync('python3', ['locksim.py'], { cwd: temp, encoding: 'utf8' });
+  const [shapes, fixes] = model.trimEnd().split('\n\n');
+  assert.ok(contention.includes(`$ python3 locksim.py\n${shapes}\n`) && contention.includes(`\n${fixes}\n`), `locksim.py output differs from 4-03:\n${model}`);
+  for (const define of [[], ['-DFIXED']]) {
+    execFileSync('cc', ['-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', ...define, 'logger.c', '-o', 'logger', '-pthread'], { cwd: temp });
+    assert.match(execFileSync('./logger', { cwd: temp, encoding: 'utf8' }), /^800 counted, 80 lines written$/m);
+  }
+  console.log('PASS part4-03: locksim.py output and logger.c before/after');
   const spin = docs.get(names[3]);
   const mcs = fences(spin).find(({ body }) => body.includes('void mcs_lock_acquire'));
   assert.ok(mcs, 'part4-04: MCS C example fence found');

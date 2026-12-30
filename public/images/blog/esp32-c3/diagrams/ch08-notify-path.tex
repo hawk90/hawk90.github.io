@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  hd/.style={cls, align=center, font=\small, text width=34mm, minimum height=9mm},
+  msg/.style={font=\footnotesize, text=black, above, inner sep=2pt},
+  st/.style={font=\footnotesize, text=black, anchor=west, align=left},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt}
+]
+\node[hd, draw=absbord, fill=absfill] (p) at (0, 0) {휴대폰};
+\node[hd, draw=okbord, fill=okfill] (c) at (7, 0) {C3};
+\draw[draw=edgec, dashed] (p.south) -- (0, -9.4);
+\draw[draw=edgec, dashed] (c.south) -- (7, -9.4);
+\draw[arr] (7, -1.2) -- node[msg] {advertising} (0, -1.2);
+\draw[arr] (0, -2.3) -- node[msg] {연결} (7, -2.3);
+\draw[arr] (0, -3.4) -- node[msg] {notify 구독} (7, -3.4);
+\draw[arr] (7, -4.5) -- node[msg] {notify 87\%, 86\%, ...} (0, -4.5);
+\draw[draw=conbord, line width=0.9pt, dashed] (-0.6, -5.7) -- (7.6, -5.7);
+\node[font=\footnotesize, text=black, fill=white] at (3.5, -5.7) {거리가 멀어져 끊김};
+\draw[arr, draw=conbord] (7, -6.9) -- node[msg] {advertising을 다시 시작} (0, -6.9);
+\draw[arr] (0, -7.9) -- node[msg] {연결} (7, -7.9);
+\draw[arr, draw=conbord] (0, -8.9) -- node[msg] {notify를 다시 구독} (7, -8.9);
+\node[st] at (7.6, -2.3) {advertising이 멈춤};
+\node[st] at (7.6, -3.4) {이때부터 보낼 수 있음};
+\node[st] at (7.6, -6.9) {빠지면 휴대폰에\\보이지 않음};
+\node[st] at (7.6, -8.9) {빠지면 연결만 되고\\값이 오지 않음};
+\end{tikzpicture}
+\end{document}

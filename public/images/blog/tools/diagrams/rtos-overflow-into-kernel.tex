@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  mem/.style={cls, align=center, font=\small, text width=62mm, minimum height=11mm},
+  adr/.style={font=\footnotesize, text=black, anchor=east},
+  note/.style={font=\footnotesize, text=black, anchor=west, align=left, text width=50mm},
+  arr/.style={-{Stealth[length=2.4mm]}, draw=conbord, line width=0.9pt}
+]
+\node[mem, draw=absbord, fill=absfill] at (0, 0) {greedy의 TCB};
+\node[mem, draw=okbord, fill=okfill, minimum height=22mm] at (0, -1.85) {greedy의 스택 512바이트};
+\node[mem, draw=edgec, fill=white] at (0, -3.7) {힙 앞부분};
+\node[mem, draw=conbord, fill=confill] at (0, -5.0) {pxCurrentTCB};
+\node[mem, draw=conbord, fill=confill] at (0, -6.3) {pxReadyTasksLists};
+\node[adr] at (-3.5, 0) {0x20000608};
+\node[adr] at (-3.5, -1.85) {0x20000400부터};
+\node[adr] at (-3.5, -3.7) {0x20000390부터};
+\node[adr] at (-3.5, -5.0) {0x20000368};
+\node[adr] at (-3.5, -6.3) {0x20000304};
+\draw[arr] (3.7, -0.9) -- (3.7, -5.2);
+\node[note] at (4.1, -1.7) {스택은 아래로 자람};
+\node[note] at (4.1, -3.7) {512바이트를 넘으면\\힙 앞부분을 덮음};
+\node[note] at (4.1, -5.0) {더 넘으면 커널 변수에 닿음\\hook과 디버거가 읽는 값};
+\end{tikzpicture}
+\end{document}

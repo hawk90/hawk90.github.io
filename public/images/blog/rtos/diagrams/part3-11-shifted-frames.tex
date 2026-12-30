@@ -1,0 +1,33 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=5.6mm, y=10mm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc},
+  cell/.style={txt, line width=0.5pt, minimum width=5.6mm, minimum height=6.5mm, inner sep=0pt, font=\ttfamily\scriptsize}
+]
+% bytes in the buffer: 7 left of frame 13, then 14 and 15
+\foreach \i in {0,...,6} {\node[cell, draw=clibord, fill=clifill] at (\i,0) {};}
+\foreach \i in {7,...,14} {\node[cell, draw=absbord, fill=absfill] at (\i,0) {};}
+\foreach \i in {15,...,22} {\node[cell, draw=impbord, fill=impfill] at (\i,0) {};}
+\node[cell] at (7,0) {A5}; \node[cell] at (15,0) {A5};
+\node[txt] at (3,0.85) {프레임 13의 나머지 7바이트};
+\node[txt] at (10.5,0.85) {프레임 14};
+\node[txt] at (18.5,0.85) {프레임 15};
+\newcommand{\cut}[5]{% x0 x1 y color text
+  \draw[draw=#4, line width=0.9pt] (#1-0.42,#3+0.18) -- (#1-0.42,#3) -- (#2+0.42,#3) -- (#2+0.42,#3+0.18);
+  \node[txt, text=#4, anchor=north] at ({(#1+#2)/2},#3-0.02) {#5};}
+\node[txt, anchor=east] at (-1,-1.05) {collect};
+\cut{0}{7}{-1}{conbord}{합 틀림}
+\cut{8}{15}{-1}{conbord}{합 틀림}
+\node[txt, text=conbord] at (19.5,-1.05) {계속 한 칸씩 어긋남};
+\node[txt, anchor=east] at (-1,-2.15) {resync};
+\cut{0}{7}{-2.1}{conbord}{합 틀림}
+\cut{7}{14}{-2.95}{okbord}{A5부터 다시: 맞음}
+\cut{15}{22}{-2.95}{okbord}{맞음}
+\end{tikzpicture}
+\end{document}

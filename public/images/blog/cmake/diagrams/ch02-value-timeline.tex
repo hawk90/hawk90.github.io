@@ -1,0 +1,24 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  stg/.style={cls, align=center, font=\small, text width=44mm, minimum height=20mm, draw=absbord, fill=absfill},
+  see/.style={cls, align=center, font=\footnotesize, text width=44mm, minimum height=14mm, draw=okbord, fill=okfill},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.6pt}
+]
+\node[stg] (a) at (0, 0) {1. 구성\\[3pt]\footnotesize set · if · function 실행\\[2pt]\$\{이름\}이 값으로 바뀜};
+\node[stg] (b) at (5.8, 0) {2. 생성\\[3pt]\footnotesize \$<...>를 Debug와\\[2pt]Release마다 따로 계산};
+\node[stg] (c) at (11.6, 0) {3. 빌드\\[3pt]\footnotesize 적어 둔 명령대로\\[2pt]컴파일러 실행};
+\node[see] (la) at (0, -2.7) {값을 보는 법\\[2pt]cmake -{}-trace-expand};
+\node[see] (lb) at (5.8, -2.7) {값을 보는 법\\[2pt]file(GENERATE)};
+\node[see] (lc) at (11.6, -2.7) {값을 보는 법\\[2pt]cmake -{}-build build -v};
+\draw[arr] (a.east) -- (b.west);
+\draw[arr] (b.east) -- (c.west);
+\foreach \x/\y in {a/la, b/lb, c/lc} \draw[arr, draw=okbord, dashed] (\x.south) -- (\y.north);
+\end{tikzpicture}
+\end{document}

@@ -11,41 +11,25 @@
   sig/.style={draw=hibord, line width=1.4pt},
   marker/.style={draw=warnbord, line width=0.4pt, dashed},
   brace/.style={decorate, decoration={brace, amplitude=4pt, raise=2pt}, draw=edgec, line width=0.4pt},
-  lbl/.style={font=\scriptsize, anchor=east},
-  caption/.style={font=\scriptsize, anchor=south}
+  lbl/.style={font=\footnotesize, anchor=east},
+  ttl/.style={font=\footnotesize, anchor=south, align=center}
 ]
-
-\node[font=\footnotesize\bfseries, anchor=south] at (3.5, 3.5)
-  {Two GPIO markers: ISR end to task observation};
-
-% Distinct pins retain a known low state between samples.
-\node[lbl] at (-0.3,0.5) {ISR};
-\draw[sig] (0,0) -- (1,0) -- (1,1.4) -- (3,1.4) -- (3,0) -- (6.5,0);
-\node[lbl] at (-0.3,-1.5) {TASK};
-\draw[sig] (0,-2) -- (4,-2) -- (4,-0.6) -- (4.3,-0.6) -- (4.3,-2) -- (6.5,-2);
-
-% Time markers
-\foreach \x/\name in {1.0/$t_2$, 3.0/$t_4$, 4.0/$t_7$} {
-  \draw[marker] (\x, -2.4) -- (\x, 2.2);
-  \node[font=\scriptsize, anchor=north] at (\x, -2.4) {\name};
-}
-
-% Phase brace: ISR width
-\draw[brace] (1.0, 2.0) -- (3.0, 2.0);
-\node[caption] at (2.0, 2.2) {\textbf{ISR}};
-
-% Phase brace: Scheduler width
-\draw[brace] (3.0, 2.0) -- (4.0, 2.0);
-\node[caption] at (3.5, 2.2) {\textbf{Sched}};
-
-% Time axis baseline
-\draw[draw=edgec, line width=0.4pt] (0, -2.4) -- (6.5, -2.4);
-\node[font=\tiny, anchor=west] at (6.5, -2.4) {time};
-
-% Annotations farther below to avoid t-marker labels
-\node[font=\tiny, text=mutec, anchor=north] at (2.0, -3.3) {ISR width};
-\node[font=\tiny, text=mutec, anchor=north] at (3.5, -3.3) {marker-to-task};
-\node[font=\tiny, text=mutec, anchor=north] at (5.3, -3.3) {task marker pulse};
-
+\node[lbl] at (-0.2,0.6) {신호};
+\draw[sig] (0,0) -- (1,0) -- (1,1.2) -- (1.6,1.2) -- (1.6,0) -- (9,0);
+\node[lbl] at (-0.2,-1.6) {ISR 핀};
+\draw[sig] (0,-2.2) -- (3.6,-2.2) -- (3.6,-1.0) -- (4.8,-1.0) -- (4.8,-2.2) -- (9,-2.2);
+\node[lbl] at (-0.2,-3.8) {TASK 핀};
+\draw[sig] (0,-4.4) -- (6.8,-4.4) -- (6.8,-3.2) -- (8.4,-3.2) -- (8.4,-4.4) -- (9,-4.4);
+\foreach \x in {1.0, 3.6, 4.8, 6.8} {\draw[marker] (\x, -4.8) -- (\x, 2.0);}
+\draw[brace] (1.0,2.0) -- (3.6,2.0);
+\node[ttl] at (2.3,2.4) {A\\ISR이 늦게 시작};
+\draw[brace] (3.6,2.0) -- (4.8,2.0);
+\node[ttl] at (4.2,2.4) {B\\ISR};
+\draw[brace] (4.8,2.0) -- (6.8,2.0);
+\node[ttl] at (5.8,2.4) {C\\task가 늦게 시작};
+\draw[brace] (8.4,-4.6) -- (6.8,-4.6);
+\node[font=\footnotesize, anchor=north] at (7.6,-5.1) {처리};
+\draw[brace] (6.8,-5.0) -- (3.6,-5.0);
+\node[font=\footnotesize, anchor=north] at (5.2,-5.5) {ISR에서 읽은 시계로 보이는 구간};
 \end{tikzpicture}
 \end{document}

@@ -235,7 +235,7 @@ guest$ echo g > /proc/sysrq-trigger
 # kgdb prompt 진입 (sysrq 활성 시)
 ```
 
-QEMU의 GDB stub보다 *제한적*이지만 *production kernel*에 사용 가능.
+QEMU의 GDB stub보다 *제한적*입니다. KGDB를 켜고 직접 빌드한 커널에서만 쓰며, 멈추면 시스템 전체가 서므로 운영 장비에는 쓰지 않습니다.
 
 ## KASAN — Address Sanitizer
 

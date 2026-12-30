@@ -865,7 +865,7 @@ taskset -c 0 probe spin   # one CPU, like the board
 
 - [4-06: Stack Overflow 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) — 스택 크기를 정하고 넘침을 잡는 방법
 - [4-10: RTOS System Call](/blog/embedded/rtos/practical-internals/part4-10-syscall) — `SVC`·`ECALL`과 태스크 단위 보호
-- [5-02: Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source) — PC에서 커널을 돌리는 다른 방법 `native_sim`
+- [5-02: Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source) — devicetree에 적은 장치가 드라이버로 이어지는 과정
 - [5-04: RTOS 포팅 가이드](/blog/embedded/rtos/practical-internals/part5-04-porting) — 커널 자체를 새 칩에 옮기는 일
 - [5-05: RTOS 선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide) — 후보를 줄이는 순서와 크기 비교
 - [5-07: PREEMPT_RT Linux](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux) — Linux에 남을 때의 선택

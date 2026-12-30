@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const root = process.cwd();
@@ -103,10 +104,16 @@ assert.doesNotMatch(p09, /50-100 ns|5-20% overhead/);
 console.log('PASS 5-09 uftrace entry rows have no duration and unmeasured fixed costs removed');
 
 const p10 = docs.get(names[9]);
+const temp10 = mkdtempSync(path.join(os.tmpdir(), 'perf-5-10-'));
 assert.doesNotMatch(p10, /1% 이하 overhead|<1%|30-50 MB|api_key.*profile에 노출|수십 TB/);
-assert.match(p10, /local 변수 값이나 inline 상수는 자동으로 포함되지 않습니다/);
+for (const [, title, body] of p10.matchAll(/^```\w+ title="([\w.]+)"\n([\s\S]*?)^```$/gm)) writeFileSync(path.join(temp10, title), body);
+for (const args of [['sampling.py'], ['diffprof.py', 'usual.txt', 'slow.txt']]) {
+  const out = execFileSync('python3', args, { cwd: temp10, encoding: 'utf8' });
+  assert.ok(p10.includes(`$ python3 ${args.join(' ')}\n${out}`), `${args[0]} output differs from 5-10:\n${out}`);
+}
+rmSync(temp10, { recursive: true, force: true });
 assert.match(p10, /다음 Part 6/);
-console.log('PASS 5-10 unsupported fleet/privacy overhead claims removed and correct continuation');
+console.log('PASS 5-10 sampling.py and diffprof.py outputs equal the article, no unsupported overhead claims');
 
 const p11 = docs.get(names[10]);
 assert.match(p11, /커널 버전·설정에 따라 달라집니다/);

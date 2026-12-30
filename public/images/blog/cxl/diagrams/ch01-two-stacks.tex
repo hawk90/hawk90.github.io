@@ -1,0 +1,36 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+% Two protocol stacks meet at ARB/MUX and share one physical layer (Ch 1).
+\begin{tikzpicture}[blog,
+  box/.style={rounded corners=2pt, line width=0.6pt, align=center, font=\sffamily\small, text=inkc, minimum height=10mm},
+  ios/.style={box, draw=absbord, fill=absfill, minimum width=42mm},
+  cmem/.style={box, draw=okbord, fill=okfill, minimum width=62mm},
+  half/.style={box, draw=okbord, fill=okfill, minimum width=29mm},
+  shr/.style={box, draw=neutbord, fill=neutfill, minimum width=112mm},
+  lab/.style={font=\sffamily\small, text=inkc, anchor=east},
+  ln/.style={{Stealth[length=2.2mm]}-{Stealth[length=2.2mm]}, draw=edgec, line width=0.8pt}
+]
+\node[ios] (iot) at (2.1,0) {CXL.io};
+\node[half] (ct) at (6.45,0) {CXL.cache};
+\node[half] (mt) at (9.75,0) {CXL.mem};
+\node[ios] (iol) at (2.1,-1.7) {CXL.io용 link};
+\node[cmem] (cml) at (8.1,-1.7) {cache와 mem이 함께 쓰는 link};
+\node[shr] (arb) at (5.6,-3.4) {ARB/MUX: 두 갈래를 번갈아 보냄};
+\node[shr] (phy) at (5.6,-5.1) {PCIe 물리 계층};
+\draw[ln] (iot) -- (iol);
+\draw[ln] (ct.south) -- (6.45,-1.2);
+\draw[ln] (mt.south) -- (9.75,-1.2);
+\draw[ln] (iol.south) -- (2.1,-2.9);
+\draw[ln] (cml.south) -- (8.1,-2.9);
+\draw[ln] (arb) -- (phy);
+\node[lab] at (-0.5,0) {transaction 계층};
+\node[lab] at (-0.5,-1.7) {link 계층};
+\node[lab] at (-0.5,-5.1) {물리 계층};
+\end{tikzpicture}
+\end{document}

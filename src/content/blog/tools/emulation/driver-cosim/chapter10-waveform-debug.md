@@ -209,5 +209,5 @@ waveform 역추적은 증상이 나타난 *뒤에* 시작됩니다. 다음 장�
 - [Ch 9: Pre-silicon 검증 플랫폼 지도](/blog/tools/emulation/driver-cosim/chapter09-presilicon-platform-map) — 이 장의 예시가 시작된 곳
 - [Ch 11: SVA와 커버리지](/blog/tools/emulation/driver-cosim/chapter11-sva-coverage)
 - [Ch 3: Verilator](/blog/tools/emulation/driver-cosim/chapter03-verilator) — `--trace`와 하네스 기본
-- [Ch 8: End-to-End Driver + RTL Co-simulation](/blog/tools/emulation/driver-cosim/chapter08-end-to-end) — 실패 시 FST를 남기는 CI
+- [Ch 8: End-to-End Driver + RTL Co-simulation](/blog/tools/emulation/driver-cosim/chapter08-end-to-end) — 커널 API로 쓴 드라이버를 RTL에 붙여 pytest로 돌리는 예
 - [Embedded Debugging Ch 15: 죽기 직전의 실행 흐름](/blog/tools/debugging/embedded/chapter15-trace-before-death) — 실리콘에서 waveform 대신 쓰는 trace

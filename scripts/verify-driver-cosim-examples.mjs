@@ -22,7 +22,7 @@ const simulatorLimits = [
   'NOT RUN: SystemC kernel and TLM scheduler execution',
   'NOT RUN: SystemVerilog compile and AXI skew-channel simulation',
   'NOT RUN: simulator DPI open-array ABI and UVM scoreboard execution',
-  'NOT RUN: Verilator RTL/driver integration and stress run',
+  'NOT RUN: Linux build of the kit, GitHub Actions workflow, and the slow test',
 ];
 
 function run(command, args, options = {}) {
@@ -99,7 +99,7 @@ try {
     ['05', ['delay += sc_core::sc_time(10, sc_core::SC_NS)', '같은 시간을 두 번 셌습니다', 'value |= CFG_BUSY', 'AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았습니다']],
     ['06', ['dut.bready  = aw_done && w_done', 'BVALID dropped before BREADY', 'BVALID before both AW and W', 'AWVALID or AWADDR changed before AWREADY', '&& !(awvalid && wvalid && !ready && !bvalid)', 'assign addr    = write ? awaddr : araddr']],
     ['07', ['svOpenArrayHandle', 'svGetArrayPtr', 'svSize(a, 1) != svSize(b, 1)', 'n < 1 || n > 512', 'golden vector', 'compared != asked', 'if (j.y != want[i])']],
-    ['08', ['newly_pending(cur, prev_irq)', '`ctypes`로 `libcosim.so`를 엽니다', '실행 파일은 `ctypes.CDLL`로 열 수 없으므로']],
+    ['08', ['if (!ready || bus_busy || irq_off || in_isr) return;', 'spin_lock_irqsave(&d->lock, flags);', 'cosim: irq still high after 100 handler calls at cycle 206']],
   ]) {
     const source = docs[Number(chapter) - 1];
     for (const needle of needles) expect(source.includes(needle), `chapter ${chapter} missing contract: ${needle}`);
@@ -210,15 +210,45 @@ print("shim.c passes 32-bit values and the -1 of a failed access")
   expect(result.status === 0 && !result.output.includes('FAIL'), `golden vectors must accept the fix:\n${result.output}`);
   record('07', 'golden vectors reject the printed rounding bug (-0.5 only) and accept the printed fix');
 
+  // Chapter 8: build the kit and check that each variant ends the way the text says.
   const e2e = docs[7];
-  const mask = `#include <cstdint>\n${e2e.match(/^static uint8_t newly_pending\([\s\S]*?^}$/m)?.[0] ?? ''}`;
-  expect(mask.includes('newly_pending'), 'newly_pending function not found in chapter 08');
-  fs.writeFileSync(path.join(tmp, 'irq-mask.cpp'), `${mask}\nint main(){return newly_pending(0x03,0x01)==0x02 && newly_pending(0x08,0x00)==0x08 && newly_pending(0x01,0x01)==0 ? 0 : 1;}\n`);
-  result = run('clang++', ['-std=c++17', '-Wall', '-Wextra', '-Werror', 'irq-mask.cpp', '-o', 'irq-mask-test'], { cwd: tmp });
-  expect(result.status === 0, `IRQ mask fixture compile failed:\n${result.output}`);
-  result = run(path.join(tmp, 'irq-mask-test'), [], { cwd: tmp });
-  expect(result.status === 0, `IRQ mask checks failed:\n${result.output}`);
-  record('08', 'IRQ mask compile and simultaneous/new/unchanged bit checks passed');
+  const kit = path.join(tmp, 'end-to-end');
+  fs.mkdirSync(path.join(kit, 'kshim/linux'), { recursive: true });
+  for (const name of ['aristos1.sv', 'aristos1.h', 'aristos1.c', 'harness.cpp', 'build.sh', 'test_aristos1.py',
+    'kshim/linux/types.h', 'kshim/linux/errno.h', 'kshim/linux/io.h', 'kshim/linux/interrupt.h', 'kshim/linux/spinlock.h']) {
+    fs.writeFileSync(path.join(kit, name), block(e2e, name));
+  }
+  const strict = ['-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Ikshim', '-fsyntax-only', 'aristos1.c'];
+  for (const flags of [[], ['-DBUG_NO_LOCK'], ['-DBUG_NO_ACK']]) {
+    result = run('clang', [...flags, ...strict], { cwd: kit });
+    expect(result.status === 0, `chapter 08 driver ${flags} does not compile:\n${result.output}`);
+  }
+  if (spawnSync('verilator', ['--version']).status === 0) {
+    const smoke = `import ctypes, sys
+lib = ctypes.CDLL("./libcosim.so")
+assert lib.cosim_reset() == 0
+for _ in range(int(sys.argv[1])): lib.cosim_start()
+print(lib.cosim_done(), lib.cosim_busy())
+`;
+    fs.writeFileSync(path.join(kit, 'smoke.py'), smoke);
+    for (const [flags, jobs, status, text] of [
+      [[], 2, 0, '2 0'],
+      [['-DBUG_NO_LOCK'], 1, 0, '1 1'],
+      [['-DISR_IN_TICK'], 1, 3, 'register access started inside another access'],
+      [['-DBUG_NO_ACK'], 1, 3, 'irq still high after 100 handler calls'],
+      [['-DBUG_NO_ACK', '-DEDGE_IRQ'], 1, 0, '1 0'],
+      [['-DBUG_NO_ACK', '-DEDGE_IRQ'], 2, 0, '1 1'],
+    ]) {
+      result = run('bash', ['build.sh', ...flags], { cwd: kit });
+      expect(result.status === 0, `chapter 08 build ${flags} failed:\n${result.output}`);
+      result = run('python3', ['smoke.py', String(jobs)], { cwd: kit });
+      expect(result.status === status && result.output.includes(text),
+        `chapter 08 ${flags} with ${jobs} job(s): expected ${status} "${text}", got ${result.status} "${result.output}"`);
+    }
+    record('08', 'Verilator build: the correct driver and five variants end as printed');
+  } else {
+    record('08', 'NOT RUN: Verilator is not installed; only the driver was compiled');
+  }
 
   const articles = chapterPaths.map((pathname, index) => {
     const head = headText(pathname);

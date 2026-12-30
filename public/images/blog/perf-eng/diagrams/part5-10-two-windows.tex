@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문의 perf record --switch-output=10m, diffprof.py. 시각은 예
+
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  t/.style={font=\sffamily\footnotesize, text=inkc},
+  h/.style={font=\sffamily\bfseries\small, text=inkc, anchor=west}
+]
+% #1 left, #2 border, #3 fill, #4 label
+\newcommand{\win}[4]{\draw[draw=#2, fill=#3] (#1,0) rectangle (#1+1.35,0.9); \node[t] at (#1+0.675,0.45) {#4};}
+\node[h] at (0,1.5) {보드 안: 10분마다 파일 하나, 오래된 것부터 지움};
+\win{0}{neutbord}{neutfill}{02:40}
+\win{1.5}{absbord}{absfill}{02:50}
+\win{3.0}{hibord}{hifill}{03:00}
+\win{4.5}{neutbord}{neutfill}{03:10}
+\win{6.0}{neutbord}{neutfill}{03:20}
+\win{7.5}{neutbord}{neutfill}{...}
+\win{9.0}{neutbord}{neutfill}{08:50}
+\node[t, anchor=west] at (10.5,0.45) {지금};
+\node[draw=groupbord, fill=white, rounded corners=2pt, minimum width=42mm, minimum height=9mm, font=\sffamily\small] (d) at (2.95,-2.0) {같은 함수끼리 빼기};
+\draw[-{Stealth[length=2.4mm]}, draw=absbord] (2.17,0) -- (2.17,-1.5) node[t, midway, anchor=east] {평소};
+\draw[-{Stealth[length=2.4mm]}, draw=hibord] (3.67,0) -- (3.67,-1.5) node[t, midway, anchor=west] {느렸던 때};
+\draw[-{Stealth[length=2.4mm]}, draw=edgec] (d.east) -- (6.3,-2.0) node[t, anchor=west] {deflate +0.92 CPU, 나머지는 그대로};
+\end{tikzpicture}
+\end{document}

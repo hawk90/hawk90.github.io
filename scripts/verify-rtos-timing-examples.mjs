@@ -8,28 +8,29 @@ console.log('Workspace: '+work);run(cc,['--version']);
 writeFileSync(join(work,'math-check.c'),`#include <assert.h>
 #include <stdio.h>
 #include "systick-period.c"
-#include "cycle-delta.c"
-#include "latency-histogram.c"
-int main(void){uint32_t reload=999;uint64_t ns;
+#include "latency-record.h"
+int main(void){uint32_t reload=999;
 assert(systick_reload(168000000,1000,&reload)&&reload==167999);
 assert(systick_reload(16777216,1,&reload)&&reload==0xffffff);
 assert(systick_reload(2,1,&reload)&&reload==1);assert(!systick_reload(1,1,&reload));
 assert(!systick_reload(16777217,1,&reload));
 assert(!systick_reload(1000,0,&reload));assert(!systick_reload(999,1000,&reload));
 assert(!systick_reload(1001,1000,&reload));assert(!systick_reload(1000,1000,0));
-assert(cycle_delta_ns(0xfffffff0u,0x10u,1000000,&ns)&&ns==32000);
-assert(cycle_delta_ns(0,168,168000000,&ns)&&ns==1000);
-assert(!cycle_delta_ns(0,168,0,&ns));assert(!cycle_delta_ns(0,168,168000000,0));
-struct LatencyHistogram h={0};
-assert(record_latency(&h,0,1000000));assert(record_latency(&h,98,1000000));
-assert(record_latency(&h,99,1000000));assert(record_latency(&h,10000,1000000));
-assert(record_latency(&h,UINT32_MAX,1000000));
-assert(h.samples==5&&h.buckets[0]==1&&h.buckets[98]==1&&h.buckets[99]==3&&h.max_cycles==UINT32_MAX);
-assert(!record_latency(&h,100,0));assert(h.samples==5);
-h.samples=UINT64_MAX;assert(!record_latency(&h,100,1000000));
-puts("PASS source C math: SysTick min/max/overflow/noninteger/zero, counter wrap, histogram tail and saturation boundaries");}
+struct latency l={0};
+latency_isr(&l,100,104,false);latency_task(&l,110);
+assert(l.samples==1&&l.worst==10&&l.worst_before_isr==4&&l.merged==0);
+latency_isr(&l,0xfffffff0u,0x10u,false);latency_task(&l,0x15u);
+assert(l.worst==37&&l.worst_before_isr==32);
+latency_isr(&l,1000,1001,false);latency_isr(&l,1020,1021,false);latency_task(&l,1050);
+assert(l.worst==50&&l.worst_before_isr==1&&l.merged==1&&l.samples==3);
+latency_task(&l,9999);assert(l.samples==3&&l.worst==50);
+latency_isr(&l,2000,2001,true);latency_task(&l,2002);assert(l.merged==2&&l.samples==4&&l.worst==50);
+puts("PASS source C math: SysTick min/max/overflow/noninteger/zero, latency record split, counter wrap, merged and missed pulses");}
 `);
 run(cc,['-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-sanitize-recover=all','math-check.c','-o','math-check']);run(join(work,'math-check'),[]);
+// 2-10: the printed table must be what the model in the post prints.
+run(cc,['-std=c11','-O2','-Wall','-Wextra','-Werror','latency-model.c','-o','latency-model']);const model=run(join(work,'latency-model'),[]);
+assert.equal(model.trim().split('\n').length,5);assert.ok(readFileSync('src/content/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency.md','utf8').includes(model.trim()));
 const {idleEnergy}=await import(pathToFileURL(join(work,'idle-energy.mjs')));
 const energy=idleEnergy(10000,1,3,1000);assert.ok(Math.abs(energy.averageUa-30.997)<1e-12);assert.ok(Math.abs(energy.annualMah-271.53372)<1e-8);for(const args of [[1,1,2,1],[1,1,0,0],[NaN,1,1,2],[-1,1,1,2]])assert.throws(()=>idleEnergy(...args),RangeError);assert.equal(Math.floor(0xffffff/168000),99);console.log('PASS source JS energy: 30.997 uA, 271.53372 mAh/year under declared assumptions; invalid inputs rejected; SysTick suppression limit 99 ticks for 168MHz/1kHz.');
 run('/bin/sh',['-n','scheduler-events.sh']);

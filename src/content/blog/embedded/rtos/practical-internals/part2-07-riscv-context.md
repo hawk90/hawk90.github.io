@@ -366,5 +366,5 @@ V11.2.0의 RISC-V 포트에는 FP 레지스터를 저장하는 코드가 없습�
 
 - [2-06: ARMv7-A Context Switch](/blog/embedded/rtos/practical-internals/part2-06-cortex-a-context) — FP 레지스터가 저장되지 않을 때 생기는 고장
 - [2-08: Tick과 타이머](/blog/embedded/rtos/practical-internals/part2-08-tick-timer) — `mtime`과 `mtimecmp`로 tick 만들기
-- [4-10: Syscall](/blog/embedded/rtos/practical-internals/part4-10-syscall) — U-mode의 `ecall`을 받는 구조
+- [4-10: Syscall](/blog/embedded/rtos/practical-internals/part4-10-syscall) — user가 준 주소와 길이를 커널이 검사하는 방법
 - [ESP32-C3 Mastering](/blog/embedded/riscv/esp32-c3-mastering/chapter01-overview) — 실제 RISC-V MCU 하나를 처음부터

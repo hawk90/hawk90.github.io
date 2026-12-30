@@ -2,58 +2,250 @@
 title: "Lock Contention 분석 — Wait·Hold·Convoy·측정 기법"
 slug: "embedded/performance-engineering/part4-03-lock-contention"
 date: 2026-04-26T09:02:00
-description: "Wait time과 hold time, contention ratio를 측정하고 lock convoy를 회피하는 법."
+description: "스레드를 8개로 늘렸는데 1개일 때보다 느려졌습니다. lock마다 쥔 비율과 기다린 비율을 재서 오래 쥐는지, 넘기느라 비는지(convoy), 쥔 채 멈추는지를 가려내고 그에 맞게 고칩니다."
 series: "Embedded Performance Engineering"
 seriesOrder: 32
 tags: [lock, contention, wait-time, hold-time, convoy]
 topics: ["embedded"]
 ---
 
-
 ## 한 줄 요약
 
-> **"Contention은 같은 lock을 두 thread 이상이 동시에 쟁탈하는 상황이며, wait time이 throughput을 결정합니다."** 8 vCPU에서 일을 전부 lock 안에 넣으면 thread를 8개로 늘려도 1개일 때보다 느렸습니다.
+> **기다린 시간만 보면 고칠 곳을 모릅니다. lock이 쥐어져 있던 시간의 비율을 함께 봅니다.** 그 비율이 높으면 lock 안의 일이 문제이고, 낮은데도 모두 기다리면 lock을 넘기는 일이 문제입니다.
 
-## 어떤 문제를 푸는가
+## 스레드를 늘렸더니 더 느려졌다
 
-멀티스레드 코드에서 lock 자체는 가볍습니다. 아래 측정에서 경쟁자가 없는 `pthread_mutex_lock`의 대기 시간 중앙값은 22 ns였습니다. 문제는 contention입니다. 한 thread가 lock을 쥐고 있는 동안 다른 thread들이 대기하면 그 대기 시간이 곧 throughput 손실입니다. 은행 창구가 하나뿐이면 손님을 여덟 명 데려와도 처리 속도는 창구 하나의 속도를 넘지 못합니다.
+일 하나에 약 21 µs가 걸리는 프로그램이 있습니다. 스레드를 8개로 늘렸는데 일을 lock 안에 얼마나 넣느냐에 따라 결과가 이렇게 달랐습니다.
 
-Contention을 줄이려면 먼저 측정이 필요합니다. "느린 것 같다"가 아니라 "어느 lock에서 평균 몇 µs 대기하는가"를 알아야 lock granularity 조정, RW-lock 도입, lock-free 전환 같은 다음 결정을 할 수 있습니다.
+| 스레드 | 일의 위치 | 초당 횟수 | 1개일 때 대비 | 평균 대기 | p99 대기 |
+|---:|---|---:|---:|---:|---:|
+| 1 | 어느 쪽이든 | 48,000 | 1.00배 | 약 20 ns | 42 ns |
+| 8 | 모두 lock 안 | 36,000 | 0.75배 | 175 µs | 250 ns |
+| 8 | 10%만 lock 안 | 117,000 | 2.44배 | 31.8 µs | 410 µs |
 
-이 글의 숫자는 모두 `lockbench.c`를 Debian 13 arm64 게스트(QEMU 11.1.3 HVF, 8 vCPU, host Apple M2 Pro, 커널 6.12.116, GCC 14.2.0, glibc 2.41)에서 돌린 결과입니다. 조합마다 5회 돌려 중앙값을 적었고, 측정 중 같은 Mac에서 다른 작업도 돌고 있었습니다.
+Apple M2 Pro에서 QEMU(HVF)로 돌린 Debian 13 arm64 가상 머신의 값이고, 5회 가운데 중앙값입니다. vCPU는 8개, 커널은 6.12.116, glibc는 2.41이며 lock은 기본 `pthread_mutex_t`입니다. 같은 Mac에서 다른 작업도 돌고 있었습니다. 이 글에서 이 가상 머신으로 잰 값은 모두 `lockbench`라는 프로그램으로 얻었는데, 그 소스가 남아 있지 않아 다시 잴 수 없습니다. 그래서 다른 보드에 옮겨 쓸 값이 아니라 읽는 법을 보이는 예로 씁니다.
 
-## 핵심 지표
+10%만 lock 안에 두면 [Amdahl의 법칙](/blog/embedded/performance-engineering/part1-07-modeling#먼저-전체에서-차지하는-비율을-봅니다-amdahl의-법칙)으로는 4.7배까지 빨라져야 합니다. 절반밖에 못 갔습니다. 이 글은 두 가지를 다룹니다.
 
-| 지표 | 의미 | `lockbench`에서 재는 방법 |
+- 프로그램에 lock이 여럿일 때 어느 것이 문제인가
+- 그 lock이 왜 막히고, 무엇을 고쳐야 하는가
+
+lock의 종류를 고르는 것은 [4-04](/blog/embedded/performance-engineering/part4-04-spinlock)와 [4-05](/blog/embedded/performance-engineering/part4-05-mutex), lock을 없애도 같은 변수를 고치느라 느린 경우는 [6-03](/blog/embedded/performance-engineering/part6-03-case-lock-contention)에 있습니다.
+
+## 네 숫자를 함께 봅니다
+
+| 숫자 | 뜻 | 알려 주는 것 |
 |---|---|---|
-| **Hold time** | lock을 보유한 시간 | 임계구역 안의 일의 양(`IN`)으로 고정 |
-| **Wait time** | lock을 요청한 뒤 얻기까지의 시간 | `lock()` 앞뒤의 `clock_gettime` 차이 |
-| **Acquisition rate** | 초당 lock 횟수 | 전체 연산 수 ÷ wall time |
-| **Handoff 비율** | 직전 소유자와 다른 thread가 lock을 얻은 비율 | 임계구역 안에서 직전 owner와 비교 |
+| 쥔 비율(held) | 전체 시간 가운데 누군가 lock을 쥐고 있던 비율 | 100%면 이 lock이 한계 |
+| 기다린 비율(waited) | 잡으려 했을 때 이미 누가 쥐고 있던 비율. contention ratio라고도 함 | 얼마나 자주 부딪히나 |
+| 대기 시간(wait) | 달라고 한 때부터 얻을 때까지 | 얼마나 손해 보나 |
+| 쥔 시간(hold) | 얻은 때부터 풀 때까지. 평균과 최대 | lock 안의 일이 긴가, 가끔 긴가 |
 
-평균만 보면 놓치는 것이 많아서 p99 대기 시간도 같이 기록합니다. 아래에서 보듯 평균 대기가 175 µs인데 p99가 250 ns인 경우도 있었습니다.
+lock 안에는 한 번에 하나만 들어갑니다. 그래서 **한 번 쥐는 시간의 역수가 처리량의 천장**입니다. 21 µs씩 쥐면 스레드가 몇 개든 초당 48,000번을 넘지 못합니다. 위 표의 둘째 줄이 1배를 못 넘는 까닭입니다.
 
-`lockbench`는 thread마다 정해진 횟수의 연산을 하고, 연산마다 lock 밖에서 `OUT` 단위, lock 안에서 `IN` 단위의 빈 루프를 돕니다. lock은 glibc 기본 `pthread_mutex_t` 또는 직접 만든 ticket spinlock입니다.
+셋째 줄은 다릅니다. 한 번에 약 2.1 µs만 쥐므로 천장은 초당 48만 번입니다. 실제는 117,000번이니 lock이 쥐어져 있던 시간은 24%뿐입니다(계산값). **시간의 4분의 3은 lock이 비어 있었는데도, 한 번 얻는 데 평균 31.8 µs를 기다렸다**는 뜻입니다. 이런 lock은 안의 일을 줄여도 생각만큼 빨라지지 않습니다. 이유를 알려면 lock이 막히는 모양을 구별해야 합니다.
 
-```c title="lockbench.c (발췌)"
-for (long i = 0; i < OPS; i++) {
-    work(OUT);                                     /* lock 밖의 일 */
-    slot_t *s = &slots[nstripe > 1 ? rand_r(&seed) % nstripe : 0];
-    long t0 = now(); lock(s); waits[id * OPS + i] = now() - t0;
-    s->acq++; if (s->owner != id) { s->handoff++; s->owner = id; }
-    work(IN);                                      /* lock 안의 일 (hold time) */
-    unlock(s);
+## 막히는 모양은 네 가지입니다
+
+lock 하나와 스레드 8개를 흉내 낸 모델로 모양을 만들어 봅니다. 스레드마다 CPU가 하나씩 있고, lock 안에서 `in`, 밖에서 `out`만큼 일합니다. 잠든 스레드는 lock을 받을 차례가 되고 나서 다시 실행되기까지 5 µs가 걸립니다. 시간은 모두 지어낸 값이라 크기가 아니라 모양을 봅니다. 코드는 [글 끝](#모델의-코드)에 있습니다.
+
+```text
+$ python3 locksim.py
+8 threads                per ms  speedup  held  waited  avg us  p99 us  max us  open us
+A  10 us in, 0 out          100     1.0x  100%      0%     0.0     0.0     0.0 200000.0
+B  1 us in, 9 out           518     5.2x   52%     50%     5.4    27.1    61.1      0.0
+C  B, in order              167     1.7x   17%    100%    38.0    43.0    44.7     35.3
+D  0.1 us in, 9.9 out       771     7.7x    8%      7%     0.4     5.1    20.3      0.0
+E  D, sometimes sleeps      439     4.8x   47%      7%     7.3     5.1  2022.7      0.0
+```
+
+`per ms`는 1 ms에 끝낸 횟수, `avg us`부터는 대기 시간입니다. `open us`는 끝날 때까지 lock을 얻지 못한 스레드가 기다린 시간입니다.
+
+### A. 계속 쥐고 있다
+
+`held`가 100%입니다. 천장에 닿았으므로 스레드를 늘려도 소용이 없습니다. lock 안의 일을 줄이거나 lock을 나눕니다.
+
+**대기 시간은 0인데 `open`이 200,000 µs**, 곧 실험 시간 전부입니다. lock을 푼 스레드가 곧바로 다시 잡아서 나머지 일곱은 한 번도 들어가지 못했습니다. 대기 시간은 lock을 얻어야 기록되므로, 영영 못 얻은 스레드는 통계에 나타나지 않습니다. 처음 표의 둘째 줄에서 평균은 175 µs인데 p99가 250 ns였던 것도 비슷합니다. 그때 lock을 얻은 스레드의 99.3%가 방금 푼 그 스레드였습니다. 기다린 쪽은 1%도 안 되지만 한 번에 아주 오래 기다렸습니다.
+
+### B. 가끔 부딪힌다
+
+절반쯤 쥐고 있고 절반쯤 기다립니다. lock 안의 일을 줄이면 부딪히는 횟수까지 함께 줄어 이득이 큽니다. [아래](#모양에-맞게-고칩니다)에서 봅니다.
+
+### C. 넘기느라 비어 있다 — lock convoy
+
+B와 일의 양이 똑같고 **넘기는 규칙만** 바꿨습니다. B는 lock이 풀리면 줄과 상관없이 그 순간 먼저 잡는 쪽이 가져가고, C는 줄 선 순서대로 줍니다. 처리량이 3분의 1로 떨어지고, 쥔 비율은 17%인데 모두가 기다립니다.
+
+![위는 순서대로 넘기는 lock. 1이 끝나면 2에게 넘기지만 2가 깨어나는 동안 lock은 잠긴 채 아무도 일하지 않고, 3과 4도 같다. 아래는 먼저 온 쪽이 가져가는 lock. 2가 깨는 동안 실행 중이던 5와 6이 lock을 쓴다](/images/blog/perf-eng/diagrams/part4-03-handoff.svg)
+
+1 µs 일하고 5 µs 동안 다음 스레드를 깨웁니다. 그동안 lock은 이미 다음 스레드의 것이라 실행 중인 다른 스레드가 쓸 수 없습니다. 그래서 1 ms에 약 167번(1000 ÷ 6)이 한계입니다. 그 사이에 나머지가 모두 줄에 와서 서므로, 다음에도 또 잠든 스레드를 깨워야 합니다. 이렇게 스스로 풀리지 않는 줄을 **lock convoy**라고 합니다. IBM의 Blasgen, Gray 등이 1979년에 System R에서 보고한 현상입니다. 이들은 자주 쓰는 lock을 쥔 프로세스가 한 번 멈춘 것만으로도 줄이 생겨 오래간다고 적었고, 순서대로 주지 않는 것을 해결책으로 냈습니다.
+
+내 lock은 어느 쪽일까요. glibc의 기본 mutex는 풀면서 값을 0으로 되돌리고 하나를 깨웁니다. 깨어나는 동안 누구든 가져갈 수 있으니 B입니다. 우선순위 상속을 켠 `PTHREAD_PRIO_INHERIT`은 다릅니다. 기다리는 스레드가 있으면 Linux 커널이 lock에 다음 주인의 번호를 적고 나서 깨웁니다(6.12 `kernel/futex/pi.c`의 `wake_futex_pi()`). 우선순위가 가장 높은 스레드에게 준다는 점만 빼면 C와 같습니다. 실시간 스레드에 필요한 약속이지만 자주 잡는 lock에서는 값이 비쌉니다.
+
+순서를 지키면서 잠들지 않고 돌면 깨우는 시간이 없습니다. 같은 가상 머신에서 스레드 4개가 0.2 µs씩 짧게 쥘 때는 순서대로 주는 ticket lock이 초당 191만 번, mutex가 123만 번이었습니다. 대신 기다리는 동안 CPU를 쓰고, 다음 차례가 CPU를 잃으면 크게 무너집니다([4-04](/blog/embedded/performance-engineering/part4-04-spinlock#순서를-지키는-lock은-왜-무너지나)).
+
+### D와 E. 쥔 채 멈춘다
+
+D는 건강한 lock입니다. E는 D에서 2,000번에 한 번 lock을 쥔 채 2 ms를 멈춥니다. 디스크나 네트워크를 기다리거나 선점당한 경우입니다. 처리량이 40% 넘게 떨어졌는데 **p99는 5.1 µs로 똑같습니다.** 백분위수로는 안 보이고 최댓값 2,022.7 µs에만 나타납니다. 이런 lock은 쥔 시간의 평균과 최대를 비교해 찾습니다.
+
+## 내 프로그램의 lock마다 셉니다
+
+`pthread_mutex_t`를 감싸 네 숫자를 모으는 헤더입니다. 숫자는 lock을 쥔 동안에만 고치므로 따로 보호할 것이 없습니다.
+
+```c title="lockstat.h"
+#pragma once
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+
+typedef struct {
+    pthread_mutex_t m;
+    const char *name;                       /* everything below changes only while m is held */
+    pthread_t last;                         /* who had it last */
+    uint64_t taken, waited, again;
+    uint64_t wait_sum, wait_max, hold_sum, hold_max, since;
+} stat_mutex;
+
+#define STAT_MUTEX(text) { .m = PTHREAD_MUTEX_INITIALIZER, .name = (text) }
+
+static inline uint64_t lockstat_now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+}
+
+static inline void stat_lock(stat_mutex *s) {
+    uint64_t wait = 0;
+    if (pthread_mutex_trylock(&s->m) != 0) {            /* somebody has it */
+        uint64_t asked = lockstat_now();
+        pthread_mutex_lock(&s->m);
+        wait = lockstat_now() - asked;
+        s->waited++;
+    }
+    s->since = lockstat_now();
+    s->wait_sum += wait;
+    if (wait > s->wait_max) s->wait_max = wait;
+    if (s->taken++ && pthread_equal(s->last, pthread_self())) s->again++;
+    s->last = pthread_self();
+}
+
+static inline void stat_unlock(stat_mutex *s) {
+    uint64_t hold = lockstat_now() - s->since;
+    s->hold_sum += hold;
+    if (hold > s->hold_max) s->hold_max = hold;
+    pthread_mutex_unlock(&s->m);
+}
+
+/* elapsed: ns since the program began to use the lock */
+static inline void stat_print(stat_mutex *s, uint64_t elapsed) {
+    pthread_mutex_lock(&s->m);
+    stat_mutex c = *s;                                  /* the numbers only, never lock c.m */
+    pthread_mutex_unlock(&s->m);
+    double n = c.taken ? (double)c.taken : 1.0;
+    printf("%-8s taken %llu, held %.0f%%, waited %.0f%%, same thread again %.0f%%\n"
+           "         wait avg %.1f max %.1f us, hold avg %.2f max %.1f us\n",
+           c.name, (unsigned long long)c.taken, 100.0 * (double)c.hold_sum / (double)elapsed,
+           100.0 * (double)c.waited / n, 100.0 * (double)c.again / n,
+           (double)c.wait_sum / n / 1e3, (double)c.wait_max / 1e3,
+           (double)c.hold_sum / n / 1e3, (double)c.hold_max / 1e3);
 }
 ```
 
-빌드는 `gcc -O2 -pthread lockbench.c -o lockbench`, 실행은 `./lockbench mutex|ticket T STRIPES IN OUT OPS`입니다. 단일 thread에서 `IN=10000`짜리 연산이 초당 0.048백만 번 돌았으므로, 일 1단위는 이 환경에서 약 2 ns입니다.
+이것으로 흔한 실수 하나를 찾아봅니다. 스레드 4개가 일하며 횟수를 세고, 열 번에 한 번 로그를 남깁니다. 로그 한 줄을 쓰는 데 2 ms가 걸립니다.
 
-## perf lock — kernel lock과 userspace mutex 구분
+```c title="logger.c"
+#include <stdbool.h>
+#include <unistd.h>
+#include "lockstat.h"
 
-`perf lock`이 무엇을 보는지부터 확인해야 합니다. [Linux 6.12 perf-lock 문서](https://github.com/torvalds/linux/blob/v6.12/tools/perf/Documentation/perf-lock.txt)는 `perf lock`을 "lock events" 분석 도구라고만 설명하고, 어떤 이벤트인지는 `tools/perf/builtin-lock.c`의 tracepoint 표(1493~1501행)에 있습니다. `lock:lock_acquire` 계열(lockdep 필요)과 `lock:contention_begin`/`lock:contention_end`입니다. 즉 커널의 lock tracepoint를 읽습니다. pthread mutex는 경쟁이 없으면 커널에 들어가지 않습니다. 1 thread로 2만 번 lock/unlock한 `lockbench`를 `perf stat -e syscalls:sys_enter_futex`로 세면 futex 시스템 콜은 1번뿐이었습니다. 그래서 `perf lock`에도 직접 보이지 않습니다. 실제로 8 thread가 mutex 하나를 다투는 `lockbench`를 기록해 봤습니다.
+enum { WORKERS = 4, LOOPS = 200 };
+static stat_mutex count_lock = STAT_MUTEX("count"), log_lock = STAT_MUTEX("log");
+static long count, written;
+
+static void slow_write(int lines) { usleep(2000); written += lines; }
+
+#ifdef FIXED
+static int pending;
+static bool finished;
+
+static void log_line(void) {
+    stat_lock(&log_lock);
+    pending++;                                          /* a real one copies the text here */
+    stat_unlock(&log_lock);
+}
+static void *writer(void *arg) {                        /* the only thread that writes */
+    for (bool stop = false; !stop; ) {
+        stat_lock(&log_lock);
+        int lines = pending;
+        pending = 0;
+        stop = finished;
+        stat_unlock(&log_lock);
+        if (lines) slow_write(lines);                   /* nobody waits for this */
+        else usleep(1000);
+    }
+    return arg;
+}
+#else
+static void log_line(void) {
+    stat_lock(&log_lock);
+    slow_write(1);                                      /* everybody waits for this */
+    stat_unlock(&log_lock);
+}
+#endif
+
+static void *worker(void *arg) {
+    for (int i = 1; i <= LOOPS; i++) {
+        usleep(500);                                    /* the real work */
+        stat_lock(&count_lock);
+        count++;
+        stat_unlock(&count_lock);
+        if (i % 10 == 0) log_line();
+    }
+    return arg;
+}
+
+int main(void) {
+    pthread_t t[WORKERS];
+    uint64_t start = lockstat_now();
+#ifdef FIXED
+    pthread_t w;
+    if (pthread_create(&w, NULL, writer, NULL)) return 1;
+#endif
+    for (int i = 0; i < WORKERS; i++) if (pthread_create(&t[i], NULL, worker, NULL)) return 1;
+    for (int i = 0; i < WORKERS; i++) pthread_join(t[i], NULL);
+#ifdef FIXED
+    stat_lock(&log_lock);
+    finished = true;
+    stat_unlock(&log_lock);
+    pthread_join(w, NULL);
+#endif
+    uint64_t elapsed = lockstat_now() - start;
+    stat_print(&count_lock, elapsed);
+    stat_print(&log_lock, elapsed);
+    printf("%ld counted, %ld lines written\n", count, written);
+    return count == WORKERS * LOOPS && written == count / 10 ? 0 : 1;
+}
+```
 
 ```bash
-perf lock record -o /tmp/pl.data -- ./lockbench mutex 8 1 1000 9000 20000
+cc -O2 -std=gnu11 logger.c -o logger -pthread && ./logger
+cc -O2 -std=gnu11 -DFIXED logger.c -o logger -pthread && ./logger
+```
+
+세 번씩 실행했습니다. `count`는 800번이나 잡았지만 쥔 비율이 0%이고, 80번 잡은 `log`는 매번 절반을 넘었습니다. **자주 잡는 lock이 아니라 오래 쥐는 lock이 문제**였습니다. A와 같은 모양입니다. `-DFIXED`는 lock 안에서는 줄 수만 더하고, 쓰는 일은 스레드 하나가 lock 밖에서 합니다. `log`의 쥔 비율이 세 번 모두 0%가 됐고, 쓴 줄은 80줄로 같습니다.
+
+읽을 때 조심할 것이 있습니다.
+
+- **아직 기다리는 스레드는 안 보입니다.** A에서 본 것입니다. 프로그램이 멈춘 것 같다면 통계 대신 디버거로 스레드들이 서 있는 곳을 봅니다.
+- **`pthread_cond_wait()`에는 쓰지 못합니다.** 기다리는 동안 mutex를 놓는데 이 헤더는 그것을 모르므로 쥔 시간이 부풀려집니다.
+- **시계를 읽는 값이 붙습니다.** 잡을 때마다 두 번은 읽습니다. 수십 ns만 쥐는 lock은 재는 것만으로 느려지니, 찾을 때만 켭니다.
+
+### `perf lock`은 다른 lock을 봅니다
+
+이름만 보면 Linux의 `perf lock`이 이 일을 해 줄 것 같습니다. 그런데 이 도구는 **커널 안의 lock**이 남기는 이벤트를 읽습니다. mutex 하나를 스레드 8개가 160,000번 잡는 프로그램을 앞의 가상 머신에서 기록하면 이렇게 나옵니다.
+
+```bash
+perf lock record -o /tmp/pl.data -- ./lockbench mutex 8 1 1000 9000 20000    # put your program here
 perf lock contention -i /tmp/pl.data
 ```
 
@@ -65,240 +257,186 @@ perf lock contention -i /tmp/pl.data
          1      4.92 us      4.92 us      4.92 us     spinlock   sched_balance_update_blocked_averages+0x58
 ```
 
-이 실행에서 userspace mutex는 160,000번 획득됐지만, `perf lock`이 본 것은 futex 구현 안의 *커널* spinlock 경합 270번입니다. 같은 실행을 `perf stat -e syscalls:sys_enter_futex,context-switches`로 세면 futex 시스템 콜 184,907번, context switch 72,670번이었습니다. 즉 `perf lock`은 "어느 pthread mutex가 뜨거운가"가 아니라 "futex 경로가 커널 안에서 얼마나 부딪혔는가"를 알려 줍니다. 어느 userspace lock인지는 `lockbench`처럼 직접 계측하거나 uprobe로 붙여야 합니다.
+나온 것은 내 mutex가 아니라 futex를 처리하는 커널 코드의 spinlock입니다. futex는 lock이 이미 잡혀 있을 때 스레드를 재우고 깨우는 시스템 콜입니다. 부딪히지 않으면 부를 일이 없어서, 스레드 1개가 20,000번 잡았다 푸는 동안에는 1번뿐이었습니다. 그래서 `perf lock`은 커널이나 드라이버의 lock을 볼 때 씁니다.
 
-Debian의 perf 6.12.117은 BPF skeleton 없이 빌드되어 있어서 `perf lock contention -b`는 ``switch `b' is not available because no BUILD_BPF_SKEL=1``로 거부됐습니다. 위 출력은 tracepoint 기록(`record`) 방식입니다.
+내 프로그램에서는 futex 횟수로 부딪히는지만 먼저 확인합니다.
 
-## ftrace — 이름·상태 전이·누락을 확인
+```bash
+perf stat -e syscalls:sys_enter_futex,context-switches ./app
+```
 
-`perf lock`이 읽는 tracepoint는 tracefs에서 바로 볼 수 있습니다. 이 게스트의 `/sys/kernel/tracing/events/lock/`에는 `contention_begin`과 `contention_end`만 있었습니다.
+같은 조건으로 실행하니 futex가 184,907번, 스레드 전환이 72,670번이었습니다. 한 번 잡는 데 futex를 한 번 넘게 부른 셈입니다. 처음 표의 셋째 줄이 lock을 비워 둔 채 기다린 것과 맞는 숫자입니다. 다만 넘기는 비용이 손해의 전부인지는 따로 떼어 재지 않았습니다. 가상 머신이라 호스트가 vCPU를 멈춘 시간도 섞여 있을 수 있습니다.
+
+앞의 Debian 13 커널에는 경합이 시작되고 끝난 때를 알리는 `contention_begin`과 `contention_end`만 있었습니다. 잡고 푸는 것까지 모두 남기는 `lock_acquire`와 `lock_release`는 커널을 `CONFIG_LOCKDEP`로 빌드해야 생깁니다. 그래서 얼마나 오래 쥐었는지는 나오지 않습니다.
+
+### FreeRTOS
+
+FreeRTOS V11.1에서 `xSemaphoreTake()`는 상황마다 다른 매크로를 부릅니다. 기본값은 빈 매크로이므로 `configUSE_TRACE_FACILITY`만 켜서는 아무것도 쌓이지 않습니다. `FreeRTOSConfig.h`에서 정의해 셉니다. Tracealyzer나 SystemView 같은 기록 도구도 이 매크로를 채웁니다.
+
+| 상황 | 매크로 |
+|---|---|
+| lock을 얻음 | `traceQUEUE_RECEIVE(pxQueue)` |
+| 누가 쥐고 있어 기다리기 시작함 | `traceBLOCKING_ON_QUEUE_RECEIVE(pxQueue)` |
+| 시간이 다 되어 포기함 | `traceQUEUE_RECEIVE_FAILED(pxQueue)` |
+
+큐와 세마포어도 같은 매크로를 쓰므로, 인자로 받은 주소가 보려는 mutex인지 확인하고 셉니다. 앞의 둘을 나누면 기다린 비율이 나옵니다. 한 번 얻는 동안 두 번 이상 기다리기 시작할 수 있어 조금 크게 나올 수 있습니다. 소스를 읽고 적은 것이며 보드에서 실행하지는 않았습니다.
+
+## 모양에 맞게 고칩니다
+
+| 쥔 비율 | 기다린 비율 | 쥔 시간 | 모양 | 할 일 |
+|---|---|---|---|---|
+| 높음 | 높거나, 같은 스레드만 다시 잡음 | 평균이 김 | A | lock 안의 일을 밖으로 뺌. 안 되면 나눔 |
+| 중간 | 중간 | 짧음 | B | 더 짧게 쥐거나 나눔 |
+| 낮음 | 높음 | 짧음 | C | 잡는 횟수를 줄임. 순서를 지키는 lock인지 확인 |
+| 무엇이든 | 낮음 | 최대가 평균보다 훨씬 김 | E | 쥔 채 기다리는 곳을 없앰 |
+| 낮음 | 낮음 | 짧음 | D | 이 lock은 두고 다른 곳을 찾음 |
+
+B를 두 가지로 고치면 모델에서는 이렇게 됩니다.
 
 ```text
-name: contention_begin
-ID: 286
-format:
-	field:void * lock_addr;	offset:8;	size:8;	signed:0;
-	field:unsigned int flags;	offset:16;	size:4;	signed:0;
-
-print fmt: "%p (flags=%s)", REC->lock_addr, __print_flags(REC->flags, "|", { (1U << 0), "SPIN" }, { (1U << 1), "READ" }, { (1U << 2), "WRITE" }, { (1U << 3), "RT" }, { (1U << 4), "PERCPU" }, { (1U << 5), "MUTEX" } )
+8 threads                per ms  speedup  held  waited  avg us  p99 us  max us  open us
+B                           518     5.2x   52%     50%     5.4    27.1    61.1      0.0
+B, 0.2 us in, 9.8 out       742     7.4x   15%     13%     0.8    10.2    30.4      0.0
+B, 8 locks                  760     7.6x   10%      8%     0.5     6.9    33.6      0.0
 ```
 
-(공통 필드 4줄은 줄였습니다.) `lock_acquire`·`lock_release`가 없는 이유는 v6.12 `include/trace/events/lock.h`에서 이 이벤트들이 `#ifdef CONFIG_LOCKDEP` 안에 있고, `lock_contended`·`lock_acquired`는 다시 `CONFIG_LOCK_STAT` 안에 있기 때문입니다. Debian 배포 커널은 lockdep을 켜지 않으므로, 배포 커널에서 쓸 수 있는 것은 *경합이 시작되고 끝난 시점*뿐입니다. 경합 없이 바로 얻은 획득과 hold time은 이 tracepoint로 알 수 없습니다.
+**1. 쥔 채 기다리지 않습니다.** 파일, 네트워크, `usleep()`, 다른 lock을 기다리는 일을 밖으로 뺍니다. 앞의 `-DFIXED`처럼 lock 안에서는 넘길 것만 적습니다. 로그가 쓰는 속도보다 빨리 쌓이면 어떻게 할지도 정해야 합니다. 버리고 세거나, 쌓는 쪽을 기다리게 합니다.
 
-## FreeRTOS — Lock 통계
-
-FreeRTOS에서는 trace 매크로가 같은 역할을 합니다. FreeRTOS-Kernel(V11.1.0+, commit `ca759444`) 기준으로 `xSemaphoreTake()`는 `semphr.h:298`에서 `xQueueSemaphoreTake()`로 바뀌고, 이 함수는 상황마다 다른 매크로를 부릅니다.
-
-| 상황 | 호출되는 매크로 | 위치 (`queue.c`) |
-|---|---|---|
-| 바로 획득 | `traceQUEUE_RECEIVE(pxQueue)` | 1698행 |
-| 기다려야 해서 block 직전 | `traceBLOCKING_ON_QUEUE_RECEIVE(pxQueue)` | 1787행 |
-| timeout으로 실패 | `traceQUEUE_RECEIVE_FAILED(pxQueue)` | 1751·1870행 |
-
-`include/FreeRTOS.h`는 이 매크로들을 기본으로 빈 정의로 둡니다(797행 `traceQUEUE_RECEIVE` 등). 그래서 `configUSE_TRACE_FACILITY=1`만 켜서는 lock 대기 통계가 생기지 않고, Tracealyzer·SystemView 같은 recorder가 이 매크로를 정의해야 합니다. 비재귀 mutex의 take에는 `traceTAKE_MUTEX` 같은 전용 매크로가 없고 queue 매크로를 공유한다는 점도 recorder 설정에서 놓치기 쉽습니다(전용 매크로는 `traceTAKE_MUTEX_RECURSIVE`처럼 재귀 mutex용만 있습니다). 이 글에서는 FreeRTOS 타깃을 실행하지 않았고, 위 내용은 소스만 근거로 합니다.
-
-## Amdahl과 Gunther — Lock의 영향
-
-병렬화의 한계를 보여 주는 Amdahl 식은 lock contention 분석에도 적용됩니다.
-
-$$S = \frac{1}{s + \frac{1 - s}{N}}$$
-
-여기서 $s$는 serial fraction(lock으로 보호되는 비율), $N$은 CPU 수입니다.
-
-$$S(s=0.1, N=8) = \frac{1}{0.1 + 0.9 / 8} = 4.7, \quad S(s=0.1, N=64) = \frac{1}{0.1 + 0.9 / 64} = 8.8$$
-
-Amdahl 식은 lock 자체의 비용을 0으로 봅니다. 실제로는 얼마나 맞는지 `IN=1000`, `OUT=9000`(s = 0.1)으로 재 봤습니다.
-
-| T | Mops/s (중앙값) | 측정 speedup | Amdahl 예측 | 평균 wait | p99 wait |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 0.048 | 1.00 | 1.00 | 22 ns | 42 ns |
-| 2 | 0.078 | 1.63 | 1.82 | 1.9 µs | 34.8 µs |
-| 4 | 0.076 | 1.58 | 3.08 | 14.1 µs | 247 µs |
-| 8 | 0.117 | 2.44 | 4.71 | 31.8 µs | 410 µs |
-
-측정값은 모든 T에서 Amdahl 예측보다 낮았고, 8 thread에서는 예측의 절반 수준이었습니다. Amdahl 식에는 lock 자체의 비용 항이 없습니다. 같은 T=8 조건을 `perf stat`으로 잰 실행에서는 futex 시스템 콜 184,907번, context switch 72,670번이 있었고, CPU 시간은 user 3.77초, sys 1.09초(wall 0.96초)였습니다. 이 글에서는 이 비용과 speedup 차이의 인과를 분리해 재지 않았습니다. T=2의 5회 범위가 0.024~0.089 Mops/s로 넓었다는 점도 적어 둡니다. 게스트 vCPU가 host에서 다른 작업과 CPU를 나눠 쓰기 때문입니다.
-
-Gunther의 Universal Scalability Law처럼 contention·coherency 항을 더한 모델도 있지만, 이 글에서는 fit하지 않았습니다. 대신 [6-03 Lock Contention 사례](/blog/embedded/performance-engineering/part6-03-case-lock-contention)에서 다룹니다.
-
-## Lock Convoy
-
-lock이 풀린 순간 누가 다음 주인이 되는지는 구현이 정합니다. 엘리베이터 문 앞에 줄을 서는 방식(FIFO)과 문이 열리면 가장 가까운 사람이 타는 방식이 다른 것과 같습니다. `lockbench`의 handoff 비율로 두 방식을 비교했습니다(4 thread, `IN=100`, `OUT=100`).
-
-| Lock | Mops/s | handoff 비율 | p99 wait |
-|---|---:|---:|---:|
-| glibc `pthread_mutex_t` (기본 type) | 1.230 | 0.318 | 42.8 µs |
-| ticket spinlock (FIFO) | 1.913 | 0.998 | 1.96 µs |
-
-ticket lock은 정의상 번호표 순서대로 넘기므로 handoff가 거의 1이었습니다. glibc mutex는 68% 정도를 직전 소유자가 다시 가져갔습니다. 이 조합에서는 공정한 ticket lock이 throughput도 1.56배 높고 p99도 훨씬 짧았습니다. 다만 ticket lock은 기다리는 동안 CPU를 계속 쓰는 spinlock이고 mutex는 futex로 잠들 수 있어서, 차이가 "공정성" 하나에서만 온 것은 아닙니다. spin과 sleep의 비교는 [4-04 Spinlock](/blog/embedded/performance-engineering/part4-04-spinlock)에서 다룹니다.
-
-불공정성이 극단으로 가면 starvation이 됩니다. 일을 전부 lock 안에 넣은 경우(`IN=10000`, `OUT=0`)를 8 thread로 돌렸습니다.
-
-| T | Mops/s | handoff 비율 | 평균 wait | p99 wait |
-|---:|---:|---:|---:|---:|
-| 1 | 0.048 | 0.000 | 20 ns | 42 ns |
-| 8 | 0.036 | 0.007 | 175 µs | 250 ns |
-
-8 thread가 1 thread보다 25% 느렸습니다. handoff가 0.7%라는 것은 거의 항상 방금 unlock한 thread가 다시 lock을 잡았다는 뜻입니다. 그래서 획득의 99%는 대기 250 ns 이내로 끝났지만, 나머지 1%가 평균을 175 µs로 끌어올렸습니다. 평균과 p99가 정반대 이야기를 할 때는 분포 전체를 봐야 합니다.
-
-## Lock Granularity
-
-lock 하나로 모든 것을 보호하면 단순하지만, 서로 관계없는 작업까지 한 줄로 세웁니다.
+**2. 짧게 쥡니다.** 계산은 미리 하고 결과를 넣을 때만 잡습니다. 계산에 쓴 값이 그 사이 바뀌었을 수 있으므로, 넣기 전에 여전히 맞는지 확인합니다. `table.input`을 고치는 코드도 lock 안에서 `version`을 올려야 이 확인이 맞습니다.
 
 ```c
-/* Coarse-grained — 하나의 lock으로 전체 보호 */
-mutex_t global_lock;
+pthread_mutex_lock(&m);
+unsigned version = table.version;
+struct input in = table.input;                  /* copy */
+pthread_mutex_unlock(&m);
 
-mutex_take(&global_lock);
-do_lots();
-mutex_give(&global_lock);
+struct output out = compute(&in);               /* the long part, no lock */
 
-/* Fine-grained — 여러 lock으로 분리 */
-mutex_t lock_a, lock_b, lock_c;
-
-mutex_take(&lock_a);
-work_a();
-mutex_give(&lock_a);
-
-mutex_take(&lock_b);
-work_b();
-mutex_give(&lock_b);
+pthread_mutex_lock(&m);
+bool ok = version == table.version;             /* nobody changed it meanwhile */
+if (ok) { table.output = out; table.version++; }
+pthread_mutex_unlock(&m);                       /* not ok: start again */
 ```
 
-Fine-grained는 contention을 분산하지만, 두 경로가 서로 반대 순서로 lock 두 개를 잡으면 deadlock 가능한 실행이 생깁니다. 매번 발생하지는 않으므로 테스트로 잡기 어렵습니다. lock 순서 규칙을 문서로 정하고, Helgrind의 잠금 순서 검사처럼 순서 역전을 보고하는 도구로 확인합니다.
+**3. 덜 자주 잡습니다.** C에서는 짧게 쥐어도 소용이 없습니다. 깨우는 시간은 그대로이기 때문입니다. 스레드마다 따로 모았다가 백 번에 한 번 합치면 넘기는 횟수가 100분의 1이 됩니다. 그동안 합계가 조금 늦게 반영되는 것을 받아들일 수 있어야 합니다.
 
-## Striped Lock
-
-Hash table이나 connection pool처럼 키로 접근하는 자료구조에서는 lock을 여러 개 두고 키로 고르는 striped lock이 유용합니다.
+**4. 나눕니다.** 서로 관계없는 데이터라면 lock도 따로 둡니다. 해시 표라면 lock을 여러 개 두고 키로 고릅니다(striped lock).
 
 ```c
-mutex_t locks[16];
+pthread_mutex_t locks[16];                      /* initialize each one first */
 
-void access(unsigned key) {
-    unsigned idx = key % 16;
-    mutex_take(&locks[idx]);
-    /* access table[key] */
-    mutex_give(&locks[idx]);
+void update(unsigned key) {
+    pthread_mutex_t *m = &locks[key % 16];
+    pthread_mutex_lock(m);
+    /* change only entries whose key % 16 is the same */
+    pthread_mutex_unlock(m);
 }
 ```
 
-`lockbench`의 `STRIPES` 인자가 이 구조입니다. 8 thread, `IN=1000`, `OUT=1000`에서 stripe 수만 바꿨습니다.
+처음의 가상 머신에서 lock 안팎의 일을 약 2 µs씩으로 두고 스레드 8개로 재니, lock 하나로는 초당 152,000번, 16개로는 605,000번이었습니다. 약 4배입니다. 키가 몰리면 나눈 효과가 없으니 **나눈 lock마다 따로 셉니다.** 전체 크기처럼 모든 칸을 봐야 하는 일은 lock을 모두 잡아야 합니다. 두 개 이상 잡을 때는 늘 번호가 작은 것부터 잡습니다. 두 스레드가 반대 순서로 잡으면 서로를 영원히 기다립니다. lock을 배열로 붙여 두면 이웃한 lock이 같은 캐시 라인에 들어가 [false sharing](/blog/embedded/performance-engineering/part4-02-false-sharing)이 생길 수도 있습니다.
 
-| Stripe 수 | Mops/s | 평균 wait | p99 wait |
-|---:|---:|---:|---:|
-| 1 | 0.152 | 37.3 µs | 376 µs |
-| 16 | 0.605 | 5.5 µs | 131 µs |
+읽기가 대부분이라면 [4-06](/blog/embedded/performance-engineering/part4-06-rw-lock)의 RW-lock과 seqlock을, 값 하나만 읽는다면 `atomic`([4-08](/blog/embedded/performance-engineering/part4-08-memory-ordering))을 봅니다. 읽는 쪽이 lock을 그냥 빼면 안 됩니다. 쓰는 스레드가 있는 한 data race입니다.
 
-stripe를 16개로 나누자 throughput이 3.98배가 됐습니다. 16배가 되지 않는 것은 thread가 8개뿐이고, 무작위 키가 같은 stripe에 몰리는 경우가 있기 때문입니다. lock 배열의 배치도 결과에 영향을 줍니다. `slot_t`는 mutex 48바이트에 카운터와 64바이트 padding을 더해 144바이트입니다(게스트에서 `sizeof`로 확인). 그래서 64바이트 line 기준으로는 stripe마다 자주 쓰는 field가 다른 line에 놓이지만, M2에서 측정된 128바이트 단위로는 일부 이웃 stripe가 line을 공유합니다. 위 숫자는 그 배치 그대로 잰 것이며, 128바이트로 padding한 재측정은 하지 않았습니다. 이웃 stripe가 line을 공유하면 [4-02](/blog/embedded/performance-engineering/part4-02-false-sharing)의 false sharing이 더해집니다.
+고친 뒤에는 **같은 숫자를 다시 봅니다.** 하나를 풀면 다음 lock이 드러납니다. 얼마나 빨라졌는지는 [1-06](/blog/embedded/performance-engineering/part1-06-benchmark)의 방법으로 비교합니다.
 
-## RW-Lock으로 read 분산
+## 모델의 코드
 
-읽기가 대부분인 데이터라면 reader끼리는 동시에 들어가게 하는 RW-lock을 쓸 수 있습니다.
+```python title="locksim.py"
+"""One lock, many threads, a CPU for each thread. All times are invented, in microseconds."""
+import heapq, random
 
-```c
-pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
+WAKE = 5.0                                  # from "the lock is yours" to running again
 
-void reader(void) {
-    pthread_rwlock_rdlock(&rw);
-    read_data();
-    pthread_rwlock_unlock(&rw);
-}
+def run(threads, inside, outside, *, in_order=False, stall_every=0, stall=0.0,
+        locks=1, end=200_000.0):
+    rng = random.Random(1)
+    around = lambda mean: mean * rng.uniform(0.5, 1.5)
+    free = [True] * locks
+    queue = [[] for _ in range(locks)]      # sleeping threads, first come first
+    asked, waits, done, held = {}, [], 0, 0.0
+    events, serial, count = [], 0, 0
 
-void writer(void) {
-    pthread_rwlock_wrlock(&rw);
-    write_data();
-    pthread_rwlock_unlock(&rw);
-}
+    def at(t, what, who, which):
+        nonlocal serial
+        serial += 1
+        heapq.heappush(events, (t, serial, what, who, which))
+
+    def enter(t, who, which):               # runs with the lock from now on
+        nonlocal held, count
+        free[which] = False
+        waits.append(t - asked[who])
+        count += 1
+        length = around(inside)
+        if stall_every and count % stall_every == 0: length += stall
+        held += length
+        at(t + length, "release", who, which)
+
+    for who in range(threads): at(around(outside), "ask", who, rng.randrange(locks))
+    while events[0][0] < end:
+        t, _, what, who, which = heapq.heappop(events)
+        if what == "ask":
+            asked[who] = t
+            if free[which]: enter(t, who, which)
+            else: queue[which].append(who)
+        elif what == "release":
+            done += 1
+            at(t + around(outside), "ask", who, rng.randrange(locks))
+            if queue[which] and in_order:   # keep it locked for the first in line
+                at(t + WAKE, "granted", queue[which].pop(0), which)
+            else:
+                free[which] = True          # anyone who comes first may take it
+                if queue[which]: at(t + WAKE, "awake", queue[which].pop(0), which)
+        elif what == "granted": enter(t, who, which)
+        elif free[which]: enter(t, who, which)              # awake, and still free
+        else: queue[which].insert(0, who)                   # awake, but too late
+    open_waits = [end - asked[who] for q in queue for who in q]
+    waits.sort()
+    return {"rate": done / end * 1000, "held": held / end / locks,
+            "avg": sum(waits) / len(waits), "p99": waits[int(len(waits) * 0.99)], "max": waits[-1],
+            "waited": sum(w > 0 for w in waits) / len(waits), "open": max(open_waits, default=0.0)}
+
+def show(*rows):
+    print(f"{'8 threads':24}{'per ms':>7}{'speedup':>9}{'held':>6}{'waited':>8}"
+          f"{'avg us':>8}{'p99 us':>8}{'max us':>8}{'open us':>9}")
+    for name, args, options in rows:
+        one, r = run(1, *args, **options), run(8, *args, **options)
+        print(f"{name:24}{r['rate']:7.0f}{r['rate'] / one['rate']:8.1f}x{r['held']:6.0%}{r['waited']:8.0%}"
+              f"{r['avg']:8.1f}{r['p99']:8.1f}{r['max']:8.1f}{r['open']:9.1f}")
+    print()
+
+show(("A  10 us in, 0 out", (10, 0.01), {}),
+     ("B  1 us in, 9 out", (1, 9), {}),
+     ("C  B, in order", (1, 9), {"in_order": True}),
+     ("D  0.1 us in, 9.9 out", (0.1, 9.9), {}),
+     ("E  D, sometimes sleeps", (0.1, 9.9), {"stall_every": 2000, "stall": 2000}))
+show(("B", (1, 9), {}),
+     ("B, 0.2 us in, 9.8 out", (0.2, 9.8), {}),
+     ("B, 8 locks", (1, 9), {"locks": 8}))
 ```
 
-어느 write 비율에서 mutex보다 나빠지는지는 reader 임계구역 길이, writer 빈도, 구현의 reader/writer 우선 정책에 따라 달라서 이 글에서는 고정 기준을 두지 않습니다. [4-06 RW-Lock](/blog/embedded/performance-engineering/part4-06-rw-lock)에서 직접 비교합니다.
-
-## Hold Time을 짧게
-
-같은 양의 일을 lock 안에 둘지 밖에 둘지만 바꿔도 결과가 크게 달라집니다.
-
-```c
-/* 회피 — lock 안에서 expensive 작업 */
-mutex_take(&mtx);
-expensive_compute();
-update_var();
-mutex_give(&mtx);
-
-/* Good — 짧은 critical section */
-expensive_compute();
-mutex_take(&mtx);
-update_var();
-mutex_give(&mtx);
-```
-
-`lockbench`에서 연산당 일의 총량을 10,000단위로 같게 두고, 전부 안(`IN=10000, OUT=0`)과 10%만 안(`IN=1000, OUT=9000`)을 8 thread로 비교했습니다.
-
-| 배치 | 8 thread Mops/s | 1 thread 대비 |
-|---|---:|---:|
-| 전부 lock 안 | 0.036 | 0.75배 |
-| 10%만 lock 안 | 0.117 | 2.44배 |
-
-hold time을 줄인 것만으로 3.25배가 됐습니다. 계산을 lock 밖으로 옮길 때는 그 계산이 읽는 데이터가 lock 없이 읽어도 되는지, 결과를 쓸 때 다른 writer가 먼저 값을 바꾸지 않았는지 다시 확인해야 합니다.
-
-## Latency-Sensitive 코드에서 try-lock
-
-`pthread_mutex_trylock()`처럼 즉시 실패를 돌려주는 API는 "못 잡으면 다른 일을 하거나 나중에 다시 시도"할 수 있는 task 경로에서 씁니다. FreeRTOS에서는 `xSemaphoreTake(m, 0)`이 같은 역할입니다. 반대로 ISR에서는 mutex를 쓰지 않습니다. FreeRTOS `semphr.h`의 `xSemaphoreCreateMutex()` 설명(703행)은 "Mutex type semaphores cannot be used from within interrupt service routines"라고 적습니다. ISR에서 task로 데이터를 넘길 때는 `xQueueSendFromISR()` 같은 `FromISR` API를 씁니다.
-
-## 자주 보는 함정과 안티패턴
-
-> ⚠️ Lock 안에서 expensive 작업
-
-```c
-mutex_take(&db_lock);
-http_get(url);   /* 네트워크 대기 동안 다른 task 모두 대기 */
-mutex_give(&db_lock);
-```
-
-데이터를 미리 가져온 뒤 lock은 갱신 순간에만 잡습니다. 위 hold time 표의 0.75배가 이 패턴의 결과입니다.
-
-> ⚠️ 측정 없이 추정
-
-"lock contention이 의심된다"고만 하고 재지 않으면 엉뚱한 lock을 고치기 쉽습니다. `perf lock` 결과를 pthread mutex 통계로 읽으면 안 됩니다. 위 실행에서 `perf lock`에 나온 것은 `do_futex`의 커널 spinlock이었습니다.
-
-> ⚠️ 모든 read에 lock
-
-```c
-mutex_take(&cfg_lock);
-int v = cfg.value;
-mutex_give(&cfg_lock);
-```
-
-값 하나를 읽으려고 lock을 잡는 대신 `cfg.value`를 `atomic_int`로 바꾸고 release/acquire로 읽을 수 있습니다. 하드웨어에서 정렬된 load가 원자적이라는 사실과 C 표준의 data race 규칙은 별개이므로, 일반 `int`를 lock 없이 읽는 것은 writer가 있는 한 data race입니다. 여러 field를 한꺼번에 일관되게 읽어야 한다면 여전히 lock이나 seqlock([4-06](/blog/embedded/performance-engineering/part4-06-rw-lock))이 필요합니다.
-
-> ⚠️ ISR과 task에 다른 lock
-
-```c
-/* ISR */
-spinlock_take(&sl);
-/* Task */
-mutex_take(&mtx);   /* 다른 lock이라 서로를 배제하지 못함 */
-```
-
-두 쪽이 다른 lock을 잡으면 서로를 막지 못합니다. ISR과 task 사이는 queue 같은 `FromISR` API로 넘기거나, 단일 코어라면 task 쪽에서 `taskENTER_CRITICAL()`로 인터럽트를 막고 접근합니다.
-
-## 측정 계획과 한계
-
-이 글의 측정은 모두 한 게스트, 한 lock 구현(glibc 2.41 기본 mutex와 직접 만든 ticket lock)에서 나왔습니다. 게스트 vCPU는 host의 스케줄링을 받으므로 lock owner가 host에서 선점되면 대기가 길어집니다. 실제 타깃에서 같은 판단을 하려면 같은 lock identity의 요청·획득·해제 시각을 직접 남기고, 평균과 p99를 함께 보고, CPU migration·preemption 여부를 같이 기록합니다.
+`WAKE`를 0.1로 바꾸면 C의 손해가 거의 사라집니다. 문제는 순서 자체가 아니라 깨우는 시간이라는 뜻입니다. `out`을 60으로 늘려도 사라집니다. 부딪히는 일이 드물면 어느 규칙이든 괜찮습니다.
 
 ## 정리
 
-아래 수치는 모두 이 글의 측정 환경(Apple M2 Pro 위 HVF Debian 13 arm64 게스트)에서 잰 값이며, 다른 CPU나 보드의 값이 아닙니다.
-
-- 경쟁 없는 mutex 대기는 22 ns였지만, 8 thread가 하나를 다투자 평균 31.8 µs, p99 410 µs가 됐습니다.
-- `perf lock`은 커널 lock tracepoint를 읽습니다. pthread mutex 경합은 `do_futex`의 커널 spinlock 경합으로만 보였습니다.
-- 배포 커널(lockdep 없음)에서 쓸 수 있는 lock tracepoint는 `contention_begin`/`contention_end`뿐입니다.
-- s = 0.1에서 측정 speedup은 Amdahl 예측보다 낮았습니다(8 thread 2.44배 대 4.71배). 같은 조건에서 futex 시스템 콜 18만 번, context switch 7만 번이 있었습니다.
-- glibc mutex는 직전 소유자가 다시 잡는 경우가 많았고(handoff 0.318), 일을 전부 lock 안에 두면 8 thread가 1 thread보다 느렸습니다.
-- stripe 16개로 throughput 3.98배, hold time을 10%로 줄여 3.25배를 얻었습니다.
-
-다음 편은 **Spinlock 성능** — busy-wait가 언제 유리한지 분석합니다.
+- 한 번 쥐는 시간의 역수가 처리량의 천장입니다. 쥔 비율이 100%에 가까우면 스레드를 늘려도 소용이 없습니다.
+- 쥔 비율이 낮은데 모두 기다리면 넘기는 비용이 문제입니다. 짧게 쥐는 것보다 덜 자주 잡는 것이 낫습니다.
+- 평균과 p99가 멀쩡해도 최댓값과 아직 기다리는 스레드를 봅니다.
+- `perf lock`은 커널의 lock을 보여 줍니다. 내 mutex는 감싸서 셉니다.
 
 ## 관련 항목
 
-- [4-02: False Sharing](/blog/embedded/performance-engineering/part4-02-false-sharing)
-- [4-04: Spinlock](/blog/embedded/performance-engineering/part4-04-spinlock)
-- [4-05: Mutex 성능](/blog/embedded/performance-engineering/part4-05-mutex)
+- [1-07: 성능 모델링](/blog/embedded/performance-engineering/part1-07-modeling) — 스레드를 늘려 얻을 수 있는 한계 계산하기
+- [4-02: False Sharing](/blog/embedded/performance-engineering/part4-02-false-sharing) — lock이 없는데도 서로 느려질 때
+- [4-05: Mutex 성능](/blog/embedded/performance-engineering/part4-05-mutex) — 재우고 깨우는 비용과 우선순위 상속
+- [6-03: Lock Contention 사례](/blog/embedded/performance-engineering/part6-03-case-lock-contention) — 통계 카운터를 스레드마다 나눠 푼 예
+
+## 참고 자료
+
+- M. Blasgen, J. Gray, M. Mitoma, T. Price, [The Convoy Phenomenon](https://jimgray.azurewebsites.net/papers/Convoy%20Phenomenon%20RJ%202516.pdf), IBM Research Report RJ2516, 1979
+- Linux 6.12: [`kernel/futex/pi.c`](https://github.com/torvalds/linux/blob/v6.12/kernel/futex/pi.c), [`include/trace/events/lock.h`](https://github.com/torvalds/linux/blob/v6.12/include/trace/events/lock.h), [`tools/perf/builtin-lock.c`](https://github.com/torvalds/linux/blob/v6.12/tools/perf/builtin-lock.c)
+- glibc 2.41: `sysdeps/nptl/lowlevellock.h`
+- FreeRTOS-Kernel V11.1: `queue.c`의 `xQueueSemaphoreTake()`, `include/FreeRTOS.h`
+
+## 다음 글
+
+[4-04: Spinlock 성능](/blog/embedded/performance-engineering/part4-04-spinlock) — 잠들지 않고 돌면서 기다리는 lock은 언제 유리하고 언제 무너지는지 봅니다.

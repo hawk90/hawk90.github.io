@@ -670,7 +670,7 @@ target_compile_definitions(app PRIVATE DEBUG)
 
 ## 다음 장 예고
 
-[Ch 2: CMake 언어](/blog/tools/build/cmake/chapter02-language)에서는 CMake의 문법 자체를 다룹니다 — 변수, 리스트, 조건문, 반복, 함수, 그리고 *제너레이터 식*(generator expression)까지. 다른 언어에 익숙한 사람이 보면 *기묘하게 느껴지는* CMake 언어의 특성을 정리합니다.
+[Ch 2: CMake 언어](/blog/tools/build/cmake/chapter02-language)에서는 CMake의 문법 자체를 다룹니다 — 변수, 리스트, 조건문, 반복, 함수, 그리고 *제너레이터 표현식*(generator expression)까지. 다른 언어에 익숙한 사람이 보면 *기묘하게 느껴지는* CMake 언어의 특성을 정리합니다.
 
 ## 참고 자료
 

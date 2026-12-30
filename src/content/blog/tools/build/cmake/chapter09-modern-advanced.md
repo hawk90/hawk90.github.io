@@ -209,7 +209,7 @@ target_include_directories(meter PUBLIC
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 ```
 
-`$<...>`는 빌드 파일을 만들 때 값이 정해지는 제너레이터 식입니다. 같은 프로젝트의 타겟은 `BUILD_INTERFACE`의 경로를, `find_package`로 가져온 쪽은 `INSTALL_INTERFACE`의 경로를 받습니다. 설치 쪽은 상대 경로로 적습니다. 그래야 설치한 폴더를 옮겨도 따라갑니다.
+`$<...>`는 빌드 파일을 만들 때 값이 정해지는 제너레이터 표현식입니다. 같은 프로젝트의 타겟은 `BUILD_INTERFACE`의 경로를, `find_package`로 가져온 쪽은 `INSTALL_INTERFACE`의 경로를 받습니다. 설치 쪽은 상대 경로로 적습니다. 그래야 설치한 폴더를 옮겨도 따라갑니다.
 
 ### 생성한 헤더도 설치한다
 

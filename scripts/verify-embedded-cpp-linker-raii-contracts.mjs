@@ -4,7 +4,36 @@ const lab=resolve(process.env.CPP_LINKER_WORK??'/private/tmp/embedded-cpp-review
 function block(t,name){const b=[...t.matchAll(/^```[^\n]*title="([^"]+)"\n([\s\S]*?)^```/gm)].find(x=>x[1]===name);assert(b,name);return b[2];}
 function klass(name){const start=r.indexOf('class '+name+' {');assert(start>=0);const end=r.indexOf('\n};',start)+3;return r.slice(start,end);}
 function run(command,args,{reject}={}){const p=spawnSync(command,args,{cwd:lab,encoding:'utf8',timeout:30000});const out=(p.stdout??'')+(p.stderr??'');put('contract-'+String(++seq).padStart(3,'0')+'.json',JSON.stringify({command,args,status:p.status,signal:p.signal,stdout:p.stdout,stderr:p.stderr},null,2)+'\n');assert(!p.error,p.error?.message);if(reject){assert.notEqual(p.status,0,out);assert.match(out,reject);}else assert.equal(p.status,0,out);return out;}
-for(const n of ['memory.ld','placement.cpp','start.cpp'])put(n,block(a,n));const flags=['-mcpu=cortex-m4','-mthumb','-std=c++17','-Os','-ffreestanding','-fno-exceptions','-fno-rtti'];
+put('memory.ld',block(a,'memory.ld'));
+// Fixtures for memory.ld: the post itself traces main.cpp/scale.h, these exercise .dma, .ccmram and a vtable.
+put('placement.cpp',`extern "C" {
+__attribute__((section(".dma"), used, aligned(4))) unsigned char dma_buffer[4096];
+__attribute__((section(".ccmram"), used, aligned(8))) unsigned char cpu_scratch[4096];
+}
+struct Sensor {
+    virtual int read();
+};
+int Sensor::read() { return 42; }
+Sensor sensor;
+extern "C" int read_sensor() { return sensor.read(); }
+`);
+put('start.cpp',`#include <stdint.h>
+extern "C" {
+extern uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
+extern void (*__init_array_start[])(void);
+extern void (*__init_array_end[])(void);
+int read_sensor();
+int counter = 42;
+void Reset_Handler(void) {
+  for (uint32_t *s = &_sidata, *d = &_sdata; d < &_edata;) *d++ = *s++;
+  for (uint32_t *d = &_sbss; d < &_ebss;) *d++ = 0;
+  for (auto* f = __init_array_start; f < __init_array_end; ++f) (*f)();
+  counter += read_sensor();
+  for (;;) {}
+}
+__attribute__((section(".isr_vector"), used)) const void* const vectors[2] = {&_estack, (const void*)Reset_Handler};
+}
+`);const flags=['-mcpu=cortex-m4','-mthumb','-std=c++17','-Os','-ffreestanding','-fno-exceptions','-fno-rtti'];
 function link(ld,out,extra=[],reject){return run('arm-none-eabi-g++',[...flags,...extra,'-nostdlib','-T',ld,'start.cpp','placement.cpp','-lgcc','-Wl,-Map='+out+'.map','-o',out+'.elf'],{reject});}
 link('memory.ld','placement');const headers=run('arm-none-eabi-readelf',['-lW','placement.elf']);assert.match(headers,/0x20000000 0x0800/);const symbols=run('arm-none-eabi-nm',['-S','placement.elf']);assert.match(symbols,/20000008.*dma_buffer/);assert.match(symbols,/10000000.*cpu_scratch/);
 put('small.ld',readFileSync(join(lab,'memory.ld'),'utf8').replace('LENGTH = 128K','LENGTH = 4K'));link('small.ld','overflow',[],/overflow|will not fit/);

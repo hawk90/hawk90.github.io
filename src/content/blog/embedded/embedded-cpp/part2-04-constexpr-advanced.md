@@ -252,7 +252,7 @@ arm-none-eabi-nm -u q16.o
 arm-none-eabi-size -A q16.o
 ```
 
-Arm GNU Toolchain 14.2.Rel1에서 `nm -u`는 아무것도 출력하지 않았습니다. 밖에서 가져올 함수가 없다는 뜻입니다. `.rodata`에는 4 B짜리 기준값 여덟 개, 총 32 B만 남았습니다. 반대로 센서 값을 `float`로 바꿔 `raw_thresholds`와 비교하면 정수 변환, 곱셈, 비교를 대신할 `__aeabi_i2f`, `__aeabi_fmul`, `__aeabi_fcmpge`가 `nm -u`에 나타납니다. 어떤 표가 최종 펌웨어에 남는지는 [링커 스크립트와 맵 파일](/blog/embedded/embedded-cpp/part1-07-linker-scripts)에서 확인합니다.
+Arm GNU Toolchain 14.2.Rel1에서 `nm -u`는 아무것도 출력하지 않았습니다. 밖에서 가져올 함수가 없다는 뜻입니다. `.rodata`에는 4 B짜리 기준값 여덟 개, 총 32 B만 남았습니다. 반대로 센서 값을 `float`로 바꿔 `raw_thresholds`와 비교하면 정수 변환, 곱셈, 비교를 대신할 `__aeabi_i2f`, `__aeabi_fmul`, `__aeabi_fcmpge`가 `nm -u`에 나타납니다. 어떤 표가 최종 펌웨어에 남는지는 [맵 파일](/blog/embedded/embedded-cpp/part1-04-code-size-analysis#누가-불렀는지는-맵-파일로)에서 확인합니다.
 
 ## 핀 번호로 레지스터 마스크 만들기
 
