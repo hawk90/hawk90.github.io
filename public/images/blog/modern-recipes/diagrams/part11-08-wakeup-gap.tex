@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  part/.style={draw=nodebord, fill=white, thick, minimum width=2.6cm, minimum height=1.1cm, align=center},
+  isr/.style={part, draw=absbord, fill=absfill},
+  bad/.style={part, draw=warnbord, fill=warnfill},
+  way/.style={-{Stealth[length=3mm]}, thick},
+  dma/.style={-{Stealth[length=3mm]}, thick, draw=absbord},
+}
+\node[anchor=east] at (-1.7,0) {확인하고 잠들기};
+\node[part] (a1) at (0,0) {완료 확인\\[2pt]아직 아님};
+\node[isr]  (a2) at (3.6,0) {핸들러 실행\\[2pt]완료 = 참};
+\node[bad]  (a3) at (7.2,0) {WFI\\[2pt]깨울 것이 없음};
+\draw[way] (a1) -- (a2); \draw[way] (a2) -- (a3);
+\node[anchor=east] at (-1.7,-3.2) {막고 확인하고 잠들기};
+\node[part] (b1) at (0,-3.2) {막고 확인\\[2pt]아직 아님};
+\node[part] (b2) at (3.6,-3.2) {WFI\\[2pt]바로 깨어남};
+\node[isr]  (b3) at (7.2,-3.2) {풀면 핸들러 실행\\[2pt]완료 = 참};
+\node[part] (b4) at (10.8,-3.2) {다시 확인\\[2pt]끝};
+\draw[way] (b1) -- (b2); \draw[way] (b2) -- (b3); \draw[way] (b3) -- (b4);
+\node (t) at (1.8,-1.6) {DMA 끝};
+\draw[dma] (t) -- (1.8,-0.15);
+\draw[dma] (t) -- (1.8,-3.05);
+\end{tikzpicture}
+\end{document}
