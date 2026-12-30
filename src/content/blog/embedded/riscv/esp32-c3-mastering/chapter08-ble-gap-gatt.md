@@ -2,7 +2,7 @@
 title: "ESP32-C3 BLE 5.0 분석 — GAP·GATT·Coded PHY"
 slug: "embedded/riscv/esp32-c3-mastering/chapter08-ble-gap-gatt"
 date: 2026-05-20T09:08:00
-description: "ESP-IDF v5.4.2의 NimBLE로 ESP32-C3에서 advertising·GATT 서비스·notify·Coded PHY를 구성하고, NimBLE과 Bluedroid의 image 크기, 연결 수 한도, MTU·bond 저장 기본값을 빌드 결과와 Kconfig로 확인합니다."
+description: "ESP32-C3의 값을 휴대폰에 계속 보내는 BLE 코드를 만듭니다. 연결은 되는데 값이 오지 않거나 끊긴 뒤 보이지 않을 때 어느 단계에서 멈췄는지, 기본 설정 중 무엇을 바꿔야 하는지 봅니다."
 series: "ESP32-C3 Mastering"
 seriesOrder: 8
 tags: [ble, bluetooth, gap, gatt, esp32-c3]
@@ -12,37 +12,257 @@ topics: ["embedded", "embedded/riscv"]
 
 ## 한 줄 요약
 
-> **GAP는 "어떻게 만나는가", GATT는 "무엇을 주고받는가"를 다룹니다.** C3의 BLE 5는 Coded PHY와 Extended Advertising을 지원하지만, 기본 설정에서는 연결 3개, bond 비저장, Extended Advertising 꺼짐으로 시작합니다.
+> **BLE는 연결됐다고 값이 가지 않습니다.** 휴대폰이 notify를 구독해야 가고, 끊기면 장치가 advertising을 다시 시작하고 휴대폰이 다시 구독해야 합니다. 이 세 가지는 저절로 되지 않습니다.
 
-C3는 Bluetooth LE만 지원하고 BR/EDR(Classic)은 없습니다(Ch 1). 이 장은 [ESP-IDF v5.4.2](https://github.com/espressif/esp-idf/tree/v5.4.2)에 submodule로 들어 있는 NimBLE host를 기준으로 하고, 전체 host 초기화·sync·event 흐름은 [v5.4.2 `bleprph` 예제](https://github.com/espressif/esp-idf/tree/v5.4.2/examples/bluetooth/nimble/bleprph)를 따릅니다.
+## 어떤 문제를 푸는가
 
-아래 코드 조각 세 개는 `bleprph` 예제 project에 넣어 esp32c3로 빌드를 통과시켰습니다. 실제 휴대폰과의 연결, pairing, RF 거리는 시험하지 않았고, Espressif QEMU도 Bluetooth를 흉내 내지 않습니다.
+ESP32-C3가 배터리 잔량을 휴대폰에 보냅니다. 책상 위에서는 잘 됩니다. 휴대폰을 들고 나갔다 돌아오니 앱에 장치가 보이지 않습니다. 이 문제를 고쳤더니 이번에는 연결은 되는데 숫자가 처음 값에서 바뀌지 않습니다.
 
-## GAP와 GATT — 두 축의 분리
+두 증상 모두 라디오나 거리의 문제가 아닙니다. 끊긴 뒤에 해야 할 일이 빠진 것입니다. 이 장은 값이 끊기지 않는 코드를 만들면서 각 단계가 빠졌을 때의 증상을 봅니다. 그다음 MTU, 저장되지 않는 pairing, Coded PHY처럼 기본 설정 때문에 자주 막히는 곳을 다룹니다.
 
-BLE를 처음 다루면 GAP와 GATT가 섞여 보이지만, 나눠 보면 단순합니다.
+기준은 [ESP-IDF v5.4.2](https://github.com/espressif/esp-idf/tree/v5.4.2)에 들어 있는 NimBLE입니다. 코드는 실제 NimBLE 헤더로 컴파일했고, event 순서는 NimBLE 함수를 흉내 낸 프로그램으로 컴퓨터에서 확인했습니다. 보드와 휴대폰으로는 실행하지 않았습니다.
 
-| 영역 | 다루는 것 | 비유 |
-|------|---------|------|
-| GAP (Generic Access Profile) | advertising, scanning, connection, pairing | 명함을 돌리고 통화를 연결하는 일 |
-| GATT (Generic Attribute Profile) | service, characteristic, descriptor | 연결된 통화에서 오가는 내용 |
+## 값이 휴대폰에 닿기까지
 
-advertise, scan, connect까지가 GAP이고, 연결이 서면 그다음부터 GATT로 데이터가 흐릅니다.
+BLE는 하는 일이 둘로 나뉩니다. GAP(Generic Access Profile)는 서로 찾아 연결하는 일을, GATT(Generic Attribute Profile)는 연결된 뒤 값을 주고받는 일을 맡습니다. 센서처럼 먼저 자기를 알리는 쪽이 peripheral, 찾아서 연결하는 휴대폰이 central입니다.
 
-| GAP role | 설명 | 예 |
-|---------|------|-----|
-| Central | scan하고 연결을 시작 | 스마트폰 |
-| Peripheral | 광고하고 연결을 수락 | 센서, 시계, ESP32-C3 |
-| Broadcaster | 광고만, 연결 없음 | 비콘 |
-| Observer | scan만, 연결 없음 | 비콘 수집기 |
+![휴대폰과 C3 사이의 순서. C3가 advertising, 휴대폰이 연결, notify 구독, C3가 값 전송. 끊긴 뒤에는 C3가 advertising을 다시 시작하고 휴대폰이 다시 연결해 다시 구독한다](/images/blog/esp32-c3/diagrams/ch08-notify-path.svg)
 
-C3 데이터시트 v2.5 4.3.3.2절은 "Multiple connections in simultaneous central and peripheral roles"와 "Simultaneous advertising and scanning"을 지원한다고 적습니다. 다만 동시에 쓸 수 있는 수에는 설정 한도가 있습니다. v5.4.2 C3 controller의 `CONFIG_BT_CTRL_BLE_MAX_ACT`는 연결·scan·sync·advertising을 모두 합친 "BLE maximum activities"이고 기본값 6, 범위 1~10입니다. NimBLE host 쪽 `CONFIG_BT_NIMBLE_MAX_CONNECTIONS`는 C3에서 기본값 3, 범위 1~9입니다.
+위 그림에서 빨간 화살표 둘이 앞의 두 증상입니다.
 
-## BLE 5.0이 가져온 변화
+- **advertising은 연결되면 멈춥니다.** 끊긴 뒤에 다시 시작하는 것은 우리 코드의 몫입니다. 빠지면 휴대폰에 장치가 보이지 않습니다.
+- **구독은 연결마다 새로 합니다.** 휴대폰 앱이 다시 연결한 뒤 구독하지 않으면 값이 오지 않습니다. 이것은 앱의 몫입니다. 뒤에서 볼 bonding을 한 휴대폰이라면 저장된 구독이 되살아납니다.
 
-데이터시트 4.3.3.1절에 따르면 C3의 BLE PHY는 1 Mbps, 2 Mbps, Coded PHY 125 Kbps·500 Kbps입니다. Coded PHY는 같은 bit를 여러 번 부호화해 보내는 방식이라, 시끄러운 방에서 같은 말을 천천히 여러 번 반복하는 것과 비슷합니다. 속도를 내주는 대신 수신 감도를 얻습니다. 데이터시트 Features 절의 수신 감도 "Up to -105 dBm ... (125 Kbps)"가 이 PHY의 값입니다.
+## 전체 코드
 
-PHY 변경 요청은 NimBLE의 `ble_gap_set_prefered_le_phy(conn_handle, tx_phys_mask, rx_phys_mask, phy_opts)`로 합니다. `phy_opts`에는 `BLE_GAP_LE_PHY_CODED_ANY`, `_S2`, `_S8` 중 하나를 줍니다. S8이 125 Kbps, S2가 500 Kbps에 해당합니다.
+GATT에서 값은 characteristic이라는 칸에 들어 있고, 관련된 칸을 묶은 것이 service입니다. 여기서는 표준으로 정해진 Battery Service(`0x180F`)와 그 안의 Battery Level(`0x2A19`)을 씁니다. 이 숫자가 종류를 나타내는 UUID입니다. 표준 UUID를 쓰면 nRF Connect 같은 범용 앱에서 바로 이름을 알아보고 시험할 수 있습니다. 표준에 없는 값이라면 128비트 UUID를 새로 만들고 `BLE_UUID128_DECLARE`로 적습니다. 비어 보인다고 16비트 번호를 골라 쓰면 안 됩니다. 16비트 번호는 표준 단체가 나눠 줍니다.
+
+C3의 Bluetooth는 기본으로 꺼져 있습니다. `sdkconfig.defaults`에 두 줄을 넣습니다.
+
+```text title="sdkconfig.defaults"
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+```
+
+다음은 5초마다 잔량을 보내는 전체 코드입니다. 잔량은 실제로 재지 않고 1씩 줄입니다.
+
+```c title="c3-battery.c"
+#include <assert.h>
+#include <stdint.h>
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs_flash.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "host/ble_hs.h"
+#include "host/util/util.h"
+#include "services/gap/ble_svc_gap.h"
+#include "services/gatt/ble_svc_gatt.h"
+
+static const char *TAG = "battery";
+static uint8_t own_addr_type;
+static uint8_t level = 87;
+static uint16_t level_handle;                 /* filled in when the host starts */
+static volatile uint16_t subscriber = BLE_HS_CONN_HANDLE_NONE;
+
+static int level_read(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
+    return os_mbuf_append(ctxt->om, &level, 1) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+static const struct ble_gatt_svc_def services[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = BLE_UUID16_DECLARE(0x180F),   /* Battery Service */
+        .characteristics = (struct ble_gatt_chr_def[]) {
+            {
+                .uuid = BLE_UUID16_DECLARE(0x2A19),   /* Battery Level */
+                .access_cb = level_read,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+                .val_handle = &level_handle,
+            },
+            {0},
+        },
+    },
+    {0},
+};
+
+static int on_gap_event(struct ble_gap_event *event, void *arg);
+
+static void advertise(void) {
+    static const uint8_t name[] = "C3-Sensor";
+    struct ble_hs_adv_fields fields = {
+        .flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
+        .name = name,
+        .name_len = sizeof(name) - 1,
+        .name_is_complete = 1,
+    };
+    struct ble_gap_adv_params params = {
+        .conn_mode = BLE_GAP_CONN_MODE_UND,
+        .disc_mode = BLE_GAP_DISC_MODE_GEN,
+    };
+    int rc = ble_gap_adv_set_fields(&fields);
+    if (rc == 0) rc = ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &params, on_gap_event, NULL);
+    if (rc != 0) ESP_LOGE(TAG, "advertise failed: %d", rc);
+}
+
+static int on_gap_event(struct ble_gap_event *event, void *arg) {
+    switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT:
+        ESP_LOGI(TAG, "connect: status 0x%x", event->connect.status);
+        if (event->connect.status != 0) advertise();
+        break;
+    case BLE_GAP_EVENT_DISCONNECT:
+        ESP_LOGI(TAG, "disconnect: reason 0x%x", event->disconnect.reason);
+        subscriber = BLE_HS_CONN_HANDLE_NONE;
+        advertise();                          /* advertising stopped when the phone connected */
+        break;
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        if (event->subscribe.attr_handle != level_handle) break;
+        ESP_LOGI(TAG, "subscribe: notify %d", event->subscribe.cur_notify);
+        subscriber = event->subscribe.cur_notify ? event->subscribe.conn_handle
+                                                 : BLE_HS_CONN_HANDLE_NONE;
+        break;
+    case BLE_GAP_EVENT_MTU:
+        ESP_LOGI(TAG, "mtu %d", event->mtu.value);
+        break;
+    }
+    return 0;
+}
+
+int battery_send(uint8_t percent) {
+    uint16_t conn = subscriber;
+    level = percent;                          /* a later read sees it even without a subscriber */
+    if (conn == BLE_HS_CONN_HANDLE_NONE) return 0;
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(&percent, 1);
+    if (om == NULL) return BLE_HS_ENOMEM;
+    return ble_gatts_notify_custom(conn, level_handle, om);   /* always takes om */
+}
+
+static void on_sync(void) {
+    int rc = ble_hs_util_ensure_addr(0);
+    if (rc == 0) rc = ble_hs_id_infer_auto(0, &own_addr_type);
+    if (rc != 0) { ESP_LOGE(TAG, "no address: %d", rc); return; }
+    advertise();
+}
+
+static void host_task(void *arg) {
+    nimble_port_run();                        /* returns only after nimble_port_stop() */
+    nimble_port_freertos_deinit();
+}
+
+void app_main(void) {
+    ESP_ERROR_CHECK(nvs_flash_init());        /* the radio keeps calibration data in NVS */
+    ESP_ERROR_CHECK(nimble_port_init());
+    ble_hs_cfg.sync_cb = on_sync;
+    ble_svc_gap_init();
+    ble_svc_gatt_init();
+    int rc = ble_gatts_count_cfg(services);
+    if (rc == 0) rc = ble_gatts_add_svcs(services);
+    if (rc == 0) rc = ble_svc_gap_device_name_set("C3-Sensor");
+    assert(rc == 0);
+    nimble_port_freertos_init(host_task);
+
+    for (uint8_t percent = 87;; percent = percent ? percent - 1 : 100) {
+        rc = battery_send(percent);
+        if (rc != 0) ESP_LOGW(TAG, "notify failed: %d", rc);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+}
+```
+
+### 동작을 확인하는 순서
+
+휴대폰의 nRF Connect로 확인합니다. `C3-Sensor`에 연결하면 장치 로그에 `connect: status 0x0`이 나와야 합니다. Battery Level의 notify를 켜면 `subscribe: notify 1`이 나오고, 앱의 값이 5초마다 1씩 줄어듭니다. 앱에서 연결을 끊으면 `disconnect:` 줄이 나온 뒤 목록에 `C3-Sensor`가 다시 보여야 합니다. 다시 연결하고 구독해 값이 이어지는지까지 봅니다. 다른 모습이면 끝의 증상표로 갑니다.
+
+### 순서가 중요한 곳
+
+**service는 host를 시작하기 전에 등록합니다.** NimBLE은 무선을 직접 다루는 controller와 그 위의 host로 나뉘고, host는 `nimble_port_freertos_init()`이 만든 태스크에서 돕니다. host가 시작할 때 등록된 service로 표를 만들고 `level_handle`을 채웁니다. advertising이나 연결 중에 `ble_gatts_add_svcs()`를 부르면 `BLE_HS_EBUSY`(15)가 돌아옵니다.
+
+**advertising은 `on_sync`에서 시작합니다.** host와 controller가 맞물린 뒤에 불리는 함수입니다. `app_main()`에서 바로 시작하면 아직 준비되지 않아 실패합니다.
+
+**보낼지는 `subscriber` 하나로 정합니다.** 휴대폰이 구독하면 `BLE_GAP_EVENT_SUBSCRIBE`가 오고, 그때의 연결 번호를 기억합니다. 연결됐다는 `CONNECT` event를 기준으로 삼으면 안 됩니다. NimBLE의 `ble_gatts_notify_custom()`은 상대가 구독했는지 확인하지 않고 보내며 0을 돌려줍니다. 장치의 로그는 정상인데 앱에는 값이 없는 상태가 됩니다.
+
+### 돌려받은 값이 뜻하는 것
+
+`battery_send()`가 0을 돌려줘도 휴대폰이 받았다는 뜻은 아닙니다. 보낼 준비가 끝났다는 뜻입니다. 도착을 확인해야 하는 값이라면 휴대폰이 응답을 돌려주는 indication을 씁니다. 이 응답은 휴대폰의 Bluetooth가 보내므로, 앱이 처리했는지까지 알려면 앱이 직접 답을 써 보내야 합니다.
+
+실패하면 두 값이 자주 나옵니다. 7(`BLE_HS_ENOTCONN`)은 구독을 확인한 직후 연결이 끊긴 경우로, 다음 연결을 기다리면 됩니다. 6(`BLE_HS_ENOMEM`)은 버퍼가 모자란 것입니다. 휴대폰이 가져가는 속도보다 빨리 보내고 있으니 간격을 늘리거나 여러 값을 하나로 묶습니다.
+
+`ble_gatts_notify_custom()`은 성공해도 실패해도 버퍼 `om`을 가져갑니다. 실패했다고 직접 해제하면 두 번 해제하게 됩니다.
+
+## 값이 길어지면: 조용히 잘리는 notify
+
+1바이트는 문제가 없습니다. 여러 센서 값을 24바이트 구조체로 묶어 보내면 휴대폰에는 20바이트만 도착할 수 있습니다. 함수는 이때도 0을 돌려줍니다.
+
+한 번에 보낼 수 있는 크기는 양쪽이 정한 MTU(Maximum Transmission Unit)를 따릅니다. notify는 그중 3바이트를 머리말로 씁니다.
+
+| MTU | 보낼 수 있는 값 |
+|------|------|
+| 23(교환하지 않았을 때) | 20바이트 |
+| 247 | 244바이트 |
+| 256(NimBLE이 제안하는 기본값) | 253바이트 |
+
+256은 C3의 희망일 뿐입니다. 휴대폰이 MTU 교환을 하지 않으면 23이 남습니다. NimBLE은 넘치는 뒷부분을 잘라 내고 보냅니다. 그래서 보내기 전에 직접 비교합니다.
+
+```c title="c3-notify-fits.c"
+#include <stdbool.h>
+#include "host/ble_hs.h"
+
+bool c3_notify_fits(uint16_t conn, size_t length) {
+    uint16_t mtu = ble_att_mtu(conn);         /* 0 when the connection is gone */
+    return mtu > 3 && length <= (size_t)(mtu - 3);
+}
+```
+
+맞지 않으면 휴대폰 앱에서 MTU 교환을 요청하게 합니다. 앱을 고칠 수 없다면 번호를 붙여 나눠 보냅니다. `BLE_GAP_EVENT_MTU`의 로그로 실제 값을 확인할 수 있습니다.
+
+advertising에도 한도가 있습니다. 기본 방식의 데이터는 31바이트이고, 이름이 길면 `ble_gap_adv_set_fields()`가 4(`BLE_HS_EMSGSIZE`)를 돌려줍니다. 이때는 advertising이 시작되지 않아 장치가 보이지 않습니다.
+
+## 아무나 읽지 못하게: pairing과 bonding
+
+pairing은 두 기기가 연결을 암호화할 키를 함께 만드는 과정입니다. 위 코드에는 이 과정이 없어 주변의 누구나 연결해 값을 읽을 수 있습니다. 배터리 잔량이라면 괜찮지만 문을 여는 명령이라면 안 됩니다. 두 가지를 합니다.
+
+먼저 characteristic에 조건을 답니다. `BLE_GATT_CHR_F_READ_ENC`나 `BLE_GATT_CHR_F_WRITE_ENC`를 넣으면 암호화된 연결에서만 접근할 수 있습니다. `ble_hs_cfg`의 `sm_*` 값만 켜고 이 조건을 빼면 pairing하지 않은 휴대폰도 그대로 읽습니다.
+
+**이 조건은 읽기와 쓰기에만 걸립니다.** v5.4.2의 NimBLE은 구독과 notify를 막지 않으므로, pairing하지 않은 휴대폰도 구독하면 값을 받습니다. 보호할 값을 notify로 보낸다면 보내기 전에 `ble_gap_conn_find()`로 연결 정보를 읽어 `sec_state.encrypted`가 1인지 확인합니다.
+
+그다음 pairing 방식을 정합니다. 화면도 버튼도 없는 장치는 Just Works로만 pairing됩니다. 암호화는 되지만, 누군가 중간에서 양쪽을 속이는 공격(MITM, Man-In-The-Middle)은 막지 못합니다. `sm_mitm = 1`을 써도 마찬가지입니다. 중간자를 막아야 하는 제품이라면 여섯 자리 숫자를 보여 주거나 확인할 화면과 버튼, 또는 NFC처럼 키를 따로 전달할 통로가 필요합니다. 그래서 하드웨어를 정하기 전에 결정해야 합니다.
+
+pairing에서 만든 키를 저장해 두는 것이 bonding입니다. `ble_hs_cfg`에서 켜고, 저장소를 연결합니다. `app_main()`에서 `nimble_port_freertos_init()` 전에 부릅니다.
+
+```c title="c3-bonding.c"
+#include "host/ble_hs.h"
+
+void ble_store_config_init(void);             /* not declared in a public header */
+
+void c3_enable_bonding(void) {
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_NO_IO;   /* no display, no buttons: Just Works */
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;   /* full: drop the oldest */
+    ble_store_config_init();
+}
+```
+
+이것만으로는 키가 RAM에만 있습니다. ESP-IDF의 기본값이 그렇습니다. 장치를 껐다 켜면 휴대폰만 옛 키를 갖고 있어 암호화가 실패하고, 사용자가 휴대폰의 Bluetooth 설정에서 장치를 지워야 합니다. 제품에는 다음을 켭니다.
+
+```text
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+```
+
+반대로 휴대폰에서만 장치를 지우면 이번에는 장치에 옛 키가 남습니다. 다시 pairing하려고 하면 `BLE_GAP_EVENT_REPEAT_PAIRING`이 옵니다. `bleprph` 예제는 여기서 옛 bond를 지우고 `BLE_GAP_REPEAT_PAIRING_RETRY`를 돌려줘 다시 pairing합니다. 편하지만 가까이 있는 다른 기기도 새로 pairing할 기회를 얻습니다. 문을 여는 장치라면 버튼을 누른 동안에만 허용하는 식으로 제한합니다.
+
+키는 [Ch 3](/blog/embedded/riscv/esp32-c3-mastering/chapter03-memory-flash)의 NVS 영역에 저장됩니다. 공장 초기화로 NVS를 지우면 bond도 함께 지워지므로, 사용자에게 휴대폰에서도 지우라고 알려 줍니다. NVS에 저장한 키를 flash에서 읽지 못하게 하려면 [Ch 11](/blog/embedded/riscv/esp32-c3-mastering/chapter11-security)의 암호화가 필요합니다.
+
+## 더 멀리 보내기: Coded PHY
+
+PHY(Physical Layer)는 비트를 전파로 보내는 방식입니다. C3는 1 Mbps와 2 Mbps 외에 Coded PHY 500 Kbps와 125 Kbps를 지원합니다. 같은 비트를 여러 번 부호화해 보내므로 느린 대신 약한 신호도 받습니다. C3 데이터시트의 수신 감도 -105 dBm은 125 Kbps의 값입니다.
+
+연결된 뒤에는 이렇게 요청합니다. `S8`이 125 Kbps입니다.
 
 ```c title="c3-ble-phy.c"
 #include "host/ble_hs.h"
@@ -54,178 +274,65 @@ int c3_request_coded_phy(uint16_t connection) {
 }
 ```
 
-반환값 0은 요청을 controller에 넘겼다는 뜻입니다. 상대가 Coded PHY를 지원하지 않으면 PHY는 바뀌지 않으므로, 실제 결과는 `BLE_GAP_EVENT_PHY_UPDATE_COMPLETE` event로 확인합니다.
+0이 돌아와도 요청을 넘겼다는 뜻입니다. 결과는 `BLE_GAP_EVENT_PHY_UPDATE_COMPLETE`의 `status`와 PHY 값으로 확인합니다. 휴대폰이 Coded PHY를 지원하지 않으면 바뀌지 않습니다.
 
-advertising payload 크기도 BLE 5에서 달라졌습니다. legacy advertising의 data는 31 byte이고, Extended Advertising은 여러 PDU를 이어 붙여 더 긴 data를 보냅니다. v5.4.2의 `CONFIG_BT_NIMBLE_EXT_ADV_MAX_SIZE`는 범위 0~1650, Extended Advertising을 켰을 때 기본값 1650입니다. `bleprph` 예제를 기본 설정으로 빌드한 `sdkconfig`에는 `CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=y`와 `# CONFIG_BT_NIMBLE_EXT_ADV is not set`이 함께 찍힙니다. BLE 5 기능이 켜져 있어도 Extended Advertising은 따로 켜야 한다는 뜻입니다.
+이것만으로는 더 먼 곳에서 **찾을** 수 없습니다. 위 코드의 advertising은 Coded PHY를 쓰지 않으므로, 연결하려면 여전히 원래 거리 안에 들어와야 합니다. 처음부터 멀리서 찾게 하려면 Extended Advertising을 켜고 그 PHY로 Coded를 고릅니다.
 
-## NimBLE vs Bluedroid
+```text
+CONFIG_BT_NIMBLE_EXT_ADV=y
+```
 
-ESP-IDF에는 BLE host가 두 개 있습니다. NimBLE은 Apache Mynewt에서 온 BLE 전용 host이고, Bluedroid는 Classic BT까지 다루는 host입니다. C3에서 Bluedroid를 골라도 칩에 BR/EDR이 생기지는 않습니다.
+이 옵션을 켜면 위 코드의 `ble_gap_adv_start()`는 8(`BLE_HS_ENOTSUP`)만 돌려줍니다. `ble_gap_ext_adv_configure()`와 `ble_gap_ext_adv_start()`로 바꿔야 합니다. 받는 휴대폰도 Coded PHY scan을 지원해야 합니다. 지원하지 않는 휴대폰에는 장치가 아예 보이지 않으니, 상대 기기를 고를 수 있는 제품에만 씁니다. 예제는 ESP-IDF의 [`ble_phy`](https://github.com/espressif/esp-idf/tree/v5.4.2/examples/bluetooth/nimble/ble_phy)에 있습니다.
 
-크기 차이는 빌드로 바로 확인됩니다. 비슷한 역할의 두 GATT server 예제를 esp32c3, 기본 설정으로 빌드한 `idf.py size` 결과입니다.
+## NimBLE과 Bluedroid 중에서
+
+ESP-IDF에는 BLE host가 둘 있습니다. C3는 BLE만 지원하므로 특별한 이유가 없으면 NimBLE을 씁니다. Classic Bluetooth까지 다루는 Bluedroid를 골라도 C3에 그 기능이 생기지는 않습니다. 비슷한 예제를 기본 설정으로 빌드한 크기입니다.
 
 | 항목 | NimBLE `bleprph` | Bluedroid `gatt_server` |
 |------|------|------|
-| Flash Code | 436936 byte | 568540 byte |
-| Flash Data | 85584 byte | 124628 byte |
-| DRAM 사용 | 103682 byte | 99286 byte |
-| app `.bin` | 0x963b0 (615344 byte), 1 MiB의 41% 남음 | 0xbd510 (775440 byte), 26% 남음 |
+| app `.bin` | 615344바이트 | 775440바이트 |
+| 1 MB partition에서 남는 비율 | 41% | 26% |
+| 정적 DRAM | 103682바이트 | 99286바이트 |
 
-app `.bin`은 NimBLE 쪽이 160096 byte(약 156 KiB) 작습니다. 두 예제는 서비스 구성과 로그 양이 같지 않으므로 이 차이가 host만의 차이는 아니지만, OTA 슬롯 1 MiB에 Wi-Fi까지 올려야 하는 C3에서는 이 정도 차이가 슬롯 여유를 가릅니다. 정적 DRAM은 Bluedroid 쪽이 4396 byte 적게 나왔습니다. 실행 중 heap 사용량은 이 표에 없고 측정하지 않았습니다.
+두 예제의 service와 로그가 같지 않아 host만의 차이는 아닙니다. 실행 중 heap은 재지 않았습니다. 이미 Bluedroid로 만든 코드가 있고 flash가 남는다면 이 표만 보고 옮길 이유는 없습니다.
 
-## Advertising — 자기를 알리기
+NimBLE이 동시에 유지하는 연결은 C3에서 기본 3개, 최대 9개입니다. 위 코드는 연결되면 advertising을 멈추므로 한 대만 받습니다. 여러 대를 받으려면 `CONNECT`에서도 advertising을 다시 시작하고 `subscriber`를 연결마다 하나씩 둡니다. controller에도 한도(`CONFIG_BT_CTRL_BLE_MAX_ACT`)가 있습니다. 연결, scan, advertising을 합쳐 기본 6개입니다.
 
-host가 controller와 sync된 뒤 advertising을 시작합니다. 아래 helper는 이름과 flag를 넣은 advertising data를 설정하고, 연결 가능·일반 발견 모드로 광고를 시작합니다. address type과 GAP event callback은 caller가 넘깁니다.
+## 증상별로 먼저 볼 곳
 
-```c title="c3-ble-advertise.c"
-#include <string.h>
-#include "host/ble_hs.h"
+| 증상 | 로그 | 원인과 할 일 |
+|------|------|------|
+| 처음부터 보이지 않음 | `advertise failed: 4` | advertising 데이터가 31바이트를 넘음. 이름을 줄임 |
+| 처음부터 보이지 않음 | `advertise failed: 8` | Extended Advertising을 켠 채 옛 함수를 씀 |
+| 처음부터 보이지 않음 | 아무것도 없음 | `on_sync`가 불리지 않음. `ble_hs_cfg.sync_cb`와 `nimble_port_run()` 확인 |
+| 끊긴 뒤 보이지 않음 | `disconnect` 뒤에 끝 | `DISCONNECT`에서 `advertise()`를 부르는지 |
+| 연결되지만 값이 안 옴 | `subscribe: notify 1`이 없음 | 앱이 구독하지 않음. nRF Connect로 구독해 보고, 되면 앱을 고침 |
+| 값이 잘림 | `mtu` 줄이 없거나 23 | MTU 교환을 요청하거나 나눠 보냄 |
+| 장치를 껐다 켠 뒤 암호화된 값을 못 읽음 | 끄기 전에는 정상 | bond가 사라짐. `NVS_PERSIST`를 켜고 휴대폰의 옛 bond를 지움 |
+| 휴대폰에서 장치를 지운 뒤 pairing 실패 | 장치에는 옛 bond가 있음 | `REPEAT_PAIRING`을 처리하는지 |
+| 자주 끊김 | `reason 0x208` | 상대의 신호가 정해진 시간 동안 없음. 거리와 안테나, 전원을 확인 |
+| 휴대폰이 끊음 | `reason 0x213` | 상대가 정상으로 끊음. 앱이나 휴대폰 설정 확인 |
 
-int c3_advertise(uint8_t own_address_type, ble_gap_event_fn *callback, void *context) {
-    if (!callback) return BLE_HS_EINVAL;
-    static const uint8_t name[] = "C3-Sensor";
-    struct ble_hs_adv_fields fields = {0};
-    fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    fields.name = name;
-    fields.name_len = sizeof(name) - 1;
-    fields.name_is_complete = 1;
-    int error = ble_gap_adv_set_fields(&fields);
-    if (error) return error;
-    struct ble_gap_adv_params parameters = {
-        .conn_mode = BLE_GAP_CONN_MODE_UND,
-        .disc_mode = BLE_GAP_DISC_MODE_GEN,
-        .itvl_min = BLE_GAP_ADV_FAST_INTERVAL1_MIN,
-        .itvl_max = BLE_GAP_ADV_FAST_INTERVAL1_MAX,
-    };
-    return ble_gap_adv_start(own_address_type, NULL, BLE_HS_FOREVER,
-                             &parameters, callback, context);
-}
-```
+`0x200`대의 값은 Bluetooth 표준 오류 번호에 `0x200`을 더한 것입니다. `0x208`은 표준 번호 `0x08`입니다. 10진수로 찍은 로그라면 520이 같은 값입니다.
 
-`BLE_HS_ADV_F_BREDR_UNSUP`(0x04)은 "BR/EDR을 지원하지 않는다"는 flag라 C3의 실제 능력과 맞습니다. NimBLE `ble_gap.h`는 `BLE_GAP_ADV_FAST_INTERVAL1_MIN`을 30 ms(high duty 설정이면 5 ms), `_MAX`를 60 ms로 정의하고, `BLE_GAP_ADV_ITVL_MS()`가 ms를 0.625 ms 단위(`BLE_HCI_ADV_ITVL` 625 µs)로 바꿉니다. 30~60 ms 간격은 휴대폰이 빨리 찾는 대신 전류를 더 쓰는 쪽입니다. 연결이 끊긴 뒤 다시 광고할지는 GAP event를 처리하는 쪽이 정합니다.
-
-## GATT 서비스 — 데이터 모델
-
-GATT는 장치 안의 데이터를 service와 characteristic의 표로 보여 줍니다. 아래 예제는 Bluetooth SIG 표준 Battery Service(UUID 0x180F)의 Battery Level characteristic(0x2A19)을 등록하고, 읽기 callback과 notify를 구현합니다.
-
-```c title="c3-battery-gatt.c"
-#include <stdbool.h>
-#include <stdint.h>
-#include "host/ble_hs.h"
-
-static uint8_t battery_level = 87;
-static uint16_t battery_value_handle;
-
-static int battery_read(uint16_t connection, uint16_t attribute,
-                         struct ble_gatt_access_ctxt *context, void *arg) {
-    (void)connection; (void)attribute; (void)arg;
-    if (context->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
-    return os_mbuf_append(context->om, &battery_level, 1) == 0
-        ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
-}
-
-static const struct ble_gatt_svc_def services[] = {
-    {
-        .type = BLE_GATT_SVC_TYPE_PRIMARY,
-        .uuid = BLE_UUID16_DECLARE(0x180f),
-        .characteristics = (struct ble_gatt_chr_def[]) {
-            {
-                .uuid = BLE_UUID16_DECLARE(0x2a19),
-                .access_cb = battery_read,
-                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
-                .val_handle = &battery_value_handle,
-            },
-            {0},
-        },
-    },
-    {0},
-};
-
-int c3_battery_register(void) {
-    int error = ble_gatts_count_cfg(services);
-    return error ? error : ble_gatts_add_svcs(services);
-}
-
-int c3_battery_notify(uint16_t connection, bool subscribed, uint8_t level) {
-    if (connection == BLE_HS_CONN_HANDLE_NONE || !subscribed ||
-        battery_value_handle == 0 || level > 100) return BLE_HS_EINVAL;
-    battery_level = level;
-    struct os_mbuf *packet = ble_hs_mbuf_from_flat(&level, 1);
-    if (!packet) return BLE_HS_ENOMEM;
-    return ble_gatts_notify_custom(connection, battery_value_handle, packet);
-}
-```
-
-`val_handle`은 GATT database가 시작된 뒤 host가 채우는 attribute handle입니다. UUID(0x2A19)와 handle은 다른 값이므로 notify에는 handle을 씁니다. 구독 여부는 `BLE_GAP_EVENT_SUBSCRIBE` event로 peer마다 관리하고, 연결이 끊기면 그 connection handle을 버립니다.
-
-notify buffer는 한번 넘기면 host 소유입니다. v5.4.2 NimBLE의 `ble_gatt.h`는 `ble_gatts_notify_custom()` 설명에 "This function consumes the supplied mbuf regardless of the outcome"이라고 적습니다. 그러니 실패했다고 caller가 `os_mbuf_free_chain()`을 부르면 이중 해제가 됩니다. 반환값 0은 notification을 보낼 준비가 끝났다는 뜻이고, 휴대폰 앱이 값을 받았다는 확인은 아닙니다. 확인이 필요하면 indication을 씁니다.
-
-## 표준 service와 자체 service
-
-자주 쓰는 SIG 표준 service UUID입니다.
-
-| Service | UUID | 비고 |
-|---------|------|------|
-| Generic Access | 0x1800 | 디바이스 이름, appearance |
-| Generic Attribute | 0x1801 | 서비스 변경 통지 |
-| Battery Service | 0x180F | 배터리 잔량 |
-| Device Information | 0x180A | 제조사, 모델, 펌웨어 |
-| Heart Rate | 0x180D | 심박수 |
-| Health Thermometer | 0x1809 | 체온계 |
-| HID over GATT | 0x1812 | 키보드·마우스·게임패드 |
-| Nordic UART (NUS) | 6E400001-... | 시리얼 over BLE (Nordic 정의, SIG 표준 아님) |
-
-표준 UUID를 쓰면 nRF Connect 같은 범용 앱이 service 이름을 보여 주지만, 데이터 형식까지 해석해 주는지는 앱마다 다릅니다. 자체 service는 128-bit UUID를 정하고 데이터 형식을 문서로 남겨야 합니다.
-
-## Pairing과 Bonding
-
-연결 자체는 암호화 없이도 동작합니다. 암호화와 인증이 필요하면 pairing을 하고, 그 결과 key를 저장해 두면 bonding입니다. 어떤 pairing 방식이 쓰일지는 양쪽의 I/O capability가 정합니다(Bluetooth Core Specification Vol 3 Part H).
-
-| 방식 | 필요한 I/O | MITM 보호 |
-|------|---------|------|
-| Just Works | 없음 | 없음 |
-| Passkey Entry | 한쪽 디스플레이, 다른 쪽 키패드 | 있음 |
-| Numeric Comparison | 양쪽 디스플레이 + yes/no 입력 (LE Secure Connections) | 있음 |
-| Out-of-Band (OOB) | NFC 같은 별도 채널 | 별도 채널의 보호에 의존 |
-
-NimBLE에서는 `ble_hs_cfg`의 `sm_io_cap`, `sm_bonding`, `sm_mitm`, `sm_sc`로 이를 설정합니다. `ble_hs.h` 주석에 따르면 `sm_mitm`은 Pairing Request/Response에 MITM 요구 flag를 세우는 비트입니다. `sm_sc`를 켜면 상대도 지원할 때 LE Secure Connections를 쓰고, 아니면 legacy pairing으로 내려갑니다. 화면도 버튼도 없는 장치(`BLE_HS_IO_NO_INPUT_OUTPUT`)에서 `sm_mitm = 1`을 세워도 MITM 보호는 생기지 않습니다. NimBLE의 `ble_sm_sc.c`(`ble_sm_sc_io_action()`)는 양쪽 I/O capability 표에서 방식을 고르는데, NoInputNoOutput이면 Just Works로 pairing을 끝내고 key는 unauthenticated로 남습니다.
-
-bond 저장은 기본으로 꺼져 있습니다. v5.4.2의 `CONFIG_BT_NIMBLE_NVS_PERSIST`("Persist the BLE Bonding keys in NVS")는 기본값 n이고, `bleprph` 예제의 `sdkconfig`에도 `# CONFIG_BT_NIMBLE_NVS_PERSIST is not set`으로 남습니다. 이 상태에서는 재부팅하면 bond가 사라져 휴대폰이 다시 pairing해야 합니다. 켜면 NimBLE의 `ble_store_nvs.c`가 NVS namespace `"nimble_bond"`에 key를 씁니다. Ch 3의 NVS partition을 지우면 bond도 함께 지워진다는 뜻입니다.
-
-## Wi-Fi와 BLE 동시 운영
-
-C3는 Wi-Fi와 BLE가 안테나와 RF를 함께 씁니다. 데이터시트 Features 절은 "Internal co-existence mechanism between Wi-Fi and Bluetooth to share the same antenna"라고 적고, ESP-IDF v5.4.2에서는 `CONFIG_ESP_COEX_SW_COEXIST_ENABLE`("Software controls WiFi/Bluetooth coexistence")은 Wi-Fi와 BT를 함께 켜면 기본값이 y입니다. 어느 쪽이 얼마만큼 시간을 받는지는 workload에 따라 달라지고, 이 장에서는 측정하지 않았습니다.
-
-## MTU와 notify payload
-
-ATT의 Handle Value Notification은 opcode 1 byte와 attribute handle 2 byte 뒤에 값을 싣습니다. 그래서 한 notification의 최대 payload는 `ATT_MTU - 3`입니다([Bluetooth Core 5.4 ATT](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-54/out/en/host/attribute-protocol--att-.html)).
-
-| ATT_MTU | notify payload 최대 |
-|------|------|
-| 23 (BLE 기본) | 20 byte |
-| 247 | 244 byte |
-| 256 (NimBLE 기본 preferred) | 253 byte |
-
-v5.4.2의 `CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU` 기본값은 256이고, `ble_att_set_preferred_mtu()`로 바꿀 수 있습니다. preferred는 희망값일 뿐이라 실제 값은 상대와의 MTU exchange로 정해지며, 연결 뒤 `ble_att_mtu(conn_handle)`로 읽습니다. 휴대폰이 MTU exchange를 하지 않으면 23이 그대로 남고, 이때 21 byte 이상을 notify하면 잘립니다.
+Wi-Fi를 함께 쓰면 두 무선이 안테나 하나를 나눠 쓰므로 간격이 불규칙해질 수 있습니다. 끊김이 Wi-Fi 전송과 겹치는지 먼저 봅니다. [Ch 7](/blog/embedded/riscv/esp32-c3-mastering/chapter07-wifi-stack)의 전송을 잠시 멈춰 비교하면 됩니다.
 
 ## 정리
 
-- GAP는 advertising·연결·pairing을, GATT는 service·characteristic을 다룹니다.
-- C3의 BLE PHY는 1M, 2M, Coded(125/500 Kbps)이고, PHY 변경은 요청 뒤 `PHY_UPDATE_COMPLETE` event로 확인합니다.
-- 기본 설정은 controller activity 6, NimBLE 연결 3, Extended Advertising 꺼짐, bond NVS 저장 꺼짐입니다.
-- 같은 역할의 예제에서 NimBLE의 app `.bin`은 Bluedroid보다 약 156 KiB 작았습니다.
-- `ble_gatts_notify_custom()`은 성공·실패와 무관하게 mbuf를 가져갑니다.
-- notify payload는 `ATT_MTU - 3`이고, 실제 MTU는 연결 뒤 `ble_att_mtu()`로 읽습니다.
+- 값을 보내는 조건은 연결이 아니라 구독입니다. `SUBSCRIBE` event로 판단합니다.
+- 끊기면 advertising을 다시 시작합니다. 휴대폰 앱은 다시 구독해야 합니다.
+- notify가 0을 돌려줘도 잘렸을 수 있습니다. 긴 값은 `ble_att_mtu()`와 비교합니다.
+- 제품이라면 bond 저장을 켜고, 보호할 characteristic에 암호화 조건을 답니다. notify는 보내기 전에 암호화를 직접 확인합니다.
+- Coded PHY로 연결 거리를 늘려도 찾는 거리는 그대로입니다. Extended Advertising이 함께 필요합니다.
 
 ## 다음 편
 
-[Ch 9: ESP-IDF — 빌드 시스템과 컴포넌트 구조](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build)에서는 무선 코드를 어떻게 빌드해서 칩에 올리는지를 다룹니다. idf.py CLI, CMake 컴포넌트, Kconfig, Component Manager까지 한 번에 풉니다.
+[Ch 9: ESP-IDF — 빌드 시스템과 컴포넌트 구조](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build)에서는 이 장에서 쓴 `sdkconfig.defaults`가 빌드에서 어떻게 처리되는지 봅니다.
 
 ## 관련 항목
 
-- [Ch 7: WiFi 4 스택 — Station·SoftAP·Mesh 구성](/blog/embedded/riscv/esp32-c3-mastering/chapter07-wifi-stack) — 라디오 공유 상대
-- [Ch 9: ESP-IDF — 빌드 시스템과 컴포넌트 구조](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build)
-- [Ch 12: 전력 관리 — Modem·Light·Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management) — sleep mode와 측정 조건
-- [원문 — Apache NimBLE Tutorials](https://mynewt.apache.org/latest/tutorials/ble/ble.html)
-- [원문 — ESP-IDF NimBLE Examples](https://github.com/espressif/esp-idf/tree/v5.4.2/examples/bluetooth/nimble)
-- [원문 — Bluetooth Core 5.0 Specification](https://www.bluetooth.com/specifications/specs/core-specification-5-0/)
+- [Ch 7: WiFi 4 스택](/blog/embedded/riscv/esp32-c3-mastering/chapter07-wifi-stack) — 끊긴 연결을 다시 잇는 같은 문제를 Wi-Fi에서 푸는 법
+- [Ch 12: 전력 관리](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management) — 무선을 켜 둔 채 전류를 줄일 때 고르는 sleep
+- [ESP-IDF v5.4.2 `bleprph` 예제](https://github.com/espressif/esp-idf/tree/v5.4.2/examples/bluetooth/nimble/bleprph) — pairing까지 들어 있는 peripheral
+- [Apache NimBLE Tutorials](https://mynewt.apache.org/latest/tutorials/ble/ble.html)
+- [ESP32-C3 데이터시트](https://www.espressif.com/sites/default/files/documentation/esp32-c3_datasheet_en.pdf) — 지원하는 PHY와 수신 감도
