@@ -22,13 +22,13 @@ topics: ["embedded", "embedded/hardware"]
 
 ![도구마다 닿는 곳이 다르다. lspci -F는 저장된 파일, aer_dev_와 aer_inject는 커널, lspci와 setpci와 pcimem은 커널을 지나 장치의 레지스터, protocol analyzer는 link 위의 신호와 패킷에 닿는다](/images/blog/hardware/pcie/diagrams/ch15-where-values-come-from.svg)
 
-그림의 `aer_dev_`는 커널이 장치마다 처리한 오류를 세어 두는 sysfs 파일들의 앞부분입니다. `/sys/bus/pci/devices/<장치>/aer_dev_fatal` 같은 이름이고, 장치의 레지스터가 아니라 커널이 센 값입니다. 실제 출력은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
+그림의 `aer_dev_`는 커널이 장치마다 처리한 오류를 세어 두는 sysfs 파일들의 앞부분입니다. `/sys/bus/pci/devices/<장치>/aer_dev_nonfatal` 같은 이름이고, 장치의 레지스터가 아니라 커널이 센 값입니다. 카드가 보낸 치명적 오류는 카드의 `aer_dev_fatal`이 아니라 root port의 `aer_rootport_total_err_fatal`에서 셉니다. 실제 출력은 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
 
 파일을 읽는 실험은 pciutils 3.13.0을 macOS에서 빌드해 했습니다. 카드에 오류를 넣은 로그는 시리즈 VM(QEMU 11.1.3 virt, Debian 13, 커널 6.12)에서 얻었습니다. 커널 소스는 Linux v6.12입니다.
 
 ## 고객에게 무엇을 달라고 하나
 
-`lspci -vv`의 결과를 붙여 달라고 하기 쉽습니다. 사람이 읽기에는 좋지만, 고객의 `lspci`가 모르는 항목은 거기서 사라집니다. 원본 바이트를 받으면 내 컴퓨터의 최신 `lspci`로 몇 번이든 다시 해석할 수 있습니다. 고객에게는 이 한 줄을 부탁합니다.
+`lspci -vv`의 결과를 붙여 달라고 하기 쉽습니다. 사람이 읽기에는 좋지만, 고객의 `lspci`가 모르는 항목은 거기서 사라집니다. 원본 바이트를 받으면 내 컴퓨터의 최신 `lspci`로 몇 번이든 다시 해석할 수 있습니다. 고객에게는 이 한 줄을 부탁합니다. 카드가 어느 port 아래에 있는지 보여 주는 `lspci -tv`의 결과와, 그 위 port들의 파일도 같은 방법으로 함께 받습니다. 오류가 커널까지 올라오는 길의 설정은 위쪽 port에 있기 때문입니다.
 
 ```bash
 sudo lspci -s 03:00.0 -xxxx > nic.txt
@@ -68,7 +68,7 @@ lspci -F nic.txt -vv | grep -A2 'UESta:'
 			PoisonTLPBlocked- DMWrReqBlocked- IDECheck- MisIDETLP- PCRC_CHECK- TLPXlatBlocked-
 ```
 
-`UESta`의 `+`는 카드가 기록한 오류입니다. 형식이 잘못된 패킷(`MalfTLP`)과 요청을 중간에 끊은 기록(`CmpltAbrt`)이 있습니다. `UESta`는 세 줄이라 첫 줄만 보면 둘째 줄의 `UnsupReq` 같은 오류를 놓칩니다. `DevCtl`의 `-` 넷과 `Control`의 `SERR-`가 함께 보이면 카드가 오류를 위로 알리도록 허락받지 못한 것입니다. 치명적인 오류와 그렇지 않은 오류는 둘 중 하나만 켜져도 알립니다. 고객이 "커널 로그는 깨끗하다"고 한 것과 맞습니다. 이유는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
+`UESta`의 `+`는 카드가 기록한 오류입니다. 형식이 잘못된 패킷(`MalfTLP`)과 요청을 중간에 끊은 기록(`CmpltAbrt`)이 있습니다. `UESta`는 세 줄이라 첫 줄만 보면 둘째 줄의 `UnsupReq` 같은 오류를 놓칩니다. `DevCtl`의 `-` 넷과 `Control`의 `SERR-`가 함께 보이면 카드가 오류를 위로 알리도록 허락받지 못한 것입니다. 치명적인 오류(`FatalErr`)와 치명적이지 않은 오류(`NonFatalErr`)는 허락하는 자리가 둘입니다. `DevCtl`의 해당 비트나 `SERR` 가운데 하나만 켜져 있어도 알립니다. 여기서는 둘 다 꺼져 있습니다. 고객이 "커널 로그는 깨끗하다"고 한 것과 맞습니다. 이유는 [Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)에 있습니다.
 
 파일로는 알 수 없는 것도 있습니다. 두 오류가 언제 생겼는지, 지금도 생기는지는 모릅니다. 비트는 누가 지울 때까지 남기 때문입니다. 그래서 고객에게 지우고 다시 확인하는 절차([Ch 16](/blog/embedded/hardware/pcie/chapter16-troubleshooting#남은-기록은-언제-생긴-것인지-말해-주지-않습니다))를 부탁하고, 두 번째 파일을 받습니다.
 
@@ -85,9 +85,9 @@ setpci -A dump -O dump.name=nic.txt -s 03:00.0 CAP_EXP+8.w ECAP_AER+4.l
 
 `-A dump`를 빠뜨리면 내 컴퓨터의 `03:00.0`을 읽습니다. 파일에는 쓸 수 없고, 쓰려고 하면 `Writing to dump files is not supported.`로 거절합니다.
 
-### 해석이 맞는지 시험하기
+### 파일을 바꿔도 장치는 그대로입니다
 
-`lspci -F`가 파일만 본다는 것은 바이트를 바꿔 보면 분명합니다. VM의 NVMe를 저장한 파일에서 Device Control 두 바이트만 `10 28`(0x2810)로 바꿨습니다.
+`lspci -F`가 파일만 본다는 것은 바이트를 바꿔 보면 분명합니다. VM의 NVMe를 저장한 파일에서 Device Control 두 바이트만 `10 28`(0x2810)로 바꿨습니다. 이 장치의 PCI Express capability는 0x80에서 시작하고 Device Control은 거기서 8바이트 뒤인 0x88입니다. 그래서 `80:` 줄의 아홉째와 열째 바이트입니다. 낮은 바이트가 먼저 오므로 0x2810은 `10 28`로 적힙니다.
 
 ```text
 80: 10 60 02 00 20 80 00 10 00 00 04 00 00 00 00 00
@@ -215,12 +215,12 @@ config 공간의 레지스터는 `setpci`로 다룹니다. 이름, capability �
 |------|------|
 | 이름으로 읽기 | `setpci -s 02:00.0 HEADER_TYPE` |
 | capability에서 센 위치 읽기 | `setpci -s 00:03.0 CAP_EXP+10.w` |
-| 일부 비트만 바꾸기 | `setpci -s 03:00.0 COMMAND=0100:0100` |
+| 일부 비트만 바꾸기(장치에 씀) | `setpci -s 03:00.0 COMMAND=0100:0100`. 비트 8인 `SERR`만 켬 |
 | 쓰지 않고 미리 보기 | 위 명령에 `-vD`를 추가 |
 
 장치가 쓰기를 무시해도 오류가 나지 않습니다. 쓴 뒤에는 다시 읽습니다. 옆의 오류 기록까지 지우는 실수와 되돌리는 방법은 [Ch 18](/blog/embedded/hardware/pcie/chapter18-register-maps#고쳐-쓰기-전에)에서 실제 명령으로 다룹니다.
 
-BAR(Base Address Register)가 가리키는 메모리 구간에 있는 카드 고유의 레지스터는 `pcimem` 같은 도구로 봅니다. sysfs의 `resource0` 파일을 메모리에 연결해 읽고 씁니다([`sysfs-pci.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/PCI/sysfs-pci.rst)). 드라이버가 아직 없는 새 카드에서 첫 레지스터를 읽을 때 유용합니다. 쓰기 전에 네 가지를 봅니다.
+BAR(Base Address Register)가 가리키는 메모리 구간에 있는 카드 고유의 레지스터는 `pcimem` 같은 도구로 봅니다. `sudo ./pcimem /sys/bus/pci/devices/0000:03:00.0/resource0 0x0 w`는 BAR 0의 첫 4바이트를 읽습니다([pcimem README](https://github.com/billfarrow/pcimem)). 이 도구는 sysfs의 `resource0` 파일을 메모리에 연결해 읽고 씁니다([`sysfs-pci.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/PCI/sysfs-pci.rst)). 드라이버가 아직 없는 새 카드에서 첫 레지스터를 읽을 때 유용합니다. 쓰기 전에 네 가지를 봅니다.
 
 - **드라이버가 붙어 있지 않은 카드에서만 합니다.** 드라이버와 동시에 만지면 서로의 상태를 망가뜨립니다.
 - **메모리 접근이 켜져 있어야 합니다.** 드라이버가 없으면 꺼져 있는 일이 많습니다. `lspci -vv`의 `Control:`에 `Mem-`가 보이면 읽은 값이 모두 `ffffffff`입니다.
