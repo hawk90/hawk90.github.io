@@ -47,22 +47,80 @@ if (chapter === '01') {
   assert.match(run('cmake', ['--build', 'ninja']), /AUTORECONFIGURED/);
 }
 if (chapter === '03') {
-  configure('build');
-  run('cmake', ['--build', 'build', '--verbose']);
-  assert.equal(run(join(work, 'build/calc'), []).trim(), 'sum=5');
-  write('CMakeLists.txt', original.replace('PUBLIC include', 'PRIVATE include'));
+  const ring = readFileSync(join(work, 'libs/ring/CMakeLists.txt'), 'utf8');
+  const header = readFileSync(join(work, 'libs/ring/include/ring/ring.h'), 'utf8');
+  const mainSource = readFileSync(join(work, 'src/main.cpp'), 'utf8');
+  const sizes = (dir, library, app) => assert.equal(run(join(work, dir, 'station'), []).trim(), `library: ${library} bytes\napp:     ${app} bytes`);
+  const withKeyword = (keyword) => ring.replace('PRIVATE RING_CAPACITY', `${keyword} RING_CAPACITY`);
+  const properties = '\nget_target_property(own  ring COMPILE_DEFINITIONS)\nget_target_property(pass ring INTERFACE_COMPILE_DEFINITIONS)\nmessage(STATUS "own: ${own} / passed on: ${pass}")\n';
+  write('CMakeLists.txt', original + properties);
+  assert.match(configure('build'), /-- own: RING_CAPACITY=32 \/ passed on: pass-NOTFOUND/);
+  const compile = run('cmake', ['--build', 'build', '--verbose']).split('\n');
+  assert.match(compile.find((line) => line.endsWith('ring.cpp')), /-DRING_CAPACITY=32 .*-std=gnu\+\+17 .*-Wall -Wextra/);
+  const appLine = compile.find((line) => line.endsWith('main.cpp'));
+  assert.match(appLine, /libs\/ring\/include .*-std=gnu\+\+17/);
+  assert.doesNotMatch(appLine, /RING_CAPACITY|-Wall/);
+  sizes('build', 132, 36);
+  write('libs/ring/CMakeLists.txt', withKeyword('PUBLIC'));
+  assert.match(configure('public'), /-- own: RING_CAPACITY=32 \/ passed on: RING_CAPACITY=32/);
+  run('cmake', ['--build', 'public']);
+  sizes('public', 132, 132);
+  write('CMakeLists.txt', original);
+  write('libs/ring/CMakeLists.txt', withKeyword('INTERFACE'));
+  configure('interface');
+  run('cmake', ['--build', 'interface']);
+  sizes('interface', 36, 132);
+  write('libs/ring/CMakeLists.txt', ring.replace('PUBLIC include', 'PRIVATE include'));
   configure('private-header');
-  run('cmake', ['--build', 'private-header'], { fail: /calc.hpp.*(not found|No such file)/ });
-  write('CMakeLists.txt', original.replace('INTERFACE CALC_CONSUMER', 'PRIVATE CALC_CONSUMER'));
-  configure('private-macro');
-  run('cmake', ['--build', 'private-macro'], { fail: /must not receive CALC_CONSUMER|must receive CALC_CONSUMER/ });
-  const plain = original.replace('calc PRIVATE Calculator::calclib', 'calc Calculator::calclib');
-  write('CMakeLists.txt', plain);
-  configure('plain');
-  run('cmake', ['--build', 'plain']);
-  assert.equal(run(join(work, 'plain/calc'), []).trim(), 'sum=5');
-  write('CMakeLists.txt', plain + '\ntarget_link_libraries(calc PRIVATE Calculator::calclib)\n');
-  run('cmake', ['-S', '.', '-B', 'mixed', '-G', 'Ninja'], { fail: /plain signature.*already been used|all-plain or all-keyword/s });
+  run('cmake', ['--build', 'private-header'], { fail: /ring\/ring\.h.*(not found|No such file)/ });
+  // With #error instead of a default, the original PRIVATE mistake no longer builds.
+  const guard = source.match(/^```cpp\n(#ifndef RING_CAPACITY\n#error[\s\S]*?#endif\n)```/m)[1];
+  write('libs/ring/CMakeLists.txt', ring);
+  write('libs/ring/include/ring/ring.h', header.replace(/#ifndef RING_CAPACITY[\s\S]*?#endif\n/, guard));
+  configure('guard');
+  run('cmake', ['--build', 'guard', '--', '-k', '0'], { fail: /FAILED:.*main\.cpp[\s\S]*RING_CAPACITY must come from the ring target/ });
+  write('libs/ring/include/ring/ring.h', header);
+  // Three levels: what main.cpp receives and what the link line holds.
+  write('libs/ring/CMakeLists.txt', withKeyword('PUBLIC').replace(' STATIC', ''));
+  write('libs/sensor/include/sensor/sensor.h', 'void sensor_poll();\n');
+  write('libs/sensor/src/sensor.cpp', '#include <ring/ring.h>\n#include <sensor/sensor.h>\nvoid sensor_poll() { Ring r{}; ring_push(r, 1); }\n');
+  write('src/main.cpp', '#include <sensor/sensor.h>\nint main() { sensor_poll(); }\n');
+  write('CMakeLists.txt', original.replace('add_subdirectory(libs/ring)', 'add_subdirectory(libs/ring)\nadd_subdirectory(libs/sensor)').replace('Station::ring', 'sensor'));
+  for (const keyword of ['PRIVATE', 'PUBLIC']) for (const shared of ['OFF', 'ON']) {
+    write('libs/sensor/CMakeLists.txt', `add_library(sensor src/sensor.cpp)\ntarget_include_directories(sensor PUBLIC include)\ntarget_link_libraries(sensor ${keyword} ring)\n`);
+    const dir = `chain-${keyword}-${shared}`;
+    configure(dir, [`-DBUILD_SHARED_LIBS=${shared}`]);
+    const lines = run('cmake', ['--build', dir, '--verbose']).split('\n');
+    assert.equal(/RING_CAPACITY=32.*libs\/ring\/include/.test(lines.find((line) => line.endsWith('main.cpp'))), keyword === 'PUBLIC');
+    assert.equal(/libring\./.test(lines.find((line) => / -o station /.test(line))), keyword === 'PUBLIC' || shared === 'OFF');
+  }
+  // Without the option, the cached choice stays.
+  configure('chain-PUBLIC-ON');
+  assert.match(run('cmake', ['--build', 'chain-PUBLIC-ON', '--verbose', '--clean-first']), /-o libs\/ring\/libring\.(dylib|so)/);
+  // Static cycles link twice, shared cycles stop.
+  write('libs/ring/CMakeLists.txt', withKeyword('PUBLIC').replace(' STATIC', '') + 'target_link_libraries(ring PRIVATE sensor)\n');
+  configure('cycle', ['-DBUILD_SHARED_LIBS=OFF']);
+  assert.match(run('cmake', ['--build', 'cycle', '--verbose']), /(libs\/\w+\/lib(ring|sensor)\.a\s+){4}/);
+  run('cmake', ['-S', '.', '-B', 'cycle-shared', '-G', 'Ninja', '-DBUILD_SHARED_LIBS=ON'], { fail: /strongly connected component/ });
+  // Names and signatures.
+  write('libs/ring/CMakeLists.txt', ring);
+  write('src/main.cpp', mainSource);
+  write('CMakeLists.txt', original.replace('Station::ring', 'Station::rnig'));
+  run('cmake', ['-S', '.', '-B', 'typo-alias', '-G', 'Ninja'], { fail: /Station::rnig\s+but the target was not found/ });
+  write('src/main.cpp', 'int main() {}\n');
+  write('CMakeLists.txt', original.replace('Station::ring', 'rnig'));
+  configure('typo-plain');
+  run('cmake', ['--build', 'typo-plain'], { fail: /rnig.*not found|cannot find -lrnig/ });
+  write('CMakeLists.txt', original.replace('PRIVATE Station::ring', 'ring') + 'target_link_libraries(station PRIVATE ring)\n');
+  run('cmake', ['-S', '.', '-B', 'mixed', '-G', 'Ninja'], { fail: /plain signature.*already been used/s });
+  // $<TARGET_OBJECTS> carries objects only.
+  write('CMakeLists.txt', 'cmake_minimum_required(VERSION 3.25)\nproject(objects LANGUAGES CXX)\nadd_library(common OBJECT src/main.cpp)\ntarget_compile_definitions(common PUBLIC FROM_COMMON)\nadd_executable(linked empty.cpp)\ntarget_link_libraries(linked PRIVATE common)\nadd_executable(listed other.cpp $<TARGET_OBJECTS:common>)\n');
+  write('empty.cpp', '\n');
+  write('other.cpp', '\n');
+  configure('objects');
+  const objects = run('cmake', ['--build', 'objects', '--verbose']).split('\n');
+  assert.match(objects.find((line) => line.endsWith('empty.cpp')), /FROM_COMMON/);
+  assert.doesNotMatch(objects.find((line) => line.endsWith('other.cpp')), /FROM_COMMON/);
 }
 if (chapter === '04') {
   configure('build', ['-DENABLE_FEATURE_Y=OFF', '-DBACKEND=cpu']);
