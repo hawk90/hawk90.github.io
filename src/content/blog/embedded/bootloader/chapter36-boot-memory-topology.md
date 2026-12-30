@@ -2,7 +2,7 @@
 title: "부트 시 메모리 토폴로지 — Firmware 정보와 Linux NUMA·Tier·Zone의 경계"
 slug: "embedded/bootloader/chapter36-boot-memory-topology"
 date: 2026-06-19T09:03:00
-description: "SRAT·HMAT·SLIT·CEDT가 기술하는 정보와 Linux의 NUMA node·memory tier·RAM online·zone 정책을 구분하고, 주소 충돌과 발견 단계별 진단을 살펴봅니다."
+description: "느린 메모리를 단 서버에서 커널이 두 노드를 똑같이 취급하는 이유를 SRAT·SLIT·HMAT에서 찾습니다. HMAT 값으로 memory tier 번호를 계산하고, HMAT가 있어도 층이 나뉘지 않는 네 가지 경우를 스크립트로 재현합니다."
 series: "Bootloader Internals"
 seriesOrder: 36
 tags: [embedded, bootloader, memory-topology, srat, hmat, numa, cxl-mem, tiered-memory]
@@ -12,52 +12,42 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-이번 NUMA 실험에서 중심이 되는 펌웨어 입력은 ACPI 테이블 세 개입니다. SRAT는 "어느 주소가 어느 proximity domain인가", SLIT는 "domain 사이 상대 거리", HMAT는 "initiator에서 target까지의 latency·bandwidth"입니다. Linux는 이것을 NUMA node, `distance`, memory tier로 바꿉니다. QEMU로 두 node를 만들어 보면, SLIT 거리 40만으로는 두 node가 같은 tier에 남습니다. HMAT에 300 ns·5 GiB/s를 넣어야 메모리 전용 node가 tier4에서 tier54로 떨어지고 demotion 대상이 됩니다. zone은 주소·DMA 도달 범위와 커널 정책으로 정해집니다. 이 게스트의 ACPI DIMM 추가 경로는 memory hotplug 드라이버가 없어 진행되지 않았습니다.
+> **메모리가 느리다는 사실은 펌웨어가 HMAT라는 표로 알려 줘야 커널이 압니다.** 거리만 적은 SLIT로는 부족합니다. HMAT가 없거나 값이 어긋나면 커널은 느린 메모리를 DRAM과 같은 층에 두고, 안 쓰는 페이지를 내려보내지 않습니다.
 
-[Ch 34](/blog/embedded/bootloader/chapter34-pcie-enumeration)·[Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)에서는 CXL window가 node 1이 되고도 0 kB로 남는 것까지 봤습니다. 이 장은 CXL을 빼고, 펌웨어 테이블 하나하나가 커널의 어느 결정으로 이어지는지 확인합니다.
+## 어떤 문제를 푸는가
 
-## 실험 환경
-
-| 항목 | 값 |
-| --- | --- |
-| QEMU | 11.1.3, `-M virt,gic-version=3,hmat=on -cpu max -smp 4 -m 4g,maxmem=8g,slots=4` |
-| NUMA | node 0: CPU 0–3 + 2 GiB, node 1: 메모리 전용 2 GiB (`-numa node,...,initiator=0`) |
-| SLIT | `-numa dist,src=0,dst=1,val=40` |
-| HMAT | initiator 0 → node 0: 100 ns, 20 GiB/s / → node 1: 300 ns, 5 GiB/s (`-numa hmat-lb`) |
-| 비교 부팅 | 같은 구성에서 `hmat=on`과 `hmat-lb`·`initiator`만 제거 |
-| 펌웨어·게스트 | `edk2-aarch64-code.fd`, Debian 13 arm64, 커널 `6.12.116+deb13-arm64` |
-
-HMAT의 숫자는 측정값이 아니라 QEMU 옵션으로 넣은 값입니다. 실제 플랫폼에서도 사정은 같아서, Linux v6.12 `Documentation/admin-guide/mm/numaperf.rst`는 이 값이 "correspond to the rated latency and bandwidth for the platform"이라고 적습니다. 펌웨어가 정한 정격값이고 애플리케이션의 실측이 아닙니다.
-
-추가 재검증은 Debian `6.12.118+deb13-arm64`에서 수행했습니다. HMAT 유무에 따른 tier4/tier54·SLIT 거리40·zone의 페이지 수를 다시 확인했고, 두 구성 모두 QEMU에 1 GiB DIMM을 추가한 뒤에도 guest memory block 수가 32개로 유지됐습니다. 아래의 `6.12.116` 로그와 새 실행 버전은 구분합니다.
-
-## 펌웨어가 넘긴 테이블
+DRAM 2 GB와 느린 확장 메모리 2 GB를 단 보드가 있습니다. 자주 쓰는 데이터는 DRAM에 두고, 안 쓰는 페이지는 느린 쪽으로 내려보내고 싶습니다. 리눅스에는 그런 기능(demotion)이 있어서 켰습니다. 그런데 DRAM이 모자라도 느린 쪽으로 내려가는 페이지가 없습니다. 부팅 로그에는 내려보낼 곳이 없다고 나옵니다.
 
 ```text
-# ls /sys/firmware/acpi/tables/
-APIC  DBG2  DSDT  FACP	GTDT  HMAT  IORT  MCFG	PPTT  SLIT  SPCR  SRAT	data  dynamic
+[    1.478049] Demotion targets for Node 0: null
+[    1.478178] Demotion targets for Node 1: null
 ```
 
-부팅 초기 로그에 세 테이블의 해석이 나옵니다.
+펌웨어는 두 노드의 거리를 40으로 제대로 적었습니다. 자기 자신이 10이므로 네 배 멀다는 뜻입니다. 그런데도 커널은 두 노드를 같은 층(`memory_tier4`)에 넣었습니다. **펌웨어의 어느 표가 빠졌고, 그 표를 넣은 뒤에도 안 되면 무엇을 봐야 할까요?**
+
+기준은 Linux v6.12입니다. 부팅 결과는 QEMU 11.1.3의 arm64 게스트(Debian 13, 커널 6.12.116)에서 얻었습니다. QEMU에서는 메모리가 실제로 느려지지 않습니다. 여기서 보는 것은 속도가 아니라 **커널이 표를 읽고 내린 결정**입니다.
+
+## 표마다 정하는 것이 다릅니다
+
+CPU마다 가까운 메모리와 먼 메모리가 있는 구조를 NUMA(Non-Uniform Memory Access)라고 합니다. 커널은 메모리를 노드라는 묶음으로 나누는데, 어느 주소가 어느 묶음인지, 얼마나 먼지를 직접 재지 않습니다. 펌웨어가 ACPI 표로 넘긴 것을 믿습니다.
+
+![펌웨어가 적은 SRAT는 노드 번호로, SLIT는 노드의 순서와 다음에 빌릴 노드로, HMAT는 memory tier와 페이지를 내려보낼 노드로 이어진다. SLIT는 내려보낼 후보가 여럿일 때만 쓰이고, demotion_enabled를 켜야 실제로 이동한다](/images/blog/bootloader/diagrams/chapter36-tables-to-decisions.svg)
+
+| 표 | 적힌 것 | 이 보드의 값 |
+|---|---|---|
+| SRAT(System Resource Affinity Table) | 주소 범위와 CPU가 속한 노드 | 노드 0: CPU 4개와 2 GB. 노드 1: 메모리 2 GB만 |
+| SLIT(System Locality Information Table) | 노드 사이의 상대 거리 | 10과 40 |
+| HMAT(Heterogeneous Memory Attribute Table) | 지연(ns)과 대역폭 | 노드 0: 100 ns, 20 GB/s. 노드 1: 300 ns, 5 GB/s |
+
+앞에서 본 증상은 HMAT가 빠진 경우입니다. SLIT의 40은 메모리가 모자랄 때 어느 노드에서 먼저 빌릴지에 쓰입니다. 부팅 로그의 `Fallback order for Node 0: 0 1`이 그 순서입니다. 층(memory tier)을 나누는 코드는 SLIT를 보지 않습니다. 다만 층이 이미 나뉜 뒤 내려보낼 노드가 여럿이면 그중 가까운 쪽을 고를 때 거리를 씁니다([`establish_demotion_targets()`](https://github.com/torvalds/linux/blob/v6.12/mm/memory-tiers.c#L414)).
+
+SRAT가 적는 번호는 proximity domain이라고 부르며, 커널이 이것을 노드 번호로 바꿉니다. 이 글의 예에서는 두 번호가 같지만 늘 그렇지는 않습니다. [Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)에서는 SRAT에 없는 CXL 주소 범위에 커널이 새 번호를 붙였습니다.
+
+## HMAT를 넣고 다시 부팅하면
+
+같은 게스트에 HMAT만 더했습니다. 부팅 로그에서 커널이 읽은 값을 먼저 봅니다.
 
 ```text
-[    0.000000] ACPI: SRAT 0x00000000BCB43198 0000F0 (v03 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.000000] ACPI: SLIT 0x00000000BCB43A18 000030 (v01 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.000000] ACPI: HMAT 0x00000000BCB43718 0000D8 (v02 BOCHS  BXPC     00000001 BXPC 00000001)
-[    0.000000] ACPI: SRAT: Node 0 PXM 0 [mem 0x40000000-0xbfffffff]
-[    0.000000] ACPI: SRAT: Node 1 PXM 1 [mem 0xc0000000-0x13fffffff]
-[    0.000000] ACPI: SRAT: Node 1 PXM 1 [mem 0x140000000-0x33fffffff] hotplug
-[    0.000000] NUMA: Initialized distance table, cnt=2
-...
-[    0.000000] ACPI: NUMA: SRAT: PXM 0 -> MPIDR 0x0 -> Node 0
-[    0.000000] ACPI: NUMA: SRAT: PXM 0 -> MPIDR 0x1 -> Node 0
-[    0.000000] ACPI: NUMA: SRAT: PXM 0 -> MPIDR 0x2 -> Node 0
-[    0.000000] ACPI: NUMA: SRAT: PXM 0 -> MPIDR 0x3 -> Node 0
-[    0.000000] Fallback order for Node 0: 0 1 
-[    0.000000] Fallback order for Node 1: 1 0 
-...
-[    0.824863] acpi/hmat: Memory Flags:0001 Processor Domain:0 Memory Domain:0
-[    0.825263] acpi/hmat: Memory Flags:0001 Processor Domain:0 Memory Domain:1
 [    0.825589] acpi/hmat: Locality: Flags:00 Type:Access Latency Initiator Domains:1 Target Domains:2 Base:100000
 [    0.826041] acpi/hmat:   Initiator-Target[0-0]:100 nsec
 [    0.826319] acpi/hmat:   Initiator-Target[0-1]:300 nsec
@@ -69,206 +59,362 @@ APIC  DBG2  DSDT  FACP	GTDT  HMAT  IORT  MCFG	PPTT  SLIT  SPCR  SRAT	data  dynam
 [    2.497901] Demotion targets for Node 1: null
 ```
 
-아래에서 이 로그를 테이블별로 나눠 읽습니다.
+`Initiator`는 메모리를 읽는 쪽(CPU가 있는 노드), `Target`은 읽히는 메모리입니다. 층은 이렇게 바뀌었습니다.
 
-## SRAT — 주소와 CPU를 node에 묶는다
+| | HMAT 없음 | HMAT 있음 |
+|---|---|---|
+| 거리 | 10, 40 | 10, 40 |
+| 노드 0의 층 | `memory_tier4` | `memory_tier4` |
+| 노드 1의 층 | `memory_tier4` | `memory_tier54` |
+| 노드 0에서 내려보낼 곳 | 없음 | 노드 1 |
 
-SRAT의 Memory Affinity는 주소 범위를, GICC Affinity는 CPU(MPIDR)를 proximity domain(PXM)에 묶습니다. 커널은 PXM을 Linux node 번호로 바꿉니다. 이 구성에서는 PXM 0 → node 0, PXM 1 → node 1로 같지만, 번호가 같다는 보장은 없습니다. [Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)에서는 SRAT에 없는 CFMWS 범위에 커널이 새 PXM을 만들어 node 1을 붙였습니다.
+숫자가 작을수록 빠른 층입니다. 이제 내려보낼 곳이 정해졌습니다. 그래도 아직 페이지가 움직이지는 않습니다. `/sys/kernel/mm/numa/demotion_enabled`의 기본값이 `false`이기 때문입니다. 켠 뒤에 실제로 옮겨졌는지 세는 방법은 [Tiered Memory 진단](/blog/tools/debugging/memory/chapter07-tiered-memory-diagnostics)에서 다룹니다.
 
-결과는 sysfs의 node 상태에 그대로 나옵니다.
+커널이 해석한 값은 노드마다 `/sys/devices/system/node/node1/access0/initiators/` 아래의 `read_latency`와 `read_bandwidth`에도 나옵니다. 이 값은 측정값이 아니라 [플랫폼의 정격값](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/mm/numaperf.rst)입니다. 펌웨어가 잘못 적으면 커널은 틀린 값을 그대로 믿습니다.
+
+### 54는 어디서 나온 숫자인가
+
+커널은 CPU와 메모리를 함께 가진 노드를 DRAM으로 보고 거리 576을 줍니다. 다른 노드는 [DRAM보다 몇 배 느린지](https://github.com/torvalds/linux/blob/v6.12/mm/memory-tiers.c#L785-L811)를 곱합니다. 지연에는 비례하고 대역폭에는 반비례합니다.
+
+| 노드 | 계산 | 추상 거리(abstract distance) | 128로 나눈 층 번호 |
+|---|---|---|---|
+| 0 | 기준 | 576 | 4 |
+| 1 | 576 × (300 / 100) × (20480 / 5120) | 6912 | 54 |
+
+계산이 부팅 결과와 맞습니다. 층 하나의 폭이 128이므로 DRAM의 층은 512부터 639까지입니다. **DRAM보다 11%쯤(640 ÷ 576) 넘게 느려야 다른 층이 됩니다.** 4나 54는 정해진 이름이 아니라 계산 결과라서, 값이 달라지면 번호도 달라집니다. 스크립트에서 "tier 1은 CXL"처럼 고정해 두지 않습니다.
+
+## HMAT가 있는데도 나뉘지 않을 때
+
+표를 넣었는데 증상이 그대로인 경우가 더 어렵습니다. 표를 읽어 커널과 같은 계산을 하는 `hmattier.py`를 만들고, 일부러 어긋난 표를 넣어 보았습니다. 스크립트는 글 끝에 있습니다. 먼저 방금 부팅한 게스트와 같은 값의 표입니다.
+
+```bash
+python3 mktables.py                      # make the sample tables
+python3 hmattier.py guest/srat.bin guest/hmat.bin
+```
 
 ```text
-# cat /sys/devices/system/node/online /sys/devices/system/node/has_cpu /sys/devices/system/node/has_memory
-0-1
-0
-0-1
-node0 distance: 10 40 cpulist=0-3
-Node 0 MemTotal:        2023332 kB
-node1 distance: 40 10 cpulist=
-Node 1 MemTotal:        1987852 kB
+node 0: 100 ns, 20480 MB/s, distance 576, memory_tier4
+node 1: 300 ns, 5120 MB/s, distance 6912, memory_tier54, no CPU
+demotion: [0] -> [1]
 ```
 
-node 1은 CPU 없이 메모리만 있는 node입니다. 세 번째 SRAT 줄의 `hotplug` 범위 0x140000000–0x33fffffff는 8 GiB입니다. QEMU v11.1.0 `hw/arm/virt.c`는 device memory 크기를 `maxram_size - ram_size + ram_slots * GiB`, 즉 (8 − 4) + 4 × 1 = 8 GiB로 잡고 RAM 바로 뒤에 둡니다. `hw/arm/virt-acpi-build.c`의 `build_srat()`는 이 영역 전체를 마지막 node(`num_nodes - 1`), 즉 node 1의 hotplug 가능 범위로 SRAT에 적습니다. 이 범위가 실제로 쓰이는지는 뒤의 hotplug 절에서 봅니다.
+실제 부팅에서 본 4와 54, 노드 0에서 1로 내려가는 방향이 그대로 나옵니다. 이제 어긋난 표 네 개를 봅니다.
 
-## SLIT — 거리는 fallback 순서에 쓰인다
-
-SLIT의 40은 `distance` 파일에 그대로 나옵니다(자기 자신은 10). 커널은 이 거리로 page 할당의 fallback 순서를 정합니다. node 0은 0 → 1, node 1은 1 → 0입니다.
-
-SLIT가 하지 *않는* 일도 비교 부팅으로 확인했습니다. HMAT만 빼고 같은 SLIT로 부팅하면 이렇게 됩니다.
+**1. 차이가 작습니다.** 지연이 110 ns이고 대역폭은 DRAM과 같습니다.
 
 ```text
-# ls /sys/firmware/acpi/tables/
-APIC  DBG2  DSDT  FACP	GTDT  IORT  MCFG  PPTT	SLIT  SPCR  SRAT	data	dynamic
-[    1.478049] Demotion targets for Node 0: null
-[    1.478178] Demotion targets for Node 1: null
-/sys/devices/virtual/memory_tiering/memory_tier4 nodelist=0-1
-40 10
+node 0: 100 ns, 20480 MB/s, distance 576, memory_tier4
+node 1: 110 ns, 20480 MB/s, distance 633, memory_tier4, no CPU
+demotion: no target
 ```
 
-거리는 여전히 40이지만 두 node가 모두 `memory_tier4`에 있고 demotion 대상도 없습니다. Linux 6.12에서 memory tier를 나누는 것은 SLIT가 아니라 성능 정보입니다.
+633은 639보다 작아 같은 층입니다. 표도 커널도 정상입니다. 이 정도 차이라면 페이지를 옮기는 비용이 더 클 수 있으므로, 층을 억지로 나누기 전에 실제 지연을 잽니다.
 
-## HMAT — 성능 정보가 tier를 만든다
-
-HMAT가 있는 부팅에서는 node마다 `access0`·`access1` 디렉터리가 생기고, 값은 HMAT 로그와 같습니다.
+**2. 값 하나가 비었습니다.** 대역폭 칸에 `0xFFFF`가 들어 있습니다. v6.12는 `0`과 `0xFFFF`를 모두 쓸 수 없는 값으로 봅니다.
 
 ```text
-/sys/devices/system/node/node0/access0/initiators/read_bandwidth=20480
-/sys/devices/system/node/node0/access0/initiators/read_latency=100
-/sys/devices/system/node/node1/access0/initiators/read_bandwidth=5120
-/sys/devices/system/node/node1/access0/initiators/read_latency=300
+node 0: 100 ns, 20480 MB/s, distance 576, memory_tier4
+node 1: 300 ns, 0 MB/s, distance 576, memory_tier4, no CPU  <- incomplete values, treated as DRAM
+demotion: no target
 ```
 
-(write 값은 read와 같고, `access1`도 같은 값이라 생략)
+지연이 300 ns로 제대로 적혀 있어도, 대역폭이 없으면 커널은 계산하지 않고 DRAM의 값을 씁니다. 경고도 남기지 않습니다. `dmesg`의 `Initiator-Target` 줄에 `0 MB/s`가 보이면 이 경우입니다.
 
-`numaperf.rst`에 따르면 access class 0은 target에 가장 성능이 좋은 initiator와의 관계이고, access class 1은 같은 형식에 CPU initiator만 넣은 것입니다. 이 구성은 initiator가 CPU node 0 하나라서 두 class가 같습니다. 단위는 bandwidth가 MiB/s, latency가 ns입니다. QEMU에 넣은 `20G`가 20480으로 나옵니다.
-
-memory tier는 이렇게 나뉘었습니다.
+**3. 단위를 틀렸습니다.** HMAT 개정 2의 지연 단위는 피코초(ps)인데 펌웨어가 나노초의 숫자 100과 300을 그대로 적었습니다.
 
 ```text
-/sys/devices/virtual/memory_tiering/memory_tier4 nodelist=0
-/sys/devices/virtual/memory_tiering/memory_tier54 nodelist=1
+node 0: 1 ns, 20480 MB/s, distance 576, memory_tier4
+node 1: 1 ns, 20480 MB/s, distance 576, memory_tier4, no CPU
+demotion: no target
 ```
 
-tier 번호는 Linux v6.12 `mm/memory-tiers.c`의 계산 그대로입니다. 먼저 메모리와 CPU를 함께 가진 node가 기본 DRAM이 됩니다(`default_dram_nodes`는 `N_MEMORY`와 `N_CPU`의 교집합). `drivers/acpi/numa/hmat.c`의 `hmat_set_default_dram_perf()`가 node 0의 HMAT 값을 기준 성능으로 등록합니다. 다른 node의 abstract distance는 `mt_perf_to_adistance()`가 기준 대비 latency에 비례하고 bandwidth에 반비례하도록 계산합니다.
+100 ps와 300 ps가 모두 1 ns로 올림되어 지연의 차이가 사라졌습니다. 이 표본은 대역폭도 두 노드가 같아서 층이 하나가 됐습니다. 노드 1의 대역폭이 처음의 보드처럼 5 GB/s라면 층은 나뉘지만 번호가 54가 아니라 18(576 × 4 ÷ 128)입니다. 층이 나뉘었다고 단위가 맞는 것은 아닙니다. 부팅 로그에 `1 nsec`가 나오면 단위를 의심합니다. 단위는 표의 `Base` 값(ps)과 곱해집니다. 앞의 정상 로그에서는 `Base`가 100000이고 칸의 값이 1과 3이었습니다.
 
-```c
-	*adist = MEMTIER_ADISTANCE_DRAM *
-		(perf->read_latency + perf->write_latency) /
-		(default_dram_perf.read_latency + default_dram_perf.write_latency) *
-		(default_dram_perf.read_bandwidth + default_dram_perf.write_bandwidth) /
-		(perf->read_bandwidth + perf->write_bandwidth);
-```
-
-`include/linux/memory-tiers.h`에서 `MEMTIER_CHUNK_BITS`는 7이고 `MEMTIER_ADISTANCE_DRAM`은 4 × 128 + 64 = 576입니다. tier id는 abstract distance를 7비트 오른쪽으로 민 값입니다.
-
-| node | abstract distance | tier id |
-| --- | --- | --- |
-| 0 (기본 DRAM) | 576 | 576 >> 7 = 4 |
-| 1 | 576 × 600 / 200 × 40960 / 10240 = 6912 | 6912 >> 7 = 54 |
-
-계산 결과가 sysfs의 `memory_tier4`·`memory_tier54`와 같습니다. tier가 둘로 나뉘자 부팅 로그에 "Demotion targets for Node 0: preferred: 1"이 나옵니다. 내려보낼 후보가 정해졌다는 뜻이며, 이것만으로 실제 reclaim이 page를 옮겼다는 뜻은 아닙니다. 이 게스트의 `/sys/kernel/mm/numa/demotion_enabled`는 `false`였습니다. 펌웨어가 HMAT를 넘겨도 demotion을 켜는 것은 운영 정책입니다. tier 번호 4와 54는 계산 결과일 뿐 "DRAM = 0, CXL = 1" 같은 고정 라벨이 아닙니다. 같은 커널에서도 HMAT 값이 달라지면 번호가 바뀝니다.
-
-## Zone은 주소·DMA 범위·커널 정책으로 정해진다
-
-같은 부팅의 zone 범위입니다.
+**4. DRAM끼리 다릅니다.** CPU 소켓이 둘이고 느린 메모리가 노드 2인 서버입니다. 소켓 0의 DRAM은 100 ns, 소켓 1은 115 ns로 적혔습니다.
 
 ```text
-[    0.000000] Zone ranges:
-[    0.000000]   DMA      [mem 0x0000000040000000-0x00000000ffffffff]
-[    0.000000]   DMA32    empty
-[    0.000000]   Normal   [mem 0x0000000100000000-0x000000013fffffff]
-[    0.000000]   Device   empty
-[    0.000000] Movable zone start for each node
-[    0.000000] Initmem setup node 0 [mem 0x0000000040000000-0x00000000bfffffff]
-[    0.000000] Initmem setup node 1 [mem 0x00000000c0000000-0x000000013fffffff]
+HMAT is not used for tiers: DRAM node 1 differs from the first one by more than 10 %
+node 0: 100 ns, 20480 MB/s, distance 576, memory_tier4
+node 1: 115 ns, 20480 MB/s, distance 576, memory_tier4
+node 2: 300 ns, 5120 MB/s, distance 576, memory_tier4, no CPU
+demotion: no target
 ```
 
-이 구성에서 arm64의 ZONE_DMA는 4 GiB 아래 전체입니다. 그래서 node 0의 2 GiB는 전부 DMA zone이고, 0xc0000000에서 시작하는 node 1은 DMA 1 GiB와 Normal 1 GiB로 나뉩니다. `/proc/zoneinfo`의 `present` 값이 그렇습니다(4 KiB page 기준).
+**노드 2의 값은 멀쩡한데 노드 1 때문에 전체가 꺼졌습니다.** 커널은 CPU가 있는 노드의 DRAM이 모두 같은 성능(차이 10% 이내)이라고 가정합니다. 하나라도 벗어나면 [이 계산을 아예 쓰지 않습니다](https://github.com/torvalds/linux/blob/v6.12/mm/memory-tiers.c#L752-L779). 이때는 로그를 남깁니다. `dmesg | grep 'performance of DRAM node'`로 찾습니다. 소켓 1을 100 ns로 고친 `two-sockets`에서는 층이 다시 나뉩니다.
 
 ```text
-Node 0, zone      DMA
-        present  524288
-Node 0, zone   Normal
-        present  0
-Node 1, zone      DMA
-        present  262144
-Node 1, zone   Normal
-        present  262144
-Node 1, zone  Movable
-        present  0
+node 0: 100 ns, 20480 MB/s, distance 576, memory_tier4
+node 1: 100 ns, 20480 MB/s, distance 576, memory_tier4
+node 2: 300 ns, 5120 MB/s, distance 6912, memory_tier54, no CPU
+demotion: [0, 1] -> [2]
 ```
 
-(DMA32·Device zone과 `managed` 줄 생략)
+`mt_set_default_dram_perf()`와 `mt_perf_to_adistance()`, 값을 변환하는 `hmat_normalize()`를 v6.12 소스에서 그대로 떼어 PC에서 컴파일해도 여섯 경우의 거리와 층 번호가 모두 같았습니다. 4번은 실제 커널로도 확인했습니다. QEMU 11.2.0의 arm64 게스트(커널 6.12.123)에 같은 값의 표를 넣어 부팅하니, 소켓 1이 115 ns일 때는 `the performance of DRAM node 1 mismatches`가 찍히고 세 노드가 한 층에 들어갔습니다. 100 ns로 고치자 노드 0과 1은 `memory_tier4`, 노드 2는 `memory_tier54`로 갈렸습니다. 1~3번의 표로는 부팅해 보지 않았습니다.
 
-node 1이 느린 tier라는 사실은 zone에 반영되지 않습니다. 이 SRAT·SLIT·HMAT가 특정 페이지의 zone 이름을 직접 지정하지는 않으며, 여기서는 ZONE_MOVABLE도 비어 있습니다. 그렇다고 zone이 모든 펌웨어 정보와 무관한 것은 아닙니다. arm64 v6.12 `zone_sizes_init()`은 ACPI IORT와 DT의 DMA 도달 범위를 읽어 DMA 경계를 제한합니다. 이 구성의 4 GiB 경계도 해당 커널 설정과 플랫폼 범위에서 나온 결과입니다. ZONE_MOVABLE은 부팅 인자나 memory online 정책으로 커널이 정합니다.
+### 내 서버의 표를 읽으려면
 
-## SRAT의 hotplug 범위는 드라이버가 있어야 쓰인다
+ACPI로 부팅한 리눅스라면 표를 복사해 같은 스크립트에 넣습니다. HMAT 파일이 없으면 그것이 답입니다.
 
-새로 online되는 메모리 block의 zone 정책을 보려고 hotplug를 시도했습니다. 먼저 커널 설정과 기본 정책을 확인합니다.
-
-```text
-online
-8000000
-32
-...
-CONFIG_MEMORY_HOTPLUG=y
-...
-CONFIG_MHP_DEFAULT_ONLINE_TYPE_ONLINE_AUTO=y
-...
-CONFIG_MEMORY_HOTREMOVE=y
+```bash
+sudo cat /sys/firmware/acpi/tables/SRAT > srat.bin
+sudo cat /sys/firmware/acpi/tables/HMAT > hmat.bin
+python3 hmattier.py srat.bin hmat.bin
 ```
 
-(관련 없는 CONFIG 줄 생략)
+스크립트는 부팅할 때의 표만 봅니다. 출력의 번호는 proximity domain이라 커널의 노드 번호와 다를 수 있고, 켜져 있지 않은 노드도 나옵니다. 결과가 sysfs와 다르면 sysfs가 맞습니다.
 
-첫 줄은 `auto_online_blocks`, 둘째 줄은 block 크기 0x8000000(128 MiB), 셋째 줄은 `memory` 디렉터리 수입니다. 기본 메모리 4 GiB는 128 MiB block 32개입니다. `auto_online_blocks`를 `online_movable`로 바꾼 뒤 QEMU monitor에서 1 GiB DIMM을 node 1에 꽂았습니다.
+## CXL 메모리는 길이 하나 더 있습니다
 
-```text
-(qemu) info memory-devices
-Memory device [dimm]: "dimm0"
-  addr: 0x140000000
-  slot: 0
-  node: 1
-  size: 1073741824
-  memdev: /objects/hp0
-  hotplugged: true
-  hotpluggable: true
-```
+CXL 카드의 메모리는 부팅이 끝난 뒤 드라이버가 붙이기도 합니다. 이런 노드는 펌웨어가 HMAT에 적어 두지 못했을 수 있습니다. v6.12에서는 다음 순서로 정해집니다.
 
-QEMU는 SRAT hotplug 범위의 시작 0x140000000에 DIMM을 놓았습니다. 그런데 게스트에서는 아무 일도 일어나지 않았습니다. 2초 뒤에도 `free -m`의 total(3917 MiB)과 node 1의 `MemTotal`(1987852 kB)이 꽂기 전과 같았습니다. 별도 부팅에서 5초를 기다린 뒤에도 memory block은 32개였고, `/proc/iomem`의 마지막 System RAM은 `c0000000-13fffffff`, `free -m` total은 3917 MiB였습니다. ACPI 장치 목록에는 메모리 장치 `PNP0C80:00`–`03` 4개가 있지만, 이 장치를 처리할 드라이버가 Debian 커널에 없습니다.
+1. CXL 드라이버가 카드가 알려 준 성능으로 [같은 식을 계산합니다](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/core/region.c#L2421-L2444). 기준이 되는 DRAM의 값은 여전히 HMAT에서 옵니다.
+2. 계산할 수 없으면 이 메모리를 등록하는 `kmem` 드라이버가 [DRAM의 다섯 배](https://github.com/torvalds/linux/blob/v6.12/drivers/dax/kmem.c#L19-L24)인 2880을 씁니다. 층 번호는 2880 ÷ 128 = 22입니다.
+
+그래서 `memory_tier22`가 보이면 성능을 읽어서가 아니라 기본값으로 나뉜 것입니다. DRAM과 다른 층이 되므로 내려보낼 곳은 정해집니다. 다만 느린 메모리가 두 종류라면 서로 구별되지 않습니다. 펌웨어가 CXL 메모리를 부팅 때부터 일반 메모리로 넘긴 경우는 이 길이 아니라 앞에서 본 SRAT와 HMAT의 길을 따릅니다. 어느 쪽인지는 [Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)의 방법으로 구별합니다.
+
+## 이 표들이 정하지 않는 것
+
+**zone은 속도와 관계가 없습니다.** zone은 주소에 따라 메모리를 나눈 것으로, 주소를 32비트까지만 다루는 장치에 줄 메모리를 따로 챙기려고 있습니다. 같은 게스트의 경계는 4 GB였습니다.
+
+| 노드 | 주소 | zone |
+|---|---|---|
+| 0 | `0x40000000`부터 2 GB | 모두 DMA |
+| 1 | `0xc0000000`부터 1 GB | DMA |
+| 1 | `0x100000000`부터 1 GB | Normal |
+
+느린 노드 1의 절반이 DMA zone에 있습니다. 페이지가 DMA zone에 있다고 빠르거나 특별한 메모리로 보지 않습니다. 경계는 `dmesg`의 `Zone ranges`에 나옵니다.
+
+**SRAT의 hotplug 표시는 약속일 뿐입니다.** SRAT에는 나중에 메모리를 꽂을 주소 범위도 적을 수 있습니다. 게스트의 SRAT에도 8 GB가 적혀 있었습니다. 그런데 QEMU에서 1 GB DIMM(메모리 모듈)을 꽂고 5초를 기다려도 `free`의 값이 바뀌지 않았습니다. Debian 13의 arm64 커널에 알림을 받을 드라이버가 없기 때문입니다.
 
 ```text
 # CONFIG_ACPI_HOTPLUG_MEMORY is not set
 ```
 
-Linux v6.12 `drivers/acpi/Kconfig`의 도움말은 이 드라이버가 "fields notifications on ACPI memory devices (PNP0C80)"라고 설명합니다. 드라이버가 없으면 펌웨어가 보낸 hotplug 알림을 받을 곳이 없습니다. SRAT가 hotplug 범위를 기술하고 QEMU가 DIMM을 꽂아도, 그 메모리는 커널 설정 하나 때문에 쓰이지 않습니다. 이 결과는 Debian 13 arm64 커널의 설정이고, 다른 배포판이나 아키텍처 설정은 따로 확인해야 합니다.
+꽂은 메모리가 보이지 않으면 펌웨어보다 먼저 `/boot/config-$(uname -r)`에서 이 줄을 봅니다. 다른 배포판이나 x86 커널은 설정이 다를 수 있습니다.
 
-## 결정 주체 정리
+## 느린 메모리가 DRAM처럼 쓰일 때 보는 순서
 
-| 결정 | 입력 | 커널에서 정하는 곳 | 이 실험의 결과 |
-| --- | --- | --- | --- |
-| 주소·CPU → node | SRAT | `drivers/acpi/numa/srat.c` (CFMWS는 `acpi_parse_cfmws`) | node 0(CPU+2 GiB), node 1(메모리 전용) |
-| 할당 fallback 순서 | SLIT | `mm/page_alloc.c`의 `build_zonelists`·`find_next_best_node` | 0→1, 1→0 |
-| memory tier·demotion 대상 | HMAT | `hmat.c` → `memory-tiers.c` | HMAT 있음: tier4/tier54, 대상 0→1. 없음: 둘 다 tier4 |
-| demotion 실행 | 운영 정책 | `demotion_enabled` | `false` |
-| zone | 주소, 부팅 인자, online 정책 | arm64 zone 경계, memory hotplug | node 1 = DMA 1 GiB + Normal 1 GiB, Movable 0 |
-| 메모리 추가 | SRAT hotplug 범위 + ACPI 알림 | `ACPI_HOTPLUG_MEMORY` 드라이버 | 드라이버 없음, 1 GiB DIMM 무시 |
+위에서부터 보고, 처음으로 "아니요"가 나온 줄에서 멈춥니다.
 
-## 증상별로 나누어 보기
+| 확인 | 명령 | 아니라면 |
+|---|---|---|
+| 노드가 있고 용량이 0이 아닌가 | `numactl -H` | 노드가 없으면 SRAT. 용량이 0이면 CXL region을 만들었는지([Ch 35](/blog/embedded/bootloader/chapter35-uefi-cxl-init)) |
+| 층이 둘 이상인가 | `grep . /sys/devices/virtual/memory_tiering/*/nodelist` | 아래의 HMAT 확인으로 |
+| HMAT가 있는가 | `ls /sys/firmware/acpi/tables/HMAT` | 펌웨어에 HMAT를 요청. 거리(SLIT)를 키워도 소용없음 |
+| 값이 0이나 1이 아닌가 | `dmesg \| grep Initiator-Target` | 빈칸 또는 단위 오류 |
+| DRAM끼리 10% 안에서 같은가 | `dmesg \| grep 'performance of DRAM node'` | 줄이 나오면 다른 것. 펌웨어의 값을 맞춤 |
+| DRAM보다 11% 넘게 느린가 | `hmattier.py`의 `distance` | 정상. 나눌 만큼 느리지 않음 |
+| demotion을 켰는가 | `cat /sys/kernel/mm/numa/demotion_enabled` | `echo 1`로 켬 |
 
-| 관찰 | 이 실험에서의 예 | 다음 확인 |
-| --- | --- | --- |
-| 느린 메모리가 기본 tier에 섞임 | HMAT 없는 비교 부팅 | `/sys/firmware/acpi/tables/HMAT` 존재, `access0` 디렉터리, 커널 HMAT 로그 |
-| SLIT 거리는 큰데 demotion이 없음 | 같은 비교 부팅 | memory tier 목록, "Demotion targets" 로그 |
-| tier 번호가 예상과 다름 | tier54 | HMAT 값과 기본 DRAM node의 성능, `mt_perf_to_adistance` 계산 |
-| 메모리 전용 node의 page가 DMA zone에 있음 | node 1 | 아키텍처의 zone 경계(`Zone ranges` 로그) |
-| 꽂은 메모리가 보이지 않음 | 1 GiB DIMM | `CONFIG_ACPI_HOTPLUG_MEMORY`, `PNP0C80` 장치, memory block 수 |
-| node는 있는데 MemTotal 0 | Ch 35의 CXL node 1 | region commit·dax·online |
+층이 이미 둘 이상이면 가운데의 HMAT 네 줄은 건너뛰고 마지막 줄을 봅니다.
 
 ## 정리
 
-- SRAT는 주소와 CPU를 node에 묶습니다. 메모리 전용 node도 생기며, PXM과 node 번호가 같다는 보장은 없습니다.
-- SLIT 거리는 `distance`와 fallback 순서에 쓰입니다. Linux 6.12에서 memory tier를 나누지는 않습니다.
-- HMAT의 정격 latency·bandwidth가 abstract distance가 되고, 그 값을 7비트 민 것이 tier 번호입니다. 300 ns·5 GiB/s node는 tier54, demotion 대상이 됐습니다. 실제 demotion은 `demotion_enabled`가 켜져야 일어납니다.
-- zone은 주소·DMA 도달 범위·부팅 및 online 정책으로 정해집니다. 이 게스트에서는 느린 node도 4 GiB 아래 부분은 DMA zone입니다.
-- 이 ACPI DIMM 동적 추가 경로에서는 SRAT 범위와 QEMU 장치가 있어도 `ACPI_HOTPLUG_MEMORY`가 없어 새 메모리가 online되지 않았습니다.
+- SRAT는 소속, SLIT는 거리, HMAT는 성능을 적습니다. memory tier는 HMAT의 성능으로 나뉩니다.
+- 거리가 40이어도 HMAT가 없으면 두 노드가 같은 층이었습니다. HMAT를 넣자 `memory_tier54`로 갈라졌습니다.
+- HMAT가 있어도 값이 비거나 DRAM끼리 10% 넘게 다르면 층이 나뉘지 않습니다. 지연의 단위가 틀리면 대역폭의 차이만 남아, 층이 나뉘지 않거나 엉뚱한 번호가 됩니다. 마지막 경우는 다른 노드의 값이 원인입니다.
+- 표는 내려보낼 곳까지만 정합니다. 실제로 옮기는 것은 `demotion_enabled`를 켠 다음입니다.
 
 ## 다음 편
 
-[Ch 37: UEFI Secure Boot 인증서 만료](/blog/embedded/bootloader/chapter37-secureboot-cert-rollover)에서 firmware가 인계하는 하드웨어 정보와 별개로, 부팅 이미지의 신뢰를 갱신하는 PK·KEK·db·dbx 체계를 살펴봅니다.
+[Ch 37: UEFI Secure Boot 인증서 만료](/blog/embedded/bootloader/chapter37-secureboot-cert-rollover)에서는 펌웨어가 넘기는 또 다른 정보인 서명 키를 다룹니다. 키가 만료되기 전에 무엇을 바꿔야 하는지 봅니다.
+
+## 부록: 스크립트와 QEMU 옵션
+
+`mktables.py`는 여섯 경우의 SRAT와 HMAT를 디렉터리마다 만듭니다. `hmattier.py`는 표를 읽기만 하고 시스템을 바꾸지 않습니다.
+
+<details>
+<summary>mktables.py와 hmattier.py</summary>
+
+```python title="mktables.py"
+#!/usr/bin/env python3
+"""Write srat.bin and hmat.bin for six small machines, one directory each."""
+import os
+import struct
+
+GB = 1 << 30
+NONE = 0xFFFF                           # Linux v6.12 treats this entry as no value
+
+
+def table(sig, rev, body):
+    n = 36 + len(body)
+    head = struct.pack("<4sIBB6s8sI4sI", sig, n, rev, 0, b"DEMO", b"DEMO", 1, b"DEMO", 1)
+    t = bytearray(head + body)
+    t[9] = -sum(t) & 0xFF
+    return bytes(t)
+
+
+def srat(cpus, nodes):
+    b = struct.pack("<IQ", 1, 0)
+    for uid, node in enumerate(cpus):   # GICC affinity: CPU -> node
+        b += struct.pack("<BBIIII", 3, 18, node, uid, 1, 0)
+    for node in range(nodes):           # memory affinity: 2 GB per node
+        b += struct.pack("<BBIHQQIIQ", 1, 40, node, 0, GB + node * 2 * GB, 2 * GB, 0, 1, 0)
+    return table(b"SRAT", 3, b)
+
+
+def matrix(kind, base, rows):           # one row per node with CPUs
+    ni, nt = len(rows), len(rows[0])
+    b = b"".join(struct.pack("<I", i) for i in list(range(ni)) + list(range(nt)))
+    b += b"".join(struct.pack("<H", v) for row in rows for v in row)
+    return struct.pack("<HHIBBBBIIIQ", 1, 0, 32 + len(b), 0, kind, 0, 0, ni, nt, 0, base) + b
+
+
+def hmat(latency, bandwidth, lat_base):
+    b = struct.pack("<I", 0)
+    for node in range(len(latency[0])):
+        near = min(range(len(latency)), key=lambda i: latency[i][node])
+        b += struct.pack("<HHIHHIIIQQ", 0, 0, 40, 1, 0, near, node, 0, 0, 0)
+    return table(b"HMAT", 2, b + matrix(0, lat_base, latency) + matrix(3, 1024, bandwidth))
+
+
+# name: cpus, latency rows, bandwidth rows (GB/s), latency base in picoseconds
+CASES = {
+    "guest": ([0] * 4, [[1, 3]], [[20, 5]], 100000),
+    "nearly-same": ([0] * 4, [[100, 110]], [[20, 20]], 1000),
+    "no-bandwidth": ([0] * 4, [[100, 300]], [[20, NONE]], 1000),
+    "ns-as-ps": ([0] * 4, [[100, 300]], [[20, 20]], 1),
+    "two-sockets": ([0, 0, 1, 1], [[100, 180, 300], [180, 100, 380]],
+                    [[20, 10, 5], [10, 20, 5]], 1000),
+    "uneven-sockets": ([0, 0, 1, 1], [[100, 180, 300], [180, 115, 380]],
+                       [[20, 10, 5], [10, 20, 5]], 1000),
+}
+for name, (cpus, lat, bw, base) in CASES.items():
+    os.makedirs(name, exist_ok=True)
+    with open(f"{name}/srat.bin", "wb") as f:
+        f.write(srat(cpus, len(lat[0])))
+    with open(f"{name}/hmat.bin", "wb") as f:
+        f.write(hmat(lat, bw, base))
+```
+
+```python title="hmattier.py"
+#!/usr/bin/env python3
+"""Read SRAT and HMAT and say which memory tier Linux v6.12 gives each node.
+usage: python3 hmattier.py SRAT HMAT"""
+import struct
+import sys
+
+DRAM = 576                               # MEMTIER_ADISTANCE_DRAM
+LAT, BW = ("rl", "wl"), ("rb", "wb")
+KINDS = {0: LAT, 1: LAT[:1], 2: LAT[1:], 3: BW, 4: BW[:1], 5: BW[1:]}
+
+srat, hmat = (open(p, "rb").read() for p in sys.argv[1:3])
+if srat[:4] != b"SRAT" or hmat[:4] != b"HMAT" or hmat[8] not in (1, 2):
+    sys.exit("need a SRAT file and an HMAT file (revision 1 or 2)")
+
+
+def entries(t, start, head):
+    while start < len(t):
+        kind, size = head(t, start)
+        yield kind, t[start:start + size]
+        start += size
+
+
+cpu, mem = set(), set()
+for kind, e in entries(srat, 48, lambda t, o: (t[o], t[o + 1])):
+    if kind == 0 and e[4] & 1:           # x86 local APIC
+        cpu.add(e[2] | e[9] << 8 | e[10] << 16 | e[11] << 24)
+    elif kind in (2, 7) and e[12] & 1:   # x86 x2APIC, RISC-V RINTC
+        cpu.add(struct.unpack_from("<I", e, 4)[0])
+    elif kind == 3 and e[10] & 1:        # Arm GICC
+        cpu.add(struct.unpack_from("<I", e, 2)[0])
+    elif kind == 1 and e[28] & 1:        # memory range
+        mem.add(struct.unpack_from("<I", e, 2)[0])
+
+
+def scale(entry, base, latency):         # hmat_normalize()
+    value = entry * base
+    if entry in (0, 0xFFFF) or value > 0xFFFFFFFF:
+        return 0
+    if hmat[8] == 1:
+        return 0 if value < 10 else -(-value // 10)
+    return -(-value // 1000) if latency else value
+
+
+near, perf = {}, {}                      # perf[(cpu node, memory node)]
+for kind, e in entries(hmat, 40, lambda t, o: (struct.unpack_from("<H", t, o)[0],
+                                               struct.unpack_from("<I", t, o + 4)[0])):
+    if kind == 0 and e[8] & 1:
+        cpu_node, mem_node = struct.unpack_from("<II", e, 12)
+        near[mem_node] = cpu_node
+    elif kind == 1 and e[8] & 15 == 0:
+        ni, nt, _, base = struct.unpack_from("<IIIQ", e, 12)
+        ids = struct.unpack_from(f"<{ni + nt}I", e, 32)
+        cells = struct.unpack_from(f"<{ni * nt}H", e, 32 + 4 * (ni + nt))
+        for n, cell in enumerate(cells):
+            where = perf.setdefault((ids[n // nt], ids[ni + n % nt]), {})
+            for key in KINDS[e[9]]:
+                where[key] = scale(cell, base, e[9] < 3)
+
+
+def seen_from_cpu(node):
+    start = near.get(node)
+    if start not in cpu:                 # no usable hint: take the fastest CPU node
+        def rank(c):
+            v = perf.get((c, node), {})
+            return v.get("rl") or 1 << 32, -v.get("rb", 0)
+        start = min(sorted(cpu), key=rank)
+    v = perf.get((start, node), {})
+    return [v.get(k, 0) for k in LAT + BW]
+
+
+ok = lambda v: v[0] + v[1] > 0 and v[2] + v[3] > 0
+ref, why = None, ""
+for node in sorted(cpu & mem):           # every DRAM node must agree within 10 %
+    v = seen_from_cpu(node)
+    if not ok(v):
+        why = f"node {node} has CPUs but no usable latency or bandwidth"
+    elif ref is None:
+        ref = v
+    elif any(abs(a - b) * 10 > b for a, b in zip(v, ref)):
+        why = f"DRAM node {node} differs from the first one by more than 10 %"
+    if why:
+        break
+if why:
+    print("HMAT is not used for tiers:", why)
+
+tiers = {}
+for node in sorted(mem):
+    v, dist, note = seen_from_cpu(node), DRAM, ""
+    if ref and not why:
+        if ok(v):
+            dist = DRAM * (v[0] + v[1]) // (ref[0] + ref[1])
+            dist = (dist * (ref[2] + ref[3]) & 0xFFFFFFFF) // (v[2] + v[3])   # u32 in the kernel
+        else:
+            note = "  <- incomplete values, treated as DRAM"
+    tiers.setdefault(dist >> 7, []).append(node)
+    print(f"node {node}: {v[0]} ns, {v[2]} MB/s, distance {dist}, "
+          f"memory_tier{dist >> 7}{'' if node in cpu else ', no CPU'}{note}")
+order = sorted(tiers)
+print("demotion:", " -> ".join(str(tiers[t]) for t in order) if order[1:] else "no target")
+```
+
+</details>
+
+게스트를 직접 부팅한다면 arm64 게스트를 띄우는 `qemu-system-aarch64` 명령에 다음 옵션을 더합니다. 디스크와 UEFI 펌웨어 옵션은 쓰던 것을 그대로 둡니다. HMAT 없이 비교할 때는 `hmat=on`과 `initiator=0`, `hmat-lb` 줄을 뺍니다.
+
+```bash
+-machine virt,gic-version=3,hmat=on -smp 4 -m 4g,maxmem=8g,slots=4 \
+-object memory-backend-ram,id=mem0,size=2G \
+-object memory-backend-ram,id=mem1,size=2G \
+-numa node,nodeid=0,cpus=0-3,memdev=mem0 \
+-numa node,nodeid=1,memdev=mem1,initiator=0 \
+-numa dist,src=0,dst=1,val=40 \
+-numa hmat-lb,initiator=0,target=0,hierarchy=memory,data-type=access-latency,latency=100 \
+-numa hmat-lb,initiator=0,target=0,hierarchy=memory,data-type=access-bandwidth,bandwidth=20G \
+-numa hmat-lb,initiator=0,target=1,hierarchy=memory,data-type=access-latency,latency=300 \
+-numa hmat-lb,initiator=0,target=1,hierarchy=memory,data-type=access-bandwidth,bandwidth=5G
+```
 
 ## 근거 자료
 
-- Linux v6.12 소스: `mm/memory-tiers.c`(`default_dram_nodes`, `mt_perf_to_adistance`, `dump_demotion_targets`), `include/linux/memory-tiers.h`(`MEMTIER_CHUNK_BITS`, `MEMTIER_ADISTANCE_DRAM`), `drivers/acpi/numa/hmat.c`(`hmat_set_default_dram_perf`), `drivers/acpi/numa/srat.c`, `drivers/acpi/Kconfig`(`ACPI_HOTPLUG_MEMORY`).
-- Linux v6.12 `Documentation/admin-guide/mm/numaperf.rst`: access class, 단위, 정격값.
-- [ACPI 6.5 §5](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html): SRAT·SLIT·HMAT 구조.
-- [Linux Memory Hot(Un)Plug](https://docs.kernel.org/admin-guide/mm/memory-hotplug.html): `auto_online_blocks`와 online 정책.
-- Linux v6.12 `mm/page_alloc.c`(`build_zonelists`, `find_next_best_node`).
-- QEMU v11.1.0 `hw/arm/virt.c`(device memory 크기), `hw/arm/virt-acpi-build.c`(SRAT·SLIT·HMAT 생성), `-numa node`·`dist`·`hmat-lb` 옵션.
+- Linux v6.12 [`mm/memory-tiers.c`](https://github.com/torvalds/linux/blob/v6.12/mm/memory-tiers.c), [`drivers/acpi/numa/hmat.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/numa/hmat.c): 층의 계산과 HMAT 값의 변환
+- Linux v6.12 [`include/acpi/actbl1.h`](https://github.com/torvalds/linux/blob/v6.12/include/acpi/actbl1.h), [`actbl3.h`](https://github.com/torvalds/linux/blob/v6.12/include/acpi/actbl3.h): 스크립트가 읽는 표의 구조
+- [ACPI 6.5 5장](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html): SRAT, SLIT, HMAT의 정의
+- Linux v6.12 [`drivers/acpi/Kconfig`](https://github.com/torvalds/linux/blob/v6.12/drivers/acpi/Kconfig): `ACPI_HOTPLUG_MEMORY`
 
 ## 관련 항목
 
-- [Ch 9: DDR Controller와 PHY Training](/blog/embedded/bootloader/chapter09-dram-init)
-- [Ch 34: U-Boot PCIe Enumeration](/blog/embedded/bootloader/chapter34-pcie-enumeration)
-- [Ch 35: EFI·UEFI에서 CXL 초기화](/blog/embedded/bootloader/chapter35-uefi-cxl-init)
-- [Ch 37: UEFI Secure Boot 인증서 만료](/blog/embedded/bootloader/chapter37-secureboot-cert-rollover)
-- [Embedded Performance Engineering: CXL.mem 지연·대역폭](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency)
+- [Ch 35: UEFI와 CXL 초기화](/blog/embedded/bootloader/chapter35-uefi-cxl-init) — 노드는 있는데 메모리가 0일 때
+- [Tiered Memory 진단](/blog/tools/debugging/memory/chapter07-tiered-memory-diagnostics) — demotion을 켠 뒤 페이지가 실제로 옮겨졌는지 세는 방법
+- [Performance Engineering 3-12: CXL.mem 지연·대역폭](/blog/embedded/performance-engineering/part3-12-cxl-mem-latency) — HMAT의 정격값과 비교할 지연을 재는 방법
