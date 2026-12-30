@@ -3,48 +3,24 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog]
-
-\node[font=\sffamily\bfseries\large] at (0,6.0) {Cosim Process — End-to-End};
-
-% pytest runner at top
-\node[hi, minimum width=58mm, minimum height=12mm, align=center, inner sep=3pt] (py)
-  at (-4.5,4.5)
-  {\textbf{pytest runner}\\\small parametrize: smoke / stress / edge};
-
-% Driver and RTL side-by-side
-\node[con, minimum width=58mm, minimum height=24mm, align=left, inner sep=6pt] (drv)
-  at (-4.5,2.0)
-  {\textbf{driver core (libcosim.so)}\\\small $\bullet$ probe / init\\\small $\bullet$ ioctl handlers\\\small $\bullet$ ISR\\\small $\bullet$ DMA ring mgmt};
-\node[abs, minimum width=58mm, minimum height=24mm, align=left, inner sep=6pt] (rtl)
-  at ( 4.5,2.0)
-  {\textbf{Varistos1 (RTL)}\\\small Verilator C++ class\\\small + AXI Master BFM\\\small + AXI Slave BFM (RAM)};
-
-% Reference model
-\node[imp, minimum width=58mm, minimum height=14mm, align=left, inner sep=4pt] (ref)
-  at (-4.5,-1.0)
-  {\textbf{reference\_model.c}\\\small matmul, conv2d};
-
-% IRQ thread
-\node[warn, minimum width=120mm, minimum height=12mm, align=center] (irq) at (0,-3.0)
-  {IRQ sampling in tick() (simulator thread)};
-
-% Artifact note
-\node[caption, anchor=west] at (-6.0,-4.4)
-  {\texttt{wave.fst} (on failure) $\longrightarrow$ CI artifact};
-
-% Arrows
-\draw[arr] (py.south) -- (drv.north);
-\draw[arr] (drv.east) -- node[above, font=\footnotesize] {DPI} (rtl.west);
-\draw[arr] (drv.south) -- node[right, font=\footnotesize] {\texttt{matmul\_ref()}} (ref.north);
-\draw[arr] (rtl.south) -- node[right, font=\footnotesize] {irq toggling} (irq.north -| rtl.south);
-\draw[arr] (irq.north -| drv.south) -- (drv.south);
-
-\node[panel, fit=(py)(drv)(rtl)(ref)(irq), inner sep=12pt] (proc) {};
-\node[panelTitle] at (proc.north west) {Cosim Process (host)};
-
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  bx/.style={cls, align=center, font=\small, text width=46mm, minimum height=13mm},
+  lab/.style={font=\footnotesize, text=black, align=left},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt}
+]
+\node[bx, draw=edgec, fill=white] (t) at (0, 0) {test\_aristos1.py\\[2pt]\footnotesize 작업을 맡기고 결과 확인};
+\node[bx, draw=okbord, fill=okfill] (d) at (0, -2.4) {aristos1.c\\[2pt]\footnotesize 커널 API로 쓴 핵심 코드};
+\node[bx, draw=absbord, fill=absfill] (s) at (0, -4.8) {kshim/linux/*.h\\[2pt]\footnotesize readl, writel, spinlock};
+\node[bx, draw=absbord, fill=absfill] (h) at (0, -7.2) {harness.cpp\\[2pt]\footnotesize 접근 하나를 버스 신호로};
+\node[bx, draw=conbord, fill=confill] (r) at (0, -9.6) {aristos1.sv\\[2pt]\footnotesize Verilator가 만든 C++ 모델};
+\draw[arr] (t) -- (d);
+\draw[arr] (d) -- (s);
+\draw[arr] (s) -- (h);
+\draw[arr] (h) -- node[lab, right=2pt] {AXI4-Lite} (r);
+\draw[arr] (r.east) -- ++(1.6, 0) |- node[lab, pos=0.25, right=2pt] {irq 선} (h.east);
+\draw[arr, draw=conbord] ([yshift=2.5mm]h.west) -- ++(-1.6, 0) |- node[lab, pos=0.25, left=2pt, align=right] {접근이 끝난 뒤\\핸들러 호출} (d.west);
 \end{tikzpicture}
 \end{document}
