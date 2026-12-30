@@ -271,6 +271,6 @@ U_BOOT_DRIVER(bootmeth_2script) = {
 - [Ch 13: 환경 변수와 bootcmd](/blog/embedded/bootloader/chapter13-env-bootcmd) — `bootcmd`의 값이 정해지는 과정과 `boot.scr` 만들기
 - [Ch 15: FIT image](/blog/embedded/bootloader/chapter15-fit-image) — bootflow가 다루는 이미지 포맷
 - [Ch 18: EFI in U-Boot](/blog/embedded/bootloader/chapter18-efi-in-uboot) — `efi_mgr`이 부르는 EFI Boot Manager가 부팅 항목을 고르는 순서
-- [BSP Ch 6: U-Boot 포팅](/blog/embedded/bsp/chapter06-u-boot-porting) — 보드별 bootflow 활성화
+- [BSP Ch 6: U-Boot 포팅](/blog/embedded/bsp/chapter06-u-boot-porting) — 평가 보드를 복사한 이미지에 남은 옛 값을 찾는 방법
 - [U-Boot v2024.04 `doc/develop/bootstd.rst`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/develop/bootstd.rst)
 - [U-Boot v2024.04 `boot/bootmeth_efi.c`](https://github.com/u-boot/u-boot/blob/v2024.04/boot/bootmeth_efi.c) · [`boot/bootmeth_script.c`](https://github.com/u-boot/u-boot/blob/v2024.04/boot/bootmeth_script.c)

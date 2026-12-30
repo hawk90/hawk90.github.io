@@ -192,7 +192,7 @@ int plat_set_nv_ctr(void *cookie, unsigned int nv_ctr)
 
 ## 다음 장 예고
 
-다음 장에서는 [Ch 28: Flash layout 설계](/blog/embedded/bootloader/chapter28-flash-layout)를 다룹니다. 서명된 이미지와 키, 환경 변수를 flash의 어느 영역에 두고 어떻게 갱신하는지가 이 장의 이음새 문제와 바로 이어집니다.
+다음 장에서는 [Ch 28: Flash layout 설계](/blog/embedded/bootloader/chapter28-flash-layout)를 다룹니다. 검증을 마친 부트 이미지도 자리가 겹치면 깨집니다. BootROM, 환경 변수, 파티션이 쓰는 자리를 지도로 그리고 겹침을 빌드에서 찾습니다.
 
 ## 관련 항목
 

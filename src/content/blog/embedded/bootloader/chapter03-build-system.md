@@ -265,7 +265,7 @@ MEMORY { .sdram : ORIGIN = CONFIG_SPL_BSS_START_ADDR,
 
 ## 관련 항목
 
-- [Ch 1: 부트로더가 푸는 문제](/blog/embedded/bootloader/chapter01-boot-problem)
+- [Ch 1: ROM부터 init까지](/blog/embedded/bootloader/chapter01-boot-problem)
 - [Ch 2: U-Boot의 위치](/blog/embedded/bootloader/chapter02-u-boot-position)
 - [Ch 4: 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages)
 - [Ch 7: Driver Model](/blog/embedded/bootloader/chapter07-driver-model)

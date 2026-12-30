@@ -452,7 +452,7 @@ base blob does not have a '/__symbols__' node, make sure you have compiled the b
 
 ## 다음 편
 
-[Ch 4: Pin Mux와 Clock](/blog/embedded/bsp/chapter04-pinmux-clock)에서는 여기서 적기만 한 `pinctrl-0`과 `clocks`를 커널이 어떻게 레지스터에 쓰는지 봅니다.
+[Ch 4: Pin Mux와 Clock](/blog/embedded/bsp/chapter04-pinmux-clock)에서는 여기서 적은 핀과 클록을 SPL, U-Boot, Linux가 차례로 레지스터에 쓰는 과정을 따라갑니다. 콘솔이 조용하거나 깨질 때 어느 단계가 틀린 값을 썼는지 가립니다.
 
 ## 관련 항목
 

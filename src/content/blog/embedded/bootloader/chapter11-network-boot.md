@@ -152,7 +152,7 @@ label test
 
 ## 자동 부팅에서도 같은 일이 일어난다
 
-autoboot을 멈추지 않으면 표준 부팅(bootstd)이 QEMU 환경의 `boot_targets=qfw usb scsi virtio nvme dhcp`를 따라 네트워크까지 훑습니다. [10장](/blog/embedded/bootloader/chapter10-storage-boot)의 저장 장치 실행 로그에 그 장면이 남아 있습니다. `BOOTP broadcast 1`과 `DHCP client bound to address 10.0.2.15`가 두 번 나오고, bootfile이 없어서 `*** Warning: no boot file name; using '0A00020F.img'` 뒤에 `TFTP error: 'Access violation' (2)`로 끝납니다. 네트워크 부팅을 쓰지 않는 제품이라면 `boot_targets`에서 `dhcp`를 빼 두어야 부팅 시간마다 DHCP 대기가 끼지 않습니다.
+autoboot을 멈추지 않으면 표준 부팅(bootstd)이 QEMU 환경의 `boot_targets=qfw usb scsi virtio nvme dhcp`를 따라 네트워크까지 훑습니다. 이때의 로그에는 `BOOTP broadcast 1`과 `DHCP client bound to address 10.0.2.15`가 두 번 나오고, bootfile이 없어서 `*** Warning: no boot file name; using '0A00020F.img'` 뒤에 `TFTP error: 'Access violation' (2)`로 끝납니다. 네트워크 부팅을 쓰지 않는 제품이라면 `boot_targets`에서 `dhcp`를 빼 두어야 부팅 시간마다 DHCP 대기가 끼지 않습니다.
 
 ## NFS root는 별도 구성
 

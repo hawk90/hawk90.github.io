@@ -331,7 +331,7 @@ RAUC를 쓴다면 앞의 스크립트를 씁니다. RAUC가 읽고 쓰는 것은
 - [13장: U-Boot 환경 변수와 bootcmd](/blog/embedded/bootloader/chapter13-env-bootcmd) — `BOOT_ORDER`와 `bootcount`가 저장되는 곳
 - [20장: RAUC와 SWUpdate](/blog/embedded/bootloader/chapter20-rauc-swupdate) — Linux에서 설치하고 슬롯 변수를 쓰는 쪽
 - [27장: Chain of Trust](/blog/embedded/bootloader/chapter27-chain-of-trust) — 부팅 단계마다 서명을 확인하고, 옛 버전으로 되돌리는 공격을 막는 방법
-- [28장: Flash layout과 파티션 크기](/blog/embedded/bootloader/chapter28-flash-layout) — 슬롯 두 벌과 공유 데이터의 자리 정하기
+- [28장: Flash layout과 파티션 크기](/blog/embedded/bootloader/chapter28-flash-layout) — 슬롯을 놓기 전에 부트로더와 환경 변수가 쓰는 자리를 찾아 겹치지 않게 정하는 방법
 - [Buildroot 16장: OTA 업데이트](/blog/embedded/buildroot/chapter16-ota) — 이 글의 변수를 쓰는 RAUC 번들과 `system.conf` 만들기
 - [U-Boot v2024.04 `doc/README.bootcount`](https://github.com/u-boot/u-boot/blob/v2024.04/doc/README.bootcount) — `bootcount`, `bootlimit`, `altbootcmd`의 정의
 - [RAUC v1.14 `contrib/uboot.sh`](https://github.com/rauc/rauc/blob/v1.14/contrib/uboot.sh), [`docs/integration.rst`](https://github.com/rauc/rauc/blob/v1.14/docs/integration.rst) — 원본 스크립트와 U-Boot 쪽 요구 사항

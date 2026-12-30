@@ -84,7 +84,7 @@ void board_init_f(ulong dummy)
 
 ## 멈춘 카드에서 덮인 곳 찾기
 
-이제 카드로 돌아갑니다. `flash.bin`의 끝이 어디인지 계산해 봅니다. [Bootloader 28장](/blog/embedded/bootloader/chapter28-flash-layout)의 빌드에서 이 파일은 1,085,600 byte입니다. BL31을 넣지 않은 빌드이므로 실제로 부팅하는 파일은 이보다 큽니다.
+이제 카드로 돌아갑니다. `flash.bin`의 끝이 어디인지 계산해 봅니다. [Bootloader 2장](/blog/embedded/bootloader/chapter02-u-boot-position)의 빌드에서 이 파일은 1,085,600 byte입니다. BL31을 넣지 않은 빌드이므로 실제로 부팅하는 파일은 이보다 큽니다.
 
 ```text
 flash.bin 끝 = 33 x 1,024 + 1,085,600 = 1,119,392 byte

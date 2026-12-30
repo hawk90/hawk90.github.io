@@ -701,7 +701,7 @@ qemu-system-aarch64 -M virt -cpu cortex-a57 -m 1G -nographic -nic none -bios vir
 
 ## 다음 장 예고
 
-DRAM이 열리면 SPL은 다음 이미지를 그곳에 올립니다. 이 글의 실험이 마지막에 `failed to boot from all boot devices`로 끝난 자리가 바로 그 단계입니다. [Ch 10](/blog/embedded/bootloader/chapter10-storage-boot)에서 MMC와 SPI flash 같은 저장 장치에서 이미지를 읽는 과정을 다룹니다.
+DRAM이 열리면 SPL은 다음 이미지를 그곳에 올립니다. 이 글의 실험이 마지막에 `failed to boot from all boot devices`로 끝난 자리가 바로 그 단계입니다. [Ch 10](/blog/embedded/bootloader/chapter10-storage-boot)에서는 U-Boot 프롬프트까지 온 다음 저장 장치에서 커널을 읽는 과정을 다룹니다. `load`가 실패하면 다섯 단계 가운데 어디서 멈췄는지 찾습니다.
 
 ## 근거 자료
 
