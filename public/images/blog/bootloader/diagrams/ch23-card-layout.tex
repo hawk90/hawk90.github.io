@@ -1,0 +1,28 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  seg/.style={line width=0.5pt, minimum height=1.2cm, inner sep=0pt, align=center, anchor=west},
+  off/.style={font=\sffamily\scriptsize, text=mutec, anchor=north},
+  who/.style={cls, minimum width=30mm}]
+\draw[draw=neutbord, fill=white] (0,-0.6) rectangle (15,0.6);
+\node[seg, draw=absbord, fill=absfill, minimum width=2.4cm] at (0,0) {\footnotesize 파티션 표};
+\node[seg, draw=hibord, fill=hifill, minimum width=1.4cm] at (3.2,0) {IVT};
+\node[seg, draw=clibord, fill=clifill, minimum width=3.0cm] at (4.6,0) {SPL};
+\node[seg, draw=impbord, fill=impfill, minimum width=4.6cm] at (9.4,0) {FIT: BL31, U-Boot};
+\node[off] at (0.15,-0.68) {\texttt{0x0}};
+\node[off] at (3.2,-0.68) {\texttt{0x8400} (33 KB)};
+\node[off] at (9.4,-0.68) {\texttt{0x60000} (섹터 \texttt{0x300})};
+\node[who, draw=neutbord, fill=neutfill] (rom) at (3.2,2.2) {BootROM};
+\node[who, draw=clibord, fill=clifill] (spl) at (9.4,2.2) {SPL};
+\draw[flow] (rom) -- (3.2,0.68);
+\draw[flow] (spl) -- (9.4,0.68);
+\draw[draw=mutec, line width=0.6pt, {Stealth}-{Stealth}] (3.2,-1.5) -- node[below, font=\sffamily\footnotesize, text=mutec] {\texttt{flash.bin} 안에서 \texttt{0x57C00}} (9.4,-1.5);
+\node[font=\sffamily\footnotesize, text=mutec, anchor=west] at (0,-2.7) {칸의 너비는 실제 크기와 비례하지 않습니다.};
+\end{tikzpicture}
+\end{document}
