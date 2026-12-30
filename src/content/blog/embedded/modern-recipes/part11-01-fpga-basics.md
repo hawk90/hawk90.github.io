@@ -2,7 +2,7 @@
 title: "FPGA 기초 분석 — LUT·FF·BRAM·DSP 자원 구조"
 slug: "embedded/modern-recipes/part11-01-fpga-basics"
 date: 2026-04-20T09:00:00
-description: "AMD 7 series 데이터시트로 LUT·FF·BRAM·DSP48E1·clock region·I/O bank를 정리하고, 같은 RTL을 Yosys로 xc7에 합성해 각 자원에 어떻게 매핑되는지 확인합니다."
+description: "2 KB 버퍼 하나가 왜 작은 FPGA의 세 배를 차지할까요? Verilog 한 줄이 LUT·FF·BRAM·DSP 가운데 무엇이 되는지 합성해서 세어 보고, 설계가 칩에 들어가는지 계산하는 법을 정리합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 123
 tags: [recipes, fpga, basics]
@@ -11,42 +11,37 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"FPGA는 *programmable 논리 회로*입니다."** SW 개발자에게는 병렬 datapath를 직접 배선하는 fabric입니다. 이 글은 AMD(구 Xilinx) 7 series 데이터시트로 자원 구조를 정리하고, 작은 RTL 다섯 개를 오픈소스 합성기 Yosys로 `xc7`에 합성해 *어떤 코드가 어떤 자원이 되는지*를 실제 출력으로 보여 줍니다.
+> **FPGA에는 정해진 부품이 정해진 수만큼 있고, Verilog를 쓰는 모양에 따라 어느 부품이 되는지가 갈립니다.** 부품이 못 하는 일을 한 줄이라도 요구하면 합성 도구는 오류를 내지 않고 다른 부품 수백, 수천 개로 대신 만듭니다.
 
-## 어떤 상황에서 쓰나
+## 어떤 문제를 푸는가
 
-CPU는 명령어 흐름을 실행하고, 현대 CPU는 여러 명령·SIMD 연산·코어를 병렬로 처리할 수도 있습니다. 같은 일을 매 clock 동시에 해야 하거나, 입력에서 출력까지 걸리는 clock 수가 늘 같아야 하거나, 표준 주변장치에 없는 bus·protocol을 받아야 할 때 FPGA를 붙입니다. 회로를 다시 합성해 bitstream을 바꾸면 같은 칩이 다른 회로가 된다는 점이 ASIC과의 차이입니다.
+센서 값을 2 KB만큼 모아 두는 버퍼를 만들었습니다. 시뮬레이션은 맞았는데, 가장 작은 7 series 칩인 XC7S6에 넣으려니 자원이 모자랍니다. Verilog를 칩 안의 부품 목록으로 바꾸는 일을 합성(synthesis)이라고 합니다. C의 컴파일에 해당합니다. 합성 결과를 보니 버퍼 하나가 논리식을 만드는 부품인 LUT를 칩의 세 배, 1비트를 저장하는 플립플롭(FF)을 두 배 쓴다고 합니다. 이 칩에는 메모리가 22 KB나 들어 있습니다. 2 KB가 왜 안 들어갈까요?
 
-비유하면 CPU는 요리사 한 명이 레시피를 한 줄씩 읽으며 요리하는 주방이고, FPGA는 요리마다 전용 조리대를 깔아 둔 공장 라인입니다. 라인을 바꾸려면 레시피를 고치는 대신 조리대 배치를 다시 해야 합니다.
+FPGA(Field-Programmable Gate Array)는 작은 부품을 잔뜩 깔아 놓고 그 사이의 배선을 바꿔 회로를 만드는 칩입니다. CPU가 명령을 차례로 읽는다면 FPGA는 회로 자체가 바뀝니다. 그래서 여러 일을 같은 클록에 하거나, 입력에서 출력까지 걸리는 클록 수를 늘 같게 하거나, 시중의 칩에 없는 버스를 받아야 할 때 씁니다. 대신 부품의 수가 정해져 있어 **들어가지 않는 설계는 느린 것이 아니라 아예 만들 수 없습니다.**
 
-### 이 글의 실행 환경
+이 글은 이 버퍼를 네 가지로 고쳐 가며 무엇이 달라지는지 봅니다. 그다음 다른 부품에도 같은 함정이 있는지, 내 설계가 칩에 들어가는지 어떻게 세는지로 이어 갑니다. Verilog를 처음 본다면 두 가지만 알면 읽을 수 있습니다.
 
-- 데이터시트 수치: AMD DS180 v2.6.1(7 Series Overview), DS190 v1.11.1(Zynq-7000), DS891 v1.11.1(Zynq UltraScale+ MPSoC), UG472 v1.14(Clocking), UG471 v1.10(SelectIO), UG479 v1.10(DSP48E1)에서 옮겼습니다.
-- 같은 계열 문서로 UG474 v1.9(CLB)도 인용합니다.
-- 기존 합성 출력: Yosys 0.71(`yowasp-yosys` 패키지)의 `synth_xilinx -family xc7`입니다. **Vivado는 이 macOS arm64 호스트와 Linux arm64 guest에 설치되어 있지 않아 돌리지 않았습니다. AMD UG973의 지원 플랫폼은 x86-64 Windows/Linux이며, 이 두 환경은 해당하지 않습니다.** Vivado의 동작은 UG901·UG906 문서로만 인용합니다. Yosys 결과는 "RTL이 7 series primitive로 어떻게 매핑되는지"를 보여 주는 예시이고, Vivado가 같은 개수를 낸다는 뜻은 아닙니다.
-- 이번 재검증: 호스트 Icarus Verilog 13.0·Verilator 5.054, Linux guest Icarus 12.0·Yosys 0.52. LUT·BRAM·DSP·counter·synchronizer를 재검증했습니다. 비동기 RAM의 mux 구성과 PicoRV32의 LUT 수처럼 합성기 버전에 따라 달라지는 수는 아래 기존 0.71 출력과 구분합니다.
+- `always @(posedge clk)`는 클록이 0에서 1로 오를 때마다 블록 안을 실행하라는 뜻입니다.
+- `<=`는 그 순간에 모든 레지스터를 한꺼번에 바꾸는 대입입니다. `if (we) mem[waddr] <= din;`은 "클록이 오를 때 `we`가 1이면 저장한다"입니다.
 
-## 핵심 구성 요소
+합성은 공개 도구인 Yosys 0.71의 `synth_xilinx -family xc7`로 했습니다. Vivado는 이 글을 쓴 Mac에서 돌지 않습니다. 같은 코드라도 Vivado가 내는 개수는 다를 수 있습니다. 그러나 **부품이 할 수 없는 일**은 칩의 성질이라 도구를 바꿔도 같습니다. 그 근거는 AMD 문서로 따로 적었습니다.
 
-7 series fabric의 기본 블록은 아래와 같습니다. 크기 숫자는 모두 DS180의 각 절에서 가져왔습니다.
+## 칩 안에 있는 것
 
-| 약어 | 이름 | 7 series에서의 실제 모습 |
-|------|------|------|
-| LUT | Look-Up Table | 6-input LUT 1개 또는 입력을 공유하는 5-input LUT 2개 |
-| FF | Flip-Flop | slice당 8개. 그중 4개는 latch로도 설정 가능 |
-| Slice / CLB | Configurable Logic Block | LUT 4개 + FF 8개 + mux + carry logic = slice, slice 2개 = CLB |
-| BRAM | Block RAM | 36 Kb dual-port. 독립된 18 Kb 두 개로 나눠 쓸 수 있음 |
-| DSP48E1 | DSP slice | pre-adder + 25 × 18 multiplier + adder + 48-bit accumulator |
-| IOB | I/O Block | bank당 50 SelectIO 핀(예외 있음) |
-| CMT | Clock Management Tile | MMCM 1개 + PLL 1개 |
+AMD(옛 Xilinx) 7 series를 기준으로 합니다. 부품은 세로 열로 놓여 있고, 한 열에는 같은 종류만 있습니다.
 
-자원의 *비율*이 디바이스 성격을 정합니다. 아래 자원 비교 표로 계산하면 LUT 1,000개당 DSP 수는 XC7S6 2.7개, XC7A35T 4.3개, Z-7020 4.1개, ZU3EG 5.1개로 계열마다 다릅니다.
+![7 series의 클록 구역 하나. CLB 50개, BRAM 10개, DSP 20개, CLB 50개가 각각 세로 열로 놓이고 가운데 줄에서 클록이 위아래로 퍼진다. CLB 하나는 slice 두 개이고, slice마다 6입력 LUT 네 개와 FF 여덟 개가 있다](/images/blog/modern-recipes/diagrams/part11-01-columns.svg)
 
-## LUT — 임의의 boolean 함수
+| 부품 | 하는 일 | 할 수 없는 일 |
+|---|---|---|
+| LUT(Look-Up Table) | 입력 6개까지의 논리식 하나. 답 64개를 적은 작은 표 | 입력이 7개 이상이면 여러 개를 이어야 함 |
+| FF(Flip-Flop) | 클록이 오를 때 1비트를 저장 | 없음. 가장 자유로운 저장소이지만 한 개가 1비트 |
+| BRAM(Block RAM) | 36 Kb 메모리. 18 Kb 두 개로 나눠 쓸 수 있음 | **클록 없이 읽기, 내용을 한꺼번에 지우기** |
+| DSP48E1 | 25 × 18비트 곱셈과 48비트 누산 | 더 넓은 곱셈을 혼자 하기, **비동기 리셋** |
 
-LUT는 작은 SRAM 진리표입니다. 6-input LUT는 64개 entry를 갖고, 입력 6비트가 그 주소가 됩니다. DS180은 7 series LUT를 "6-input LUT(64-bit ROM) 하나 또는 주소를 공유하는 5-input LUT(32-bit ROM) 두 개"로 설명합니다. 입력이 6개 이하이고 출력이 1비트인 boolean 함수는 LUT 하나에 들어갑니다.
+slice는 LUT 네 개와 FF 여덟 개를 묶은 단위이고, 두 slice가 CLB(Configurable Logic Block)입니다. slice의 약 3분의 1은 SLICEM이라고 해서 LUT를 작은 메모리로도 쓸 수 있습니다(UG474). 나머지 SLICEL의 LUT는 논리만 됩니다.
 
-다음 4-input 식을 합성해 보면 LUT 하나가 됩니다.
+LUT가 표라는 것은 이런 뜻입니다. 아래 식은 AND, OR, NOT이 섞여 있지만 입력이 네 개뿐이므로 LUT 하나가 됩니다. 식이 복잡한지가 아니라 **입력이 몇 개인지**로 개수가 정해집니다.
 
 ```verilog
 module lut_demo(input wire a, b, c, d, output wire y);
@@ -54,198 +49,112 @@ module lut_demo(input wire a, b, c, d, output wire y);
 endmodule
 ```
 
-```bash
-yowasp-yosys -q -p 'read_verilog lut.v; synth_xilinx -family xc7 -top lut_demo; tee -o lut_demo.stat stat'
-```
+## 버퍼 하나를 네 가지로
 
-```text
-        6 cells
-        4   IBUF
-        1   LUT4
-        1   OBUF
-```
-
-논리는 `LUT4` 하나이고, 나머지는 top-level 포트에 붙은 입력·출력 버퍼입니다.
-
-LUT의 또 다른 쓰임은 메모리입니다. DS180에 따르면 slice의 25~50%가 LUT를 64-bit distributed RAM이나 32-bit shift register(SRL32)로 쓸 수 있습니다. UG474는 이런 slice를 SLICEM, 논리 전용 slice를 SLICEL이라고 부르고, 대략 3분의 2가 SLICEL이라고 적습니다.
-
-## FF — 1-bit 레지스터
-
-FF는 clock edge마다 D 입력을 저장합니다. 순차 회로는 전부 이 위에 섭니다. 7 series slice 하나에는 FF가 8개 있고 LUT 출력을 바로 받을 수 있어서, "LUT 한 단 + FF"가 파이프라인의 기본 단위가 됩니다.
+버퍼의 핵심은 몇 줄입니다. `HOW`를 바꿔 가며 합성했습니다. 전체 코드는 [아래](#전체-코드)에 있습니다.
 
 ```verilog
-always @(posedge clk) begin
-    q <= d;
-end
-```
-
-## BRAM — on-chip SRAM
-
-LUT RAM은 작고 흩어져 있습니다. 수 KB 이상의 buffer는 BRAM에 둡니다. DS180이 밝힌 7 series BRAM의 성질은 다음과 같습니다.
-
-- 블록 하나가 36 Kb이고, 서로 독립인 18 Kb 두 개로 나눠 쓸 수 있습니다.
-- 포트마다 32K × 1, 16K × 2, 8K × 4, 4K × 9(또는 8), 2K × 18(또는 16), 1K × 36(또는 32), 512 × 72(또는 64) 가운데 하나로 설정합니다. 72-bit 폭은 simple dual-port 모드에서만 됩니다.
-- 두 포트는 저장된 데이터 말고는 공유하는 것이 없습니다. 읽기·쓰기 모두 clock에 동기입니다.
-
-4096 × 8 메모리(32 Kb)를 동기 읽기로 기술하면 36 Kb 블록 하나를 4K × 9로 설정해 데이터 8비트만 쓰는 크기가 됩니다.
-
-```verilog
-module bram_demo(input wire clk, input wire we, input wire [11:0] addr,
-                 input wire [7:0] din, output reg [7:0] dout);
-    reg [7:0] mem [0:4095];
     always @(posedge clk) begin
-        if (we) mem[addr] <= din;
-        dout <= mem[addr];
+        if (HOW == 2 && rst)
+            for (i = 0; i < 2048; i = i + 1) mem[i] <= 8'd0;
+        else if (w_en)
+            mem[w_addr] <= w_data;
+        q <= mem[raddr];
+        // ... sweep counter elided
     end
-endmodule
+    assign dout = (HOW == 1) ? mem[raddr] : q;
 ```
+
+| `HOW` | 다른 점 | LUT | FF | 36 Kb BRAM | XC7S6에 |
+|---|---|---:|---:|---:|---|
+| 0 | 읽은 값을 레지스터 `q`에 받음 | 0 | 0 | 0.5 | 들어감 |
+| 1 | 주소를 주면 클록 없이 바로 읽음 | 554 | 0 | 0 | LUT의 15% |
+| 2 | 리셋할 때 전체를 0으로 지움 | 11,390 | 16,392 | 0 | **3배가 필요** |
+| 3 | 리셋한 뒤 한 칸씩 차례로 지움 | 23 | 12 | 0.5 | 들어감 |
+
+처음의 버퍼는 `HOW`가 2였습니다. 코드에서 다른 것은 두 줄인데 결과는 BRAM 반 개와 FF 16,392개입니다. 이유는 BRAM의 문이 하나씩만 열리기 때문입니다. BRAM의 개수는 용량과 폭으로 정해집니다. 2,048 × 8비트는 16 Kb라 18 Kb짜리 반쪽에 들어가고, 그래서 표에 0.5로 나옵니다. 36 Kb 하나는 4,096칸 × 9비트, 2,048 × 18, 1,024 × 36, 512 × 72처럼 정해진 모양으로만 씁니다. 가장 넓은 72비트는 한쪽 포트로 쓰고 다른 쪽으로 읽는 구성에서만 됩니다. 그래서 깊이가 얕아도 폭이 72비트를 넘으면 두 개가 듭니다. BRAM은 클록마다 포트당 한 주소를 읽거나 씁니다. "지금 2,048칸을 모두 0으로"라는 요구를 받아 줄 선이 없습니다. BRAM에도 리셋 입력이 있지만 [출력 쪽 레지스터만](https://docs.amd.com/v/u/en-US/ug473_7Series_Memory_Resources) 지웁니다(UG473). 그래서 합성 도구는 모든 비트를 한꺼번에 지울 수 있는 부품인 FF로 2,048 × 8비트를 만들고, 그 가운데 한 칸을 고르는 회로를 LUT로 붙였습니다. 문법은 맞으므로 오류도 없습니다.
+
+### 읽기를 레지스터에 받으면 한 클록 늦습니다
+
+`HOW`가 1인 버퍼도 BRAM을 못 씁니다. BRAM은 읽기도 클록에 맞춰서만 하기 때문입니다. 그래서 LUT를 메모리로 쓰는 SLICEM을 빌렸습니다. 554개 가운데 384개가 메모리인데, XC7S6에서 메모리로 쓸 수 있는 LUT는 1,120개뿐이라 그쪽으로는 34%입니다. 전체의 15%만 보고 여유가 있다고 여기면 비슷한 버퍼 셋째에서 막힙니다.
+
+0으로 바꾸면 해결되지만 공짜는 아닙니다. **읽은 값이 한 클록 늦게 나옵니다.** 주소 5와 6에 각각 `11`과 `22`를 넣고 읽은 시뮬레이션 결과입니다.
 
 ```text
-       32 cells
-        1   BUFG
-       22   IBUF
-        8   OBUF
-        1   RAMB36E1
+read      HOW 0  HOW 1
+addr 5    11     11
+addr 6    11     22     address just changed
+addr 6    22     22     one clock later
+after reset, addr 6: HOW 0 22, HOW 3 00 (2048 clocks)
 ```
 
-Yosys는 이 배열을 `RAMB36E1` 하나로 추론했습니다. 이 RTL은 같은 clock에서 같은 주소를 읽고 쓸 때 쓰기 전 값을 출력하는 read-first 동작입니다. 서로 다른 두 port의 주소 충돌은 이 단일-port 예제로 검증한 것이 아니며, primitive의 collision 규칙을 따릅니다. 같은 배열을 비동기 읽기(`assign dout = mem[addr];`)로 바꿔 합성하면 결과가 완전히 달라집니다.
+주소를 6으로 바꾼 직후에 `HOW 0`은 아직 5번의 값을 내고 있습니다. 이 값을 쓰는 회로는 한 클록 기다려야 합니다. 뒤쪽을 그대로 두고 이 줄만 바꾸면 자원은 줄고 값은 하나씩 밀립니다.
+
+### 정말 지워야 하는지부터 봅니다
+
+마지막 줄을 보면 `HOW 0`은 리셋한 뒤에도 옛 값 `22`를 그대로 들고 있습니다. 이것이 문제인지는 쓰임새에 달려 있습니다.
+
+- **쓴 만큼만 읽는 버퍼**라면 지울 필요가 없습니다. 몇 개를 썼는지 세는 카운터만 리셋하면 옛 값은 읽히지 않습니다. 센서 버퍼는 대개 여기에 듭니다.
+- **안 쓴 칸도 읽는 표**라면 `HOW` 3처럼 한 칸씩 지웁니다. 2,048클록, 100 MHz에서 약 20 µs가 걸리고, 그동안 `busy`가 1입니다. 이때 들어온 쓰기는 무시되므로 앞의 회로가 기다려야 합니다.
+
+## 다른 부품에도 같은 함정이 있습니다
+
+곱셈과 지연 회로도 한 곳씩만 바꿔 봤습니다.
+
+| 회로 | 바꾼 것 | 결과 | 이유 |
+|---|---|---|---|
+| 16 × 16 곱셈 누산 | 기준 | DSP 1 | 누산 레지스터까지 DSP 안에 들어감 |
+| | 리셋을 비동기로 | DSP 1, FF 48 | DSP의 레지스터는 동기 리셋만 됨(UG479). 48비트가 밖으로 나옴 |
+| 25 × 18 곱셈 누산 | 기준 | DSP 1 | 곱셈기의 한계 크기 |
+| | 26 × 18로 | DSP 2, LUT 48, FF 48 | 1비트가 넘쳐 둘로 나눠 곱하고 더함 |
+| 1비트를 32클록 늦추기 | 기준 | LUT 1 | SLICEM의 LUT가 32비트 시프트 레지스터가 됨 |
+| | 리셋 때 전체를 지움 | FF 32 | 이 시프트 레지스터는 리셋이 안 됨(UG474) |
+
+모두 같은 이야기입니다. **큰 부품일수록 리셋이나 폭에 조건이 있고, 조건을 벗어나면 낱개의 FF와 LUT로 돌아갑니다.** 그래서 습관처럼 모든 레지스터에 리셋을 넣지 않습니다. 리셋이 필요한 것은 처음 값이 틀리면 안 되는 레지스터, 곧 상태와 카운터와 "값이 유효함" 표시입니다. 데이터가 지나가는 레지스터는 유효 표시가 0이면 아무도 읽지 않습니다.
+
+곱셈의 폭은 부호가 있는 수의 기준입니다. 부호 없는 수는 맨 앞에 0을 붙여야 하므로 24 × 17까지가 DSP 하나입니다.
+
+계산이 가끔 필요한 것이라면 26비트가 DSP 둘이 되어도 괜찮습니다. 표는 피하라는 목록이 아니라 **모르고 넘지 말라는 경계**입니다.
+
+## 칩에 들어가는지 셉니다
+
+합성 도구는 `RAM64M`이나 `SRLC32E` 같은 부품 이름으로 결과를 냅니다. 이것이 LUT 몇 개인지는 UG474의 표를 봐야 합니다. [아래의](#전체-코드) `fit.py`가 이 일을 대신 합니다. 처음의 버퍼는 이렇게 나옵니다.
 
 ```text
-      227 cells
-        1   BUFG
-       22   IBUF
-       27   LUT2
-        1   LUT3
-       40   LUT6
-        8   OBUF
-      128   RAM256X1S
+$ python3 fit.py buffer HOW=2
+buffer HOW=2
+                   used     XC7S6   XC7A35T
+LUT               11390    303.6%     54.8%
+of them memory        0      0.0%      0.0%
+FF                16392    218.4%     39.4%
+BRAM36                0      0.0%      0.0%
+DSP                   0      0.0%      0.0%
 ```
 
-BRAM은 읽기도 clock에 동기라서(DS180) 비동기 읽기를 받을 수 없습니다. 그래서 Yosys는 32 Kb를 LUT 기반 distributed RAM(`RAM256X1S` 128개)과 읽기 mux용 `LUT6` 40개, write-enable decode용 `LUT2`·`LUT3` 28개로 풀었습니다. UG474(v1.9)에 따르면 `RAM256X1S` 하나가 LUT 4개를 쓰므로 LUT로만 약 580개입니다. 큰 buffer에서는 읽기를 레지스터에 거느냐 마느냐가 BRAM 하나와 LUT 수백 개의 차이로 이어집니다.
+A35T에서는 2 KB 버퍼 하나로 LUT의 절반이 사라지는데도 **빌드가 됩니다.** 큰 칩에서는 이 실수가 오류가 아니라 "왠지 빡빡한 설계"로 나타납니다.
 
-## DSP48E1 — multiply-accumulate
+합성은 배선 전의 개수입니다. 100%에 못 미쳐도 배치와 배선에서 실패하거나 느려질 수 있으므로, 최종 판단은 [11-02](/blog/embedded/modern-recipes/part11-02-vivado-usage)의 타이밍 리포트로 합니다.
 
-UG479는 DSP48E1을 25 × 18 two's-complement multiplier, 48-bit accumulator, pre-adder, pattern detector를 갖춘 slice로 설명합니다. 곱셈 결과는 25 + 18 = 43비트이고, 이를 48비트 누산기에 더합니다.
+### Logic Cells는 LUT의 수가 아닙니다
 
-동기 reset으로 초기화한 뒤 16 × 16 signed 곱을 40비트 누산기에 더하는 코드를 합성하면 곱셈기와 누산 레지스터가 DSP48E1 하나에 들어갑니다.
+칩을 고를 때 흔한 실수입니다. 제품 표의 맨 앞에 나오는 Logic Cells는 LUT를 옛날 방식으로 환산한 값으로, LUT의 1.6배입니다(UG474). XC7A35T의 표에는 Logic Cells가 33,280으로 적혀 있지만 LUT는 20,800개입니다.
 
-```verilog
-module mac_demo(input wire clk, input wire rst, input wire signed [15:0] a, b,
-                output reg signed [39:0] acc);
-    always @(posedge clk) begin
-        if (rst) acc <= 40'sd0;
-        else acc <= acc + a * b;
-    end
-endmodule
-```
+| 디바이스 | LUT | FF | 36 Kb BRAM | DSP |
+|---|---:|---:|---:|---:|
+| Spartan-7 XC7S6 | 3,752 | 7,504 | 5 | 10 |
+| Artix-7 XC7A35T | 20,800 | 41,600 | 50 | 90 |
+| Zynq-7000 Z-7020 | 53,200 | 106,400 | 140 | 220 |
+| Zynq UltraScale+ ZU3EG | 70,560 | 141,120 | 216 | 360 |
 
-```text
-       76 cells
-        1   BUFG
-        1   DSP48E1
-       34   IBUF
-       40   OBUF
-```
+### 감을 잡는 기준: CPU 하나
 
-위 76-cell 결과는 reset 입력을 포함한 RTL을 Linux arm64 guest의 Yosys 0.52로 다시 합성한 값입니다. Reset 없이 미정값인 `acc`에 계속 더하면 RTL 시뮬레이션에서는 값이 계속 X가 됩니다. 누산은 40비트 modulo 연산이며, 포화 연산이 필요하면 별도로 구현합니다.
+작은 32비트 RISC-V 코어인 [PicoRV32](https://github.com/YosysHQ/picorv32)(커밋 `ef203c2`, 기본 설정)를 같은 방법으로 세면 LUT 1,084개, FF 574개입니다. XC7S6에서도 LUT의 29%입니다. **2 KB 버퍼를 잘못 쓰면 CPU 열 개만큼을 쓰는 셈입니다.** 이렇게 FPGA의 LUT로 만든 CPU를 soft core라고 합니다. Zynq처럼 Arm 코어가 따로 새겨진 칩도 있고, 이때 CPU 쪽을 PS(processing system), FPGA 쪽을 PL(programmable logic)이라고 부릅니다. 둘을 잇는 방법은 [11-05](/blog/embedded/modern-recipes/part11-05-ps-pl-communication)에 있습니다.
 
-FF가 하나도 없다는 점이 중요합니다. `acc` 레지스터 40비트가 fabric FF가 아니라 DSP48E1 내부의 P 레지스터로 흡수됐습니다. 곱셈 폭이 25 × 18을 넘으면 DSP 여러 개를 이어 붙여야 하므로, 계수 폭을 정할 때 이 경계를 의식하느냐에 따라 자원 사용량이 크게 달라집니다.
+처리량의 상한도 부품 수로 셉니다. Z-7020의 DSP 220개가 100 MHz에서 매 클록 곱하고 더하면 초당 220억 번입니다. 실제로는 데이터를 그만큼 빨리 넣어 줄 수 있는지가 먼저 막힙니다.
 
-처리량 계산은 단순합니다. Zynq Z-7020은 DSP slice가 220개입니다(DS190). 모든 DSP가 매 clock MAC 하나씩을 100 MHz에서 한다면 상한은 220 × 100 M = 22 GMAC/s입니다. 실제로 이 값에 다가가려면 데이터를 매 clock 공급할 BRAM·메모리 대역폭과, 그 clock에서 timing이 닫히는지가 함께 맞아야 합니다.
+### 카운터는 셈이 맞는지 보기 좋습니다
 
-## Clock Region — clock이 퍼지는 단위
-
-FPGA에는 global clock망과 region 단위 clock망이 함께 있습니다. Global buffer는 여러 region에 clock을 공급할 수 있고, region은 국소 clock 자원을 설명하는 단위입니다. UG472(v1.14) 1장이 정의하는 7 series clock region은 다음과 같습니다.
-
-- 높이 50 CLB, 그리고 I/O bank 하나(50 I/O)에 해당하는 영역입니다. 가운데에 horizontal clock row(HROW)가 있고 위아래로 25 CLB씩 뻗습니다.
-- 가로로는 디바이스의 한쪽 절반을 가로지릅니다.
-- 한 region에는 column마다 CLB 50개, 36K BRAM 10개(PCIe 블록이 있으면 5개), DSP slice 20개가 있고, BUFH 12개, 해당되면 CMT 하나가 있습니다.
-- region 수는 가장 작은 디바이스의 1개부터 가장 큰 디바이스의 24개까지입니다.
-
-clock이 여러 개면 clock domain도 여러 개입니다. domain 사이를 오가는 신호는 받는 쪽 clock과 위상 관계가 없으므로 *clock domain crossing (CDC)* 처리가 필요합니다. 1-bit 레벨 신호라면 받는 쪽 clock으로 FF 두 단을 거치는 2-FF synchronizer가 기본입니다.
-
-```verilog
-module sync2 (
-    input  wire clk_b,
-    input  wire async_in,   // clk_a 도메인에서 온 1-bit 레벨 신호
-    output wire sync_out
-);
-    (* ASYNC_REG = "TRUE" *) reg s1;
-    (* ASYNC_REG = "TRUE" *) reg s2;
-    always @(posedge clk_b) begin
-        s1 <= async_in;
-        s2 <= s1;
-    end
-    assign sync_out = s2;
-endmodule
-```
-
-`ASYNC_REG`는 Vivado에 "이 레지스터는 비동기 데이터를 받는 동기화 체인"이라고 알리는 속성입니다. UG901(v2026.1)에 따르면 Vivado 합성은 이를 DONT_TOUCH처럼 다뤄 체인이 구현 단계 끝까지 그대로 남게 합니다. 2-FF는 metastability가 다음 논리로 전파될 확률을 낮추며, RTL 시뮬레이션으로 MTBF를 입증할 수는 없습니다. 받는 clock보다 짧은 pulse는 놓칠 수 있으므로 pulse에는 toggle/handshake 같은 별도 전달 회로가 필요합니다. 다만 2-FF synchronizer는 충분히 오래 유지되는 1-bit 레벨 신호용입니다. 여러 비트의 bus를 비트마다 동기화하면 비트마다 다른 clock에 넘어가 값이 섞이므로, bus는 handshake나 async FIFO로 넘깁니다.
-
-## I/O Bank
-
-UG471(v1.10)은 I/O bank를 이렇게 정의합니다.
-
-- 예외를 빼면 bank 하나에 SelectIO 핀이 50개 있습니다.
-- 한 bank의 VCCO 핀은 모두 같은 전원에 연결해야 하므로, bank 안의 I/O는 모두 같은 VCCO를 씁니다. VCCO는 그 bank에 배정한 I/O standard의 요구와 맞아야 하고, 틀린 VCCO는 기능 상실이나 소자 손상으로 이어질 수 있다고 UG471은 경고합니다.
-- HP(high-performance) bank는 1.8V 이하 standard용이고, HR(high-range) bank는 3.3V까지 지원합니다.
-
-서로 다른 VCCO를 요구하는 3.3V LVCMOS 출력과 1.8V 인터페이스를 한 bank에 섞을 수 없습니다. 입력 전용 신호 등 예외는 각 I/O standard의 VCCO·VREF·입력 허용 범위를 따로 확인합니다. 보드 설계 단계에서 어떤 핀이 어느 bank에 속하는지, 그 bank의 VCCO를 몇 V로 할지를 먼저 정합니다.
-
-## Soft Processor
-
-LUT와 FF로 CPU 자체를 만들 수도 있습니다. AMD의 MicroBlaze(UG984)는 32-bit와 64-bit 구성이 있는 soft processor이고, 오픈소스로는 PicoRV32·VexRiscv·NEORV32 같은 RISC-V 코어가 있습니다.
-
-soft core가 fabric을 얼마나 쓰는지 감을 잡기 위해 PicoRV32(YosysHQ/picorv32, commit `ef203c2`, 기본 파라미터)를 같은 방식으로 합성했습니다.
-
-```text
-     2128 cells
-        1   BUFG
-       96   CARRY4
-      571   FDRE
-        3   FDSE
-      102   IBUF
-        9   INV
-      226   LUT2
-       59   LUT3
-      186   LUT4
-      429   LUT5
-      127   LUT6
-      307   OBUF
-       12   RAM32M
-```
-
-LUT2~LUT6을 더하면 1,027개이고, register file은 distributed RAM(`RAM32M` 12개, UG474 기준 LUT 48개)으로 들어가 LUT는 모두 약 1,075개입니다. FF는 574개입니다. LUT 수로는 아래 표의 Spartan-7 XC7S6(LUT 3,752개)에도 들어가지만, 이 합성은 코어 포트 409개를 모두 I/O 버퍼로 뺀 top이라 XC7S6의 최대 I/O 100개를 넘습니다. 실제로는 메모리·주변장치와 함께 칩 안에 넣어 씁니다. 이 숫자는 Yosys 0.71 기준이고, Vivado나 다른 파라미터 설정에서는 달라집니다.
-
-hard SoC(Zynq 등)는 Arm 코어가 실리콘에 들어 있어 fabric을 쓰지 않습니다. soft core는 필요한 fabric 용량과 clock·메모리 조건을 만족하는 디바이스로 옮길 수 있다는 것이 장점입니다.
-
-## FPGA 자원 비교
-
-데이터시트 표의 "Logic Cells"는 LUT 개수가 아닙니다. 7 series는 slice당 LUT 4개·FF 8개이므로(DS180 Table 2·4 주석) LUT = slice × 4, FF = slice × 8로 계산합니다. Zynq UltraScale+는 DS891이 CLB LUT와 FF를 직접 적어 둡니다.
-
-| 디바이스 | 출처 | LUT | FF | BRAM | DSP slice |
-|------|------|-----|----|----|----|
-| Spartan-7 XC7S6 | DS180 Table 2 (slice 938) | 3,752 | 7,504 | 5 × 36 Kb = 180 Kb | 10 |
-| Artix-7 XC7A35T | DS180 Table 4 (slice 5,200) | 20,800 | 41,600 | 50 × 36 Kb = 1,800 Kb | 90 |
-| Zynq-7000 Z-7020 | DS190 Table 1 | 53,200 | 106,400 | 140 × 36 Kb (4.9 Mb) | 220 |
-| Zynq US+ ZU3EG | DS891 Table 3 | 70,560 | 141,120 | 216 블록 (7.6 Mb) | 360 |
-
-같은 표에서 Logic Cells 값은 XC7S6이 6,000, XC7A35T가 33,280입니다. "A35T는 33K LUT"처럼 Logic Cells를 LUT 수로 읽으면 실제보다 60% 크게 잡게 됩니다(33,280 / 20,800 = 1.6).
-
-## 개발 흐름
-
-1. RTL(Verilog/VHDL) 또는 HLS C++로 회로를 기술합니다.
-2. Synthesis: RTL을 LUT·FF·BRAM·DSP 같은 primitive netlist로 바꿉니다. 위의 Yosys 출력이 이 단계의 결과입니다.
-3. Place & Route: primitive를 실제 site에 놓고 배선합니다.
-4. Timing analysis: 모든 경로가 constraint 안에 들어오는지 확인합니다.
-5. Bitstream 생성: AMD Vivado는 `.bit` 파일을 만듭니다.
-6. Programming: JTAG으로 FPGA 설정 메모리에 load하거나 flash에 씁니다.
-
-Synthesis는 SW의 compile에, P&R은 link와 배치를 합친 단계에 해당합니다. Vivado에서 각 단계를 돌리는 방법은 [다음 편](/blog/embedded/modern-recipes/part11-02-vivado-usage)에서 다룹니다.
-
-## 작은 예시 — LED 점멸
-
-26-bit 카운터의 최상위 비트로 LED를 켜고 끄는 가장 작은 설계입니다.
+26비트 카운터의 맨 윗비트로 LED를 켜는 회로입니다.
 
 ```verilog
 module blink(
@@ -258,75 +167,46 @@ module blink(
 endmodule
 ```
 
-`cnt[25]`는 2^26 clock마다 한 주기를 돌므로 100 MHz에서 100 × 10^6 / 2^26 ≈ 1.49 Hz로 깜빡입니다(켜짐·꺼짐이 각각 약 0.34초). 레지스터 초기값 `= 0`은 FPGA에서는 configuration 때 값으로 들어가지만, Verilator `-Wall`은 이를 `PROCASSINIT` 경고로 표시하므로 해당 초기값 의도를 검토한 뒤 `-Wall -Wno-PROCASSINIT`으로 이 경고만 제외하고 나머지 lint를 유지할 수 있습니다. 도구 버전에 따라 이 경고 이름이 없을 수 있으므로 버전도 함께 기록합니다.
+FF 26개와 `CARRY4` 7개가 나옵니다. `CARRY4`는 덧셈의 올림을 네 비트씩 빠르게 넘기는 전용 회로이고, slice마다 하나씩 있습니다. 26비트를 넷씩 덮으니 일곱 개입니다. LED는 2의 26제곱 클록마다 한 번, 약 1.49 Hz로 깜빡입니다. `= 0`은 칩에 회로를 올릴 때 들어가는 처음 값이므로 이런 카운터에는 리셋이 없어도 됩니다.
 
-```text
-       37 cells
-        1   BUFG
-        7   CARRY4
-       26   FDRE
-        1   IBUF
-        1   INV
-        1   OBUF
-```
+## 클록이 둘이면 신호를 그냥 넘기지 않습니다
 
-26비트 카운터는 FF 26개(`FDRE`)와 carry chain `CARRY4` 7개(4비트씩, 26비트를 덮으려면 7개)로 매핑됐습니다. 덧셈을 LUT로 풀지 않고 slice의 전용 carry logic에 태운 결과입니다.
+그림의 가운데 줄에서 보듯 클록은 구역마다 전용 배선으로 퍼집니다. 7 series의 클록 구역(clock region) 하나는 높이가 CLB 50개이고, 칩에 따라 1개에서 24개까지 있습니다(UG472). 전용 배선 덕분에 같은 클록을 쓰는 FF들은 거의 동시에 움직입니다.
 
-## CPU와의 차이
-
-| 축 | CPU | FPGA |
-|----|-----|------|
-| 실행 모델 | 명령어 흐름·SIMD·여러 코어로 처리 | 여러 datapath가 동시에 동작 |
-| latency | cache·분기 예측·인터럽트 등에 영향받음 | stall 없는 고정 pipeline은 clock 단위로 고정; arbitration·backpressure가 있으면 변함 |
-| 수정 | 소스를 고쳐 다시 빌드하고 실행 | 다시 합성·P&R·bitstream 생성 후 다시 load |
-| clock | 칩과 OS가 정하는 clock | 설계마다 timing closure로 정해지는 clock |
-
-clock 숫자만으로 CPU와 비교하면 안 되는 이유는 매 clock 하는 일의 양이 다르기 때문입니다. 앞의 Z-7020 예처럼 처리량은 "DSP 수 × clock × DSP당 연산"으로 상한을 계산하고, 그다음 메모리 대역폭과 timing으로 깎아 나갑니다.
-
-## SoC FPGA — Hard core + Fabric
-
-Zynq 계열은 Arm 코어를 실리콘으로 넣은 processing system(PS)과 fabric(programmable logic, PL)을 한 칩에 묶습니다. DS190에 따르면 Zynq-7000은 Cortex-A9 기반 PS를 갖고, DS891에 따르면 Zynq UltraScale+ MPSoC EG 디바이스는 quad-core Cortex-A53과 dual-core Cortex-R5F를 갖습니다. PS에서 Linux를 돌리고 PL에 전용 datapath를 두는 구조이며, 둘 사이는 AXI로 연결합니다. PS와 PL 사이 통신은 [11-05](/blog/embedded/modern-recipes/part11-05-ps-pl-communication)에서 다룹니다.
-
-## 자주 보는 함정
-
-> Clock domain crossing 누락
+클록이 서로 다르면 이 약속이 없습니다. 받는 쪽 FF가 값을 읽는 순간에 신호가 바뀌면 출력이 한동안 0도 1도 아닐 수 있습니다. 이것을 [metastability](/blog/embedded/modern-recipes/part1-02-clock-timing#setup-time과-hold-time)라고 합니다. 서로 다른 클록 사이로 신호를 넘기는 일은 CDC(Clock Domain Crossing)라고 부르고, 1비트라면 FF 두 개를 거치게 합니다. 첫째가 흔들려도 둘째가 읽기 전에 안정될 시간을 주는 것입니다.
 
 ```verilog
-always @(posedge clk_b)
-    out <= signal_from_clk_a;   /* synchronizer 없이 다른 domain 신호를 바로 래치 */
-```
-
-이 코드는 문법상 아무 문제가 없어서 합성도 시뮬레이션도 통과합니다. 받는 쪽 FF의 setup/hold 창 안에서 입력이 바뀌면 metastability가 생기므로, 신호 종류에 맞춰 앞의 2-FF synchronizer, handshake, async FIFO 중 하나를 씁니다.
-
-> 합성 결과가 HDL 의도와 다름 — combinational loop
-
-```verilog
-module loop_demo(output reg [7:0] x);
-    always @(*) x = x + 1;
+module sync2 (
+    input  wire clk_b,
+    input  wire async_in,   // 1-bit level from another clock
+    output wire sync_out
+);
+    (* ASYNC_REG = "TRUE" *) reg s1;
+    (* ASYNC_REG = "TRUE" *) reg s2;
+    always @(posedge clk_b) begin
+        s1 <= async_in;
+        s2 <= s1;
+    end
+    assign sync_out = s2;
 endmodule
 ```
 
-출력이 자기 입력으로 되먹임되는 조합 회로입니다. 도구마다 반응이 다릅니다.
+`ASYNC_REG`는 이 둘이 동기화용이라고 Vivado에 알려, 최적화로 없어지지 않게 하는 표시입니다(UG901). 이 회로는 확률을 낮출 뿐 없애지는 못합니다. 그리고 두 경우에는 맞지 않습니다.
 
-- Verilator 5.054 `--lint-only -Wall`: `%Warning-UNOPTFLAT: ... Circular combinational logic: 'x'`를 내고 종료 코드 1로 멈춥니다.
-- Yosys 0.71 `synth_xilinx`: `Warning: found logic loop in module loop_demo`를 8번(비트마다) 낸 뒤, abc9 단계에서 `ERROR: Assert 'no_loops' failed`로 합성이 중단됩니다.
-- Vivado(돌리지 않음): UG906(v2026.1) p.363의 methodology check `TIMING-23: Combinational Loop Found`는 Vivado가 loop 안의 timing arc 하나를 끊어 분석한다고 설명합니다. 즉 거부하지 않고 진행합니다. UG901(v2026.1)의 RTL linter도 `INFER-4`(combinational loop detection) 규칙으로 이를 표시합니다.
+- **받는 클록보다 짧은 펄스**는 사이에 끼어 사라집니다. 신호를 뒤집어 알리거나(toggle) 받았다는 답을 기다립니다.
+- **여러 비트**를 비트마다 이렇게 받으면 일부만 새 값인 순간이 생깁니다. 데이터가 이어지면 쓰는 쪽과 읽는 쪽의 클록이 다른 버퍼인 비동기 FIFO를 씁니다. 가끔 하나씩 보낸다면 값을 고정해 둔 채 '보냈다'와 '받았다' 신호 1비트씩만 위의 회로로 넘기는 handshake를 씁니다.
 
-결국 "합성기가 막아 주겠지"라는 기대는 도구에 따라 빗나갑니다. 의도하지 않은 loop라면 RTL을 고치는 것이 UG906의 권고입니다.
+이 회로를 빠뜨려도 합성과 보통의 시뮬레이션은 통과합니다. 실제로 값이 사라지는 모습은 [11-02](/blog/embedded/modern-recipes/part11-02-vivado-usage#클록과-상관없는-입력은-검사하지-않습니다)에서 배선 지연을 넣어 재현했습니다.
 
-> Timing 위반 무시
+### 바깥에서 오는 리셋은 풀릴 때가 위험합니다
 
-UG906(v2026.1) p.153~154는 timing summary의 WNS(Worst Negative Slack)를 "max delay로 분석한 모든 경로 중 최악의 slack"이라고 정의하고, TNS는 모든 setup 제약을 만족하면 0, 위반이 있으면 음수라고 적습니다. WNS가 음수라는 것은 setup 요구를 만족하지 못하는 경로가 하나 이상 남았다는 뜻입니다. 원인 경로에 pipeline을 넣거나 clock을 낮춰 setup을 맞춥니다. WNS뿐 아니라 hold·recovery/removal·pulse width, 빠진 clock/I/O 제약과 CDC도 확인한 뒤 bitstream을 사용합니다.
-
-> Reset deassert race
-
-비동기 리셋의 해제도 clock에 대한 timing 검사 대상입니다. UG906 p.153~154는 setup 쪽에 recovery 검사를, hold 쪽에 removal 검사를 포함한다고 적습니다. 외부에서 들어오는 리셋 버튼은 clock과 관계없이 풀리므로 이 검사를 만족시킬 수 없습니다. 그래서 assert는 즉시, deassert는 clock에 맞추는 reset synchronizer를 둡니다.
+리셋 버튼도 클록과 상관없이 들어옵니다. 거는 것은 언제든 괜찮지만, 푸는 순간이 클록과 겹치면 어떤 FF는 이번 클록에, 어떤 FF는 다음 클록에 풀립니다. 그래서 **걸 때는 바로, 풀 때는 클록에 맞춥니다.**
 
 ```verilog
 module rst_sync (
     input  wire clk,
-    input  wire arst_n,     // 비동기 리셋 입력 (active low)
-    output wire rst_n       // assert는 즉시, deassert는 clk에 맞춰
+    input  wire arst_n,     // asynchronous reset, active low
+    output wire rst_n       // asserts at once, releases on clk
 );
     (* ASYNC_REG = "TRUE" *) reg r1;
     (* ASYNC_REG = "TRUE" *) reg r2;
@@ -343,10 +223,9 @@ module rst_sync (
 endmodule
 ```
 
-10 ns clock(5 ns에 첫 상승 edge)으로 23 ns에 리셋을 풀고 63 ns에 다시 건 Icarus 시뮬레이션 결과입니다.
+클록이 5, 15, 25, 35 ns에 오를 때 23 ns에 풀고 63 ns에 다시 걸면 이렇게 됩니다. Icarus Verilog로 돌렸고, 시각만 바꿔 넣는 짧은 시험 코드는 싣지 않았습니다.
 
 ```text
-$ iverilog -g2012 -o rst tb_rst.v rst_sync.v && vvp -n rst
 0 ns arst_n=0 rst_n=x
 5 ns arst_n=0 rst_n=0
 23 ns arst_n=1 rst_n=0
@@ -354,26 +233,232 @@ $ iverilog -g2012 -o rst tb_rst.v rst_sync.v && vvp -n rst
 63 ns arst_n=0 rst_n=0
 ```
 
-해제는 23 ns에 들어왔지만 `rst_n`은 두 번째 상승 edge인 35 ns에야 1이 되고, 다시 걸면 63 ns에 clock을 기다리지 않고 바로 0이 됩니다. 초기 delta cycle의 X 표시는 testbench의 초기화·관측 순서에 따라 달라집니다. 실제 reset 검증에서는 입력에 명시적인 1→0 전이를 주고 NBA 갱신 뒤에 assert와 두 edge 뒤 deassert를 검사합니다.
+풀린 것은 두 번째 상승 에지인 35 ns이고, 다시 걸린 것은 63 ns 그대로입니다. 이렇게 만든 `rst_n`을 DSP에 들어갈 누산기에 비동기 리셋으로 연결하면 앞의 표처럼 FF가 밖으로 나옵니다. 그런 곳에는 `always @(posedge clk)` 안에서 `if (!rst_n)`으로 씁니다.
 
-> Pin assignment 누락
+## I/O Bank
 
-XDC에 핀 위치(LOC)가 없는 포트가 있으면 Vivado는 이를 그냥 아무 핀에 놓고 끝내지 않습니다. UG906(v2026.1) p.48에 따르면 unconstrained I/O는 DRC에서 critical warning으로 보고되고, `write_bitstream` 단계에서 error로 올라가 bitstream 생성을 막습니다. 문제는 핀을 *틀리게* 지정했을 때입니다. 이 경우 DRC는 통과하므로 보드 회로도와 XDC를 한 줄씩 대조해야 합니다.
+바깥 핀은 50개 안팎씩 bank로 묶이고, **한 bank의 핀은 모두 같은 전원 전압(VCCO)을 씁니다.** 그래서 3.3 V 출력과 1.8 V 출력을 한 bank에 둘 수 없습니다. HR bank는 3.3 V까지, HP bank는 1.8 V까지입니다(UG471).
+
+> ⚠️ 보드를 만들기 전에 정해야 합니다. 핀을 어느 bank에 둘지는 배선이 끝나면 코드로 바꿀 수 없고, 맞지 않는 VCCO는 칩을 손상시킬 수 있다고 UG471이 경고합니다.
+
+입력만 하는 핀은 규격에 따라 예외가 있으므로 UG471의 표에서 그 I/O 규격의 VCCO 조건을 확인합니다.
+
+## 도구가 막아 주는 것과 아닌 것
+
+버퍼의 예처럼 합성이 끝났다는 것은 회로로 만들 수 있다는 말일 뿐입니다. 출력이 자기 입력으로 되돌아오는 회로를 일부러 넣어 봤습니다.
+
+```verilog
+module loop_demo(output reg [7:0] x);
+    always @(*) x = x + 1;
+endmodule
+```
+
+| 도구 | 반응 |
+|---|---|
+| Verilator 5.054 `-Wall` | `UNOPTFLAT` 경고, 종료 코드 1 |
+| Yosys 0.71 | `found logic loop` 경고 뒤 오류로 중단 |
+| Vivado(문서) | `TIMING-23`으로 보고하고 고리를 한 곳 끊어 계속 분석(UG906) |
+
+도구마다 다르므로 멈춰 주기를 기대하지 않습니다. 합성 전에 Verilator로 한 번 거르면 이런 실수를 싸게 잡습니다.
+
+이 뒤의 순서는 부품을 자리에 놓고(배치), 선을 잇고(배선), 모든 신호가 클록 안에 도착하는지 검사하고(타이밍 분석), 칩에 올릴 파일(bitstream)을 만드는 것입니다. 클록과 핀을 잘못 적었을 때 어디까지 걸러지는지는 [11-02](/blog/embedded/modern-recipes/part11-02-vivado-usage)의 주제입니다.
+
+## 자원이 이상할 때 찾는 순서
+
+합성 결과가 예상과 다르면 큰 숫자부터 거꾸로 찾습니다.
+
+| 보이는 것 | 먼저 의심할 것 | 고칠 곳 |
+|---|---|---|
+| BRAM이 0이고 FF가 수천 개 | 메모리 배열을 리셋에서 지움 | 카운터만 리셋하거나 한 칸씩 지움 |
+| BRAM이 0이고 메모리로 쓴 LUT가 수백 개 | 클록 없이 읽음 | 읽은 값을 레지스터에 받고 뒤를 한 클록 늦춤 |
+| 메모리로 쓴 LUT가 몇 개 | 정상. 작은 배열은 LUT가 알맞음 | 없음. 32 × 8비트 버퍼는 LUT 8개 |
+| DSP가 곱셈 수보다 많음 | 폭이 25 × 18을 넘음 | 계수의 폭을 줄일 수 있는지 봄 |
+| DSP 옆에 누산기 폭만큼 FF | 비동기 리셋 | 동기 리셋으로 |
+| 지연 회로가 FF로 나옴 | 모든 단에 리셋 | 유효 표시만 리셋 |
+| 있어야 할 회로가 0 | 출력을 아무도 쓰지 않아 지워짐 | 출력을 바깥 핀이나 다음 회로까지 이음 |
 
 ## 정리
 
-- 7 series fabric은 6-input LUT, slice당 FF 8개, 36 Kb BRAM, 25 × 18 DSP48E1, bank당 50핀 I/O로 이뤄집니다.
-- 데이터시트의 Logic Cells는 LUT 수가 아닙니다. 7 series는 slice × 4로 LUT를 계산합니다.
-- 동기 읽기 배열은 BRAM으로, `acc <= acc + a*b`는 레지스터까지 DSP48E1 하나로 매핑됩니다(Yosys 0.71 xc7 합성 결과).
-- clock region은 높이 50 CLB·가로 절반 영역입니다. clock domain 사이 1-bit 신호는 2-FF synchronizer, bus는 handshake나 async FIFO로 넘깁니다.
-- combinational loop는 도구마다 반응이 다릅니다. Vivado는 timing arc를 끊고 진행하므로 RTL에서 없애야 합니다.
-- WNS가 음수면 굽지 않습니다. 핀 지정이 빠지면 Vivado가 bitstream 생성을 막습니다.
+- 처음의 버퍼가 안 들어간 까닭은 크기가 아니라 "리셋하면 전부 0"이라는 한 줄입니다. 그 줄을 빼거나 한 칸씩 지우게 하면 BRAM 반 개입니다.
+- 읽기를 레지스터에 받으면 BRAM을 쓰지만 값이 한 클록 늦습니다. 자원만 보고 바꾸면 값이 밀립니다.
+- 칩을 고를 때는 Logic Cells가 아니라 LUT를 보고, 메모리로 쓸 수 있는 LUT는 따로 셉니다.
+- 클록이 다른 1비트는 FF 두 개, 여러 비트는 비동기 FIFO나 handshake로 넘깁니다. 빠뜨려도 도구는 오류를 내지 않습니다.
 
-다음 편은 **Vivado 사용법**입니다.
+다음 편 [11-02](/blog/embedded/modern-recipes/part11-02-vivado-usage)에서는 회로가 칩에 들어간 다음, 빌드가 통과했는데 값이 틀리는 까닭을 찾습니다.
+
+## 전체 코드
+
+새 폴더에 파일을 두고 실행합니다. `yowasp-yosys`는 설치가 간단한 Yosys 배포판이고, 시뮬레이션에는 Icarus Verilog 13.0을 썼습니다. `HOW=2`는 다른 것보다 오래 걸려 여기서는 약 40초였습니다.
+
+```bash
+python3 -m venv venv && . venv/bin/activate
+pip install yowasp-yosys==0.71.0.0.post1285
+
+for how in 0 1 2 3; do python3 fit.py buffer HOW=$how; done
+python3 fit.py mac
+python3 fit.py mac ARST=1
+python3 fit.py mac A=26 B=18
+python3 fit.py delay
+python3 fit.py delay CLR=1
+
+iverilog -g2012 -o tb tb.v buffer.v && vvp -n tb
+```
+
+`fit.py`는 모르는 부품이 나오면 세지 않고 멈춥니다. 조용히 빼면 실제보다 작게 나오기 때문입니다. 그때는 UG474나 UG953에서 그 부품이 무엇인지 보고 표에 더합니다.
+
+<details>
+<summary>fit.py, buffer.v, mac.v, delay.v, tb.v</summary>
+
+```python title="fit.py"
+# fit.py - synthesize one module for 7 series and compare it with two parts
+# usage: python3 fit.py buffer [HOW=1 ...]      reads buffer.v, needs yowasp-yosys
+import json, os, subprocess, sys
+
+top, params = sys.argv[1], [p.split("=") for p in sys.argv[2:]]
+if os.path.exists("stat.json"):
+    os.remove("stat.json")                          # never read an older result
+chparam = "".join(f"chparam -set {k} {v} {top}; " for k, v in params)
+subprocess.run(["yowasp-yosys", "-q", "-p", f"read_verilog {top}.v; {chparam}"
+                f"synth_xilinx -family xc7 -top {top}; tee -q -o stat.json stat -json"],
+               check=True)
+cells = json.load(open("stat.json"))["design"]["num_cells_by_type"]
+
+# LUTs used as memory: UG474 table 2-3; only a part of the slices can do this
+MEM = {"RAM32M": 4, "RAM64M": 4, "RAM256X1S": 4, "SRL16E": 1, "SRLC32E": 1}
+use = dict.fromkeys(["LUT", "of them memory", "FF", "BRAM36", "DSP"], 0)
+for name, n in cells.items():
+    if name in MEM:
+        use["LUT"] += MEM[name] * n
+        use["of them memory"] += MEM[name] * n
+    elif name.startswith("LUT") or name == "INV":
+        use["LUT"] += n
+    elif name in ("FDRE", "FDSE", "FDCE", "FDPE"):
+        use["FF"] += n
+    elif name in ("RAMB36E1", "RAMB18E1"):
+        use["BRAM36"] += n if name == "RAMB36E1" else n / 2
+    elif name == "DSP48E1":
+        use["DSP"] += n
+    elif name not in ("BUFG", "IBUF", "OBUF", "CARRY4", "MUXF7", "MUXF8"):
+        raise SystemExit(f"do not know how to count {name}")
+
+parts = {"XC7S6": (3752, 1120, 7504, 5, 10), "XC7A35T": (20800, 6400, 41600, 50, 90)}
+print(top, *sys.argv[2:])
+print(f"{'':15}{'used':>8}" + "".join(f"{p:>10}" for p in parts))
+for i, (kind, n) in enumerate(use.items()):
+    share = [f"{100 * n / size[i]:.1f}%" for size in parts.values()]
+    print(f"{kind:15}{n:>8g}" + "".join(f"{s:>10}" for s in share))
+```
+
+```verilog title="buffer.v"
+// 2 KB sample buffer, write port and read port on one clock
+// HOW: 0 registered read, 1 combinational read, 2 cleared at once, 3 cleared by a sweep
+module buffer #(parameter HOW = 0) (
+    input  wire        clk, rst, we,
+    input  wire [10:0] waddr, raddr,
+    input  wire [7:0]  din,
+    output wire [7:0]  dout,
+    output wire        busy             // HOW 3: writes are ignored while 1
+);
+    reg [7:0]  mem [0:2047];
+    reg [7:0]  q;
+    reg [11:0] sweep = 0;               // bit 11 = 1: sweep finished
+    integer    i;
+
+    assign busy = (HOW == 3) && !sweep[11];
+    wire        w_en   = we || busy;
+    wire [10:0] w_addr = busy ? sweep[10:0] : waddr;
+    wire [7:0]  w_data = busy ? 8'd0 : din;
+
+    always @(posedge clk) begin
+        if (HOW == 2 && rst)
+            for (i = 0; i < 2048; i = i + 1) mem[i] <= 8'd0;
+        else if (w_en)
+            mem[w_addr] <= w_data;
+        q <= mem[raddr];
+        if (rst)       sweep <= 0;
+        else if (busy) sweep <= sweep + 1;
+    end
+    assign dout = (HOW == 1) ? mem[raddr] : q;
+endmodule
+```
+
+```verilog title="mac.v"
+// Multiply and accumulate. A, B: operand widths. ARST = 1: asynchronous reset
+module mac #(parameter A = 16, B = 16, ARST = 0) (
+    input  wire                clk, rst,
+    input  wire signed [A-1:0] a,
+    input  wire signed [B-1:0] b,
+    output reg  signed [47:0]  acc
+);
+    generate if (ARST) begin : g_async
+        always @(posedge clk or posedge rst)
+            if (rst) acc <= 48'sd0; else acc <= acc + a * b;
+    end else begin : g_sync
+        always @(posedge clk)
+            if (rst) acc <= 48'sd0; else acc <= acc + a * b;
+    end endgenerate
+endmodule
+```
+
+```verilog title="delay.v"
+// Delay one bit by 32 clocks. CLR = 1: reset clears every stage
+module delay #(parameter CLR = 0) (input wire clk, rst, d, output wire q);
+    reg [31:0] s;
+    always @(posedge clk)
+        if (CLR && rst) s <= 32'd0; else s <= {s[30:0], d};
+    assign q = s[31];
+endmodule
+```
+
+```verilog title="tb.v"
+// Read the same address from the registered (HOW 0) and combinational (HOW 1) buffer,
+// then reset the swept one (HOW 3) and read an old sample back.
+`timescale 1ns/1ns
+module tb;
+    reg clk = 0, rst = 0, we = 0;
+    reg [10:0] waddr = 0, raddr = 0;
+    reg [7:0]  din = 0;
+    wire [7:0] d0, d1, d3;
+    wire b0, b1, b3;
+    integer n;
+    always #5 clk = ~clk;
+    buffer #(.HOW(0)) u0(clk, rst, we, waddr, raddr, din, d0, b0);
+    buffer #(.HOW(1)) u1(clk, rst, we, waddr, raddr, din, d1, b1);
+    buffer #(.HOW(3)) u3(clk, rst, we, waddr, raddr, din, d3, b3);
+    initial begin
+        @(negedge clk); while (b3) @(negedge clk);          // power-up sweep
+        we = 1; waddr = 5; din = 8'h11; @(negedge clk);
+        waddr = 6; din = 8'h22; @(negedge clk);
+        we = 0; raddr = 5; @(negedge clk);
+        $display("read      HOW 0  HOW 1");
+        $display("addr %0d    %h     %h", raddr, d0, d1);
+        raddr = 6; #1;
+        $display("addr %0d    %h     %h     address just changed", raddr, d0, d1);
+        @(negedge clk);
+        $display("addr %0d    %h     %h     one clock later", raddr, d0, d1);
+        rst = 1; @(negedge clk); rst = 0; n = 0;
+        while (b3) begin @(negedge clk); n = n + 1; end
+        @(negedge clk);
+        $display("after reset, addr 6: HOW 0 %h, HOW 3 %h (%0d clocks)", d0, d3, n);
+        $finish(0);
+    end
+endmodule
+```
+
+</details>
+
+## 참고 자료
+
+- AMD [UG474 v1.8](https://docs.amd.com/v/u/en-US/ug474_7Series_CLB): slice의 구성, SLICEM의 수, LUT 메모리의 크기, 시프트 레지스터의 제한
+- AMD [UG473 v1.14](https://docs.amd.com/v/u/en-US/ug473_7Series_Memory_Resources): BRAM의 포트와 리셋
+- AMD [UG479 v1.10](https://docs.amd.com/v/u/en-US/ug479_7Series_DSP48E1): DSP48E1의 폭과 동기 리셋
+- AMD [UG472 v1.14](https://docs.amd.com/v/u/en-US/ug472_7Series_Clocking): 클록 구역
+- AMD UG471 v1.10(I/O bank), UG901과 UG906 v2026.1(`ASYNC_REG`, `TIMING-23`)
+- 디바이스 표: AMD DS180 v2.6.1, DS190 v1.11.1, DS891 v1.11.1
 
 ## 관련 항목
 
-- [11-02: Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage)
-- [11-04: AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi)
-- [11-05: PS-PL 통신](/blog/embedded/modern-recipes/part11-05-ps-pl-communication)
-- [11-14: Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus)
+- [11-02: Vivado 사용법](/blog/embedded/modern-recipes/part11-02-vivado-usage) — 통과한 빌드를 어디까지 믿을지
+- [11-04: AXI 인터페이스](/blog/embedded/modern-recipes/part11-04-axi) — 만든 회로를 CPU나 다른 회로에 잇는 약속
+- [11-10: HLS](/blog/embedded/modern-recipes/part11-10-hls) — C++로 쓴 곱셈이 DSP 몇 개가 되는지
+- [11-14: Quartus 프로젝트 준비](/blog/embedded/modern-recipes/part11-14-intel-quartus) — 실행 중의 리셋을 testbench로 시험하기
