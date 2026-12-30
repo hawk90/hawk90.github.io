@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  buf/.style={draw=absbord, fill=absfill, line width=0.6pt, text=inkc, align=center, minimum width=9.6cm, minimum height=1.0cm},
+  var/.style={draw=hibord, fill=hifill, line width=0.9pt, text=inkc, align=center, minimum width=3.4cm, minimum height=1.0cm},
+  wall/.style={draw=conbord, fill=confill, line width=0.9pt, text=inkc, align=center, minimum width=3.4cm, minimum height=1.0cm},
+  tag/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  row/.style={font=\sffamily\bfseries, text=inkc, anchor=west},
+  flow/.style={-{Stealth[length=2.6mm]}, draw=edgec, line width=1pt}
+]
+\node[row] at (-4.9,1.75) {그대로 둔 경우};
+\node[buf] (b1) at (0,0) {\texttt{boiler-room-pump}};
+\node[var] (v1) at (6.5,0) {\texttt{-7\textbackslash r\textbackslash n}};
+\node[tag] at (0,-0.85) {\texttt{peer\_name[16]}};
+\node[tag] at (6.5,-0.85) {\texttt{max\_rpm} (4바이트)};
+\draw[flow] (-4.8,0.95) -- node[tag, above=1pt] {20바이트를 복사} (8.2,0.95);
+
+\node[row] at (-4.9,-2.35) {벽을 세운 경우};
+\node[buf] (b2) at (0,-4.1) {\texttt{boiler-room-pump}};
+\node[wall] (w2) at (6.5,-4.1) {접근 금지 32바이트};
+\node[tag] at (0,-4.95) {\texttt{peer\_name[16]}};
+\node[tag] at (6.5,-4.95) {첫 바이트에서 fault};
+\draw[flow] (-4.8,-3.15) -- node[tag, above=1pt] {16바이트까지만 복사} (4.75,-3.15);
+\end{tikzpicture}
+\end{document}
