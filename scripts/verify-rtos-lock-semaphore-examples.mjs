@@ -15,6 +15,14 @@ for (const name of ['part3-01-critical-section.md', 'part3-02-semaphore-impl.md'
     writeFileSync(join(work, file), body);
   }
 }
+// Static storage check for the controller below; no post shows this block.
+writeFileSync(join(work, 'static-mutex.c'), `#include "FreeRTOS.h"
+#include "semphr.h"
+static StaticSemaphore_t mutex_storage;
+SemaphoreHandle_t make_static_mutex(void) {
+    return xSemaphoreCreateMutexStatic(&mutex_storage);
+}
+`);
 function run(cmd, args, timeout = 30000) {
   const r = spawnSync(cmd, args, {cwd: work, encoding: 'utf8', timeout});
   console.log(`$ ${cmd} ${args.join(' ')}\n${r.stdout ?? ''}${r.stderr ?? ''}status=${r.status} signal=${r.signal}`);
@@ -80,6 +88,7 @@ writeFileSync(join(work, 'FreeRTOSConfig.h'), `
 #define INCLUDE_vTaskSuspend 1
 #define INCLUDE_uxTaskPriorityGet 1
 #define INCLUDE_xTaskGetCurrentTaskHandle 1
+#define INCLUDE_xSemaphoreGetMutexHolder 1
 #define INCLUDE_vTaskEndScheduler 1
 #ifdef SCOPED_ARM
 #define configTICK_TYPE_WIDTH_IN_BITS TICK_TYPE_WIDTH_32_BITS
@@ -94,7 +103,7 @@ writeFileSync(join(work, 'FreeRTOSConfig.h'), `
 #endif
 `);
 const arm = ['--target=arm-none-eabi', '-mcpu=cortex-m4', '-mthumb', '-mfpu=fpv4-sp-d16', '-mfloat-abi=softfp', '-ffreestanding', '-DSCOPED_ARM', '-I' + work, '-I' + join(kernel, 'include'), '-I' + join(kernel, 'portable/GCC/ARM_CM4F')];
-for (const file of ['critical-update.c', 'isr-critical.c', 'static-mutex.c']) {
+for (const file of ['critical-update.c', 'isr-critical.c', 'static-mutex.c', 'bus-take.c']) {
   run(cc, [...arm, '-std=c11', '-Wall', '-Wextra', '-Werror', '-c', file, '-o', file + '.o']);
 }
 writeFileSync(join(work, 'controller.c'), `
@@ -203,4 +212,14 @@ for (const [flags, last] of [[[], 'still asleep'], [['-DFIXED'], 'woke']]) {
   assert.match(r.stdout, new RegExp('give in the gap   events=1  ' + last + '\\n'));
 }
 console.log('PASS Part 3-02: a give at any of five steps ends the kernel take at once; the hand-written wait loses the one in the gap and the notification version does not');
+// Part 3-03: the printed walks must be what the program in the post prints.
+for (const file of ['who-holds.c', 'follow.sh']) writeFileSync(join(gapDir, file), readFileSync(join(work, file)));
+{
+  const r = spawnSync('sh', ['follow.sh'], {cwd: gapDir, encoding: 'utf8', timeout: 60000});
+  console.log(r.stdout + r.stderr);
+  assert.equal(r.status, 0);
+  assert.equal((r.stdout.match(/^  high  waits for bus: count 0, holder mid/gm) ?? []).length, 6);
+  assert.ok(readFileSync('src/content/blog/embedded/rtos/practical-internals/part3-03-mutex-impl.md', 'utf8').includes(r.stdout.trim()));
+}
+console.log('PASS Part 3-03: six faults told apart by following holder and wait list');
 console.log('NOT RUN: Cortex-M mask/IRQ execution, SMP RTOS spinlock, exhaustive interleavings, timer/latency or PI chain/timeout measurements. ARM results are object compilation only.');
