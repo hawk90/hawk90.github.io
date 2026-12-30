@@ -55,7 +55,7 @@ for version in [4,5]:
  for level in [0,2]:
   obj='locals'+str(version)+str(level)+'.o'
   run(['gcc','-g','-gdwarf-'+str(version),'-O'+str(level),'-c','locals.c','-o',obj],p)
-  run(['python3','locations.py',obj],p,match='global LocationExpr')
+  run(['python3','visible.py',obj,'sample'],p,match='tracked: ')
 p=root/'chapter05'
 run(['gcc','-g','-O2','-fomit-frame-pointer','-rdynamic','bt.c','-o','bt'],p)
 out=gdb('bt',['break h','run','bt'],p)

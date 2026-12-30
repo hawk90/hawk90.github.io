@@ -31,10 +31,21 @@ if(chapter==='03'){
 if(chapter==='04'){
  for(const version of [4,5])for(const level of [0,2]){
   const obj='locals'+version+level+'.o';compile('locals.c',obj,['-gdwarf-'+version,'-O'+level]);run('llvm-dwarfdump',['--verify',obj]);
-  const output=run('python3',['locations.py',obj]);assert.match(output,/global LocationExpr/);assert.match(output,/tracked (LocationExpr|list)/);
+  const output=run('python3',['visible.py',obj,'sample']);
+  if(level===0){assert.match(output,/input: (\d+)\/\1 bytes/);assert.match(output,/tracked: (\d+)\/\1 bytes/);}
+  else{assert.ok(article.includes(output.trim())||version===4);assert.match(output,/input: 26\/26 bytes/);assert.match(output,/tracked: 5\/26 bytes\n\s+0x6-0xb \(DW_OP_reg5 \(rdi\)\)/);assert.match(output,version===4?/DW_OP_GNU_entry_value/:/DW_OP_entry_value/);}
  }
- run('llvm-dwarfdump',['--debug-info','--debug-loclists','locals52.o']);
- assert.match(run('python3',['expr-bytes.py']),/typed size=4 type_offset=64/);
+ run('python3',['visible.py','locals52.o','missing'],{fail:/no such function/});
+ compile('ip.c','ip.o',['-gdwarf-5','-O2']);assert.match(run('python3',['visible.py','ip.o','f']),/x: 10\/10 bytes\n\s+0x0-0xa constant\n\s+p: 0\/10 bytes/);
+ const armgcc=(source,out)=>run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-g','-O2','-c',source,'-o',out]);
+ armgcc('locals.c','m4.o');assert.match(run('python3',['visible.py','m4.o','sample']),/DW_OP_breg5 \(r5\): -3; DW_OP_stack_value/);
+ armgcc('piece.c','piece.o');assert.ok(article.includes(run('python3',['visible.py','piece.o','pass']).trim()));
+ // A default_location entry is shown but not counted.
+ run(clang,['--target=x86_64-unknown-linux-gnu','-g','-gdwarf-5','-O2','-S','locals.c','-o','locals.s']);
+ const lines=readFileSync(join(work,'locals.s'),'utf8').split('\n');const last=lines.findLastIndex(l=>l.includes('DW_LLE_offset_pair'));
+ lines.splice(last,3,'\t.byte 5');writeFileSync(join(work,'default.s'),lines.join('\n'));
+ run(clang,['--target=x86_64-unknown-linux-gnu','-c','default.s','-o','default.o']);
+ assert.match(run('python3',['visible.py','default.o','sample']),/tracked: 0\/26 bytes\n\s+0x0-0x0 default: \(DW_OP_reg5/);
 }
 if(chapter==='05'){
  run(clang,['--target=x86_64-unknown-linux-gnu','-c','rules.S','-o','rules.o']);
