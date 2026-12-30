@@ -1,0 +1,46 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  ax/.style={-{Stealth}, draw=mutec, line width=0.9pt},
+  up/.style={-{Stealth}, draw=absbord, line width=1.6pt},
+  push/.style={-{Stealth}, draw=hibord, line width=1.4pt},
+  t/.style={font=\sffamily\small, text=inkc},
+  comp/.style={draw=absbord, dashed, line width=0.8pt},
+  board/.style={draw=clibord, fill=clifill, line width=0.8pt}
+]
+% left: board tilted by 30 deg, at rest
+\begin{scope}
+  \node[t] at (0,4.3) {가만히 기울었을 때};
+  \begin{scope}[rotate=30]
+    \draw[board] (-1.6,-0.15) rectangle (1.6,0.15);
+    \draw[ax] (0,0) -- (3.0,0) node[t, right] {y};
+    \draw[ax] (0,0) -- (0,3.5) node[t, above left] {z};
+  \end{scope}
+  \draw[up] (0,0) -- (0,3);
+  \draw[comp] (0,3) -- ({3*sin(30)*cos(30)},{3*sin(30)*sin(30)});
+  \draw[comp] (0,3) -- ({-3*cos(30)*sin(30)},{3*cos(30)*cos(30)});
+  \node[t, anchor=west] at (0.15,3.2) {1 g};
+  \node[t, anchor=north west] at (1.35,0.5) {sin 30° = 0.5 g};
+  \node[t, anchor=east] at (-1.6,2.0) {cos 30° = 0.87 g};
+\end{scope}
+% right: level board pushed sideways by 0.3 g
+\begin{scope}[xshift=8.6cm]
+  \node[t] at (0.5,4.3) {수평인데 옆으로 밀릴 때};
+  \draw[board] (-1.6,-0.15) rectangle (1.6,0.15);
+  \draw[ax] (0,0) -- (3.0,0) node[t, right] {y};
+  \draw[ax] (0,0) -- (0,3.5) node[t, above left] {z};
+  \draw[push] (0,0) -- (0.9,0);
+  \draw[up] (0,0) -- (0.9,3);
+  \draw[comp] (0.9,0) -- (0.9,3);
+  \node[t, anchor=north] at (0.9,-0.25) {밀림 0.3 g};
+  \node[t, anchor=west] at (1.1,2.6) {합: 17° 기운 것과 같음};
+\end{scope}
+\end{tikzpicture}
+\end{document}
