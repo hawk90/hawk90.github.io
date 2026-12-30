@@ -33,7 +33,7 @@ function run(command, args, { fail, cwd = work } = {}) {
 function configure(dir, extra = []) {
   return run('cmake', ['-S', '.', '-B', dir, '-G', 'Ninja', ...extra]);
 }
-const original = readFileSync(join(work, 'CMakeLists.txt'), 'utf8');
+const original = chapter === '05' ? '' : readFileSync(join(work, 'CMakeLists.txt'), 'utf8');
 console.log(`Chapter ${chapter}; workspace=${work}`);
 run('cmake', ['--version']);
 if (chapter === '01') {
@@ -80,17 +80,77 @@ if (chapter === '04') {
   configure('option-semantics');
 }
 if (chapter === '05') {
-  for (const [mode, args] of [['module', []], ['config', ['-DPREFER_CONFIG=ON']]]) {
-    configure(`build-${mode}`, args);
-    run('cmake', ['--build', `build-${mode}`]);
-    assert.equal(run(join(work, `build-${mode}/app`), []).trim(), `source=${mode}\nlocal=1`);
+  const appSource = readFileSync(join(work, 'app/CMakeLists.txt'), 'utf8');
+  const prefix = (version) => join(work, 'opt', `thermo-${version}`);
+  for (const version of ['1.2.0', '2.0.0']) {
+    run('cmake', ['-S', 'thermo', '-B', `build-thermo-${version}`, '-G', 'Ninja', `-DTHERMO_VERSION=${version}`]);
+    run('cmake', ['--install', `build-thermo-${version}`, '--prefix', prefix(version)]);
   }
-  write('CMakeLists.txt', original.replace('find_package(Demo REQUIRED)', 'find_package(Demo CONFIG REQUIRED)'));
-  configure('forced-config');
-  run('cmake', ['--build', 'forced-config']);
-  assert.equal(run(join(work, 'forced-config/app'), []).trim(), 'source=config\nlocal=1');
-  write('CMakeLists.txt', original.replace('find_package(Demo REQUIRED)', 'find_package(Demo CONFIG REQUIRED PATHS "${CMAKE_CURRENT_SOURCE_DIR}/missing" NO_DEFAULT_PATH)'));
-  run('cmake', ['-S', '.', '-B', 'missing', '-G', 'Ninja'], { fail: /Could not find a package configuration file provided by "Demo"/ });
+  const app = (dir, args, options) => run('cmake', ['-S', 'app', '-B', dir, '-G', 'Ninja', ...args], options);
+  const uses = (dir, version) => {
+    run('cmake', ['--build', dir]);
+    assert.equal(run(join(work, dir, 'station'), []).trim(), `thermo ${version}: 25 C = 77 F`);
+  };
+  const path = (...versions) => `-DCMAKE_PREFIX_PATH=${versions.map(prefix).join(';')}`;
+  const failure = app('build', [], { fail: /By not providing "Findthermo\.cmake"/ });
+  const quoted = source.match(/^CMake Error at CMakeLists\.txt:4[\s\S]*?installed\.$/m)[0];
+  assert.ok(failure.includes(quoted), 'The quoted error must match');
+  app('build', [path('1.2.0')]);
+  uses('build', '1.2.0');
+  // The cached answer hides the new path until it is dropped.
+  assert.match(app('build', [path('2.0.0')]), /not used by the project:\s+CMAKE_PREFIX_PATH/);
+  uses('build', '1.2.0');
+  app('build', ['-Uthermo_DIR', path('2.0.0')]);
+  uses('build', '2.0.0');
+  app('fresh', [path('1.2.0')]);
+  app('fresh', ['--fresh', path('2.0.0')]);
+  uses('fresh', '2.0.0');
+  app('root', [path('2.0.0'), `-Dthermo_ROOT=${prefix('1.2.0')}`]);
+  uses('root', '1.2.0');
+  app('dir', [`-Dthermo_ROOT=${prefix('1.2.0')}`, `-Dthermo_DIR=${prefix('2.0.0')}/lib/cmake/thermo`]);
+  uses('dir', '2.0.0');
+  // Version requests, in the order of the table.
+  for (const [index, [request, version]] of [['', '1.2.0'], ['1.0 ', '1.2.0'], ['2.0 ', '2.0.0'], ['3 ', null], ['2.0 EXACT ', null], ['1.0...<2 ', '1.2.0'], ['1.0...<3 ', null]].entries()) {
+    write('app/CMakeLists.txt', appSource.replace('(thermo REQUIRED)', `(thermo ${request}REQUIRED)`));
+    if (version) { app(`request-${index}`, [path('1.2.0', '2.0.0')]); uses(`request-${index}`, version); }
+    else app(`request-${index}`, [path('1.2.0', '2.0.0')], { fail: /considered but not accepted/ });
+  }
+  // A version request looks past a cached answer that does not satisfy it.
+  write('app/CMakeLists.txt', appSource);
+  app('recheck', [path('1.2.0')]);
+  write('app/CMakeLists.txt', appSource.replace('(thermo REQUIRED)', '(thermo 2.0 REQUIRED)'));
+  app('recheck', [path('2.0.0')]);
+  uses('recheck', '2.0.0');
+  // The package decides: AnyNewerVersion accepts the range that SameMajorVersion rejects.
+  write('newer/CMakeLists.txt', readFileSync(join(work, 'thermo/CMakeLists.txt'), 'utf8').replace('SameMajorVersion', 'AnyNewerVersion'));
+  write('newer/include/thermo.h', readFileSync(join(work, 'thermo/include/thermo.h'), 'utf8'));
+  run('cmake', ['-S', 'newer', '-B', 'build-newer', '-G', 'Ninja']);
+  run('cmake', ['--install', 'build-newer', '--prefix', prefix('newer')]);
+  write('app/CMakeLists.txt', appSource.replace('(thermo REQUIRED)', '(thermo 1.0...<3 REQUIRED)'));
+  app('newer-range', [path('newer')]);
+  // A Find module inside the project wins over the Config package.
+  write('app/cmake/Findthermo.cmake', readFileSync(join(work, 'Findthermo.cmake'), 'utf8'));
+  const withModule = appSource.replace('find_package(', 'list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")\nfind_package(');
+  write('app/CMakeLists.txt', withModule);
+  assert.match(app('module', ['--debug-find-pkg=thermo', path('2.0.0')]), /at CMakeLists\.txt:5[\s\S]*The file was found at\s+\S+app\/cmake\/Findthermo\.cmake/);
+  uses('module', '0.9.0');
+  assert.doesNotMatch(readFileSync(join(work, 'module/CMakeCache.txt'), 'utf8'), /thermo_DIR/);
+  app('prefer', [path('2.0.0'), '-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON']);
+  uses('prefer', '2.0.0');
+  write('app/CMakeLists.txt', withModule.replace('(thermo REQUIRED)', '(thermo 2.0 CONFIG REQUIRED)'));
+  app('forced', [path('2.0.0')]);
+  uses('forced', '2.0.0');
+  write('app/CMakeLists.txt', appSource.replace(' REQUIRED', ''));
+  app('optional', [], { fail: /but the target was not found/ });
+  // FetchContent with FIND_PACKAGE_ARGS, in the order of the table.
+  const fetchSource = readFileSync(join(work, 'app-fetch/CMakeLists.txt'), 'utf8');
+  for (const [index, [request, args, version]] of [['', [path('1.2.0')], '1.2.0'], ['', [], '2.0.0'], [' 2.0', [path('1.2.0')], '2.0.0'], [' 2.0', [path('2.0.0')], '2.0.0'], ['', [path('1.2.0'), '-DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER'], '2.0.0']].entries()) {
+    write('app-fetch/CMakeLists.txt', fetchSource.replace('FIND_PACKAGE_ARGS', `FIND_PACKAGE_ARGS${request}`));
+    run('cmake', ['-S', 'app-fetch', '-B', `fetch-${index}`, '-G', 'Ninja', ...args]);
+    uses(`fetch-${index}`, version);
+    const installed = /thermo_DIR:PATH=/.test(readFileSync(join(work, `fetch-${index}`, 'CMakeCache.txt'), 'utf8'));
+    assert.equal(installed, index === 0 || index === 3);
+  }
 }
 if (chapter === '06') {
   configure('build');
