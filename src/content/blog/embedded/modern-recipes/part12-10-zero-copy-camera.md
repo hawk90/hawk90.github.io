@@ -386,5 +386,5 @@ sudo perf report --no-children --sort symbol
 - [8-05: Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy) — DMA-BUF의 수명, 오류 정리, CPU 접근 동기화
 - [12-02: Edge 추론 Pipeline 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement) — 프레임을 버리는 정책과 단계별 지연
 - [12-09: Jetson](/blog/embedded/modern-recipes/part12-09-jetson) — GPU 말고 다른 블록에 일을 나누기
-- [7-03: Device Tree](/blog/embedded/modern-recipes/part7-03-device-tree-basics) — CSI 카메라를 커널에 알리는 방법
+- [7-03: Device Tree](/blog/embedded/modern-recipes/part7-03-device-tree-basics) — 노드가 장치가 되고 드라이버가 붙는 조건
 - [PE 6-04: 카메라 payload와 DMA](/blog/embedded/performance-engineering/part6-04-case-dma-tuning) — 처리가 프레임 간격보다 느리면 버퍼를 늘려도 프레임이 빠지는 실험

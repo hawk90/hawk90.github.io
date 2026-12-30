@@ -515,7 +515,7 @@ poll로 바꾸면 이제 장치 레지스터를 반복해서 읽게 됩니다. �
 ## 관련 항목
 
 - [3-05: 인터럽트 지연 시간](/blog/embedded/performance-engineering/part3-05-interrupt-latency) — 인터럽트 하나의 진입 비용과 재는 법
-- [Modern Recipes 11-08: DMA 완료 통지](/blog/embedded/modern-recipes/part11-08-dma-completion) — NAPI poll 함수를 실제 드라이버로 보고, coalescing 값을 바꿔 봅니다
+- [Modern Recipes 11-08: DMA 완료 통지](/blog/embedded/modern-recipes/part11-08-dma-completion) — 기다리는 방법을 고르는 계산, NAPI poll 함수, coalescing 값 바꾸기
 - [Modern Recipes 7-13: IRQ affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity) — 인터럽트를 여러 CPU로 나누기
 - [Modern Recipes 10-07: 인터럽트 디버깅](/blog/embedded/modern-recipes/part10-07-interrupt-debugging) — 상태 비트를 지우지 않아 인터럽트가 끝없이 걸리는 경우
 - [Practical RTOS Internals 1-05: 인터럽트와 RTOS](/blog/embedded/rtos/practical-internals/part1-05-interrupts-rtos) — 방법 3의 메인 루프 자리에 태스크를 두는 구조

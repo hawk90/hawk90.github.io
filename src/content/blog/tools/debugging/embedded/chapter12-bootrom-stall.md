@@ -12,7 +12,7 @@ topics: ["tools", "tools/debugging"]
 
 전원과 클럭이 정상인데 아무 출력이 없다면, 대개 BootROM이 다음 단계를 찾지 못하고 멈춰 있습니다. BootROM(칩 안에 고정된 첫 부팅 코드)은 수정할 수도, 로그를 추가할 수도 없습니다. 그래서 이 단계의 디버깅은 칩 밖에서 관찰할 수 있는 단서를 모아 ROM이 무엇을 하고 있는지 추리하는 일이 됩니다.
 
-BootROM이 *어떻게 동작하는지*, 즉 boot mode 결정 방식과 eFuse·OTP의 역할은 [Bootloader Internals Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)에서 자세히 다뤘습니다. 이 장은 그 동작이 *실패했을 때* 무엇을 어떤 순서로 확인하는지에 집중합니다. 메커니즘을 아는 것과 고장 난 메커니즘을 진단하는 것은 다른 기술입니다.
+BootROM이 *어떻게 동작하는지*, 즉 이미지를 찾는 위치와 eFuse·OTP의 역할은 [Bootloader Internals Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)에서 자세히 다뤘습니다. 이 장은 그 동작이 *실패했을 때* 무엇을 어떤 순서로 확인하는지에 집중합니다. 메커니즘을 아는 것과 고장 난 메커니즘을 진단하는 것은 다른 기술입니다.
 
 ## ROM 단계가 어려운 이유
 

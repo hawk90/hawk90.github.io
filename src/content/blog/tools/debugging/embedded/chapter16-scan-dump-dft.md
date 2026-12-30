@@ -162,5 +162,5 @@ scan dump는 강력하지만 아무 때나 꺼낼 수 있는 도구는 아닙니
 - [Ch 17: 메모리 bring-up triage](/blog/tools/debugging/embedded/chapter17-memory-bringup)
 - [Ch 14: JTAG 없이 Hang 잡기](/blog/tools/debugging/embedded/chapter14-hang-without-jtag) — 버스 hang과 인터커넥트 timeout
 - [Ch 2: JTAG·SWD·CoreSight 분석](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight) — scan 접근에 쓰는 TAP
-- [Bootloader Internals Ch 23: BootROM·eFuse·OTP](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — 디버그·테스트 접근 잠금
+- [Bootloader Internals Ch 23: BootROM·eFuse·OTP](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp) — 디버그를 막는 fuse를 태우기 전에 확인할 것
 - [Driver-RTL Co-simulation Ch 16: 디버그 훅을 테이프아웃 전에 심기](/blog/tools/emulation/driver-cosim/chapter16-pre-to-post-handoff) — 클럭 정지와 디버그 경로를 미리 설계하기

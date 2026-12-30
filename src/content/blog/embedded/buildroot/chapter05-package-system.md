@@ -289,7 +289,8 @@ sensord.mk:11: possible typo, variable not properly prefixed: SENSOR_DEPENDENCIE
 | 고친 것 | 할 일 |
 |---|---|
 | `_CONF_OPTS`, 패키지의 하위 옵션 | `make libyaml-reconfigure` |
-| `_BUILD_CMDS`, `_INSTALL_TARGET_CMDS` | `make sensord-rebuild` |
+| `_BUILD_CMDS`(컴파일 옵션 등) | `make sensord-dirclean` 뒤 `make sensord`. `-rebuild`는 소스가 그대로면 옛 실행 파일을 남길 수 있음 |
+| `_INSTALL_TARGET_CMDS` | `make sensord-rebuild` |
 | 패치 파일 | `make libyaml-dirclean` 뒤 `make libyaml` |
 | `_VERSION` | `.hash`를 새 파일의 값으로 바꾸고 `make`([Ch 9의 `sha256sum` 예](/blog/embedded/buildroot/chapter09-new-package#htop-acmehash)). 빌드 디렉터리 이름이 바뀌어 처음부터 돈다 |
 | `SITE_METHOD = local`인 `src/`의 소스 | `make sensord-rebuild` |
