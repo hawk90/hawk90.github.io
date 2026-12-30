@@ -180,13 +180,13 @@ void app_main(void) {
 
 **service는 host를 시작하기 전에 등록합니다.** NimBLE은 무선을 직접 다루는 controller와 그 위의 host로 나뉘고, host는 `nimble_port_freertos_init()`이 만든 태스크에서 돕니다. host가 시작할 때 등록된 service로 표를 만들고 `level_handle`을 채웁니다. advertising이나 연결 중에 `ble_gatts_add_svcs()`를 부르면 `BLE_HS_EBUSY`(15)가 돌아옵니다.
 
-**advertising은 `on_sync`에서 시작합니다.** host와 controller가 맞물린 뒤에 불리는 함수입니다. `app_main()`에서 바로 시작하면 아직 준비되지 않아 실패합니다.
+**advertising은 `on_sync`에서 시작합니다.** host와 controller가 맞물린 뒤에 불리는 함수입니다. `app_main()`에서 바로 시작하면 아직 준비되지 않아 실패합니다. 간격은 `params`의 `itvl_min`과 `itvl_max`로 정합니다. 위 코드처럼 비워 두면 NimBLE의 기본값인 30~60 ms입니다. 휴대폰이 빨리 찾는 대신 전류를 더 쓰므로, 배터리로 오래 가야 하는 장치는 간격을 늘리고 찾는 데 걸리는 시간을 다시 봅니다.
 
 **보낼지는 `subscriber` 하나로 정합니다.** 휴대폰이 구독하면 `BLE_GAP_EVENT_SUBSCRIBE`가 오고, 그때의 연결 번호를 기억합니다. 연결됐다는 `CONNECT` event를 기준으로 삼으면 안 됩니다. NimBLE의 `ble_gatts_notify_custom()`은 상대가 구독했는지 확인하지 않고 보내며 0을 돌려줍니다. 장치의 로그는 정상인데 앱에는 값이 없는 상태가 됩니다.
 
 ### 돌려받은 값이 뜻하는 것
 
-`battery_send()`가 0을 돌려줘도 휴대폰이 받았다는 뜻은 아닙니다. 보낼 준비가 끝났다는 뜻입니다. 도착을 확인해야 하는 값이라면 휴대폰이 응답을 돌려주는 indication을 씁니다. 이 응답은 휴대폰의 Bluetooth가 보내므로, 앱이 처리했는지까지 알려면 앱이 직접 답을 써 보내야 합니다.
+`battery_send()`가 0을 돌려줘도 휴대폰이 받았다는 뜻은 아닙니다. 구독한 휴대폰이 없어 아무것도 보내지 않았거나, 보낼 준비가 끝났다는 뜻입니다. 둘을 구분하려면 `subscribe: notify 1` 로그가 있었는지 봅니다. 도착을 확인해야 하는 값이라면 휴대폰이 응답을 돌려주는 indication을 씁니다. 이 응답은 휴대폰의 Bluetooth가 보내므로, 앱이 처리했는지까지 알려면 앱이 직접 답을 써 보내야 합니다.
 
 실패하면 두 값이 자주 나옵니다. 7(`BLE_HS_ENOTCONN`)은 구독을 확인한 직후 연결이 끊긴 경우로, 다음 연결을 기다리면 됩니다. 6(`BLE_HS_ENOMEM`)은 버퍼가 모자란 것입니다. 휴대폰이 가져가는 속도보다 빨리 보내고 있으니 간격을 늘리거나 여러 값을 하나로 묶습니다.
 
@@ -226,7 +226,7 @@ pairing은 두 기기가 연결을 암호화할 키를 함께 만드는 과정�
 
 먼저 characteristic에 조건을 답니다. `BLE_GATT_CHR_F_READ_ENC`나 `BLE_GATT_CHR_F_WRITE_ENC`를 넣으면 암호화된 연결에서만 접근할 수 있습니다. `ble_hs_cfg`의 `sm_*` 값만 켜고 이 조건을 빼면 pairing하지 않은 휴대폰도 그대로 읽습니다.
 
-**이 조건은 읽기와 쓰기에만 걸립니다.** v5.4.2의 NimBLE은 구독과 notify를 막지 않으므로, pairing하지 않은 휴대폰도 구독하면 값을 받습니다. 보호할 값을 notify로 보낸다면 보내기 전에 `ble_gap_conn_find()`로 연결 정보를 읽어 `sec_state.encrypted`가 1인지 확인합니다.
+**이 조건은 읽기와 쓰기에만 걸립니다.** v5.4.2의 NimBLE은 characteristic에 단 조건을 구독에는 적용하지 않고(`ble_gatts.c`의 `ble_gatts_register_clt_cfg_dsc()`) notify도 막지 않으므로, pairing하지 않은 휴대폰도 구독하면 값을 받습니다. 보호할 값을 notify로 보낸다면 보내기 전에 `ble_gap_conn_find()`로 연결 정보를 읽어 `sec_state.encrypted`가 1인지 확인합니다.
 
 그다음 pairing 방식을 정합니다. 화면도 버튼도 없는 장치는 Just Works로만 pairing됩니다. 암호화는 되지만, 누군가 중간에서 양쪽을 속이는 공격(MITM, Man-In-The-Middle)은 막지 못합니다. `sm_mitm = 1`을 써도 마찬가지입니다. 중간자를 막아야 하는 제품이라면 여섯 자리 숫자를 보여 주거나 확인할 화면과 버튼, 또는 NFC처럼 키를 따로 전달할 통로가 필요합니다. 그래서 하드웨어를 정하기 전에 결정해야 합니다.
 
@@ -248,7 +248,7 @@ void c3_enable_bonding(void) {
 }
 ```
 
-이것만으로는 키가 RAM에만 있습니다. ESP-IDF의 기본값이 그렇습니다. 장치를 껐다 켜면 휴대폰만 옛 키를 갖고 있어 암호화가 실패하고, 사용자가 휴대폰의 Bluetooth 설정에서 장치를 지워야 합니다. 제품에는 다음을 켭니다.
+이것만으로는 키가 RAM에만 있습니다. ESP-IDF의 기본값이 그렇습니다. 장치를 껐다 켜면 휴대폰만 옛 키를 갖고 있어 암호화가 실패하고, 사용자가 휴대폰의 Bluetooth 설정에서 장치를 지워야 합니다. 제품에는 다음을 켭니다. 이미 빌드한 프로젝트라면 `sdkconfig`에 꺼진 값이 남아 있어 `sdkconfig.defaults`에 적어도 바뀌지 않습니다. `idf.py menuconfig`에서 켜고 `sdkconfig`에 이 줄이 있는지 봅니다([Ch 9](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build)).
 
 ```text
 CONFIG_BT_NIMBLE_NVS_PERSIST=y

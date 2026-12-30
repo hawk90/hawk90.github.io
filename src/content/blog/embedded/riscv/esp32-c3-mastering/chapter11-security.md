@@ -12,7 +12,7 @@ topics: ["embedded", "embedded/riscv"]
 
 ## 한 줄 요약
 
-> **Secure Boot와 Flash Encryption은 첫 부팅 한 번에 켜지고, 되돌릴 수 없습니다.** 그래서 켜는 방법보다 켜기 전에 준비할 것이 더 많습니다. 예비 서명 키, NVS용 partition, 동작하는 OTA 세 가지가 없으면 나중에 넣을 수 없거나 장치를 회수해야 합니다.
+> **Secure Boot와 Flash Encryption은 첫 부팅 한 번에 켜지고, 되돌릴 수 없습니다.** 그래서 켜는 방법보다 켜기 전에 준비할 것이 더 많습니다. 예비 서명 키, NVS용 partition, 무선으로 펌웨어를 바꾸는 OTA(Over-The-Air) 세 가지가 없으면 나중에 넣을 수 없거나 장치를 회수해야 합니다.
 
 ## 어떤 문제를 푸는가
 
@@ -36,7 +36,16 @@ menuconfig에서 두 기능을 켜면 굽는 일은 bootloader가 합니다. 새
 
 ![첫 부팅의 여섯 단계. 서명 확인, 공개키 digest를 굽고 빈 자리 폐기, JTAG과 다운로드 모드 제한, flash 암호화 키 굽기, bootloader와 app 암호화, 암호화를 켜고 다시 시작. 오른쪽은 각 단계 뒤에 할 수 없는 일](/images/blog/esp32-c3/diagrams/ch11-first-boot.svg)
 
-위 그림은 두 기능을 함께 켜고 Flash Encryption을 Release 모드로 한 경우입니다. 1단계에서 bootloader와 app의 서명이 서로 맞지 않으면 아무것도 굽지 않고 멈춥니다. 2단계부터는 되돌릴 수 없습니다. 5단계 도중에 전원이 끊기면 flash가 반만 암호화되어 부팅되지 않으므로, 이때는 암호화하지 않은 bootloader(두 번 서명한 파일), partition table, app을 모두 다시 써넣습니다. `idf.py flash`는 bootloader를 쓰지 않으므로 따로 씁니다. Secure Boot는 이미 켜져 있어 `esptool.py`가 0x8000 아래에 쓰는 것을 거절할 수 있습니다. 그때는 파일의 서명을 다시 확인하고 `--force`를 붙입니다. 로그에 `Resetting with flash encryption enabled...`가 나오기 전에는 전원을 끊지 않습니다. 양산 라인에서는 이 시간 동안 전원을 끊지 않게 합니다.
+위 그림은 두 기능을 함께 켜고 Flash Encryption을 Release 모드로 한 경우입니다. 1단계에서 bootloader와 app의 서명이 서로 맞지 않으면 아무것도 굽지 않고 멈춥니다. 2단계부터는 되돌릴 수 없습니다.
+
+**5단계 도중에는 전원을 끊지 않습니다.** 로그에 `Resetting with flash encryption enabled...`가 나올 때까지 기다립니다. 도중에 끊기면 flash가 반만 암호화되어 부팅되지 않습니다. 그때는 암호화하지 않은 파일을 다시 써서 처음부터 진행합니다.
+
+1. `idf.py -p <PORT> flash`로 partition table과 app을 다시 씁니다. 이 명령은 bootloader를 쓰지 않습니다.
+2. NVS 키를 담는 `nvs_keys` 구역을 `0xFF`로 채웁니다. bootloader는 이 구역이 이미 암호화됐는지 보지 않고 다시 암호화하므로([`flash_encrypt.c`](https://github.com/espressif/esp-idf/blob/v5.4.2/components/bootloader_support/src/flash_encryption/flash_encrypt.c#L418-L422)), 그대로 두면 두 번 암호화된 값이 남습니다. 구역의 주소는 `idf.py partition-table` 출력에 있습니다.
+3. 두 번 서명한 bootloader의 서명을 다시 확인하고 0x0에 씁니다. Secure Boot는 이미 켜져 있어 `esptool.py`가 0x8000 아래에 쓰는 것을 거절할 수 있습니다. 서명이 맞다면 `--force`를 붙입니다.
+4. 다시 시작하면 굽기와 암호화가 이어집니다.
+
+이 순서는 ESP-IDF의 문서와 소스에서 정리한 것이고 실행해 보지는 않았습니다. 버려도 되는 보드에서 한 번 연습합니다.
 
 각 기능이 부팅할 때 하는 일은 단순합니다. Secure Boot V2는 칩의 ROM이 bootloader의 서명을 확인하고, bootloader가 app의 서명을 확인합니다. eFuse에는 공개키가 아니라 공개키의 digest(SHA-256으로 줄인 32바이트 값)가 들어갑니다. Flash Encryption은 flash에 암호문만 두고, CPU가 읽을 때 하드웨어가 풀어 줍니다. 키는 eFuse에 있고 소프트웨어가 읽지 못하게 잠깁니다.
 
@@ -74,10 +83,11 @@ espsecure.py sign_data --version 2 --keyfile key1.pem --append_signatures --outp
 espsecure.py signature_info_v2 bootloader-2sig.bin
 ```
 
-> ⚠️ 아래 명령은 실제 보드에 씁니다. 유효한 partition table과 app이 이미 flash에 있으면, 쓰기가 끝나고 칩이 다시 시작할 때 묻지 않고 eFuse를 굽기 시작합니다. 준비 2~4를 마치고 끝의 양산 전 순서에서 5번에 왔을 때만 실행합니다.
+> ⚠️ 아래 명령은 실제 보드에 씁니다. 이 bootloader와 유효한 partition table, app이 flash에 모두 모이면, 그다음 칩이 시작할 때 묻지 않고 eFuse를 굽습니다. 무엇을 마지막에 쓰든 같습니다. bootloader를 먼저 써 두었다면 뒤에 실행한 `idf.py flash`가 굽기를 시작시킵니다. 그래서 `idf.py -p <PORT> flash`로 partition table과 app을 먼저 쓰고, 아래 명령을 마지막에 실행합니다. 준비 2~4를 마치고 끝의 양산 전 순서에서 5번에 왔을 때만 실행합니다.
 
 ```bash
-esptool.py --chip esp32c3 write_flash 0x0 bootloader-2sig.bin
+# replace the port; without -p esptool picks one of the connected boards
+esptool.py -p /dev/ttyUSB0 --chip esp32c3 write_flash 0x0 bootloader-2sig.bin
 ```
 
 다시 빌드했다면 두 번째 서명도 다시 붙입니다.
@@ -118,7 +128,7 @@ E (856) nvs_sec_provider: partition with subtype "nvs_keys" not found
 E (857) cpu_start: init function 0x42009ea8 has failed (0xffffffff), aborting
 ```
 
-partition table에 다음 줄을 넣습니다. ESP-IDF의 `partitions_two_ota_encr_nvs.csv`를 시작점으로 써도 됩니다. partition 대신 eFuse의 HMAC 키로 NVS를 암호화하는 방식(`CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC`)도 있습니다. 그 키도 Secure Boot보다 먼저 굽습니다. 가상 eFuse에서는 앞에서 `RD_DIS`를 잠근 `practice.bin`을 지우고 다음처럼 연습합니다.
+partition table에 다음 줄을 넣습니다. ESP-IDF의 `partitions_two_ota_encr_nvs.csv`를 시작점으로 써도 됩니다. partition 대신 eFuse의 HMAC 키로 NVS를 암호화하는 방식(`CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC`)도 있습니다. 이때는 키를 구운 칸의 번호를 `CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID`에 적습니다. `BLOCK_KEY5`라면 5입니다. 기본값 6은 없는 칸이라 빌드가 멈춥니다. 그 키도 Secure Boot보다 먼저 굽습니다. 가상 eFuse에서는 앞에서 `RD_DIS`를 잠근 `practice.bin`을 지우고 다음처럼 연습합니다.
 
 ```bash
 rm practice.bin
@@ -149,7 +159,7 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 마지막 줄은 새 app이 실패했을 때 이전 app으로 돌아가게 하는 설정입니다. bootloader가 읽는 설정이라 출하한 뒤에는 app OTA로 넣을 수 없습니다. 이 설정을 켜면 OTA로 받은 app은 정상임을 확인한 뒤 `esp_ota_mark_app_valid_cancel_rollback()`을 불러야 합니다. 옛 펌웨어를 막는 anti-rollback을 쓸지도 지금 정합니다.
 
-제품용 빌드에서는 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT` 대신 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y`를 씁니다. 이 조합은 v5.4.2의 Kconfig를 읽고 정한 것이고 빌드해 보지는 않았습니다. 버릴 보드에 쓰기 전에 QEMU에서 먼저 부팅합니다.
+제품용 빌드에서는 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT` 대신 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y`를 씁니다. 이미 빌드한 프로젝트에서 이 파일만 고치면 `sdkconfig`에 남은 옛 모드로 빌드됩니다([Ch 9](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build)). 연습용과 제품용은 build 디렉터리와 `sdkconfig`를 따로 두고, 보드에 쓰기 전에 그 빌드의 `sdkconfig`에서 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_`로 시작하는 줄을 직접 확인합니다. 이 조합은 v5.4.2의 Kconfig를 읽고 정한 것이고 빌드해 보지는 않았습니다. 버릴 보드에 쓰기 전에 QEMU에서 먼저 부팅합니다. Secure Boot를 켠 이미지를 QEMU에 넣으려면 QEMU용 `sdkconfig`에만 `CONFIG_SECURE_BOOT_FLASH_BOOTLOADER_DEFAULT=y`를 더합니다([QEMU 문서](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/api-guides/tools/qemu.html)). **실제 보드용 빌드에는 넣지 않습니다.** 넣으면 `idf.py flash`가 서명이 하나뿐인 bootloader까지 써서 예비 키 자리가 폐기됩니다.
 
 ### 4. OTA가 되는지 먼저 확인합니다
 
@@ -183,7 +193,7 @@ Flash Encryption에는 두 모드가 있습니다.
 
 Development 모드는 안전하지 않습니다. 케이스를 연 사람도 같은 방법으로 펌웨어를 써넣을 수 있기 때문입니다. 동작을 익힐 때만 씁니다. 이 모드도 JTAG을 막는 eFuse를 굽습니다. 디버거를 계속 쓸 보드에는 켜지 않습니다.
 
-실물 보드보다 먼저 QEMU를 씁니다. 설치와 `idf.py qemu` 실행은 [Ch 1](/blog/embedded/riscv/esp32-c3-mastering/chapter01-overview#qemu에서-실행한-부팅-로그)에 있습니다. QEMU의 eFuse는 `build/qemu_efuse.bin` 파일이라 지우고 다시 할 수 있습니다. hello 예제를 Development 모드로 처음 부팅한 로그입니다.
+실물 보드보다 먼저 QEMU를 씁니다. 설치와 `idf.py qemu` 실행은 [Ch 1](/blog/embedded/riscv/esp32-c3-mastering/chapter01-overview#qemu에서-실행한-부팅-로그)에 있습니다. QEMU의 eFuse는 `build/qemu_efuse.bin` 파일이라 지우고 다시 할 수 있습니다. Secure Boot는 켜지 않고 Flash Encryption만 Development 모드로 켠 hello 예제의 첫 부팅 로그입니다. 그래서 앞 그림의 1, 2단계는 나오지 않습니다.
 
 ```text
 I (51) boot: Loaded app from partition at offset 0x20000
@@ -280,14 +290,16 @@ RSA 키가 든 인증서로 서버에 접속한다면 같은 방식으로 개인
 
 | 순서 | 할 일 | 통과 기준 |
 |------|------|------|
-| 1 | 칩 revision 확인 | v0.3 이상. 그 아래는 Secure Boot V2가 없음 |
+| 1 | 칩 revision 확인 | `esptool.py -p <PORT> --chip esp32c3 chip_id`의 `revision`이 v0.3 이상. 그 아래는 Secure Boot V2가 없음 |
 | 2 | QEMU에서 제품의 partition table로 부팅 | `nvs_keys` 오류가 없고 app이 시작함 |
 | 3 | bootloader 서명 확인 | **보드에 쓸 파일**의 `signature_info_v2`에 키가 둘 이상 |
 | 4 | 보안을 켜지 않은 보드에서 OTA와 되돌리기 | 새 app으로 바뀌고, 실패하면 돌아옴 |
-| 5 | **버려도 되는 보드** 한 대에 쓸 비밀 키(HMAC 등)를 먼저 굽고, 이어서 Release로 굽기 | 키의 용도와 읽기 보호를 `espefuse.py summary`로 확인한 뒤 진행. 구운 뒤 `c3_is_locked()`가 `true` |
+| 5 | **버려도 되는 보드** 한 대에 쓸 비밀 키(HMAC 등)를 먼저 굽고, 이어서 Release로 굽기 | `espefuse.py -p <PORT> --chip esp32c3 burn_key BLOCK_KEY5 hmac.bin HMAC_UP`으로 굽고, 같은 포트의 `summary`에서 `KEY_PURPOSE_5`가 `HMAC_UP`이고 키가 읽히지 않는지 확인한 뒤 진행. `hmac.bin`은 장치마다 새로 만듦. 구운 뒤 `c3_is_locked()`가 `true` |
 | 6 | 그 보드에서 OTA, 서명 없는 app 거부 | 둘 다 통과. 실패하면 양산하지 않음 |
 | 7 | `key1`로 서명한 app을 OTA로 | 부팅됨. 예비 키가 정말 등록됐다는 증거 |
-| 8 | 양산 | 한 대씩 5단계와 같은 순서로 굽고 확인 |
+| 8 | 양산 | 한 대씩 5단계와 같은 순서로 굽고 확인. 장치마다 칩 revision, 굽기 전 `summary`, ESP-IDF 버전과 `sdkconfig`, bootloader의 공개키 digest를 기록 |
+
+6번과 7번의 app은 빌드가 남긴 서명 전 파일로 만듭니다. `build/<프로젝트>-unsigned.bin`을 그대로 보내면 서명 없는 app이고, `espsecure.py sign_data --version 2 --keyfile key1.pem --output app-key1.bin build/<프로젝트>-unsigned.bin`으로 만든 파일이 `key1`로만 서명한 app입니다.
 
 7번을 건너뛰는 일이 많습니다. 예비 키는 필요한 날에야 처음 써 보게 되는데, 그때 등록되지 않은 것을 알면 늦습니다.
 

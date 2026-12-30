@@ -16,7 +16,7 @@ topics: ["embedded", "embedded/hardware"]
 
 ## 어떤 문제를 푸는가
 
-분석 서버 한 대에 메모리가 200 GB쯤 모자랍니다. DIMM 슬롯은 꽉 찼고 PCIe 슬롯은 남아 있습니다. 서버 설명서에는 "CXL 2.0 지원"이라고 적혀 있습니다. 메모리 카드를 찾아보니 [삼성전자의 제품 페이지](https://semiconductor.samsung.com/cxl-memory/cmm-d/)에 256 GB 카드가 두 가지 있습니다. MD220은 CXL 2.0, MD310은 CXL 3.2와 PCIe 6.0을 지원하고 최대 72 GB/s라고 합니다(2026년 12월 확인).
+분석 서버 한 대에 메모리가 200 GB쯤 모자랍니다. DIMM 슬롯은 꽉 찼고, 앞면에 PCIe로 연결된 E3.S 자리가 남아 있습니다. 서버 설명서에는 "CXL 2.0 지원"이라고 적혀 있습니다. 메모리 카드를 찾아보니 [삼성전자의 제품 페이지](https://semiconductor.samsung.com/cxl-memory/cmm-d/)에 256 GB 카드가 두 가지 있습니다. MD220은 CXL 2.0, MD310은 CXL 3.2와 PCIe 6.0을 지원하고 최대 72 GB/s라고 합니다(2026년 12월 확인).
 
 3.2 카드를 사면 더 빠를까요? 2.0 서버에 꽂히기는 할까요? 내년에 이 메모리를 서버 두 대가 나눠 쓰려면 지금 무엇을 골라야 할까요? 이 글은 이 서버를 따라가며 세대 번호를 읽는 법을 설명합니다.
 
@@ -51,7 +51,7 @@ PCIe와 CXL을 겸하는 이 물리 계층을 Flex Bus라고 부릅니다. 포�
 | **1.0** | 2019년 3월 | 32 GT/s | 서버 한 대에 메모리 카드나 가속기를 직접 연결 |
 | **1.1** | 2019년 9월 | 32 GT/s | 규격 적합성 시험 방법 추가 |
 | **2.0** | 2020년 11월 | 32 GT/s | switch 한 단으로 여러 서버가 장치를 **나눠 가짐**, 운영 중 교체(hot-plug), 링크 암호화(IDE) |
-| **3.0** | 2022년 8월 | 64 GT/s | 여러 단의 switch, 여러 서버가 같은 데이터를 **함께 봄**, 256B flit |
+| **3.0** | 2022년 8월 | 64 GT/s | 여러 단의 switch, 여러 서버가 같은 데이터를 **함께 봄**, 데이터를 담는 상자(flit)가 68B에서 256B로 커짐 |
 | **3.1** | 2023년 11월 | 64 GT/s | 큰 switch 망의 관리 방법, 가속기가 다른 장치의 메모리를 직접 읽음, 가상 머신을 위한 메모리 보호(TSP) |
 | **3.2** | 2024년 12월 | 64 GT/s | 자주 쓰는 페이지를 장치가 세어 줌(CHMU), 운영 중 펌웨어 교체 |
 | **4.0** | 2025년 11월 | 128 GT/s | 링크 여럿을 한 장치로 묶음(Bundled Port), 레인 2개짜리 장치, 부팅 때의 메모리 수리 |
@@ -64,7 +64,9 @@ flit은 CXL이 데이터를 담아 보내는 고정 크기 상자입니다. 2.0�
 
 ## 2.0 서버에 3.2 카드를 꽂으면
 
-꽂히고, 메모리로 쓸 수 있어야 합니다. 3.2 발표문은 앞선 모든 규격과의 하위 호환을 밝힙니다. 다만 두 쪽이 모두 할 수 있는 수준으로 내려갑니다. 소개 논문 5절에 적힌 flit 선택 규칙은 이렇습니다.
+먼저 모양을 봅니다. 제품 페이지는 두 제품을 모두 E3.S 2T로 적습니다. SSD처럼 서버 앞면에 끼우는 모양이라 카드형 PCIe 슬롯에는 꽂을 수 없습니다. 카드형 슬롯만 남은 서버라면 버전을 따지기 전에 모양이 맞는 다른 제품을 찾습니다.
+
+우리 서버에는 맞는 자리가 있으니 꽂히고, 메모리로 쓸 수 있어야 합니다. 3.2 발표문은 앞선 모든 규격과의 하위 호환을 밝힙니다. 다만 두 쪽이 모두 할 수 있는 수준으로 내려갑니다. 소개 논문 5절에 적힌 flit 선택 규칙은 이렇습니다.
 
 - 68B flit은 모든 CXL 장치가 지원해야 합니다.
 - 64 GT/s를 지원하는 장치는 256B flit도 지원해야 합니다.
@@ -103,7 +105,7 @@ Capabilities: [17c v1] Designated Vendor-Specific: Vendor=1e98 ID=0007 Rev=2 Len
 | `FBCtl` | 켜 달라고 설정한 것 | io만 |
 | `FBSta` | 연결된 뒤 실제로 켜진 것 | io와 mem, 68B flit |
 
-카드가 도착하면 카드가 꽂힌 포트부터 봅니다. 포트의 `DLActive`가 `+`인지 확인하고, 그 포트의 `FBSta`에 `Mem+`가 있는지로 CXL로 연결됐는지 판정합니다. 같은 명령을 포트와 카드의 주소로 한 번씩 실행해 속도도 비교합니다. 주소 `0f:00.0`은 자기 장치의 것으로 바꿉니다.
+카드가 도착하면 카드가 꽂힌 포트부터 봅니다. 포트의 주소는 `readlink -f /sys/bus/pci/devices/0000:0f:00.0`이 돌려주는 경로에서 카드 바로 앞의 이름입니다. 포트의 `DLActive`가 `+`인지 확인하고, 그 포트의 `FBSta`에 `Mem+`가 있는지로 CXL로 연결됐는지 판정합니다. 같은 명령을 포트와 카드의 주소로 한 번씩 실행해 속도도 비교합니다. 주소 `0f:00.0`은 자기 장치의 것으로 바꿉니다.
 
 ```bash
 sudo lspci -vvv -s 0f:00.0 | grep -E 'LnkCap:|LnkSta:|DLActive|FBCap:|FBSta:'
@@ -128,7 +130,7 @@ sudo lspci -vvv -s 0f:00.0 | grep -E 'LnkCap:|LnkSta:|DLActive|FBCap:|FBSta:'
 
 규격이 나온 순서와 쓸 수 있게 된 순서가 다릅니다. 1.0부터 있던 Type 2가 0점이고, 2.0의 조각 붙이기는 1점입니다. 점수는 커널 버전마다 바뀌므로 자기가 쓸 커널의 문서를 엽니다. 0점이어도 제조사가 자기 드라이버로 지원할 수 있으니, 그때는 어떤 커널에서 시험했는지 묻습니다.
 
-2점인 "메모리 늘리기"도 카드가 보인다고 끝나지 않습니다. 앞의 QEMU 게스트에서는 카드가 `cxl list -M`에 `mem0`으로 나왔지만, `numactl -H`가 보여 준 CXL 쪽 노드는 `size: 0 MB`였습니다. 카드의 메모리를 CPU 주소에 잇는 구간(region)을 만들어 켜야 하는데, 이 arm64 게스트에서는 커널이 CPU 캐시를 비울 방법이 없어 켜는 단계를 `-ENXIO`로 거절했습니다. 
+2점인 "메모리 늘리기"도 카드가 보인다고 끝나지 않습니다. 앞의 QEMU 게스트에서는 카드가 `cxl list -M`에 `mem0`으로 나왔지만, `numactl -H`가 보여 준 CXL 쪽 노드는 `size: 0 MB`였습니다. 카드의 메모리를 CPU 주소에 잇는 구간(region)을 만들어 켜야 하는데, 이 arm64 게스트에서는 커널이 CPU 캐시를 비울 방법이 없어 켜는 단계를 `-ENXIO`로 거절했습니다. v6.12에서 이 기능은 x86에만 있습니다. x86 서버에서 노드가 생기는 과정은 [HBM Ch 9](/blog/embedded/hardware/hbm/chapter09-cxl-mem)에 있습니다. 
 
 서버의 펌웨어도 거들어야 합니다. Linux는 CXL에 쓸 주소 구간을 ACPI(Advanced Configuration and Power Interface)의 CEDT(CXL Early Discovery Table)라는 표에서 읽습니다([`acpi.c` 859행](https://github.com/torvalds/linux/blob/v6.12/drivers/cxl/acpi.c#L859)). 어디서 멈췄는지 찾는 순서는 [Ch 12](/blog/embedded/hardware/cxl/chapter12-qemu-emulation#어디서-멈췄는지-찾는-순서)에, 거절된 이유는 [Ch 11](/blog/embedded/hardware/cxl/chapter11-linux-driver#실제로-막힌-지점--cache-무효화)에 있습니다.
 
@@ -140,7 +142,7 @@ sudo lspci -vvv -s 0f:00.0 | grep -E 'LnkCap:|LnkSta:|DLActive|FBCap:|FBSta:'
 
 | 하려는 일 | 필요한 최소 세대 | 설명서와 제조사에서 확인할 것 | 읽을 장 |
 |---|---|---|---|
-| 서버 한 대의 용량을 늘림 | 1.0. 운영 중 교체까지 원하면 2.0 | 서버의 그 슬롯이 CXL Type 3을 지원하는가, 속도와 레인 수 | [HBM Ch 9](/blog/embedded/hardware/hbm/chapter09-cxl-mem) |
+| 서버 한 대의 용량을 늘림 | 1.0. 운영 중 교체까지 원하면 2.0 | 서버의 그 자리와 제품의 모양(카드형, E3.S 등)이 같은가, 그 자리가 CXL Type 3을 지원하는가, 속도와 레인 수 | [HBM Ch 9](/blog/embedded/hardware/hbm/chapter09-cxl-mem) |
 | 여러 서버가 용량을 나눔 | switch를 쓰면 2.0, multi-headed 장치는 3.0에서 정의 | MLD인가 multi-headed인가, 나누는 관리 소프트웨어를 누가 주는가 | [Ch 2](/blog/embedded/hardware/cxl/chapter02-system-architecture), [Ch 13](/blog/embedded/hardware/cxl/chapter13-switching-fabric) |
 | 여러 서버가 같은 데이터를 봄 | 하드웨어가 캐시를 맞춰 주려면 3.0 | 모든 구간이 256B flit인가, 커널이 지원하는가 | [Ch 4](/blog/embedded/hardware/cxl/chapter04-pooling-gfam) |
 | 링크 대역폭이 모자람 | 64 GT/s는 3.0, 128 GT/s는 4.0 | 서버, 카드, retimer가 모두 그 속도인가 | [Ch 5](/blog/embedded/hardware/cxl/chapter05-cxl-4-features) |
