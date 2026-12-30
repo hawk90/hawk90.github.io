@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle,
+ stp/.style={rounded corners=2pt,minimum width=3.3cm,minimum height=11mm,inner sep=3pt,align=center,line width=0.5pt,font=\sffamily\small},
+ nor/.style={stp,draw=nodebord,fill=nodefill}, good/.style={stp,draw=absbord,fill=absfill}, bad/.style={stp,draw=warnbord,fill=warnfill},
+ hd/.style={font=\sffamily\bfseries\small,text=inkc}, val/.style={font=\sffamily\bfseries\small,text=inkc}, lab/.style={font=\sffamily\small,text=inkc}]
+% left: check, then add
+\node[hd] at (3.7,1.0) {검사한 뒤 더하기};
+\node[hd] at (0,0) {스레드 A}; \node[hd] at (3.7,0) {스레드 B}; \node[hd] at (6.6,0) {카운터};
+\node[nor] at (0,-1.1) {4를 읽음\\[2pt]5보다 작다}; \node[val] at (6.6,-1.1) {4};
+\node[nor] at (3.7,-2.7) {4를 읽음\\[2pt]5보다 작다}; \node[val] at (6.6,-2.7) {4};
+\node[nor] at (0,-4.3) {1을 더함}; \node[val] at (6.6,-4.3) {5};
+\node[bad] at (3.7,-5.9) {1을 더함\\[2pt]상한을 넘김}; \node[val,text=warnbord] at (6.6,-5.9) {6};
+\draw[gridc,line width=0.6pt] (8.0,1.2) -- (8.0,-7.9);
+% right: CAS
+\node[hd] at (12.9,1.0) {CAS로 바꾸기};
+\node[hd] at (10.2,0) {스레드 A}; \node[hd] at (13.9,0) {스레드 B}; \node[hd] at (16.8,0) {카운터};
+\node[nor] at (10.2,-1.1) {4를 읽음\\[2pt]5보다 작다}; \node[val] at (16.8,-1.1) {4};
+\node[nor] at (13.9,-2.7) {4를 읽음\\[2pt]5보다 작다}; \node[val] at (16.8,-2.7) {4};
+\node[good] at (10.2,-4.3) {아직 4면 5로\\[2pt]성공}; \node[val] at (16.8,-4.3) {5};
+\node[nor] at (13.9,-5.9) {아직 4면 5로\\[2pt]실패, 5를 받음}; \node[val] at (16.8,-5.9) {5};
+\node[good] at (13.9,-7.3) {다시 검사\\[2pt]상한이라 그만둠}; \node[val] at (16.8,-7.3) {5};
+\end{tikzpicture}
+\end{document}

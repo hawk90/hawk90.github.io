@@ -2,7 +2,7 @@
 title: "Compare-And-Swap 패턴 — Stack·Counter·Linked List 적용"
 slug: "embedded/modern-recipes/part9-05-cas-patterns"
 date: 2026-04-18T09:04:00
-description: "CAS loop, strong과 weak CAS, ABA 회피, exponential backoff, spurious failure까지 CAS 사용의 표준 패턴을 정리합니다."
+description: "상한이 있는 카운터처럼 fetch_add로 안 되는 갱신을 CAS loop로 만드는 법, weak와 strong, memory order, 경쟁할 때의 시도 횟수를 실행으로 확인하고 mutex로 바꿀 때를 정합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 105
 tags: [recipes, concurrency, atomic, cas]
@@ -11,37 +11,143 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"CAS = `if (*p == old) *p = new`를 *원자적으로*."** Lock-free 자료구조의 hot path는 대부분 CAS loop입니다. 이 글은 CAS가 실제로 어떤 명령이 되는지, 경합에서 얼마나 실패하는지, 어디서 memory order가 빠지면 깨지는지를 컴파일러 출력과 실행으로 확인합니다.
+> **읽은 값을 보고 새 값을 정해야 하는데 `fetch_add()` 하나로 안 되면 CAS(Compare-And-Swap) loop를 씁니다.** CAS는 "값이 아직 그대로일 때만 바꾸기"이고, 실패하면 새로 읽은 값으로 계산부터 다시 합니다. 여럿이 자주 부딪쳐 버리는 계산이 많아지면 mutex가 더 나을 수도 있으므로, 실제 간격으로 돌려 걸린 시간과 시도 횟수를 함께 재고 정합니다.
 
 ## 어떤 상황에서 쓰나
 
-`fetch_add`처럼 하드웨어가 한 번에 해 주는 연산으로 표현되지 않는 갱신이 대상입니다. "최댓값을 넘기지 않고 1 올리기", "리스트 머리에 node 붙이기", "lock 상태를 0에서 1로 바꾸기"가 그렇습니다. 은행 창구에 비유하면, 통장 잔액을 보고(load) 새 잔액을 계산한 뒤, 창구 직원에게 "잔액이 아직 그 금액이면 이렇게 바꿔 주세요"라고 요청하는 것입니다. 그 사이 누가 입금했으면 요청은 거절되고, 새 잔액을 받아 다시 계산합니다.
-
-## 핵심 개념
+작업 스레드 여덟 개가 요청을 받습니다. 결과를 담을 배열이 500만 칸이라, 전부 합쳐 500만 개까지만 받아야 합니다. 받은 개수는 `std::atomic<int>` 하나에 셉니다. 처음 떠오르는 코드는 이렇습니다.
 
 ```cpp
-bool compare_exchange_strong(T &expected, T desired);
+if (counter.load() >= MAX) return false;    // full?
+counter.fetch_add(1);                       // Bad: another thread can add between these two lines
+return true;
+```
+
+줄마다 atomic인데도 여덟 스레드로 돌리면 상한을 넘습니다. 다섯 번 실행한 결과입니다.
+
+```text
+$ clang++ -std=c++17 -O2 -DCHECK_FIRST sat.cpp -o bad && for i in 1 2 3 4 5; do ./bad; done
+counter 5000006 (MAX 5000000), accepted increments 5000006 of 8000000
+counter 5000002 (MAX 5000000), accepted increments 5000002 of 8000000
+counter 5000006 (MAX 5000000), accepted increments 5000006 of 8000000
+counter 5000006 (MAX 5000000), accepted increments 5000006 of 8000000
+counter 5000005 (MAX 5000000), accepted increments 5000005 of 8000000
+```
+
+더 받은 요청은 배열 끝을 넘어 쓰게 됩니다. **검사와 쓰기를 어떻게 한 동작으로 묶을까요?** 이 글은 이 카운터를 고치는 데서 시작해, 같은 모양을 stack과 lock에 옮기고, 경쟁이 심할 때도 이 방법이 맞는지를 재 봅니다. 따로 적지 않은 실행은 Apple M2 Pro(8P+4E), macOS 27.2.1, Apple clang 21.0.0의 결과입니다. MCU에서 얼마나 걸리는지를 보여 주는 값은 아닙니다.
+
+## 검사와 쓰기를 한 동작으로 묶기
+
+상한을 5로 줄여 두 스레드의 순서를 따라가면 원인이 보입니다.
+
+![왼쪽은 두 스레드가 모두 4를 읽고 검사를 통과한 뒤 각각 1을 더해 카운터가 상한 5를 넘어 6이 된다. 오른쪽은 A의 CAS가 4를 5로 바꾸자 B의 CAS가 실패해 5를 받고, 다시 검사해 상한이라 그만둔다](/images/blog/modern-recipes/diagrams/part9-05-check-then-write.svg)
+
+왼쪽에서 B가 더하는 순간, B가 검사한 4는 이미 옛 값입니다. CAS는 쓰기 직전에 이것을 확인합니다. C++에서는 두 함수로 제공합니다.
+
+```cpp
 bool compare_exchange_weak  (T &expected, T desired);
+bool compare_exchange_strong(T &expected, T desired);
 ```
 
-비교가 일치하면 `desired`를 쓰고 `true`, 실패하면 비교 시 관측한 값을 `expected`에 담고 `false`를 돌려줍니다. 그 값이 다음 문장까지 최신이라는 보장은 없습니다. 또 비교는 일반 `operator==`가 아닙니다. 이 글의 C++17 예제는 객체 표현을 비교하며 C++20 이후에는 값 표현을 비교합니다. Padding·부동소수점·union 같은 타입은 이 차이에 주의합니다([C++ working draft](https://eel.is/c++draft/atomics.types.operations)).
-
-`expected`는 호출자의 일반 변수이므로 다른 스레드와 공유하지 않습니다. 실패 뒤에는 관측값으로 `desired`를 다시 계산해야 하며, loop 안의 계산은 재실행돼도 안전해야 합니다. I/O·자원 해제 같은 되돌릴 수 없는 부수효과를 매 시도마다 수행하지 않습니다.
-
-성공 order는 RMW, 실패 order는 load에 적용됩니다. 실패 쪽에는 release·acq_rel을 쓸 수 없습니다. 인자 하나짜리 overload에서 release의 실패 order는 relaxed, acq_rel의 실패 order는 acquire입니다. 아래 push는 release/relaxed, try_lock은 acquire/relaxed를 명시합니다.
-
-둘의 차이는 [C++ working draft의 atomic 연산 규칙](https://eel.is/c++draft/atomics.types.operations)에 있습니다. p27은 "A weak compare-and-exchange operation may fail spuriously", 즉 값이 같아도 `false`를 돌려줄 수 있다고 정하고, Note 5는 그 덕분에 load-locked/store-conditional 기계에서 구현할 수 있으며 "When a compare-and-exchange is in a loop, the weak version will yield better performance on some platforms. When a weak compare-and-exchange would require a loop and a strong one would not, the strong one is preferable."라고 적습니다. 같은 절의 Example 1이 표준이 기대하는 loop 모양입니다.
+값이 `expected`와 같으면 `desired`를 쓰고 `true`를 돌려줍니다. 다르면 쓰지 않고, 비교할 때 본 값을 `expected`에 넣고 `false`를 돌려줍니다. 이 비교와 쓰기 사이에는 다른 스레드가 끼어들 수 없습니다. 읽고 고쳐 쓰는 과정을 하나로 묶은 이런 연산을 RMW(Read-Modify-Write)라고 합니다.
 
 ```cpp
-expected = current.load();
-do {
-    desired = function(expected);
-} while (!current.compare_exchange_weak(expected, desired));
+// sat.cpp — 8 threads try to add 1M each; the counter must stop at MAX
+#include <atomic>
+#include <cstdio>
+#include <thread>
+#include <vector>
+
+constexpr int MAX = 5000000;
+std::atomic<int> counter{0};
+
+#ifdef CHECK_FIRST
+bool inc_saturating()                            // Bad: another thread can add after the check
+{
+    if (counter.load(std::memory_order_relaxed) >= MAX) return false;
+    counter.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+#else
+bool inc_saturating()                            // Good: the check and the write are one step
+{
+    int cur = counter.load(std::memory_order_relaxed);
+    do {
+        if (cur >= MAX) return false;            // full: give up, do not write
+    } while (!counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed));
+    return true;
+}
+#endif
+
+int main()
+{
+    std::atomic<long> accepted{0};
+    std::vector<std::thread> t;
+    for (int i = 0; i < 8; i++)
+        t.emplace_back([&] {
+            long ok = 0;
+            for (int k = 0; k < 1000000; k++) ok += inc_saturating();
+            accepted += ok;
+        });
+    for (auto &th : t) th.join();
+    std::printf("counter %d (MAX %d), accepted increments %ld of 8000000\n",
+                counter.load(), MAX, accepted.load());
+    return counter.load() != MAX || accepted.load() != MAX;
+}
 ```
 
-### Weak와 strong은 무엇으로 컴파일되나
+```text
+$ clang++ -std=c++17 -O2 sat.cpp -o sat && ./sat
+counter 5000000 (MAX 5000000), accepted increments 5000000 of 8000000
+```
 
-"some platforms"가 무엇인지는 컴파일러 출력으로 보입니다. Debian 13 arm64 guest의 g++ 14.2.0으로 두 함수를 ARMv8.0(LL/SC만 있음)과 ARMv8.1(LSE `cas` 있음)용으로 컴파일했습니다.
+이제 정확히 500만에서 멈춥니다. `cur`는 스레드마다 따로 있는 지역 변수이고, 실패할 때마다 새 값으로 바뀝니다. 그래서 loop 안에서 `load()`를 다시 부르지 않습니다. 대신 **검사도 다시 해야 하므로** `if`가 loop 안에 있습니다. 검사를 `do` 앞으로 빼면 그림의 왼쪽과 같은 문제가 돌아옵니다.
+
+### loop 안에는 계산만 둔다
+
+CAS가 실패하면 loop의 본문이 다시 실행됩니다. 여기에 응답 전송 같은 일을 넣으면 요청 하나에 여러 번 나갑니다. `send_ack()`가 전송 대신 횟수만 세게 해서 확인했습니다.
+
+```cpp
+// Bad: repeated when the CAS fails
+do {
+    send_ack();
+} while (!counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed));
+
+// Good: once, after the update is ours
+while (!counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed)) {}
+send_ack();
+```
+
+여덟 스레드가 80만 번 올릴 때 위쪽은 세 번 실행에서 응답을 185만, 369만, 476만 번 보냈고, 아래쪽은 정확히 80만 번 보냈습니다. 로그, 메모리 할당과 해제, 장치 레지스터 쓰기도 성공한 뒤로 옮깁니다.
+
+### 비교하는 것은 `==`가 아니라 비트
+
+CAS는 `operator==`를 부르지 않고 저장된 비트를 비교합니다. `std::atomic<float>`에 `0.0f`가 있고 `expected`가 `-0.0f`이면 `==`로는 같지만 부호 비트가 달라 실패합니다.
+
+```cpp
+// pad.cpp — compare_exchange compares bytes, not operator==
+#include <atomic>
+#include <cstdio>
+int main()
+{
+    std::atomic<float> level{0.0f};
+    float expected = -0.0f;
+    bool equal = expected == level.load();
+    bool swapped = level.compare_exchange_strong(expected, 1.0f);
+    std::printf("== says %d, compare_exchange says %d\n", equal, swapped);
+}
+```
+
+```text
+$ clang++ -std=c++17 -O2 pad.cpp -o pad && ./pad
+== says 1, compare_exchange says 0
+```
+
+구조체라면 멤버 사이를 채우는 padding도 문제입니다. C++17은 padding까지 포함한 메모리 내용을 비교합니다([N4659 [atomics.types.operations] p18](https://timsong-cpp.github.io/cppwp/n4659/atomics.types.operations#18)). C++20은 값에 쓰이지 않는 padding을 무시합니다([N4868 p23과 Note 7](https://timsong-cpp.github.io/cppwp/n4868/atomics.types.operations#23)). C++17에서 구조체를 CAS하려면 아래 `tagged_ptr`처럼 padding이 없게 만듭니다.
+
+## weak와 strong 고르기
+
+둘의 차이는 값이 같은데도 실패할 수 있느냐입니다. `weak`는 그럴 수 있고, 이것을 spurious failure라고 합니다([N4868 p27](https://timsong-cpp.github.io/cppwp/n4868/atomics.types.operations#27)). 왜 이런 함수가 필요한지는 기계어를 보면 압니다.
 
 ```cpp
 // ws.cpp — what weak and strong compare_exchange compile to
@@ -57,6 +163,41 @@ bool cas_strong(std::atomic<int> &a, int &expected, int desired)
     return a.compare_exchange_strong(expected, desired, std::memory_order_relaxed);
 }
 ```
+
+Cortex-M4용으로 컴파일한 두 함수의 가운데 부분입니다(Arm GNU Toolchain 14.2.Rel1). 괄호는 분기할 곳을 풀어 쓴 것입니다.
+
+```bash
+arm-none-eabi-g++ -std=c++17 -O2 -mcpu=cortex-m4 -mthumb -c ws.cpp -o ws.o
+arm-none-eabi-objdump -d --no-show-raw-insn -C ws.o
+```
+
+```text
+cas_weak                              cas_strong
+   4: ldrex  r4, [r0]                   24: ldrex  r4, [r0]
+   8: cmp    r4, r3                     28: cmp    r4, r3
+   a: bne.n  14  (different: fail)      2a: bne.n  36  (different: fail)
+   c: strex  ip, r2, [r0]               2c: strex  ip, r2, [r0]
+  10: cmp.w  ip, #0                     30: cmp.w  ip, #0
+                                        34: bne.n  24  (store failed: again)
+```
+
+`ldrex`는 값을 읽으면서 표시를 남기고, `strex`는 그 표시가 남아 있을 때만 저장합니다. 두 명령 사이에 인터럽트가 들어오면 값이 그대로여도 표시가 지워져 저장이 실패합니다([ECPP 4-03](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)). `weak`는 그대로 실패를 알리고, `strong`은 마지막 줄의 분기로 스스로 다시 합니다. 바깥 loop가 이미 다시 시도한다면 안쪽 loop는 필요 없습니다.
+
+| CPU와 옵션 | `weak` | `strong` |
+|---|---|---|
+| Cortex-M4 | `ldrex`/`strex` 한 번 | `strex`가 실패하면 반복 |
+| Cortex-M0+ | `__atomic_compare_exchange_4`를 찾다가 링크 실패 | 같음 |
+| AArch64, `-march=armv8-a -mno-outline-atomics` | `ldxr`/`stxr` 한 번 | `stxr`이 실패하면 반복 |
+| AArch64, `-march=armv8.1-a` | `cas` 한 명령 | 같은 명령 |
+
+`-mno-outline-atomics`는 GCC가 명령을 직접 내게 하려고 붙였습니다. 빼면 실행 중에 CPU를 확인해 명령을 고르는 함수의 호출이 나옵니다([Performance Engineering 4-07](/blog/embedded/performance-engineering/part4-07-lock-free#isa와-성능을-구분)).
+
+Cortex-M0+에는 `ldrex`가 없습니다. 코어가 하나라면 CAS 대신 인터럽트를 잠깐 막는 임계 구역을 씁니다.
+
+<details>
+<summary>표의 AArch64 줄을 만든 전체 출력</summary>
+
+Debian 13 arm64에서 g++ 14.2.0으로 컴파일했습니다.
 
 ```text
 ### g++ -std=c++17 -O2 -march=armv8-a -mno-outline-atomics -c ws.cpp   (g++ 14.2.0, aarch64)
@@ -105,57 +246,17 @@ bool cas_strong(std::atomic<int> &a, int &expected, int desired)
   3c:	ret
 ```
 
-ARMv8.0에서 weak는 `ldxr`/`stxr`을 한 번만 시도하고, `stxr`이 실패하면 그대로 `false`를 돌려줍니다(spurious failure). Strong은 `cbnz w5, 2c`로 `stxr` 실패 시 스스로 다시 돌므로 루프가 하나 더 있습니다. 바깥 loop가 이미 재시도를 담당한다면 weak를 선택할 수 있습니다. Strong을 써도 정당성이 깨지는 것은 아닙니다. ARMv8.1에서는 둘 다 `cas` 한 명령이라 차이가 없습니다. 이 출력에서의 차이는 LL/SC로 컴파일한 경로에 있습니다. 다른 구현까지 같은 결과를 보장하지는 않습니다. 이 글의 macOS 바이너리는 LSE로 컴파일됩니다(아래 `contend`의 `fetch_add`가 `ldadd`).
+</details>
 
-기존 어셈블리·TSan·처리량 로그는 당시 환경의 기록입니다. 아래에서 실패 처리·cleanup을 보완한 코드의 이번 재검증과 구분하며, sanitizer 무경고는 진행 보장이나 성능비의 증명이 아닙니다.
+**loop 안이면 `weak`, 한 번만 시도하면 `strong`입니다.** loop에서 `strong`을 써도 결과는 맞습니다. 반대로 한 번만 시도하면서 `weak`를 쓰면, 아무도 건드리지 않았는데 "다른 쪽이 먼저 했다"고 잘못 판단할 수 있습니다. 어느 쪽이든 반환값을 버리면 안 됩니다. 실패한 갱신이 아무 표시 없이 사라집니다.
 
-## 코드 / 실제 사용 예
+## memory order 정하기
 
-### 기본 CAS loop — saturating counter
-
-`fetch_add`로는 "MAX를 넘기지 않는다"를 지킬 수 없습니다. 더한 뒤에야 넘쳤는지 알기 때문입니다. CAS loop는 쓰기 전에 검사하므로 넘칠 일이 없습니다.
-
-```cpp
-// sat.cpp — saturating counter: 8 threads try to add 1M each, the counter must stop at MAX
-#include <atomic>
-#include <cstdio>
-#include <thread>
-#include <vector>
-
-constexpr int MAX = 5000000;
-std::atomic<int> counter{0};
-
-bool inc_saturating()
-{
-    int cur = counter.load(std::memory_order_relaxed);
-    do {
-        if (cur >= MAX) return false;            // already full: give up, do not write
-    } while (!counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed));
-    return true;
-}
-
-int main()
-{
-    std::atomic<long> accepted{0};
-    std::vector<std::thread> t;
-    for (int i = 0; i < 8; i++)
-        t.emplace_back([&] { long ok = 0; for (int k = 0; k < 1000000; k++) ok += inc_saturating(); accepted += ok; });
-    for (auto &th : t) th.join();
-    std::printf("counter %d (MAX %d), accepted increments %ld of 8000000\n",
-                counter.load(), MAX, accepted.load());
-    return counter.load() != MAX || accepted.load() != MAX;
-}
-```
-
-```text
-$ clang++ -std=c++17 -O2 -g -fsanitize=thread sat.cpp -o sat && ./sat
-counter 5000000 (MAX 5000000), accepted increments 5000000 of 8000000
-exit=0
-```
-
-스레드 8개가 800만 번 시도했고, 정확히 500만 번만 받아들여져 카운터가 MAX에서 멈췄습니다. 이 카운터는 다른 데이터를 공개하지 않으므로 relaxed로 충분합니다. 카운터로 다른 데이터를 공개하려면 별도 publication 계약이 필요합니다. 여러 producer가 카운터를 올렸다는 사실만으로 슬롯의 payload가 모두 완성됐다고 볼 수 없으며, 단순히 memory order만 바꾸는 것으로 충분한지도 분석해야 합니다.
+앞의 카운터는 모두 `relaxed`였습니다. 카운터 값 말고는 다른 데이터를 넘기지 않기 때문입니다. CAS로 **다른 데이터를 공개**하면 달라집니다. 리스트 머리에 node를 붙이는 경우가 그렇습니다.
 
 ### Lock-free stack push
+
+node를 완성하고, 지금의 머리를 `next`에 넣고, 머리가 아직 그대로면 새 node로 바꿉니다.
 
 ```cpp
 struct node { node *next; int val; };
@@ -166,15 +267,76 @@ void push(int v)
     node *n = new node{nullptr, v};
     node *cur = top.load(std::memory_order_relaxed);
     do {
-        n->next = cur;
+        n->next = cur;                           // recomputed on every try
     } while (!top.compare_exchange_weak(cur, n, std::memory_order_release,
                                         std::memory_order_relaxed));
 }
 ```
 
-실패하면 `cur`가 비교 당시의 `top`으로 갱신되므로 loop 본문은 `n->next = cur` 한 줄입니다. 성공 쪽 order가 release인 이유는 아래 "Memory order 누락" 함정에서 실행으로 봅니다. 이 push의 공개 순서와 reclamation은 별도 문제입니다. `new`의 allocator까지 lock-free라는 보장은 없으며, pop에서 객체를 회수하려면 별도 보호가 필요합니다. [9-04](/blog/embedded/modern-recipes/part9-04-hazard-pointer)의 수정된 Treiber stack은 보호·scan의 순서 분석을 위해 head CAS도 seq_cst로 통일합니다. 여기의 release push를 그 domain에 그대로 섞지 않습니다.
+order가 두 개입니다. CAS는 성공하면 읽고 쓰지만, 실패하면 읽기만 하므로 따로 정합니다. 실패 쪽에는 쓴 것이 없으니 `release`와 `acq_rel`을 줄 수 없습니다.
+
+성공 쪽의 `release`는 "이 주소를 본 스레드에게 그 전에 쓴 내용도 보이게 하라"는 뜻입니다. `relaxed`로 바꾸면 무엇이 틀리는지 TSan(ThreadSanitizer)으로 확인합니다.
+
+```cpp
+// relaxed_push.cpp — publishing a node with a relaxed CAS, then reading its payload
+#include <atomic>
+#include <cstdio>
+#include <thread>
+
+struct node { node *next; int val; };
+std::atomic<node *> top{nullptr};
+
+#ifndef PUSH_ORDER
+#define PUSH_ORDER std::memory_order_relaxed
+#endif
+
+int main()
+{
+    std::thread producer([] {
+        for (int i = 0; i < 1000; i++) {
+            node *n = new node{nullptr, i};       // plain writes to the node
+            node *cur = top.load(std::memory_order_relaxed);
+            do {
+                n->next = cur;
+            } while (!top.compare_exchange_weak(cur, n, PUSH_ORDER, std::memory_order_relaxed));
+        }
+    });
+    long seen = 0;
+    for (int spins = 0; spins < 1000000; spins++)
+        if (node *n = top.load(std::memory_order_acquire)) seen += n->val;   // reads n->val
+    producer.join();
+    node *n = top.load();                       // no concurrent accesses remain
+    while (n) {
+        node *next = n->next;
+        delete n;
+        n = next;
+    }
+    std::printf("done (%ld)\n", seen);
+}
+```
+
+```text
+$ clang++ -std=c++17 -O2 -g -fsanitize=thread relaxed_push.cpp -o rp && ./rp
+WARNING: ThreadSanitizer: data race (pid=31817)
+  Read of size 4 at 0x00010d100b98 by main thread:
+    #0 main relaxed_push.cpp:26 (rp:arm64+0x1000007b4)
+  Previous write of size 4 at 0x00010d100b98 by thread T1:
+    #0 main::$_0::operator()() const relaxed_push.cpp:17 (rp:arm64+0x100000910)
+  ... (allocation and thread creation stacks omitted)
+SUMMARY: ThreadSanitizer: data race relaxed_push.cpp:26 in main
+done (997092909)
+ThreadSanitizer: reported 1 warnings
+$ clang++ -std=c++17 -O2 -g -fsanitize=thread -DPUSH_ORDER=std::memory_order_release relaxed_push.cpp -o rp2 && ./rp2
+done (916880407)
+```
+
+17행에서 쓴 `val`을 26행에서 읽는데, 둘의 순서를 정해 주는 것이 없다는 보고입니다. `release`로 바꾸면 읽는 쪽의 `acquire`와 짝이 되어 경고가 사라집니다. `done`의 합계는 읽은 시점에 따라 달라지므로 비교할 값이 아닙니다.
+
+위의 `push()`만으로 stack이 완성되지는 않습니다. pop은 `cur->next`를 읽어야 하는데, 그 순간 다른 스레드가 `cur`를 해제했을 수 있습니다. 이 보호는 [9-04](/blog/embedded/modern-recipes/part9-04-hazard-pointer)의 hazard pointer가 맡습니다. 그 글의 stack은 head의 CAS를 `seq_cst`로 쓰므로, 여기의 `release` push를 섞지 않습니다.
 
 ### CAS로 만든 spinlock
+
+lock은 `acquire`가 필요한 예입니다. 0을 1로 바꾸는 데 성공한 스레드는, 앞사람이 lock을 쥐고 쓴 내용을 모두 봐야 합니다.
 
 ```cpp
 // spin.cpp — test-and-set spinlock from one CAS; 8 threads bump a plain int under it
@@ -192,14 +354,24 @@ bool try_lock()
     return locked.compare_exchange_strong(expected, 1, std::memory_order_acquire,
                                           std::memory_order_relaxed);
 }
-void lock()   { while (!try_lock()) { while (locked.load(std::memory_order_relaxed)) {} } }
+void lock()
+{
+    while (!try_lock())
+        while (locked.load(std::memory_order_relaxed)) {}     // wait by reading, not by CAS
+}
 void unlock() { locked.store(0, std::memory_order_release); }
 
 int main()
 {
     std::vector<std::thread> t;
     for (int i = 0; i < 8; i++)
-        t.emplace_back([] { for (int k = 0; k < 200000; k++) { lock(); shared_count++; unlock(); } });
+        t.emplace_back([] {
+            for (int k = 0; k < 200000; k++) {
+                lock();
+                shared_count++;
+                unlock();
+            }
+        });
     for (auto &th : t) th.join();
     std::printf("shared_count %ld (expected 1600000)\n", shared_count);
     return shared_count != 1600000;
@@ -209,119 +381,205 @@ int main()
 ```text
 $ clang++ -std=c++17 -O2 -g -fsanitize=thread spin.cpp -o spin && ./spin
 shared_count 1600000 (expected 1600000)
-exit=0
 ```
 
-`lock()`은 CAS가 실패하면 `locked`가 0이 될 때까지 *읽기만* 하며 기다립니다(test-and-test-and-set). 기다리는 동안 CAS를 계속 걸면 매번 cache line을 쓰기 상태로 가져오기 때문입니다. 성공 쪽 acquire와 `unlock()`의 release가 짝을 이뤄 `shared_count++`가 서로 겹치지 않았고, TSan도 race를 보고하지 않았습니다. 이 lock은 공정하지 않습니다. 특정 스레드가 계속 지는 것을 막으려면 ticket lock 같은 순서 보장이 필요하고, 그 비교는 [9-07](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex)에서 합니다.
+`shared_count`는 평범한 `long`인데 합계가 맞고 TSan도 조용합니다. CAS가 실패하면 0이 될 때까지 **읽기만** 하며 기다립니다. CAS를 계속 걸면 기다리는 스레드마다 cache line(캐시가 한 번에 옮기는 묶음)을 쓰기용으로 가져가기 때문입니다([Performance Engineering 4-09](/blog/embedded/performance-engineering/part4-09-cache-coherency)). 한 번만 시도하는 `try_lock()`은 `strong`을 씁니다. 이 lock은 순서를 지키지 않고, 쥔 스레드가 멈추면 나머지는 계속 돕니다. 쓸 만한 곳은 [9-07](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex)에서 고릅니다.
 
-### Exponential backoff
+| CAS가 하는 일 | 성공 | 실패 |
+|---|---|---|
+| 개수만 셈 | `relaxed` | `relaxed` |
+| 완성한 데이터를 공개함 | `release` | `relaxed` |
+| lock을 잡음, 공개된 데이터를 가져옴 | `acquire` | `relaxed` |
+| 가져오면서 공개도 함 | `acq_rel` | `relaxed` |
+| 두 표시의 앞뒤를 모든 스레드가 같게 봐야 함 | `seq_cst` | `seq_cst` |
 
-경합이 심할 때 실패한 스레드를 잠깐 쉬게 하면 cache line을 덜 빼앗아 전체 처리량이 오를 *수도* 있습니다. 실제로 오르는지 쟀습니다. 스레드 1·2·4·8개가 카운터 하나를 각자 200만 번 올립니다. `faa`는 `fetch_add`, `cas`는 backoff 없는 CAS loop, `backoff`는 실패할 때마다 AArch64 `yield` 힌트를 1, 2, 4, …, 1024번 실행하는 CAS loop입니다.
+실패한 뒤 `expected`로 받은 포인터를 따라가 읽는다면 실패 쪽도 `acquire`로 올립니다. order를 적지 않으면 둘 다 `seq_cst`이므로, 확신이 없으면 비워 둡니다.
+
+## 부딪치면 얼마나 다시 하나
+
+CAS loop에서 실패는 곧 버린 계산입니다. 스레드 여럿이 값 하나를 200만 번씩 올리면서 **갱신 한 번에 몇 번 시도했는지**를 셌습니다. 방식은 넷입니다.
+
+- `faa`는 `fetch_add()`입니다.
+- `cas`는 앞의 CAS loop입니다.
+- `backoff`는 실패할 때마다 1, 2, 4, …, 1024번으로 늘려 가며 쉬었다가 다시 읽습니다.
+- `mutex`는 `std::mutex`를 잡고 계산해서 씁니다.
+
+`work`는 읽은 값으로 새 값을 계산하는 데 드는 반복 횟수이고, `gap`은 다음 갱신까지 혼자 하는 일의 반복 횟수입니다. 이 Mac에서 `work=100`은 약 30 ns, `gap=2000`은 약 600 ns입니다. 시간은 전체 경과 시간을 갱신 횟수로 나눈 값(ns)이고, 괄호 안은 갱신 하나에 든 시도 횟수입니다. 세 번 실행한 범위입니다.
+
+| 조건 | 스레드 | `faa` | `cas` | `backoff` | `mutex` |
+|---|---:|---:|---:|---:|---:|
+| `work=0`, `gap=0` | 1 | 1.9~2.0 | 2.0~2.1 (1.0) | 2.0~2.1 (1.0) | 6.7~7.3 |
+| | 4 | 11~14 | 15~17 (1.3) | 7~19 (1.1~1.3) | 24~37 |
+| | 8 | 22~32 | 31~77 (1.6~2.3) | 45~57 (1.7) | 15~16 |
+| `work=100`, `gap=0` | 1 | 해당 없음 | 31 (1.0) | 35 (1.0) | 35 |
+| | 4 | 해당 없음 | 141~145 (3.6~3.7) | 50~54 (1.3) | 88~104 |
+| | 8 | 해당 없음 | 312~349 (6.9~7.5) | 225~252 (4.2~4.3) | 67~73 |
+| `work=100`, `gap=2000` | 1 | 해당 없음 | 616~639 (1.0) | 643~664 (1.0) | 621~645 |
+| | 4 | 해당 없음 | 197~198 (1.4~1.5) | 198~201 (1.4~1.5) | 174~243 |
+| | 8 | 해당 없음 | 265~294 (4.9~5.5) | 258~265 (4.2~4.5) | 506~517 |
+
+`faa`는 읽은 값으로 계산할 수 없으므로 `work`가 있는 줄에는 해당하지 않습니다. 표에서 네 가지를 읽습니다.
+
+- **연산 하나로 되면 그것부터 씁니다.** `fetch_add()`에는 직접 쓴 loop도, 버리는 계산도 없습니다. 이 Mac에서는 명령 하나이고, Cortex-M4에서는 컴파일러가 `ldrex`/`strex` 반복을 만들어 줍니다. 그래도 늘 가장 빠른 것은 아닙니다. 여덟 스레드가 더하기만 되풀이한 줄에서는 mutex가 15~16 ns로 `faa`의 22~32 ns보다 빨랐습니다. 이렇게 몰리는 카운터라면 방식을 바꾸기 전에 스레드마다 나눠 셀 수 있는지 봅니다.
+- **계산이 길면 버리는 양이 늡니다.** 여덟 스레드가 쉬지 않고 부딪치면 갱신 하나에 계산을 일곱 번쯤 했습니다. 이때는 mutex가 네 배 넘게 빨랐습니다. 잡고 나서 계산하므로 버리는 계산이 없습니다.
+- **사이에 다른 일이 있으면 순위가 뒤집힐 수 있습니다.** 스레드 넷에서는 셋이 비슷했고, 여덟에서는 mutex가 가장 느렸습니다. 갱신만 반복하는 시험으로는 자기 프로그램의 답을 알 수 없습니다.
+- **backoff가 늘 돕지는 않습니다.** `work=100`에 스레드 넷이면 시간이 `cas`의 40% 아래로 줄었지만, `gap`을 넣으면 차이가 거의 없었습니다. 1024라는 상한도 이 Mac에서 정한 값이 아니라 예로 고른 값입니다.
+
+다른 CPU에서는 숫자도 순위도 달라질 수 있습니다. 왜 mutex의 순위가 바뀌었는지까지는 이 측정으로 가르지 못합니다.
+
+### 평균보다 나쁜 한 번
+
+`work=100`, `gap=0`에서 CAS loop의 갱신 하나는 최악의 경우 스레드 두 개로 158,346번, 여덟 개로 207,212번 시도했습니다. 다른 스레드가 연달아 이기는 동안 계속 진 것입니다. 전체는 계속 나아가지만 **내 갱신이 언제 끝나는지는 정해지지 않습니다.** 마감 시간이 있는 작업에서는 시도 횟수에 상한을 두고, 넘으면 실패를 돌려주거나 다음 주기로 미룹니다. 이때 가득 찬 것과 계속 진 것을 구분해 돌려줍니다.
 
 ```cpp
-// contend.cpp — one shared counter, N threads: fetch_add vs CAS loop vs CAS loop + backoff
+enum class Inc { ok, full, busy };
+
+Inc inc_with_limit(int tries)
+{
+    int cur = counter.load(std::memory_order_relaxed);
+    while (tries-- > 0) {
+        if (cur >= MAX) return Inc::full;        // no room: do not retry
+        if (counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed)) return Inc::ok;
+    }
+    return Inc::busy;                            // lost every time: try in the next period
+}
+```
+
+<details>
+<summary>측정 프로그램 contend.cpp</summary>
+
+`yield`는 AArch64 명령입니다. x86-64에서는 `pause`로 바꿉니다.
+
+```cpp
+// contend.cpp — N threads update one value. work: steps computed from the value they read,
+// gap: steps of private work between two updates
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 #include <vector>
 
+constexpr int OPS = 2000000;                     // per thread
 std::atomic<long> counter;
-constexpr int OPS = 2000000;
+std::mutex m;
+int work, gap;
 
-static inline void cpu_relax() { __asm__ volatile("yield" ::: "memory"); }   // AArch64 YIELD hint
-
-void inc_faa() { counter.fetch_add(1, std::memory_order_relaxed); }
-
-void inc_cas()
+long spend(int steps, long value)                 // stands in for the real calculation
 {
-    long cur = counter.load(std::memory_order_relaxed);
-    while (!counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed)) {}
+    for (int i = 0; i < steps; i++) __asm__ volatile("" : "+r"(value));
+    return value;
+}
+long next_value(long value) { return spend(work, value) + 1; }
+
+int inc_faa() { counter.fetch_add(1, std::memory_order_relaxed); return 1; }
+
+int inc_mutex()
+{
+    std::lock_guard<std::mutex> guard(m);
+    counter.store(next_value(counter.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+    return 1;
 }
 
-void inc_cas_backoff()
+template <bool Backoff>
+int inc_cas()                                    // returns how many times it had to try
 {
-    long cur = counter.load(std::memory_order_relaxed);
+    int tries = 1;
     unsigned delay = 1;
-    while (!counter.compare_exchange_weak(cur, cur + 1, std::memory_order_relaxed)) {
-        for (unsigned i = 0; i < delay; i++) cpu_relax();
-        if (delay < 1024) delay *= 2;
-        cur = counter.load(std::memory_order_relaxed);
+    long cur = counter.load(std::memory_order_relaxed);
+    while (!counter.compare_exchange_weak(cur, next_value(cur), std::memory_order_relaxed)) {
+        tries++;
+        if (Backoff) {
+            for (unsigned i = 0; i < delay; i++) __asm__ volatile("yield");   // AArch64 hint
+            if (delay < 1024) delay *= 2;
+            cur = counter.load(std::memory_order_relaxed);
+        }
     }
+    return tries;
+}
+
+int number(const char *text, int low, int high)
+{
+    char *end;
+    long value = std::strtol(text, &end, 10);
+    if (end == text || *end != '\0' || value < low || value > high) std::exit(1);
+    return static_cast<int>(value);
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || (std::strcmp(argv[1], "faa") != 0 &&
-        std::strcmp(argv[1], "cas") != 0 && std::strcmp(argv[1], "backoff") != 0)) return 1;
-    char *end;
-    long parsed = std::strtol(argv[2], &end, 10);
-    if (end == argv[2] || *end != '\0' || parsed < 1 || parsed > 16) return 1;
-    int threads = static_cast<int>(parsed);
-    void (*inc)() = !std::strcmp(argv[1], "faa") ? inc_faa
-                  : !std::strcmp(argv[1], "cas") ? inc_cas : inc_cas_backoff;
+    if (argc < 3 || argc > 5) return 1;
+    const char *mode = argv[1];
+    int (*inc)() = !std::strcmp(mode, "faa") ? inc_faa
+                 : !std::strcmp(mode, "mutex") ? inc_mutex
+                 : !std::strcmp(mode, "cas") ? inc_cas<false>
+                 : !std::strcmp(mode, "backoff") ? inc_cas<true> : nullptr;
+    if (!inc) return 1;
+    int threads = number(argv[2], 1, 16);
+    work = argc > 3 ? number(argv[3], 0, 100000) : 0;
+    gap = argc > 4 ? number(argv[4], 0, 100000) : 0;
+
+    std::atomic<bool> go{false};
+    std::atomic<long> tries{0};
+    std::vector<int> worst(threads);
     std::vector<std::thread> t;
+    for (int i = 0; i < threads; i++)
+        t.emplace_back([&, i] {
+            while (!go.load(std::memory_order_acquire)) {}
+            long sum = 0;
+            int most = 0;
+            for (int k = 0; k < OPS; k++) {
+                spend(gap, k);
+                int n = inc();
+                sum += n;
+                most = std::max(most, n);
+            }
+            tries += sum;
+            worst[i] = most;
+        });
     auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < threads; i++) t.emplace_back([inc] { for (int k = 0; k < OPS; k++) inc(); });
+    go.store(true, std::memory_order_release);
     for (auto &th : t) th.join();
-    std::chrono::duration<double> s = std::chrono::steady_clock::now() - t0;
-    std::printf("%-8s threads=%d  %6.1f M incs/s  (counter %ld)\n", argv[1], threads,
-                threads * (double)OPS / s.count() / 1e6, counter.load());
+    std::chrono::duration<double, std::nano> ns = std::chrono::steady_clock::now() - t0;
+    double updates = double(threads) * OPS;
+    std::printf("%-8s threads=%d work=%-3d gap=%-4d %6.1f ns/update  %5.2f tries/update  worst %d  (counter %ld)\n",
+                mode, threads, work, gap, ns.count() / updates, double(tries) / updates,
+                *std::max_element(worst.begin(), worst.end()), counter.load());
     return counter.load() != static_cast<long>(threads) * OPS;
 }
 ```
 
-```text
-host: Apple M2 Pro (8P+4E), macOS 27.2.1, Apple clang 21.0.0
-$ clang++ -std=c++17 -O2 contend.cpp -o contend
-# round 1
-faa      threads=1   489.5 M incs/s  (counter 2000000)
-cas      threads=1   487.3 M incs/s  (counter 2000000)
-backoff  threads=1   449.1 M incs/s  (counter 2000000)
-faa      threads=2   210.1 M incs/s  (counter 4000000)
-cas      threads=2   334.5 M incs/s  (counter 4000000)
-backoff  threads=2   275.4 M incs/s  (counter 4000000)
-faa      threads=4    88.5 M incs/s  (counter 8000000)
-cas      threads=4    94.0 M incs/s  (counter 8000000)
-backoff  threads=4    80.4 M incs/s  (counter 8000000)
-faa      threads=8    43.0 M incs/s  (counter 16000000)
-cas      threads=8   115.8 M incs/s  (counter 16000000)
-backoff  threads=8    63.9 M incs/s  (counter 16000000)
-# round 2
-faa      threads=1   378.9 M incs/s  (counter 2000000)
-cas      threads=1   460.8 M incs/s  (counter 2000000)
-backoff  threads=1   253.0 M incs/s  (counter 2000000)
-faa      threads=2   225.6 M incs/s  (counter 4000000)
-cas      threads=2   204.2 M incs/s  (counter 4000000)
-backoff  threads=2   274.3 M incs/s  (counter 4000000)
-faa      threads=4   102.6 M incs/s  (counter 8000000)
-cas      threads=4   102.5 M incs/s  (counter 8000000)
-backoff  threads=4   174.1 M incs/s  (counter 8000000)
-faa      threads=8   123.1 M incs/s  (counter 16000000)
-cas      threads=8    62.4 M incs/s  (counter 16000000)
-backoff  threads=8    79.1 M incs/s  (counter 16000000)
-# round 3
-faa      threads=1   442.7 M incs/s  (counter 2000000)
-cas      threads=1   426.3 M incs/s  (counter 2000000)
-backoff  threads=1   316.3 M incs/s  (counter 2000000)
-faa      threads=2   148.4 M incs/s  (counter 4000000)
-cas      threads=2   151.2 M incs/s  (counter 4000000)
-backoff  threads=2   202.4 M incs/s  (counter 4000000)
-faa      threads=4    78.0 M incs/s  (counter 8000000)
-cas      threads=4    77.3 M incs/s  (counter 8000000)
-backoff  threads=4   109.6 M incs/s  (counter 8000000)
-faa      threads=8    65.2 M incs/s  (counter 16000000)
-cas      threads=8    67.6 M incs/s  (counter 16000000)
-backoff  threads=8    89.1 M incs/s  (counter 16000000)
+```bash
+clang++ -std=c++17 -O2 contend.cpp -o contend
+for n in 1 2 4 8; do
+    for m in faa cas backoff mutex; do ./contend "$m" "$n"; done
+    for m in cas backoff mutex; do
+        ./contend "$m" "$n" 100
+        ./contend "$m" "$n" 100 2000
+    done
+done
 ```
 
-세 라운드의 범위를 보면 스레드 8개에서 `cas`는 62~116, `backoff`는 64~89, `faa`는 43~123 M incs/s였습니다. 라운드마다 순위가 바뀌어 이 Mac에서는 backoff가 일관되게 이긴다고 말할 수 없습니다. 한 스레드여도 weak CAS는 spurious failure를 허용합니다. 이 측정의 LSE 경로에서는 보통 backoff에 들어가지 않더라도 함수 배치·코드 생성·스케줄링을 분리해 측정하지 않았으므로, 1스레드 차이의 원인을 실행 간 흔들림 하나로 특정하지 않습니다. Backoff의 효과는 코어 수, 경합 정도, `yield`가 그 코어에서 실제로 무엇을 하는지에 달려 있으므로, 넣을지는 자기 시스템에서 재고 정합니다. `objdump -d contend`로 보면 `inc_faa`는 `ldadd x9, x8, [x8]` 한 명령이라 재시도 루프가 없지만, 이 측정에서 CAS loop와의 차이는 라운드 간 흔들림보다 작았습니다.
+```text
+cas      threads=8 work=100 gap=0     311.9 ns/update   6.86 tries/update  worst 39405  (counter 16000000)
+backoff  threads=8 work=100 gap=0     251.8 ns/update   4.29 tries/update  worst 11764  (counter 16000000)
+mutex    threads=8 work=100 gap=0      67.3 ns/update   1.00 tries/update  worst 1  (counter 16000000)
+```
+
+</details>
+
+통계용 카운터라면 앞의 네 방식을 비교하기 전에, 카운터 하나를 여럿이 쓰는 구조부터 바꿉니다. 스레드마다 따로 세고 읽을 때 합치면 부딪칠 일이 없습니다. 얼마나 줄어드는지는 [9-06](/blog/embedded/modern-recipes/part9-06-atomic-cost)에서 잽니다. 상한이 있는 카운터는 이렇게 나누면 전체 개수를 바로 알 수 없으므로 그대로 옮길 수 없습니다.
+
+## 값 하나로 부족할 때
 
 ### Tagged pointer로 ABA 회피
 
-포인터와 함께 갱신마다 tag를 바꾸면 같은 주소가 돌아왔을 때도 tag가 다른 동안 CAS가 실패합니다. 유한한 tag는 wrap하므로, 한 관측 구간 안에 전체 tag 공간을 소진하지 않는다는 전제가 필요합니다. Tag는 변경 이력을 검사할 뿐 `cur->next`를 읽는 동안 객체의 수명을 보호하지 않습니다. 아래 예는 64비트 pointer와 64비트 tag를 함께 둔 플랫폼에서 16바이트 atomic의 구현을 살펴보는 코드이며, 모든 ABI에서 크기가 16바이트라는 보장은 아닙니다.
+CAS는 값이 같은지만 봅니다. 내가 A를 읽은 뒤 다른 스레드가 A를 빼고 B를 뺀 다음 A를 다시 넣었다면, 머리는 다시 A라서 CAS가 성공합니다. 그런데 내가 `next`로 적어 둔 B는 이미 stack에 없습니다. 이것이 ABA 문제입니다. 개수를 세는 카운터는 값이 돌아와도 괜찮지만 포인터는 그렇지 않습니다.
+
+한 방법은 포인터 옆에 번호(tag)를 두고 바꿀 때마다 1씩 올리는 것입니다. 포인터가 같아도 번호가 달라 실패합니다. 대신 16바이트를 한 번에 CAS해야 합니다. 되는지는 컴파일러에 물어봅니다.
 
 ```cpp
 // tagged.cpp — is a 16-byte {pointer, tag} atomic lock-free here?
@@ -367,11 +625,13 @@ $ objdump -d --no-show-raw-insn -C tagged | grep -E 'bl.*<(bump|__atomic_compare
  968:	bl	700 <__atomic_compare_exchange_16@plt>
 ```
 
-macOS의 Apple clang은 이 16바이트 CAS를 LSE `caspal` 한 명령으로 만들었고 `is_always_lock_free`가 1이었습니다. Debian의 g++ 14.2.0은 `is_always_lock_free`가 0이었고, CAS를 libatomic의 `__atomic_compare_exchange_16` 호출로 보냈으며 `-latomic` 없이는 링크되지 않았습니다. 런타임 `is_lock_free()`도 0을 돌려줬습니다. 같은 M2 위의 같은 코드라도 컴파일러와 런타임 라이브러리에 따라 lock-free 여부가 달라집니다. Tag가 몇 비트면 충분한지와 다른 ABA 회피법은 [9-08](/blog/embedded/modern-recipes/part9-08-aba-problem)에서 다룹니다.
+같은 M2 위인데도 Apple clang은 `caspal` 한 명령을 냈고, Debian의 g++ 14.2.0은 libatomic의 함수를 불렀습니다. 뒤의 것은 `is_always_lock_free`가 0이고 `-latomic`이 없으면 링크되지 않습니다. 인터럽트 처리 함수처럼 lock을 기다리면 안 되는 곳에서 쓴다면 `static_assert(std::atomic<tagged_ptr>::is_always_lock_free)`를 걸어 컴파일할 때 걸러 냅니다.
 
-### Compare-exchange + sequence number
+tag는 바뀐 적이 있는지만 알려 줍니다. `cur->next`를 읽는 동안 node가 해제되지 않게 지켜 주지는 않으므로, node를 돌려주지 않는 고정 풀이나 hazard pointer가 따로 필요합니다. tag도 한 바퀴 돌면 같은 값이 되는데, 몇 비트면 충분한지는 [9-08](/blog/embedded/modern-recipes/part9-08-aba-problem)에서 재현합니다.
 
-Vyukov의 bounded MPMC queue는 CAS로 enqueue 위치를 예약하고, 칸마다 둔 sequence 번호로 "이 칸이 지금 쓸 수 있는가"와 "다 썼다"를 알립니다. 아래는 [9-10](/blog/embedded/modern-recipes/part9-10-mpmc-queue)의 `mpmc.h`에서 enqueue 부분만 옮긴 발췌입니다. Vyukov 원문의 signed 차이 계산은 unsigned modular 차이로 바꿨습니다. N은 2 이상인 2의 거듭제곱이고 카운터 공간의 절반보다 작아야 합니다. 멈춘 연산이 재개될 때 비교하는 ticket의 간격도 반 범위 미만이어야 하며, 카운터가 임의 횟수 wrap한 실행까지 처리한다는 보장은 아닙니다.
+### 자리를 예약하고 순번으로 알리기
+
+큐에 값을 넣으려면 위치를 정하고 값을 씁니다. 둘을 CAS 하나로 묶을 수 없으므로, CAS로는 **위치만 예약**하고 다 썼다는 사실은 칸마다 둔 순번으로 알립니다. [9-10](/blog/embedded/modern-recipes/part9-10-mpmc-queue)의 `mpmc.h`에서 넣는 쪽만 옮겼습니다. `N`은 2의 거듭제곱이라 `pos & (N - 1)`로 칸을 고릅니다.
 
 ```cpp
     bool try_enqueue(const T &v)
@@ -397,121 +657,57 @@ Vyukov의 bounded MPMC queue는 CAS로 enqueue 위치를 예약하고, 칸마다
     }
 ```
 
-CAS가 실패했을 때는 `pos`가 비교 당시 관측값으로 갱신돼 있으므로 바로 다시 시도합니다. 칸의 sequence가 앞서 있으면(`0 < delta <= SIZE_MAX / 2`) 다른 생산자가 앞질렀으니 위치를 다시 읽고, 뒤처져 있으면(`delta > SIZE_MAX / 2`) 큐가 가득 찬 것입니다. 또한 이 bounded MPMC 알고리즘은 예약한 producer가 멈추면 consumer를 막을 수 있어, 원 저자가 공식 의미의 lock-free로 분류하지 않습니다. CAS를 쓴다는 사실만으로 진행 보장이 따라오지는 않습니다. CAS가 실패했을 때 `false`를 돌려주면 "가득 참"과 "경합으로 한 번 졌음"을 구분하지 못하므로, 실패는 재시도로 처리합니다. 원문의 `intptr_t`끼리 빼는 형태는 경계에서 signed overflow가 생길 수 있어 그대로 이식 가능한 산술은 아닙니다. 위 분기는 반 범위 전제 아래 unsigned 차이로 방향을 판별합니다. 알고리즘의 원형은 1024cores 문서에 있습니다([2022-11-27 보관본](https://web.archive.org/web/20221127075938/https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue)).
+순번에서 위치를 뺀 `delta`로 세 경우를 가릅니다.
 
-## 측정 / 성능 비교
+| `delta` | 뜻 | 할 일 |
+|---|---|---|
+| 0 | 이 칸이 내 차례 | CAS로 예약. 지면 갱신된 `pos`로 다시 |
+| 아주 큰 수(뺄셈이 0 아래로 내려감) | 한 바퀴 전의 값이 아직 있음 | `false` |
+| 그 밖의 양수 | 다른 생산자가 앞질러 감 | 위치를 다시 읽음 |
 
-위 `contend.cpp`의 결과가 이 글의 측정입니다(Apple M2 Pro, macOS 27.2.1, Apple clang 21.0.0, `-O2`).
+**CAS가 졌을 때 `false`를 돌려주지 않는 것**이 요점입니다. 돌려주면 부른 쪽은 "가득 참"과 "한 번 졌음"을 구분하지 못합니다. 또 예약만 하고 멈춘 생산자가 있으면 소비자는 그 칸에서 막힙니다. CAS를 썼다고 멈춤에 안전해지는 것은 아닙니다. 순번이 바뀌는 그림과 멈춤을 재현하는 코드는 9-10에 있습니다.
 
-| 스레드 | `fetch_add` (M incs/s) | CAS loop | CAS loop + backoff |
-| ---: | --- | --- | --- |
-| 1 | 379~490 | 426~487 | 253~449 |
-| 2 | 148~226 | 151~334 | 202~275 |
-| 4 | 78~103 | 77~102 | 80~174 |
-| 8 | 43~123 | 62~116 | 64~89 |
+## 고르는 순서
 
-스레드가 하나에서 둘로 늘자 세 방식 모두 처리량이 크게 떨어졌습니다. 카운터 하나가 담긴 cache line이 두 코어 사이를 오가기 시작하기 때문입니다. 이 표에서 확실한 결론은 "공유 카운터 하나에 여럿이 쓰면 방식과 상관없이 느려진다"까지입니다. 그래서 가장 효과가 큰 처방은 CAS를 더 잘 거는 것이 아니라, 스레드마다 자기 카운터를 두고 읽을 때 합치는 sharding입니다([9-03](/blog/embedded/modern-recipes/part9-03-rcu-basics)의 per-CPU 카운터).
+위에서부터 처음 맞는 줄을 고릅니다.
 
-## 자주 보는 함정
+| 갱신의 모양 | 쓸 것 |
+|---|---|
+| CAS 명령이 없는 CPU(Cortex-M0/M0+) | 임계 구역 |
+| 더하기, 비트 켜고 끄기, 통째로 바꾸기 | `fetch_add()`, `fetch_or()`, `fetch_and()`, `exchange()` |
+| 스레드끼리 나누고, 계산 중에 I/O나 할당이 필요함 | mutex |
+| 한 번에 CAS할 수 없는 크기, 변수 여러 개 | mutex. MCU의 인터럽트와 나누면 임계 구역 |
+| 언제 끝나는지 상한이 필요함 | 시도 횟수를 제한한 `weak` CAS, 또는 쓰는 쪽을 하나로 줄이기 |
+| 읽은 값으로 새 값을 계산함 | CAS loop. 갱신당 시도 횟수가 크면 mutex와 걸린 시간을 비교 |
 
-> ⚠️ Strong과 weak의 차이를 정당성 오류로 취급
+이미 있는 CAS loop가 의심스러우면 증상으로 찾습니다.
 
-```cpp
-long cur = p.load();
-while (!p.compare_exchange_strong(cur, cur + 1)) {}   /* inner retry loop on LL/SC machines */
-```
+| 증상 | 볼 곳 |
+|---|---|
+| 상한이나 조건을 가끔 넘김 | 검사가 loop 밖에 있는지, `load()`와 `fetch_add()`로 나뉘었는지 |
+| 응답이나 로그가 여러 번 나옴 | loop 안의 부수 효과 |
+| 갱신이 가끔 사라짐 | 반환값을 버리는 곳, loop 없는 `weak` |
+| 값은 바뀌었는데 가리키는 내용이 옛것 | 성공 쪽이 `release`인지, 읽는 쪽이 `acquire`인지. TSan으로 확인 |
+| 스레드를 늘리면 CPU만 오름 | 갱신당 시도 횟수 |
+| pop에서 잘못된 주소를 읽음 | node를 해제하는 시점, ABA |
 
-위 ARMv8.0 출력처럼 strong은 안에 재시도 루프를 하나 더 갖습니다. 바깥에 이미 loop가 있으면 weak가 자연스러운 선택이지만 strong도 올바릅니다. 성능 차이는 구현에 달리며 위 LSE 출력에서는 같은 명령이었습니다.
-
-> ⚠️ CAS 결과를 무시
-
-```cpp
-p.compare_exchange_weak(cur, next);    /* may have failed, even spuriously */
-```
-
-Weak CAS는 값이 같아도 실패할 수 있습니다(p27). 반환값을 보지 않으면 갱신이 조용히 빠집니다.
-
-> ⚠️ Backoff 없이 hot CAS — 그리고 backoff가 늘 답은 아님
-
-위 측정처럼 이 Mac에서는 backoff가 일관되게 이기지 않았습니다. 경합 자체를 줄이는 sharding이 먼저이고, backoff는 잰 뒤에 넣습니다.
-
-> ⚠️ Publish하는 CAS를 relaxed로 씀
-
-```cpp
-// relaxed_push.cpp — publishing a node with a relaxed CAS, then reading its payload
-#include <atomic>
-#include <cstdio>
-#include <thread>
-
-struct node { node *next; int val; };
-std::atomic<node *> top{nullptr};
-
-#ifndef PUSH_ORDER
-#define PUSH_ORDER std::memory_order_relaxed
-#endif
-
-int main()
-{
-    std::thread producer([] {
-        for (int i = 0; i < 1000; i++) {
-            node *n = new node{nullptr, i};       // plain writes to the node
-            node *cur = top.load(std::memory_order_relaxed);
-            do { n->next = cur; } while (!top.compare_exchange_weak(cur, n, PUSH_ORDER,
-                                                                      std::memory_order_relaxed));
-        }
-    });
-    long seen = 0;
-    for (int spins = 0; spins < 1000000; spins++)
-        if (node *n = top.load(std::memory_order_acquire)) seen += n->val;   // reads n->val
-    producer.join();
-    node *n = top.load();                       // no concurrent accesses remain
-    while (n) { node *next = n->next; delete n; n = next; }
-    std::printf("done (%ld)\n", seen);
-}
-```
-
-```text
-$ clang++ -std=c++17 -O2 -g -fsanitize=thread relaxed_push.cpp -o rp && ./rp
-WARNING: ThreadSanitizer: data race (pid=51364)
-  Read of size 4 at 0x00010cf00b98 by main thread:
-    #0 main relaxed_push.cpp:25 (rp:arm64+0x1000007b4)
-  Previous write of size 4 at 0x00010cf00b98 by thread T1:
-    #0 main::$_0::operator()() const relaxed_push.cpp:17 (rp:arm64+0x1000008dc)
-SUMMARY: ThreadSanitizer: data race relaxed_push.cpp:25 in main
-done (997762239)
-ThreadSanitizer: reported 1 warnings
-exit=134
-$ clang++ -std=c++17 -O2 -g -fsanitize=thread -DPUSH_ORDER=std::memory_order_release relaxed_push.cpp -o rp2 && ./rp2
-done (985415448)
-exit=0
-```
-
-Producer가 `new node{nullptr, i}`로 쓴 `val`을 consumer가 읽는데, push의 CAS가 relaxed면 둘 사이에 happens-before가 없어 TSan이 data race를 보고했습니다. `-DPUSH_ORDER=std::memory_order_release`로 바꾸면 consumer의 acquire load와 짝을 이뤄 경고가 사라졌습니다. 다른 스레드가 읽을 데이터를 공개하는 CAS는 성공 쪽을 release 이상으로 둡니다.
-
-> ⚠️ ABA 무시
-
-```cpp
-node *cur = top.load();
-while (cur && !top.compare_exchange_weak(cur, cur->next)) {}   /* cur may be freed and reused */
-```
-
-`cur->next`의 역참조는 CAS보다 먼저 일어나므로 이미 해제된 node라면 CAS 전에 use-after-free입니다. Hazard pointer 같은 수명 보호가 필요합니다. 같은 주소의 재사용으로 생기는 ABA는 보호 방식과 tag의 wrap 전제를 함께 검토합니다. Tagged pointer만으로 해제된 node의 역참조를 안전하게 만들지는 못합니다. 자세한 재현은 [9-08](/blog/embedded/modern-recipes/part9-08-aba-problem)에서 봅니다.
+TSan이 조용하다는 것은 이번 실행에서 race를 찾지 못했다는 뜻입니다. 앞의 상한 문제는 모든 접근이 atomic이라 TSan이 잡아 주지 않습니다. 그래서 `accepted`와 `counter`처럼 개수를 맞춰 보는 검사를 함께 둡니다.
 
 ## 정리
 
-- CAS는 표현을 원자적으로 비교·교체하고, 실패하면 비교 당시 관측값을 expected에 돌려줍니다. 다음 시도에서도 최신이라는 보장은 없습니다.
-- Weak는 spurious failure를 허용합니다(C++ [atomics.types.operations]p27). ARMv8.0에서는 strong이 안쪽 재시도 루프를 하나 더 가졌고, ARMv8.1 LSE에서는 둘 다 `cas` 한 명령이었습니다.
-- Saturating counter는 CAS loop로 정확히 MAX에서 멈췄습니다.
-- 16바이트 tagged pointer CAS는 macOS clang에서 `caspal`, Debian g++에서는 libatomic 호출이었습니다.
-- 이 Mac에서 backoff는 일관되게 이기지 않았습니다. 공유 카운터 경합은 sharding으로 줄입니다.
-- 데이터를 공개하는 CAS가 relaxed면 TSan이 race를 보고했습니다. 성공 쪽은 release로 둡니다.
+- 검사와 `fetch_add()`를 나누면 각각 atomic이어도 상한을 넘습니다. CAS loop 안에서 검사하면 정확히 멈춥니다.
+- 실패하면 `expected`가 새 값으로 바뀝니다. 그 값으로 검사와 계산을 다시 하고, 부수 효과는 성공한 뒤로 뺍니다.
+- loop 안에서는 `weak`, 한 번만 시도할 때는 `strong`을 씁니다.
+- 데이터를 공개하는 CAS는 성공 쪽을 `release`로 둡니다. 개수만 세면 `relaxed`로 충분합니다.
+- 경쟁이 심하고 계산이 길면 mutex가 나을 수 있습니다. 실제 간격을 넣고 갱신당 시도 횟수와 함께 재서 정합니다.
 
-다음 편은 [9-06: Atomic 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost)입니다. 공유 카운터 하나가 얼마나 느린지, memory order를 바꾸면 나아지는지 잽니다.
+## 다음 편
+
+[9-06: Atomic 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost)에서는 공유 카운터 하나가 얼마나 느린지, memory order를 바꾸면 나아지는지 잽니다.
 
 ## 관련 항목
 
-- [9-04: Hazard Pointer](/blog/embedded/modern-recipes/part9-04-hazard-pointer)
-- [9-06: Atomic 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost)
-- [9-08: ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem)
-- [9-10: MPMC 큐](/blog/embedded/modern-recipes/part9-10-mpmc-queue)
-- [ECPP 4-03: Lock-Free Basics](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)
+- [9-04: Hazard Pointer](/blog/embedded/modern-recipes/part9-04-hazard-pointer) — pop이 읽는 node를 해제하지 못하게 지키는 법
+- [9-08: ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem) — ABA를 단계별로 재현하고 tag 비트 수를 정하는 법
+- [9-10: MPMC 큐](/blog/embedded/modern-recipes/part9-10-mpmc-queue) — 위치 예약과 순번을 쓰는 큐 전체
+- [ECPP 4-03: 임베디드 Lock-free 기초](/blog/embedded/embedded-cpp/part4-03-lock-free-basics) — Cortex-M에서 인터럽트와 값을 나눌 때 `ldrex`/`strex`가 하는 일
