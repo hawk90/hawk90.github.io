@@ -56,7 +56,7 @@ PCIe의 물리 계층은 lane마다 SerDes(Serializer/Deserializer)를 둡니다
 
 SKP가 필요한 이유는 두 장치의 클럭이 정확히 같지 않기 때문입니다. 받는 쪽은 들어온 데이터를 작은 버퍼(elastic buffer)에 담았다가 자기 클럭으로 꺼내는데, 상대가 조금이라도 빠르면 버퍼가 언젠가 넘치고 느리면 바닥납니다. SKP는 버려도 되는 심벌이라서, PHY가 SKP를 더하거나 빼며 버퍼의 수위를 맞춥니다([PIPE 7.1](https://cdrdv2-public.intel.com/643108/643108_PIPE_Arch_Spec_Rev_7_1.pdf) 8.14절).
 
-FTS가 몇 개 필요한지는 수신기마다 다르며, PHY 데이터시트에는 이 값이 `N_FTS`라는 이름으로 실립니다(같은 문서 표 8-4). L0s에 들어갔다 나오는 모습은 [Ch 6](/blog/embedded/hardware/pcie/chapter06-power-management)의 ASPM 절에서 다룹니다.
+FTS가 몇 개 필요한지는 수신기마다 다르며, PHY 데이터시트에는 이 값이 `N_FTS`라는 이름으로 실립니다(같은 문서 표 8-4). L0s가 켜졌는지 확인하는 방법은 [Ch 6](/blog/embedded/hardware/pcie/chapter06-power-management)에서 다룹니다.
 
 ### 배선이 뒤집혀 있어도 되는 경우
 
@@ -668,7 +668,7 @@ setpci -s 00:03.0 CAP_EXP+30.w CAP_EXP+12.w   # first value back to the original
 
 ## 관련 항목
 
-- [Ch 6: Power Management](/blog/embedded/hardware/pcie/chapter06-power-management) — L0s·L1에 들어가고 나오는 조건
+- [Ch 6: Power Management](/blog/embedded/hardware/pcie/chapter06-power-management) — L0s·L1이 켜지는 조건과 켜지지 않을 때 볼 값
 - [Ch 8: Data Link Layer](/blog/embedded/hardware/pcie/chapter08-dllp) — `DLActive`와 링크 오류가 AER에 남는 방식
 - [Ch 16: Troubleshooting](/blog/embedded/hardware/pcie/chapter16-troubleshooting) — 링크는 정상인데 장치가 보이지 않을 때
 - [Ch 19: Advanced Features](/blog/embedded/hardware/pcie/chapter19-advanced-features) — 동작 중인 링크의 여유를 재는 Lane Margining

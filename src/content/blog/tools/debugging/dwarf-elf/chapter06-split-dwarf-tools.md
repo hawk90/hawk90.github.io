@@ -550,7 +550,7 @@ pyelftools는 ELF만 읽으므로 이 파일은 열지 못합니다. 윈도우�
 
 - [포스트모템 4장: debuginfod와 minidump](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation) — 보관한 디버그 파일로 core dump를 자동 분석하는 흐름
 - [GDB와 LLDB 1장](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install) — 이 데이터를 읽는 디버거를 처음부터 익힐 때
-- [GDB와 LLDB 12장: DWARF](/blog/tools/debugging/gdb-lldb/chapter12-dwarf) — 같은 방법을 리눅스 C++ 프로그램에 적용해 크기를 비교한 개관
+- [GDB와 LLDB 12장: DWARF](/blog/tools/debugging/gdb-lldb/chapter12-dwarf) — 디버거의 답이 어느 표에서 오는지, 답이 이상할 때 어느 표를 보는지
 - [Embedded Debugging 5장: ELF와 맵 파일](/blog/tools/debugging/embedded/chapter05-elf-map) — 라이브러리까지 포함한 플래시 사용량
 - [DWARF 5 표준](https://dwarfstd.org/doc/DWARF5.pdf) — split 형식은 3.1.2절과 7.3절
 - [pyelftools](https://github.com/eliben/pyelftools) — 예제 스크립트 모음이 `examples/`에 있습니다
