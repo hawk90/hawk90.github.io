@@ -16,7 +16,7 @@ topics: ["embedded"]
 
 ## 어떤 상황에서 쓰나
 
-데이터 로거의 timestamp, 정해진 시각의 alarm, 케이스 열림을 감지하는 tamper 기록에 씁니다. 주기적으로 깨우는 wake-up timer는 [4-11: 저전력 모드](/blog/embedded/modern-recipes/part4-11-low-power-modes)의 "Standby + RTC wake-up" 절에 코드가 있어 이 글에서는 다루지 않습니다. LSE 오차를 보정하는 smooth calibration(RTC_CALR, RM0090 26.3.11)과 RTC_SHIFTR 위상 이동(26.3.8)도 이 글의 범위 밖입니다.
+데이터 로거의 timestamp, 정해진 시각의 alarm, 케이스 열림을 감지하는 tamper 기록에 씁니다. 주기적으로 깨우는 wake-up timer는 [4-11: 저전력 모드](/blog/embedded/modern-recipes/part4-11-low-power-modes)의 "RTC로 깨웁니다" 절에 코드가 있어 이 글에서는 다루지 않습니다. LSE 오차를 보정하는 smooth calibration(RTC_CALR, RM0090 26.3.11)과 RTC_SHIFTR 위상 이동(26.3.8)도 이 글의 범위 밖입니다.
 
 이 글의 기준은 다음과 같습니다.
 

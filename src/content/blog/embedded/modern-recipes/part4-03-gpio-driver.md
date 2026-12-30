@@ -241,7 +241,7 @@ static inline void gpio_toggle(GPIO_TypeDef *port, uint32_t pin) {
 
 QEMU 11.1.3의 F4 계열 모델(`hw/arm/stm32f405_soc.c`)은 GPIOA~GPIOI를 `create_unimplemented_device`로만 둡니다. 대신 `b-l475e-iot01a`(STM32L475)는 GPIO를 실제로 모델링하고(`hw/gpio/stm32l4x5_gpio.c`), ST의 `stm32l475xx.h`(cmsis-device-l4 v1.7.4)에서 `GPIO_TypeDef`의 처음 열 워드(`MODER`~`AFR[1]`)가 F407과 같은 offset입니다. 그래서 위 `gpio.h`·`gpio.c`를 그대로 두고 L475 헤더로 컴파일해 같은 `gpio_init()` 호출을 돌렸습니다. 다른 점은 두 가지입니다. L4의 GPIO는 `GPIOA_BASE = AHB2PERIPH_BASE` = `0x48000000`에 있고, 포트 클럭은 `RCC->AHB2ENR`의 `RCC_AHB2ENR_GPIOxEN`입니다.
 
-`main_l4.c`는 사용 예시와 같은 호출에 L4용 RCC enable만 바꿨고, startup은 [4-01](/blog/embedded/modern-recipes/part4-01-first-baremetal)의 `startup.c`, linker script는 4-01 것에서 크기만 L475(Flash 1 MB, SRAM 96 KB)로 바꿨습니다.
+`main_l4.c`는 사용 예시와 같은 호출에 L4용 RCC enable만 바꿨고, startup은 [4-01](/blog/embedded/modern-recipes/part4-01-first-baremetal)의 `startup.c`, linker script는 아래의 짧은 것을 씁니다(Flash 1 MB, SRAM 96 KB).
 
 ```c
 /* main_l4.c */

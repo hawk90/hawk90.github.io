@@ -498,6 +498,6 @@ device = ioctl(group, VFIO_GROUP_GET_DEVICE_FD, "0000:06:0d.0");
 
 ## 관련 항목
 
-- [7-09: mmap](/blog/embedded/modern-recipes/part7-09-mmap) — 장치 메모리를 매핑할 때 캐시를 끄는 이유
+- [7-09: mmap](/blog/embedded/modern-recipes/part7-09-mmap) — 파일과 메모리를 매핑하는 네 모드와 `SIGBUS`
 - [11-03: PCIe BAR](/blog/embedded/modern-recipes/part11-03-pcie-bar) — 읽은 레지스터가 모두 `0xffffffff`일 때
 - [PCIe Ch 12: Virtualization I](/blog/embedded/hardware/pcie/chapter12-virtualization-1) — 장치를 넘기기 전에 group과 reset을 확인하는 스크립트
