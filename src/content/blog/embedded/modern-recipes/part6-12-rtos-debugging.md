@@ -394,7 +394,7 @@ Trace recorder는 이벤트마다 코드를 더 실행합니다. SEGGER 문서�
 
 > ⚠️ Overflow 검사를 "모든 overflow를 잡는 장치"로 믿음
 
-위 표의 V11.1.0 첫 줄처럼, 검사 방식과 커널 버전에 따라 overflow가 hook 없이 HardFault로 끝날 수 있습니다. HardFault handler에서도 fault 정보를 남기도록 해 두면 hook이 놓친 경우를 잡을 수 있습니다. Fault 레지스터를 읽는 방법은 [PRTOS 4-06: Stack Overflow](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow)를 참고합니다.
+위 표의 V11.1.0 첫 줄처럼, 검사 방식과 커널 버전에 따라 overflow가 hook 없이 HardFault로 끝날 수 있습니다. HardFault handler에서도 fault 정보를 남기도록 해 두면 hook이 놓친 경우를 잡을 수 있습니다. Fault 레지스터를 읽는 방법은 [10-04](/blog/embedded/modern-recipes/part10-04-hardfault-analysis)에서 다룹니다.
 
 ## 재현 환경
 
