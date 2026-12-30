@@ -767,7 +767,7 @@ race       -                        -                        data race
 
 혼자서 다 찾는 도구는 없습니다. 세 가지를 눈여겨봅니다.
 
-**ASan은 풀을 모릅니다.** `kept`와 `temporary`에서 기본 ASan은 조용했습니다. 풀의 슬롯은 전역 배열의 일부라, 돌려준 뒤에도 ASan에게는 살아 있는 메모리입니다. 그래서 `pool.h`는 `-DPOISON`일 때 돌려받은 슬롯을 `ASAN_POISON_MEMORY_REGION`으로 막고, 다시 내줄 때 풉니다. 두 줄을 넣으면 ASan이 `use-after-poison`을 냅니다. 직접 만든 풀을 쓴다면 PC 시험 빌드에 이 두 줄을 넣습니다. 빈 슬롯 안에 다음 슬롯의 주소를 적어 두는 풀([Part 3-03](/blog/embedded/embedded-cpp/part3-03-pool-allocator))은 그 주소를 읽기 전에 표시를 먼저 풀어야 합니다. 그러지 않으면 풀 자신이 걸립니다. 이것도 다른 사람이 슬롯을 다시 받아 간 뒤라면 표시가 풀려 있어 놓칩니다.
+**ASan은 풀을 모릅니다.** `kept`와 `temporary`에서 기본 ASan은 조용했습니다. 풀의 슬롯은 전역 배열의 일부라, 돌려준 뒤에도 ASan에게는 살아 있는 메모리입니다. 그래서 `pool.h`는 `-DPOISON`일 때 돌려받은 슬롯을 `ASAN_POISON_MEMORY_REGION`으로 막고, 다시 내줄 때 풉니다. 두 줄을 넣으면 ASan이 `use-after-poison`을 냅니다. 직접 만든 풀을 쓴다면 PC 시험 빌드에 이 두 줄을 넣습니다. 빈 슬롯 안에 다음 슬롯의 주소를 적어 두는 풀([Part 3-03](/blog/embedded/embedded-cpp/part3-03-pool-allocator)의 `PlainPool`)은 그 주소를 읽기 전에 표시를 먼저 풀어야 합니다. 그러지 않으면 풀 자신이 걸립니다. 번호를 슬롯 밖에 두는 같은 글의 `ObjectPool`은 그럴 필요가 없습니다. 이것도 다른 사람이 슬롯을 다시 받아 간 뒤라면 표시가 풀려 있어 놓칩니다.
 
 **함수 안에서 비운 것은 이름을 알려 줘야 clang-tidy가 압니다.** `moved`에는 `std::move`라는 글자가 있지만 `emptied`에는 없습니다. 기본 설정은 `try_send(m)`처럼 참조로 받아 비우는 함수를 지나치고, `InvalidationFunctions` 옵션에 그 이름을 적으면 잡습니다. 다시 보낼 이유가 없으면 처음부터 `send(std::move(m))`을 씁니다.
 
