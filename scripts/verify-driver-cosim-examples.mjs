@@ -16,7 +16,7 @@ const chapterPaths = [
 ].map((name) => `${series}/${name}`);
 const simulatorLimits = [
   'NOT RUN: RTL simulation, Linux integration, and board execution',
-  'NOT RUN: simulator-generated DPI header and DPI callback execution',
+  'NOT RUN: simulators other than Verilator',
   'NOT RUN: Verilator compile/run and FST generation',
   'NOT RUN: cocotb tests (set COCOTB_BIN to a virtual environment to run them)',
   'NOT RUN: SystemC kernel and TLM scheduler execution',
@@ -93,7 +93,7 @@ try {
 
   for (const [chapter, needles] of [
     ['01', ['버그 네 개를 돌려 봅니다', '소켓으로 다른 프로그램과 잇기도 합니다', 'FPGA와 실제 칩은 문서로만 비교했습니다']],
-    ['02', ['`words[0]`이 최하위 32 bit', 'little-endian byte 계약', 'len < 0 || len > 32', 'thread는 simulation clock을 한 tick도 진행시키지 않습니다']],
+    ['02', ['`words[0]`이 맨 아래 32비트입니다', 'len < 0 || len > 32', '시뮬레이션 시각은 바꾸지 않습니다', "Unsupported: Timing controls inside DPI-exported tasks"]],
     ['03', ['top->eventsPending()', 'top->nextTimeSlot()', '## Waveform — VCD vs FST', '+verilator+rand+reset+2']],
     ['04', ['Clock(dut.clk, 10, unit="ns")', 'cocotb_tools.runner', 'except BaseException:', 'with_timeout(bus.read(addr), 10, "us")', 'bus_type=[LibraryBus, FastBus], wait_config=[False, True]']],
     ['05', ['delay += sc_core::sc_time(10, sc_core::SC_NS)', '같은 시간을 두 번 셌습니다', 'value |= CFG_BUSY', 'AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았습니다']],
@@ -108,12 +108,44 @@ try {
 
   const dpi = docs[1];
   fs.writeFileSync(path.join(tmp, 'unpack-words.c'), block(dpi, 'unpack-words.c'));
-  fs.writeFileSync(path.join(tmp, 'unpack-check.c'), block(dpi, 'unpack-check.c'));
+  fs.writeFileSync(path.join(tmp, 'unpack-check.c'), `#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+int unpack_words(const uint32_t words[8], int len, uint8_t out[32]);
+int main(void) {
+    uint32_t words[8] = {0x78563412U, 0xEFCDAB90U}; uint8_t out[32] = {0};
+    assert(unpack_words(words, 8, out));
+    assert(out[0] == 0x12 && out[3] == 0x78 && out[4] == 0x90 && out[7] == 0xEF);
+    assert(!unpack_words(words, 33, out) && !unpack_words(words, -1, out));
+    assert(!unpack_words(0, 4, out) && !unpack_words(words, 4, 0));
+    puts("packed word byte-order and bounds checks passed");
+}
+`);
   let result = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', 'unpack-words.c', 'unpack-check.c', '-o', 'dpi-check'], { cwd: tmp });
   expect(result.status === 0, `DPI byte helper compile failed:\n${result.output}`);
   result = run(path.join(tmp, 'dpi-check'), [], { cwd: tmp });
   expect(result.status === 0, `DPI byte helper check failed:\n${result.output}`);
   record('02', result.output.trim());
+  if (spawnSync('verilator', ['--version']).status === 0) {
+    const dir = path.join(tmp, 'dpi');
+    fs.mkdirSync(dir);
+    for (const name of ['adder.sv', 'tb.sv', 'drv.c']) fs.writeFileSync(path.join(dir, name), block(dpi, name));
+    const noContext = block(dpi, 'tb.sv').replace('context function void drv_start', 'function void drv_start');
+    expect(noContext !== block(dpi, 'tb.sv'), 'chapter 02 drv_start has no context to remove');
+    fs.writeFileSync(path.join(dir, 'nc.sv'), noContext);
+    for (const [name, top, flags, text] of [
+      ['good', 'tb.sv', [], '[12] C: started, expect 36\n[95] C: finished, match\n[95] result 36'],
+      ['hang', 'tb.sv', ['-DWAIT_IN_C'], '[12] C: started, expect 36\n[12] C: still not done after 100000000 polls\n[12] result -1'],
+      ['nc', 'nc.sv', [], "%Error: unknown:0: Testbench C called 'dev_start' but scope wasn't set"],
+    ]) {
+      result = run('verilator', ['--binary', '--timing', '--top-module', 'tb', '--Mdir', name, ...flags, top, 'adder.sv', 'drv.c'], { cwd: dir, timeout: 300000 });
+      expect(result.status === 0, `chapter 02 build ${name} failed:\n${result.output}`);
+      result = run(path.join(dir, name, 'Vtb'), [], { cwd: dir });
+      expect(result.output.startsWith(text), `chapter 02 ${name}:\n${result.output}`);
+      expect(dpi.includes(text), `chapter 02 does not print: ${text}`);
+    }
+    record('02', 'Verilator: split driver, waiting driver and missing context end as printed');
+  }
 
   // Chapter 3: build the timer kit and check that each variant ends as printed.
   const vl = docs[2];
