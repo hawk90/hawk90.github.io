@@ -314,7 +314,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 11-05 | [PS-PL 통신 (Zynq)](/blog/embedded/modern-recipes/part11-05-ps-pl-communication) | GP/HP/ACP·coherent vs non-coherent |
 | 11-06 | [Mailbox Protocol](/blog/embedded/modern-recipes/part11-06-mailbox) | doorbell·ack·sequence 검사 |
 | 11-07 | [Command Queue·SQ](/blog/embedded/modern-recipes/part11-07-cq-sq) | NVMe·io_uring·XDMA와의 차이 |
-| 11-08 | [DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) | interrupt·polling·completion ring |
+| 11-08 | [DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) | polling과 인터럽트 고르기·timeout과 다시 시작하기 |
 | 11-09 | [PCIe Streaming](/blog/embedded/modern-recipes/part11-09-pcie-streaming) | BAR type·MSI-X·kernel bypass |
 | 11-10 | [Vitis HLS](/blog/embedded/modern-recipes/part11-10-hls) | pragma·pipeline II·dataflow |
 | 11-11 | [HLS 최적화](/blog/embedded/modern-recipes/part11-11-hls-optimization) | II를 막는 포트·의존성 가려내기, DEPENDENCE의 위험 |
