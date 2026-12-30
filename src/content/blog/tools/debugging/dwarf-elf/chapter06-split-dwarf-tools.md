@@ -2,7 +2,7 @@
 title: "DWARF 도구 생태계 — split-DWARF·dwz·debuginfod·pyelftools"
 slug: "tools/debugging/dwarf-elf/chapter06-split-dwarf-tools"
 date: 2026-05-23T09:06:00
-description: "큰 디버그 정보 다루기. 분리·압축·네트워크 다운로드·자체 도구 작성."
+description: "펌웨어에 -g를 켜자 ELF가 46 KB에서 161 KB로 커졌습니다. 같은 FreeRTOS 빌드에 압축·split-DWARF·-g1·strip을 하나씩 적용해 무엇이 줄고 무엇을 따로 보관해야 하는지 재고, 디버그 파일을 잃어버리지 않는 릴리스 절차를 만듭니다."
 tags: [dwarf, split-dwarf, dwz, debuginfod, pyelftools, tools]
 series: "DWARF and ELF Internals"
 seriesOrder: 6
@@ -10,146 +10,252 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-DWARF는 *큽니다*. Debian 13 arm64의 `/usr/bin/ls`는 stripped 상태로 199,576바이트인데, debuginfod로 받은 디버그 파일은 섹션이 압축된 채로 366,128바이트, 압축을 풀면 589,560바이트였습니다. 여기에 dwz가 따로 뺀 공용 파일은 들어 있지도 않습니다. 실행 파일보다 디버그 정보가 큰 것이 보통이고, 빌드 시간·링크 메모리·디스크가 모두 그 크기를 따라갑니다.
+센서 펌웨어에 `-g`를 켰더니 ELF 파일이 46,636바이트에서 161,284바이트로 커졌습니다. 보드에 굽는 내용은 1바이트도 늘지 않았고, 늘어난 것은 모두 디버그 정보입니다. 프로젝트가 커지면 이 크기가 링크 시간과 CI 저장소를 차지합니다. 그렇다고 무작정 줄이면 몇 달 뒤 현장에서 온 주소를 소스 줄로 바꾸지 못합니다.
 
-이 시리즈의 마지막 장은 *큰 DWARF를 다루는 도구·기법*을 모았습니다. split-DWARF로 `.dwo` 파일 분리, dwz로 중복 제거, 별도 debuginfo + build-id 매칭, 네트워크 자동 다운로드(`debuginfod`), 그리고 pyelftools로 자체 분석 도구 작성까지입니다. 실행은 Debian 13 arm64 QEMU 게스트(GCC 14.2, clang 19.1.7, binutils 2.44, GDB 16.3, dwz 0.15, elfutils debuginfod)와 macOS의 Homebrew LLVM 23.1.5에서 했습니다.
+이 장은 같은 펌웨어 하나에 크기를 줄이는 방법을 차례로 적용해 봅니다. 방법마다 *무엇이 줄고, 디버거가 무엇을 못 하게 되고, 무엇을 따로 보관해야 하는지*를 확인하고, 마지막에 릴리스 절차 하나로 묶습니다.
 
 :::tldr
-DWARF의 크기 문제는 *분리·중복 제거·인덱싱*으로 풉니다. pyelftools로 ELF/DWARF 분석 도구를 작성할 수 있습니다.
+파일이 큰 것만 문제라면 `-gz`로 섹션을 압축하는 것이 가장 간단하고, 디버거가 답하는 내용도 그대로입니다. split-DWARF는 디버그 정보를 없애는 것이 아니라 `.dwo` 파일로 *옮기는* 방법이라, 그 파일을 잃으면 타입과 변수를 볼 수 없습니다. 배포할 때는 strip하기 전에 디버그 파일을 떼어 build-id로 보관합니다.
 :::
 
-## 크기 측정
+## 무엇을 고르나
 
-파일 크기와 섹션 크기는 따로 봅니다. `readelf -SW`의 `Size`는 섹션이 파일에서 차지하는 바이트이고, `C` 플래그가 붙은 섹션은 압축된 크기입니다. Debian의 `ls` 디버그 파일에서 `.debug_info`는 `C` 플래그와 함께 0x131c8바이트였고, `objcopy --decompress-debug-sections`로 푼 뒤에는 0x23d20바이트였습니다.
+디버그 정보를 줄이는 방법은 여럿이지만 줄여 주는 곳이 서로 다릅니다. 먼저 불편한 곳을 정하고 표에서 고릅니다.
+
+| 불편한 곳 | 방법 | 대신 챙길 것 |
+|------|------|------|
+| 디버그 파일이 디스크를 많이 쓴다 | `-gz=zlib` | 읽는 도구가 압축 섹션을 풀 수 있는지 |
+| 링커가 읽는 양이 많아 링크가 느리다 | split-DWARF | `.dwo`나 `.dwp`를 실행 파일과 함께 보관 |
+| 배포하는 파일에 디버그 정보를 넣기 싫다 | 디버그 파일 분리 + build-id | 떼어 낸 `.debug` 파일 |
+| 여러 리눅스 바이너리가 같은 타입 정보를 갖고 있다 | dwz | `-m`을 쓰면 공용 파일 |
+| 함수 이름과 줄 번호만 있으면 된다 | `-g1` | 변수와 타입은 볼 수 없음 |
+
+이들은 함께 쓸 수 있습니다. 예를 들어 `-gz`로 빌드한 뒤 디버그 파일을 분리해도 됩니다.
+
+## 실험 준비 — FreeRTOS 펌웨어 하나
+
+작은 예제 한 파일로 재면 섹션 헤더와 정렬 때문에 크기 비교가 왜곡됩니다. 그래서 FreeRTOS 커널 V11.2.0에 센서 태스크 하나를 얹은 Cortex-M4F 펌웨어를 씁니다. 컴파일러는 Arm GNU Toolchain 14.2.Rel1(GCC 14.2.1), LLVM 도구는 Homebrew LLVM 23.1.8, 디버거는 macOS용 GDB 18.1입니다. 보드 없이 ELF 파일만 읽는 실험입니다.
+
+```c title="main.c"
+#include "FreeRTOS.h"
+#include "queue.h"
+#include "task.h"
+
+struct sample { uint32_t tick; int16_t raw; int16_t celsius_x10; };
+
+static QueueHandle_t samples;
+
+static int16_t to_celsius_x10(int16_t raw)
+{
+    return (int16_t)((raw * 10) / 16);
+}
+
+static void sensor_task(void *arg)
+{
+    int16_t raw = 400;
+    (void)arg;
+    for (;;) {
+        struct sample s = { xTaskGetTickCount(), raw, to_celsius_x10(raw) };
+        xQueueSend(samples, &s, 0);
+        raw++;
+        vTaskDelay(100);
+    }
+}
+
+int main(void)
+{
+    samples = xQueueCreate(8, sizeof(struct sample));
+    xTaskCreate(sensor_task, "sensor", configMINIMAL_STACK_SIZE, NULL, 1, NULL);
+    vTaskStartScheduler();
+    for (;;) { }
+}
+```
+
+설정은 커널이 주는 템플릿을 가져와 네 줄만 바꿉니다.
+
+```c title="FreeRTOSConfig.h"
+#include <examples/template_configuration/FreeRTOSConfig.h>
+#undef  configTICK_TYPE_WIDTH_IN_BITS
+#define configTICK_TYPE_WIDTH_IN_BITS         TICK_TYPE_WIDTH_32_BITS
+#undef  configMAX_SYSCALL_INTERRUPT_PRIORITY
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY  0x50
+#undef  configCHECK_FOR_STACK_OVERFLOW
+#define configCHECK_FOR_STACK_OVERFLOW        0
+#undef  configCHECK_HANDLER_INSTALLATION
+#define configCHECK_HANDLER_INSTALLATION      0
+```
+
+`build.sh`는 디버그 옵션만 바꿔 가며 같은 파일들을 빌드합니다.
+
+```bash title="build.sh"
+#!/bin/sh
+# usage: KERNEL=<FreeRTOS-Kernel dir> ./build.sh <output dir> <debug options...>
+set -e
+out=$1; shift
+rm -rf "$out"; mkdir -p "$out"
+port=$KERNEL/portable/GCC/ARM_CM4F
+for src in main.c "$KERNEL"/tasks.c "$KERNEL"/queue.c "$KERNEL"/list.c "$KERNEL"/timers.c \
+           "$port"/port.c "$KERNEL"/portable/MemMang/heap_4.c; do
+    arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2 "$@" \
+        -I. -I"$KERNEL" -I"$KERNEL"/include -I"$port" \
+        -c "$src" -o "$out/$(basename "$src" .c).o"
+done
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 "$@" \
+    --specs=nosys.specs -Wl,--build-id=sha1 "$out"/*.o -o "$out/app.elf" 2>"$out/link.log"
+```
+
+`--specs=nosys.specs`는 시스템 호출 자리를 빈 함수로 채워 링크만 되게 합니다. 툴체인의 기본 링커 스크립트를 쓰므로 보드에 구울 파일은 아니고, 디버그 정보를 비교하는 데만 씁니다.
+
+## 디버그 정보는 어디에 쌓이나
+
+옵션을 바꿔 여섯 번 빌드하고 파일 크기를 쟀습니다.
 
 ```bash
-ls -l my_prog my_prog.debug
-readelf -SW my_prog | grep -E 'debug|Flg'
-objcopy --decompress-debug-sections my_prog.debug /tmp/plain.debug
+git clone --depth 1 -b V11.2.0 https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+export KERNEL=$PWD/FreeRTOS-Kernel
+sh build.sh none
+sh build.sh full  -g
+sh build.sh g3    -g3
+sh build.sh gz    -g -gz=zlib
+sh build.sh split -g -gsplit-dwarf
+sh build.sh line  -g1
 ```
 
-## Split-DWARF — .dwo 파일 분리
+| 빌드 | 오브젝트 합계 | `.dwo` 합계 | `app.elf` | `app.elf` 안의 `.debug_*` 합계 |
+|------|------:|------:|------:|------:|
+| `none` | 36,060 | — | 46,636 | 0 |
+| `full` (`-g`) | 193,852 | — | 161,284 | 116,672 |
+| `g3` (`-g3`) | 923,312 | — | 263,652 | 218,969 |
+| `gz` (`-gz=zlib`) | 132,744 | — | 96,032 | 51,397 |
+| `split` (`-gsplit-dwarf`) | 119,480 | 88,908 | 105,176 | 60,417 |
+| `line` (`-g1`) | 84,812 | — | 80,560 | 36,018 |
 
-해법: DWARF를 *.o 파일 안*이 아닌 *별도 .dwo 파일*에 두기. 링크 시 본 ELF엔 *skeleton만* 남고, 디버거가 필요할 때 *.dwo*를 읽기.
+단위는 바이트입니다. 소스 경로도 디버그 정보에 들어가므로 디렉터리 이름 길이에 따라 값이 조금 달라집니다. 매크로 정의까지 넣는 `-g3`의 오브젝트가 `-g`의 네 배가 넘는 것도 보입니다. `-g3`는 디버거에서 매크로를 펼쳐 볼 일이 있을 때만 켭니다.
 
-![Split-DWARF + .dwp 패키지 흐름](/images/blog/tools/diagrams/split-dwarf-flow.svg)
+**여섯 빌드의 코드는 모두 같습니다.** `objcopy -O binary`로 뽑아 build-id 섹션만 빼고 비교하면 25,804바이트가 전부 일치합니다. 이 펌웨어에서는 디버그 옵션이 코드를 바꾸지 않았습니다. 그래서 릴리스도 `-g`로 빌드하고, 디버그 정보는 배포 직전에 떼어 냅니다. 다른 프로젝트라면 아래 비교를 한 번 돌려 같은지 확인합니다.
 
-### 빌드
-
-게스트에서 작은 `foo.c`를 GCC 14.2로 나눠 빌드했습니다.
-
-```c title="foo.c"
-struct point { int x, y; };
-__attribute__((noinline)) int dist(struct point p) { return p.x * p.x + p.y * p.y; }
-int main(void) { struct point p = {3, 4}; return dist(p) == 25 ? 0 : 1; }
+```bash
+for v in none full g3 gz split line; do
+    arm-none-eabi-objcopy -O binary -R .note.gnu.build-id $v/app.elf $v/app.bin
+    cmp none/app.bin $v/app.bin && echo "$v: same code"
+done
 ```
+
+`full`에서 무엇이 자리를 차지하는지는 `arm-none-eabi-size -A full/app.elf`로 봅니다. 큰 순서로 네 개만 적었습니다.
+
+| 섹션 | 바이트 | 들어 있는 것 |
+|------|------:|------|
+| `.debug_info` | 38,875 | 함수·변수·타입의 DIE 트리([2장](/blog/tools/debugging/dwarf-elf/chapter02-dwarf-overview)) |
+| `.debug_line` | 35,325 | 주소와 소스 줄의 대응([3장](/blog/tools/debugging/dwarf-elf/chapter03-debug-line)) |
+| `.debug_loclists` | 18,780 | 최적화된 변수의 위치 목록([4장](/blog/tools/debugging/dwarf-elf/chapter04-debug-loc)) |
+| `.debug_str` | 9,090 | 이름 문자열 |
+
+## 섹션 압축 — 답은 그대로, 파일만 작게
+
+가장 먼저 시도할 방법은 압축입니다. `-gz=zlib`로 빌드하면 컴파일러와 링커가 `.debug_*` 섹션의 내용만 압축합니다.
 
 ```text
-$ gcc -g -gsplit-dwarf -O0 -c foo.c -o foo.o
-$ ls -l foo.o foo.dwo
--rw-r--r-- 1 root root 1392 Nov 16 04:19 foo.dwo
--rw-r--r-- 1 root root 3584 Nov 16 04:19 foo.o
-$ gcc foo.o -o prog
-$ readelf -SW foo.dwo | grep debug
-  [ 1] .debug_info.dwo   PROGBITS        0000000000000000 000040 000089 00   E  0   0  1
-  [ 2] .debug_abbrev.dwo PROGBITS        0000000000000000 0000c9 000097 00   E  0   0  1
-  [ 3] .debug_line.dwo   PROGBITS        0000000000000000 000160 00003a 00   E  0   0  1
-  [ 4] .debug_str_offsets.dwo PROGBITS        0000000000000000 00019a 00001c 00   E  0   0  1
-  [ 5] .debug_str.dwo    PROGBITS        0000000000000000 0001b6 000072 00   E  0   0  1
+$ arm-none-eabi-readelf -SW full/app.elf | grep ' .debug_info'
+  [16] .debug_info       PROGBITS        00000000 00661d 0097db 00      0   0  1
+$ arm-none-eabi-readelf -SW gz/app.elf | grep ' .debug_info'
+  [16] .debug_info       PROGBITS        00000000 00a934 005345 00   C  0   0  4
 ```
 
-`.dwo` 섹션에는 `E`(exclude) 플래그가 붙어 링커가 실행 파일에 넣지 않습니다. 링크는 `foo.o`만 읽고, `foo.dwo`는 컴파일한 자리에 그대로 남습니다. clang도 같은 옵션 `-gsplit-dwarf`를 쓰며, macOS clang 23.1.5로 만든 x86-64 `split.o`/`split.dwo`도 모든 `.debug_*.dwo` 섹션에 `E`가 붙었습니다(`.debug_line.dwo` 대신 `.debug_loclists.dwo`·`.debug_rnglists.dwo`가 있었습니다).
+크기 열이 `0097db`(38,875바이트)에서 `005345`(21,317바이트)로 줄고, 플래그 열에 `C`가 생겼습니다. `C`는 이 섹션이 압축되었다는 `SHF_COMPRESSED` 표시입니다. 섹션 앞에는 압축 방식과 원래 크기를 적은 헤더가 붙습니다. ELF의 공통 규격인 gABI(generic Application Binary Interface)가 "Compressed Sections" 절에서 정한 형식입니다. 이름을 `.zdebug_info`로 바꾸던 옛 GNU 방식과는 다릅니다.
 
-### Skeleton CU
+GDB는 압축을 풀어 읽으므로 `full`과 `gz`가 같은 답을 합니다. 압축을 풀지 못하는 오래된 도구가 섞여 있다면 넘겨주기 전에 풉니다.
 
-실행 파일에 남는 것은 DWARF 5의 DW_UT_skeleton 유닛이며 최상위 DIE 태그는 `DW_TAG_skeleton_unit`입니다(§3.1.2 "Skeleton Compilation Unit Entries"). `prog`의 `.debug_info`는 0x35바이트뿐입니다.
+```bash
+arm-none-eabi-objcopy --decompress-debug-sections gz/app.elf plain.elf
+```
+
+두 가지를 조심합니다. 파일이 아주 작으면 압축 헤더 때문에 이득이 거의 없습니다. 그리고 `-gz=zstd`는 툴체인이 zstd와 함께 빌드되어 있어야 합니다. 이 Arm 툴체인의 링커는 거부했습니다. 컴파일은 조용히 지나가고 링크에서 멈춥니다.
 
 ```text
-$ readelf --debug-dump=info prog
+$ sh build.sh zst -g -gz=zstd; cat zst/link.log
+.../arm-none-eabi/bin/ld: --compress-debug-sections=zstd: ld is not built with zstd support
+collect2: error: ld returned 1 exit status
+```
+
+## split-DWARF — 디버그 정보를 `.dwo`로 옮기기
+
+링커는 오브젝트 파일의 디버그 정보도 읽고, 주소를 고치고, 실행 파일로 복사합니다. 그런데 타입이나 변수 이름에는 링크할 때 고칠 주소가 없습니다. split-DWARF는 이런 부분을 `.dwo` 파일로 빼서 링커가 아예 읽지 않게 합니다. DWARF 5 §1.4도 이 형식의 목적을 실행 파일 크기를 줄이고 링크 시간을 개선하는 것으로 적습니다.
+
+![main.c를 컴파일하면 main.o와 main.dwo가 나온다. 링커는 main.o의 코드, skeleton, 줄 표만 app.elf로 옮긴다. main.dwo의 타입과 변수는 링커를 거치지 않고, llvm-dwp가 여러 .dwo를 app.elf.dwp로 모은다. GDB는 app.elf와 app.elf.dwp를 함께 읽는다](/images/blog/tools/diagrams/split-dwarf-flow.svg)
+
+그림의 위쪽 길이 링커가 처리하는 파일이고, 아래쪽 길이 링커를 거치지 않는 파일입니다. 위쪽의 skeleton은 `.dwo`가 어디 있는지 적어 둔 작은 조각이며, 바로 아래 소절에서 봅니다. GDB는 두 길의 끝을 모두 읽어야 `print`에 답할 수 있습니다.
+
+앞의 표에서 링커가 읽는 오브젝트는 193,852바이트에서 119,480바이트로 줄었습니다. 절반도 줄지 않은 것은 `.debug_line`이 `.o`에 그대로 남기 때문입니다. **전체 디버그 정보가 줄어든 것도 아닙니다.** `split/app.elf`(105,176)와 `.dwo`를 하나로 묶은 파일(79,736)을 더하면 184,912바이트로, 나누지 않은 161,284바이트보다 큽니다. 이 펌웨어는 링크가 0.02초도 걸리지 않으므로 split-DWARF를 쓸 이유가 없습니다. 링크를 기다리는 시간이 실제로 문제가 되는 큰 프로젝트에서 씁니다.
+
+### 실행 파일에 남는 것 — skeleton
+
+실행 파일에는 "본체는 저 파일에 있다"고 적은 작은 유닛이 남습니다. 이것을 skeleton 유닛이라고 부릅니다(DWARF 5 §3.1.2).
+
+```text
+$ llvm-dwarfdump --debug-info split/app.elf
 ...
-  Compilation Unit @ offset 0:
-   Length:        0x31 (32-bit)
-   Version:       5
-   Unit Type:     DW_UT_skeleton (4)
-   Abbrev Offset: 0
-   Pointer Size:  8
-   DWO ID:        0x1c148ae7171b0d22
- <0><14>: Abbrev Number: 1 (DW_TAG_skeleton_unit)
-    <15>   DW_AT_low_pc      : 0x768
-    <1d>   DW_AT_high_pc     : 0x60
-    <25>   DW_AT_stmt_list   : 0
-    <29>   DW_AT_dwo_name    : (indirect string, offset: 0): foo.dwo
-    <2d>   DW_AT_comp_dir    : /w6
-    <31>   DW_AT_GNU_pubnames: 1
-    <31>   DW_AT_addr_base   : 0x8
+0x0000005a: Compile Unit: length = 0x00000029, format = DWARF32, version = 0x0005, unit_type = DW_UT_skeleton, abbr_offset = 0x002a, addr_size = 0x04, DWO_id = 0x6a4e71418857cd13 (next unit at 0x00000087)
+
+0x0000006e: DW_TAG_skeleton_unit
+              DW_AT_ranges	(0x0000000c
+                 [0x000085b4, 0x00008600)
+                 [0x0000804c, 0x00008088))
+              DW_AT_low_pc	(0x00000000)
+              DW_AT_stmt_list	(0x00000f26)
+              DW_AT_dwo_name	("split/main.dwo")
+              DW_AT_comp_dir	("/work")
 ...
-  Compilation Unit @ offset 0:
-   Length:        0x85 (32-bit)
-   Version:       5
-   Unit Type:     DW_UT_split_compile (5)
+$ llvm-dwarfdump --debug-info split/main.dwo | grep -m1 -o 'DWO_id = .*[0-9a-f] '
+DWO_id = 0x6a4e71418857cd13
 ```
 
-skeleton에는 자식 DIE가 없고, `DW_AT_dwo_name`·`DW_AT_comp_dir`이 `.dwo`의 위치를, 헤더의 `DWO ID`가 짝을 맞출 식별자를 줍니다. 주소는 실행 파일 쪽 `.debug_addr`에 남아 `DW_AT_addr_base`로 찾습니다. 같은 주소를 `.dwo`에 두면 링크 후 재배치할 방법이 없기 때문입니다. macOS clang 23.1.5의 skeleton은 `DW_AT_str_offsets_base`도 가졌습니다. 본체 DIE 트리는 `.debug_info.dwo`의 `DW_UT_split_compile` 유닛에 있습니다.
+디버거는 `DW_AT_comp_dir`(컴파일한 디렉터리)와 `DW_AT_dwo_name`을 이어 붙인 경로에서 `.dwo`를 찾고, 양쪽의 `DWO_id`가 같은지 봅니다.
 
-### 효과와 배포 경계
+### 빌드한 PC에서만 되는 이유
 
-DWARF 5 §1.4는 split 형식의 목적을 실행 파일 크기 축소와 링크 시간 개선으로 적습니다. 링커가 읽고 복사할 디버그 바이트가 skeleton만큼으로 줄기 때문입니다. 대신 디버거가 `.dwo`를 찾지 못하면 그 CU의 함수·타입·변수 정보가 없습니다. `foo.dwo`를 치우고 GDB 16.3으로 `prog`를 열었습니다.
+`DW_AT_comp_dir`은 빌드한 PC의 절대 경로입니다. 그래서 `app.elf`만 다른 디렉터리로 옮겨도 *같은 PC에서는* 디버깅이 됩니다. 다른 PC로 복사하면 그 경로가 없습니다. `main.dwo`를 치워서 그 상황을 만들었습니다.
 
 ```text
-$ gdb -q -batch -ex 'break dist' -ex run -ex 'print p' ./prog
-During symbol reading: Could not find DWO CU foo.dwo(0x1c148ae7171b0d22) referenced by CU at offset 0x0 [in module /w6/prog]
-DWARF Error: unexpected tag 'DW_TAG_skeleton_unit' at offset 0x0
-warning: Could not find DWO CU foo.dwo(0x1c148ae7171b0d22) referenced by CU at offset 0x0 [in module /w6/prog]
-DWARF Error: unexpected tag 'DW_TAG_skeleton_unit' at offset 0x0
+$ gdb -q -nx -batch -ex 'ptype struct sample' split/app.elf
 ...
-[Inferior 1 (process 810) exited normally]
-No symbol "p" in current context.
+warning: Could not find DWO CU split/main.dwo(0x6a4e71418857cd13) referenced by CU at offset 0x5a [in module .../split/app.elf]
+DWARF Error: unexpected tag 'DW_TAG_skeleton_unit' at offset 0x5a
+No struct type named sample.
 ```
 
-`break dist`도 걸리지 않아 프로그램이 그대로 끝났습니다. `.dwo`를 되돌리면 같은 명령이 `ptype p`에 `struct point { int x; int y; }`를 답했습니다. 그래서 split 빌드는 `.dwo`(또는 `.dwp`)를 실행 파일과 함께 보관하는 절차가 필요합니다.
+`-g` 빌드에서는 `struct sample`의 세 필드를 보여 주던 명령입니다. `info line sensor_task`도 답하지 못합니다. 줄 표는 실행 파일에 남아 있어서 `llvm-symbolizer --obj=split/app.elf 0x85be`는 `.dwo` 없이도 `main.c:19:29`를 답합니다. 하지만 `arm-none-eabi-addr2line`은 `.dwo`가 제자리에 있어도 `main.c:?`라고 답합니다. split 빌드의 주소는 `llvm-symbolizer`로 풉니다.
 
-### .dwp 패키지
+`.dwo`가 *있는데도* 같은 메시지가 나올 때가 있습니다. `main.c`를 고쳐 다시 컴파일하면 같은 이름의 `main.dwo`가 덮어써집니다. 이때 전에 링크해 둔 `app.elf`를 열면 `DWO_id`가 달라 GDB는 똑같이 `Could not find DWO CU`라고 합니다. 경로에 파일이 있으면 그 파일의 `DWO_id`를 메시지에 나온 값과 비교합니다. 다르면 나중에 빌드한 `.dwo`이고, 그 실행 파일을 만든 빌드의 `.dwo`를 찾아야 합니다.
 
-`.dwo`가 *수천 개*면 관리가 어려움. `dwp` 도구가 한 *.dwp 패키지*로 묶습니다.
+### `.dwp`로 묶어 보관하기
 
-`.dwo`가 수천 개면 관리가 어렵습니다. `dwp` 도구가 이들을 *.dwp 패키지* 하나로 묶고, 패키지 안의 `.debug_cu_index`가 DWO ID → 섹션 조각의 색인이 됩니다(§7.3.5 "DWARF Package Files"). 게스트에서 clang 19.1.7로 `foo.c`를 split 빌드하고 `llvm-dwp -e`로 실행 파일이 참조하는 `.dwo`를 모았습니다.
+파일마다 생기는 `.dwo`를 하나씩 챙기기는 어려우므로 `dwp` 도구로 묶습니다. `-e`를 주면 실행 파일의 skeleton이 가리키는 `.dwo`를 모두 찾아 넣습니다.
 
-```text
-$ clang -g -gsplit-dwarf -O0 -c foo.c -o cfoo.o
-$ clang cfoo.o -o cprog
-$ llvm-dwp -e cprog -o cprog.dwp
-$ ls -l cfoo.dwo cprog.dwp
--rw-r--r-- 1 root root  992 Nov 16 04:19 cfoo.dwo
--rw-r--r-- 1 root root 1400 Nov 16 04:19 cprog.dwp
-$ llvm-dwarfdump --debug-cu-index cprog.dwp
-...
-.debug_cu_index contents:
-version = 5, units = 1, slots = 2
-
-Index Signature          INFO                                     ABBREV                   STR_OFFSETS              RNGLISTS
------ ------------------ ---------------------------------------- ------------------------ ------------------------ ------------------------
-    2 0xf971a44b7639019b [0x0000000000000000, 0x0000000000000069) [0x00000000, 0x0000007f) [0x00000000, 0x00000030) [0x00000000, 0x00000014)
+```bash
+llvm-dwp -e split/app.elf -o split/app.elf.dwp
 ```
 
-`cprog`와 `cprog.dwp`만 다른 디렉터리로 복사하고 `cfoo.dwo`를 지운 뒤 GDB 16.3으로 열자, `print p`가 `{x = 3, y = 4}`를 답했습니다. GDB가 실행 파일 이름에 `.dwp`를 붙인 파일을 같은 디렉터리에서 찾은 것입니다.
+`.dwo`가 하나라도 없으면 `No such file or directory`를 내고 1로 끝나므로, 링크 바로 뒤에 실행하면 빠진 파일을 그 자리에서 알 수 있습니다. `.dwp` 안에는 `DWO_id`로 조각을 찾는 색인(`.debug_cu_index`)이 있습니다.
 
-### 디버거 검색 경로
+이름도 정해져 있습니다. GDB는 **실행 파일 이름 뒤에 `.dwp`를 붙인 파일**을 옆에서 찾습니다. `app.elf`라면 `app.elf.dwp`입니다. `.dwo`를 모두 치우고 `app.elf`와 `app.elf.dwp`만 둔 디렉터리에서는 `ptype struct sample`이 정상으로 나왔고, 같은 파일을 `other.dwp`로 바꾸자 앞의 오류로 돌아갔습니다.
 
-```text
-(gdb) show debug-file-directory
-The directory where separate debug symbols are searched for is "/usr/lib/debug".
-(gdb) set debug-file-directory /opt/dwo:/opt/symbols
-```
+## `-g1` — 이름과 줄 번호만 남기기
 
-위 응답은 Debian GDB 16.3의 기본값입니다. 같은 GDB에서 `show debuginfod enabled`는 `"ask"`였습니다. 별도 debug 파일과 build-id 경로는 아래 절에서 다룹니다.
+현장에서 온 주소를 함수와 줄 번호로 바꾸기만 하면 된다면 변수와 타입을 처음부터 만들지 않아도 됩니다. GCC에서는 `-g1`, clang에서는 `-gline-tables-only`입니다. 같은 질문을 세 빌드에 던졌습니다.
 
-## dwz — 중복 제거
+| 질문 | `none` | `line` (`-g1`) | `full` (`-g`) |
+|------|------|------|------|
+| `info line sensor_task` | 줄 정보 없음 | `main.c` 15행 | `main.c` 16행 |
+| `ptype struct sample` | 모름 | 모름 | 세 필드 |
+| `info scope sensor_task` | 변수 없음 | 변수 없음 | `arg`, `raw`의 위치 |
 
-[dwz](https://sourceware.org/dwz/)가 DIE 트리에서 *중복 부분 트리*를 찾아 *한 번만 저장*하고 나머지는 *참조*로.
+함수 크기 집계도 `-g1`로 됩니다. 반면 `print raw`가 필요한 순간이 오면 되돌릴 방법이 없으므로, 저장 공간이 넉넉하면 `-g`로 빌드해 디버그 파일을 따로 두는 편이 낫습니다. 첫 줄의 행 번호가 하나 다른 것은 `-g`가 함수 첫 명령을 `raw = 400`이 있는 줄로, `-g1`은 함수를 여는 줄로 적었기 때문입니다.
 
-헤더에 정의한 구조체는 그 헤더를 include한 CU마다 같은 DIE로 반복됩니다. dwz는 이 공통 부분을 `DW_TAG_partial_unit`으로 한 번만 두고, 각 CU가 `DW_TAG_imported_unit`으로 가져오게 바꿉니다. DWARF 5 Appendix E.1 "Using Compilation Units"가 설명하는 기법입니다.
+## dwz — 같은 타입을 한 번만 저장하기
 
-게스트에서 같은 헤더 `big.h`(구조체 하나와 inline 함수 하나)를 include한 함수 파일 4개와 `bigmain.c`를 `-g -O0`로 링크하고 dwz 0.15를 돌렸습니다.
+헤더에 정의한 구조체는 그 헤더를 include한 파일마다 같은 DIE로 반복됩니다. [dwz](https://sourceware.org/dwz/)는 링크가 끝난 파일에서 이런 중복을 찾아 한 번만 남기고, 나머지 자리는 그 사본을 가리키게 바꿉니다.
+
+이 절은 Debian 13 arm64 가상 머신(GCC 14.2, dwz 0.15)에서 실행한 결과입니다. 헤더 하나를 다섯 파일이 include합니다.
 
 ```c title="big.h"
 struct big { int a; long b; char name[16]; double d; };
@@ -161,7 +267,7 @@ static inline int big_sum(const struct big *p) { return p->a + (int)p->b; }
 int u1(const void *v) { const struct big *p = v; return big_sum(p) + 1; }
 ```
 
-`u2.c`~`u4.c`는 함수 이름과 더하는 상수만 다릅니다.
+`u2.c`부터 `u4.c`까지는 함수 이름과 더하는 상수만 다릅니다.
 
 ```c title="bigmain.c"
 #include "big.h"
@@ -170,97 +276,124 @@ static struct big buf = {1, 2, "", 0};
 int main(void) { return (u1(&buf) + u2(&buf) + u3(&buf) + u4(&buf)) & 1; }
 ```
 
-```text
-$ gcc -g -O0 bigmain.c u1.c u2.c u3.c u4.c -o shared
-$ cp shared shared.orig
-$ readelf -SW shared.orig | grep -E "debug_(info|abbrev|str) "
-  [27] .debug_info       PROGBITS        0000000000000000 010167 000557 00      0   0  1
-  [28] .debug_abbrev     PROGBITS        0000000000000000 0106be 00044b 00      0   0  1
-  [30] .debug_str        PROGBITS        0000000000000000 010d4a 000087 01  MS  0   0  1
-$ dwz shared
-$ readelf -SW shared | grep -E "debug_(info|abbrev|str) "
-  [27] .debug_info       PROGBITS        0000000000000000 010167 00032b 00      0   0  1
-  [28] .debug_abbrev     PROGBITS        0000000000000000 010492 000148 00      0   0  1
-  [30] .debug_str        PROGBITS        0000000000000000 01081b 000087 01  MS  0   0  1
+```bash
+gcc -g -O0 bigmain.c u1.c u2.c u3.c u4.c -o shared
+cp shared shared.orig
+dwz shared
+readelf -SW shared.orig shared | grep -E 'debug_(info|abbrev) '
 ```
 
-타입이 맞는 `struct big` 객체를 전달하는 위 예제를 2026-12-01에 다시 실행했습니다. `.debug_info`가 0x557 → 0x32b, `.debug_abbrev`가 0x44b → 0x148바이트로 줄었고, 파일은 75,072 → 73,744바이트가 됐습니다. `DW_TAG_structure_type`은 5개에서 1개로 줄었습니다. 바뀐 구조는 이렇습니다.
+| | dwz 전 | dwz 후 |
+|------|------:|------:|
+| `.debug_info` | 1,367 | 811 |
+| `.debug_abbrev` | 1,099 | 328 |
+| `struct big`의 DIE 수 | 5 | 1 |
+| 파일 전체 | 75,072 | 73,744 |
+
+줄어든 자리에는 다음과 같은 참조가 생깁니다. 공통 부분이 `DW_TAG_partial_unit`으로 빠지고, 각 파일의 유닛이 `DW_TAG_imported_unit`으로 그것을 가져옵니다(DWARF 5 부록 E.1).
 
 ```text
-$ readelf --debug-dump=info shared | grep -E "Unit Type|partial_unit|imported_unit|DW_AT_import|compile_unit"
-   Unit Type:     DW_UT_partial (3)
  <0><c>: Abbrev Number: 3 (DW_TAG_partial_unit)
-   Unit Type:     DW_UT_partial (3)
- <0><74>: Abbrev Number: 12 (DW_TAG_partial_unit)
- <1><7d>: Abbrev Number: 2 (DW_TAG_imported_unit)
-    <7e>   DW_AT_import      : <0xc>	[Abbrev Number: 3 (DW_TAG_partial_unit)]
-   Unit Type:     DW_UT_compile (1)
+...
  <0><9b>: Abbrev Number: 3 (DW_TAG_compile_unit)
  <1><b6>: Abbrev Number: 2 (DW_TAG_imported_unit)
     <b7>   DW_AT_import      : <0xc>	[Abbrev Number: 3 (DW_TAG_partial_unit)]
-   Unit Type:     DW_UT_compile (1)
- <0><12f>: Abbrev Number: 3 (DW_TAG_compile_unit)
- <1><14a>: Abbrev Number: 2 (DW_TAG_imported_unit)
-    <14b>   DW_AT_import      : <0x74>	[Abbrev Number: 12 (DW_TAG_partial_unit)]
-   Unit Type:     DW_UT_compile (1)
- <0><1b1>: Abbrev Number: 3 (DW_TAG_compile_unit)
- <1><1cc>: Abbrev Number: 2 (DW_TAG_imported_unit)
-    <1cd>   DW_AT_import      : <0x74>	[Abbrev Number: 12 (DW_TAG_partial_unit)]
-   Unit Type:     DW_UT_compile (1)
- <0><233>: Abbrev Number: 3 (DW_TAG_compile_unit)
- <1><24e>: Abbrev Number: 2 (DW_TAG_imported_unit)
-    <24f>   DW_AT_import      : <0x74>	[Abbrev Number: 12 (DW_TAG_partial_unit)]
+```
+
+여러 바이너리가 같은 타입을 쓰면 `dwz -m common.debug a.so b.so`로 공통 부분을 공용 파일 하나에 뺍니다. 각 파일은 `.gnu_debugaltlink` 섹션으로 공용 파일을 가리키므로 이 파일도 함께 배포해야 합니다. Debian의 `ls` 디버그 파일이 그 예로, `/usr/lib/debug/.dwz/aarch64-linux-gnu/coreutils.debug`를 가리킵니다.
+
+## 릴리스할 때 — 떼어 내고 build-id로 보관하기
+
+배포하는 파일에서는 디버그 정보를 빼고, 떼어 낸 것은 나중에 찾을 수 있게 둡니다. 문제는 "이 펌웨어에 맞는 디버그 파일이 무엇인가"입니다. 파일 이름은 바뀌고 버전 문자열은 겹칩니다. 그래서 링커가 출력 내용으로 계산해 넣는 build-id를 이름표로 씁니다. 디버그 정보도 이 계산에 들어가므로, 코드가 같아도 다른 디렉터리에서 빌드하면 build-id가 달라집니다. 나중에 같은 소스를 다시 빌드해서 디버그 파일을 만들 생각은 하지 않는 것이 좋습니다.
+
+`release.sh`는 디버그 파일을 build-id 디렉터리에 넣고, strip한 사본을 따로 만듭니다. 원본은 건드리지 않습니다.
+
+```bash title="release.sh"
+#!/bin/sh
+# usage: ./release.sh <app.elf> <symbol dir>    writes <app>.stripped and fills <symbol dir>
+set -e
+elf=$1; store=$2
+id=$(arm-none-eabi-readelf -n "$elf" | awk '/Build ID/ {print $3}')
+[ -n "$id" ] || { echo "$elf has no build-id: link with -Wl,--build-id=sha1" >&2; exit 1; }
+arm-none-eabi-readelf -SW "$elf" | grep -q ' \.debug_info ' || {
+    echo "$elf has no .debug_info: wrong file, or already stripped" >&2; exit 1; }
+rest=${id#??}
+dir=$store/.build-id/${id%"$rest"}
+mkdir -p "$dir"
+arm-none-eabi-objcopy --only-keep-debug "$elf" "$dir/$rest.debug"
+arm-none-eabi-strip --strip-debug -o "$elf.stripped" "$elf"
+echo "$id"
+```
+
+```text
+$ sh release.sh full/app.elf symbols
+4d8649912565313183323589e69aafb0dfb64ccd
+$ mkdir ship && mv full/app.elf.stripped ship/fw.elf
+$ gdb -q -nx -batch -iex "set debug-file-directory $PWD/symbols" \
+      -ex 'ptype struct sample' ship/fw.elf
+type = struct sample {
+    uint32_t tick;
+    int16_t raw;
+    int16_t celsius_x10;
+}
+```
+
+배포 파일은 42,924바이트이고, 보관소에는 139,576바이트짜리 `symbols/.build-id/4d/8649…4ccd.debug`가 생겼습니다. 파일 이름을 `fw.elf`로 바꿨는데도 GDB는 build-id로 짝을 찾았습니다. `debug-file-directory`는 파일을 열기 *전에* 정해야 하므로 `-ex`가 아니라 `-iex`를 씁니다.
+
+순서를 지켜야 합니다. strip을 먼저 하면 떼어 낼 디버그 정보가 없습니다. 그래도 `objcopy --only-keep-debug`는 오류 없이 빈껍데기 파일을 만들기 때문에, 스크립트는 `.debug_info`가 있는지부터 확인합니다. strip한 파일을 넣으면 `has no .debug_info`를 내고 1로 끝납니다.
+
+> ⚠️ `release.sh`는 split-DWARF 빌드의 `.dwo`를 챙기지 않습니다. split 빌드라면 링크 직후 `.dwp`를 만들고, 배포한 파일을 열 때 `fw.elf.dwp`처럼 실행 파일 이름에 맞춰 옆에 둡니다.
+
+### 펌웨어에 `--build-id`를 켜기 전에 볼 것
+
+build-id는 디버그 섹션이 아니라 *보드에 함께 올라가는* 섹션(`.note.gnu.build-id`, 36바이트)에 들어갑니다. 직접 쓴 링커 스크립트에 이 섹션의 자리가 없으면 링커가 알아서 자리를 정합니다. 벡터 테이블을 플래시 맨 앞에 두는 흔한 스크립트에 `-Wl,--build-id=sha1`만 추가해 보았습니다.
+
+```c title="vectors.c"
+__attribute__((section(".isr_vector"), used))
+const unsigned vectors[2] = { 0x20020000, 1 };
+int counter = 3;
+int main(void) { for (;;) counter++; }
+```
+
+```ld title="flash.ld"
+MEMORY {
+  FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 1024K
+  RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 128K
+}
+SECTIONS {
+  .isr_vector : { KEEP(*(.isr_vector)) } > FLASH
+  .text : { *(.text*) *(.rodata*) } > FLASH
+  .data : { *(.data*) } > RAM AT > FLASH
+  .bss : { *(.bss*) *(COMMON) } > RAM
+}
+```
+
+```text
+$ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -nostdlib -e main -T flash.ld \
+      -Wl,--build-id=sha1 vectors.c -o moved.elf
+$ arm-none-eabi-readelf -SW moved.elf
+...
+  [ 1] .note.gnu.build-id NOTE            08000000 001000 000024 00   A  0   0  4
+  [ 2] .isr_vector       PROGBITS        08000024 001024 000008 00   A  0   0  4
 ...
 ```
 
-여러 바이너리가 공통 DIE를 가지면 `dwz -m common.debug a.so b.so`처럼 공용 파일로 빼고, 각 파일은 `.gnu_debugaltlink`로 그 파일을 가리킵니다. Debian의 `ls` 디버그 파일이 그 예로, `.gnu_debugaltlink`의 경로가 `/usr/lib/debug/.dwz/aarch64-linux-gnu/coreutils.debug`였습니다. 1장의 stripped `ls`에도 같은 섹션이 있었습니다.
+> ⚠️ build-id가 플래시 첫 주소 `0x08000000`을 차지하고 벡터 테이블은 `0x08000024`로 밀렸습니다. Cortex-M은 플래시 첫머리에서 초기 스택 포인터와 리셋 주소를 읽으므로 이 펌웨어는 부팅하지 못합니다. 링커는 경고를 내지 않습니다.
 
-## -gline-tables-only — 줄 정보만
+자리는 링커 버전과 스크립트에 따라 달라집니다. 위 결과는 Arm GNU Toolchain 14.2.Rel1의 ld 2.43.1에서 나왔습니다. 같은 파일을 Homebrew의 ld 2.47로 링크하면 벡터 테이블은 제자리에 있고 build-id가 `.text` 뒤에 놓입니다. 2.43.1에서 `MEMORY`의 RAM을 FLASH보다 먼저 적으면 또 다릅니다. 벡터 테이블은 `0x08000000`에 그대로 있지만 build-id가 RAM 주소 `0x20000000`에 놓입니다. 이때 `objcopy -O binary`는 플래시와 RAM 사이의 빈 주소를 모두 채워 402,653,220바이트짜리 `.bin`을 만듭니다.
 
-`bt`의 줄 번호만 필요하고 `print var`은 쓰지 않는다면 줄 표만 남깁니다. 같은 소스로 잰 크기는 3장의 "줄 정보만 남기기" 절에 있습니다.
+그래서 자리를 링커에 맡기지 않습니다. `.isr_vector` 바로 뒤에 자리를 정해 주면 위의 세 경우 모두 벡터 테이블이 `0x08000000`에, build-id가 그 뒤 `0x08000008`에 놓입니다.
 
-```bash
-clang++ -gline-tables-only -O2 ...
-g++ -g1 -O2 ...
+```ld
+  .isr_vector : { KEEP(*(.isr_vector)) } > FLASH
+  .note.gnu.build-id : { KEEP(*(.note.gnu.build-id)) } > FLASH
 ```
 
-## 별도 debuginfo + build-id
+옵션을 추가하거나 툴체인을 바꾼 뒤에는 `readelf -SW`에서 `.isr_vector`와 `.note.gnu.build-id`의 주소를 둘 다 보고, `.bin`의 크기도 확인하고 굽습니다.
 
-배포 시 stripped 바이너리 + 별도 debuginfo 파일.
+### 여러 사람이 받아야 하면 debuginfod
 
-```bash
-objcopy --only-keep-debug a.out a.debug
-strip --strip-debug a.out
-objcopy --add-gnu-debuglink=a.debug a.out
-```
-
-게스트에서 `foo.c`로 이 세 단계를 거치자 `a.out`(70,304바이트)에는 `.debug_*` 대신 `.gnu_debuglink`(0xc바이트)가 생겼습니다. 이 섹션은 파일 이름 `a.debug`와 그 파일의 CRC32를 담습니다. GDB 16.3은 `a.out`만 열어도 `break dist`, `print p` → `{x = 3, y = 4}`를 답했습니다. 같은 디렉터리의 `a.debug`(8,344바이트)를 이름으로 찾은 것입니다.
-
-build-id로도 찾습니다. `-Wl,--build-id`로 링크한 `bidx`의 debug 파일을 `/usr/lib/debug/.build-id/<앞 2자리>/<나머지>.debug`로 옮기고 debuglink 없이 열었더니 GDB가 `Breakpoint 1, dist (p=...) at foo.c:2`까지 소스 정보를 찾았습니다. Debian은 디버그 패키지를 이 경로에 설치하고, 1장의 `ls`처럼 패키지가 없으면 디렉터리 자체가 없습니다(`ls: cannot access '/usr/lib/debug/.build-id/87/'`).
-
-검색 경로는 콜론으로 여럿 줄 수 있습니다.
-
-```text
-(gdb) set debug-file-directory /opt/my-symbols:/usr/lib/debug
-```
-
-### --build-id
-
-binutils 2.44 `ld`의 스타일별 결과입니다(게스트, 같은 `foo.c`).
-
-| 옵션 | `readelf -n`의 Build ID |
-|------|------------------|
-| `-Wl,--build-id=sha1` | `faafc9c158f66a57c754ad8a0d431707dd034bec` (20바이트) |
-| `-Wl,--build-id=md5` | `6b598e26877b6f6bfad0fe7d4e3634b5` (16바이트) |
-| `-Wl,--build-id=uuid` | `0d1f9f2eb423a0a90d193adeef48e878` (16바이트, 무작위) |
-| `-Wl,--build-id=0xdeadbeef` | `deadbeef` |
-| 옵션 없음 | `faafc9c158f66a57c754ad8a0d431707dd034bec` |
-
-옵션 없이 링크한 결과가 `sha1`과 같은 ID인 것은, Debian GCC가 링커에 `--build-id`를 넘기고(1장) 스타일 없는 `--build-id`가 SHA-1을 쓰기 때문입니다. `sha1`·`md5`는 같은 입력이면 같은 ID가 나오는 결정적 해시이고, `uuid`는 링크할 때마다 바뀝니다. 같은 명령으로 한 번 더 링크하자 `a3f80f85ebffb2ed6289d9770fa401e7`이 나왔습니다.
-
-## debuginfod — 네트워크 자동 다운로드
-
-build-id로 *네트워크에서* debuginfo를 가져오는 HTTP 서비스입니다. 게스트에서 Debian의 공개 서버로 `ls`의 디버그 정보를 받았습니다.
+디버그 파일을 각자 복사하지 않고 build-id로 내려받게 해 주는 서버가 debuginfod입니다. Debian의 공개 서버에서 `ls`의 디버그 파일을 받은 예입니다.
 
 ```text
 $ export DEBUGINFOD_URLS=https://debuginfod.debian.net
@@ -268,404 +401,158 @@ $ debuginfod-find debuginfo /usr/bin/ls
 /root/.cache/debuginfod_client/87a7eadc711cd002f7b00ba923179e5713498159/debuginfo
 ```
 
-경로의 디렉터리 이름이 1장에서 본 `ls`의 Build ID입니다. 받은 파일(366,128바이트)은 `.debug_info`·`.debug_abbrev`·`.debug_line`이 모두 `C`(SHF_COMPRESSED) 플래그를 단 압축 섹션이었고, `.gnu_debugaltlink`로 dwz 공용 파일을 가리켰습니다. 같은 클라이언트는 `source`, `executable` 종류도 받습니다.
+받은 경로의 디렉터리 이름이 `ls`의 build-id입니다. 자체 빌드는 `debuginfod -F -d index.sqlite /opt/builds`처럼 사내 서버를 띄워 색인합니다. 두 가지는 미리 알아 둡니다. debuginfod가 build-id로 내주는 것은 디버그 파일·실행 파일·소스이고 `.dwp`는 아닙니다. 또 GDB가 debuginfod 지원 없이 빌드되어 있을 수 있습니다. 이 장의 macOS용 GDB가 그런 경우로, `Support for debuginfod is not compiled into GDB.`라고 답했습니다. 서버 운영, 캐시, batch 모드에서 켜는 방법은 [포스트모템 4장](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation)에 있습니다.
 
-```bash
-debuginfod-find source /usr/bin/foo /usr/src/...
-debuginfod-find executable BUILDID
-```
+## 직접 읽기 — pyelftools로 함수 크기 재기
 
-GDB 16.3은 `DEBUGINFOD_URLS`가 있으면 시작할 때 사용 여부를 묻습니다. batch 모드에서는 입력이 터미널이 아니라서 `[answered N; input not from terminal]`로 꺼졌으므로, 스크립트에서는 `-ex 'set debuginfod enabled on'`을 파일 인자보다 먼저 줍니다.
+`readelf` 출력은 눈으로 보기에는 좋지만, "어느 함수가 플래시를 많이 쓰나" 같은 집계는 직접 읽는 편이 빠릅니다. pyelftools는 ELF와 DWARF를 읽는 Python 라이브러리입니다(`pip install pyelftools`, 여기서는 0.32).
 
-### 캐시
+함수는 `DW_TAG_subprogram` DIE입니다. 시작 주소는 `DW_AT_low_pc`에 있습니다. `DW_AT_high_pc`는 이름과 달리 끝 주소가 아니라 *길이*일 수 있어서, 값의 형식(form)이 상수인지 보고 나눕니다.
 
-```bash
-ls ~/.cache/debuginfod_client/
-du -sh ~/.cache/debuginfod_client/
-```
-
-받은 파일은 build-id 디렉터리별로 캐시에 남습니다. 게스트에서 첫 다운로드 뒤 캐시는 372K였고, 캐시 디렉터리에 `cache_clean_interval_s` 파일(값 `86400`, 하루)이 생겼습니다. 정리 주기와 보존 기간 설정은 [debuginfod-client-config(7)](https://sourceware.org/elfutils/Debuginfod.html)에 있습니다.
-
-### 자체 서버
-
-```bash
-# 사내 debuginfod 서버: /opt/builds의 ELF/DWARF 파일을 색인
-debuginfod -F -d /var/cache/debuginfod/index.sqlite /opt/builds
-
-# 클라이언트
-export DEBUGINFOD_URLS="http://debuginfod.internal.example.com:8002/"
-```
-
-Debian 13의 `debuginfod --help`에서 `-F`는 `--scan-file-dir`(ELF/DWARF 파일 스캔), `-d`는 `--database=FILE`(sqlite DB 경로), `-p`는 HTTP 포트(기본 8002)입니다. 클라이언트 `debuginfod-find`는 `debuginfo`·`executable`·`source`에 더해 `section BUILDID SECTION-NAME` 형태로 섹션 하나만 받는 명령도 지원했습니다.
-
-CI가 빌드 산출물과 debug 파일을 이 서버가 보는 경로에 쌓아 두면, 개발자가 받은 core dump나 crash 주소를 build-id 하나로 같은 빌드의 디버그 정보와 맞출 수 있습니다.
-
-## Compressed debug sections
-
-섹션 자체를 압축하는 방법입니다. 게스트의 GCC 14.2로 같은 `foo.c`를 세 가지로 빌드했습니다.
-
-```text
-$ gcc -g -O2 foo.c -o z0; gcc -g -O2 -gz=zlib foo.c -o z1; gcc -g -O2 -gz=zstd foo.c -o z2
-== z0
-  [27] .debug_info       PROGBITS        0000000000000000 01008f 0000bd 00      0   0  1
-== z1
-  [27] .debug_info       PROGBITS        0000000000000000 010bc8 000090 00   C  0   0  8
-== z2
-  [27] .debug_info       PROGBITS        0000000000000000 010bc8 00009d 00   C  0   0  8
-```
-
-압축된 섹션은 `C` 플래그를 달고 `Elf64_Chdr` 압축 헤더로 시작합니다(gABI §3.7 "Compressed Sections"). 이 표현은 ELF 형식의 기능이지 DWARF 5가 정의한 것이 아니며, 섹션 이름을 `.zdebug_*`로 바꾸던 옛 GNU 방식과도 다릅니다. 파일 크기는 71,952(z0), 71,904(z1), 71,920(z2)바이트였습니다. 이 정도로 작은 입력에서는 압축 헤더와 정렬 비용이 이득을 거의 상쇄합니다. 아래 직접 확인 절의 x86-64 오브젝트는 zlib으로 압축하자 오히려 3,544 → 3,600바이트로 커졌습니다. Debian `ls` 디버그 파일은 압축 상태 366,128바이트, 해제 후 589,560바이트였습니다.
-
-## pyelftools — 자체 도구 작성
-
-`pip install pyelftools`. ELF·DWARF의 Python 파서.
-
-### 기본 — DIE 트리 순회
-
-```python
-from elftools.elf.elffile import ELFFile
-
-def dump_dies(filename):
-    with open(filename, 'rb') as f:
-        elf = ELFFile(f)
-        if not elf.has_dwarf_info():
-            print("no DWARF"); return
-        
-        dwarf = elf.get_dwarf_info()
-        for cu in dwarf.iter_CUs():
-            top = cu.get_top_DIE()
-            print(f"CU: {top.attributes['DW_AT_name'].value.decode()}")
-            walk(top, indent=2)
-
-def walk(die, indent):
-    for child in die.iter_children():
-        name = child.attributes.get('DW_AT_name')
-        name_str = name.value.decode() if name else '?'
-        print(f"{' ' * indent}{child.tag}: {name_str}")
-        walk(child, indent + 2)
-```
-
-### 활용 1 — 코드 크기 분석
-
-함수별 크기 상위 20개.
-
-```python
+```python title="func-size.py"
 import sys
-from elftools.elf.elffile import ELFFile
-
-with open(sys.argv[1], 'rb') as f:
-    elf = ELFFile(f)
-    dwarf = elf.get_dwarf_info()
-    sizes = []
-    for cu in dwarf.iter_CUs():
-        for die in cu.iter_DIEs():
-            if die.tag != 'DW_TAG_subprogram': continue
-            low = die.attributes.get('DW_AT_low_pc')
-            high = die.attributes.get('DW_AT_high_pc')
-            name = die.attributes.get('DW_AT_name')
-            if not (low and high and name): continue
-            
-            low_val = low.value
-            high_val = high.value
-            from elftools.dwarf.descriptions import describe_form_class
-            if describe_form_class(high.form) == 'constant':
-                size = high_val      # offset form (DWARF 4+)
-            else:
-                size = high_val - low_val
-            
-            sizes.append((size, name.value.decode(), low_val))
-
-sizes.sort(reverse=True)
-for size, name, pc in sizes[:20]:
-    print(f"{size:>8} bytes  {name}  @ {pc:#x}")
-```
-
-### 활용 2 — 미사용 함수 검출
-
-링커가 `--gc-sections`로 안 제거한 *호출되지 않는* 함수.
-
-```python
-# 모든 함수 이름 수집
-all_funcs = set()
-called = set()
-
-for cu in dwarf.iter_CUs():
-    for die in cu.iter_DIEs():
-        if die.tag == 'DW_TAG_subprogram':
-            name = die.attributes.get('DW_AT_name')
-            if name and 'DW_AT_low_pc' in die.attributes:
-                all_funcs.add(name.value.decode())
-        # 호출 사이트 — DWARF 5의 DW_TAG_call_site
-        elif die.tag == 'DW_TAG_call_site':
-            target = die.attributes.get('DW_AT_call_origin')
-            if target:
-                # 참조된 함수의 DIE 찾기 → 이름
-                ...
-
-# 진입점 (main, ISR, exported)을 제외하고 호출 안 되는 함수
-unused = all_funcs - called - {'main', 'Reset_Handler'}
-```
-
-이 조각은 `called`를 채우는 부분을 생략한 의사 코드입니다. `DW_TAG_call_site`는 컴파일러가 남긴 직접 호출만 담고, 함수 포인터·export·ISR로 들어오는 경로는 없습니다. 4장의 `locals.o`처럼 `DW_AT_call_all_calls`가 붙은 함수만 호출 목록이 완전하다고 표시된 것이라서, 이 차집합은 삭제 대상이 아니라 검토 후보 목록입니다.
-
-### 활용 3 — 매핑 분석
-
-`-fdata-sections`로 변수가 자기 섹션을 가질 때, 각 변수의 크기·주소를 추출.
-
-```python
-# 이미 만든 dwarf 객체의 CU를 순회하는 조각
-from elftools.dwarf.dwarf_expr import DWARFExprParser
-for cu in dwarf.iter_CUs():
-    parser = DWARFExprParser(cu.structs)
-    for die in cu.iter_DIEs():
-        if die.tag != 'DW_TAG_variable': continue
-        loc = die.attributes.get('DW_AT_location')
-        if not loc or loc.form != 'DW_FORM_exprloc': continue
-        ops = parser.parse_expr(loc.value)
-        if len(ops) == 1 and ops[0].op_name == 'DW_OP_addr':
-            print(ops[0].args[0])
-```
-
-이 조각은 단일 DW_OP_addr만 처리합니다. DW_OP_addrx·목록·복합 표현식·타입 크기 분석까지 지원하는 완성된 주소 추출기는 아닙니다.
-
-### 활용 4 — 콜그래프 추출
-
-함수 → 호출하는 다른 함수 매핑.
-
-```python
-edges = []
-for cu in dwarf.iter_CUs():
-    for die in cu.iter_DIEs():
-        if die.tag != 'DW_TAG_subprogram': continue
-        caller_name = die.attributes.get('DW_AT_name')
-        if not caller_name: continue
-        for inner in die.iter_children():
-            if inner.tag in ('DW_TAG_inlined_subroutine', 'DW_TAG_call_site'):
-                origin = inner.attributes.get('DW_AT_abstract_origin') or \
-                         inner.attributes.get('DW_AT_call_origin')
-                if origin:
-                    attr_name = ('DW_AT_abstract_origin' if 'DW_AT_abstract_origin' in inner.attributes else 'DW_AT_call_origin')
-                    callee_die = inner.get_DIE_from_attribute(attr_name)
-                    callee_name = callee_die.attributes.get('DW_AT_name')
-                    if callee_name:
-                        edges.append((caller_name.value.decode(),
-                                      callee_name.value.decode()))
-
-import networkx as nx
-G = nx.DiGraph(edges)
-# ...
-```
-
-`get_DIE_from_attribute`가 참조 FORM(`ref4`, `ref_addr` 등)을 알아서 풀어 줍니다. 결과는 DWARF에 기록된 인라인·call site 연결이고, 위와 같은 이유로 완전한 호출 그래프는 아닙니다.
-
-### 활용 5 — CFI 추출
-
-CFI는 [5장의 완전한 예제](/blog/tools/debugging/dwarf-elf/chapter05-cfi-eh-frame)를 사용합니다. pyelftools 0.32에서는 isinstance(entry, CIE/FDE)로 구분하고 .eh_frame과 .debug_frame의 API를 나눕니다. is_CIE()를 가정하지 않습니다.
-
-자체 unwinder, *콜스택 시뮬레이터* 등의 출발점.
-
-## llvm-dwarfdump의 깊은 옵션
-
-```bash
-# 모든 정보
-$ llvm-dwarfdump my_prog
-
-# 특정 섹션
-$ llvm-dwarfdump --debug-info my_prog
-$ llvm-dwarfdump --debug-line my_prog
-$ llvm-dwarfdump --debug-loc my_prog
-$ llvm-dwarfdump --debug-frame my_prog
-$ llvm-dwarfdump --debug-aranges my_prog
-$ llvm-dwarfdump --debug-str my_prog
-
-# 특정 주소
-$ llvm-dwarfdump --find=main my_prog
-$ llvm-dwarfdump --lookup=0x401234 my_prog
-
-# 특정 함수
-$ llvm-dwarfdump --name='main' my_prog
-
-# verbose (raw 바이트 + 디코딩)
-$ llvm-dwarfdump -v my_prog
-
-# 통계
-$ llvm-dwarfdump --statistics my_prog
-
-```
-
-`--find`는 accelerator table(`.debug_names` 등)을 검색합니다. 직접 확인 절의 `full.o`처럼 accelerator table이 없는 오브젝트에서는 `--find=main`이 아무것도 내지 않았고, 표 없이 전체를 훑는 `--name=leaf`는 `DW_TAG_subprogram`을 찾았습니다. `--statistics`는 JSON으로 변수 위치 커버리지 같은 수치를 냅니다(4장의 `-O2`/`-Og` 비교).
-
-## DWARF 검증 — dwarfdump --verify
-
-2장의 `types.o`에 돌린 결과입니다.
-
-```text
-$ llvm-dwarfdump --verify types.o
-Verifying types.o:	file format elf64-x86-64
-Verifying .debug_abbrev...
-Verifying .debug_info Unit Header Chain...
-Verifying .debug_types Unit Header Chain...
-Verifying non-dwo Units...
-Verifying unit: 1 / 1, "types.c"
-Verifying dwo Units...
-Verifying .debug_line...
-Verifying .debug_str_offsets...
-No errors.
-```
-
-오류가 있으면 0이 아닌 종료 코드를 내므로 CI에서 컴파일러 업그레이드 뒤 DWARF가 깨지지 않았는지 확인하는 단계로 쓸 수 있습니다. 파일 형식의 일관성을 보는 것이고, 변수 위치가 맞는지 같은 의미 검사는 하지 않습니다.
-
-## DWARF in different formats
-
-같은 DWARF 데이터를 다른 오브젝트 형식에 담기도 합니다.
-
-- **Mach-O (.dSYM)** — macOS. clang이 `.o`에 `__debug_info` 같은 `__DWARF` 섹션을 만들지만 링크된 실행 파일에는 넣지 않습니다. `tools.c`를 macOS clang 23.1.5로 `-g -O2 -c` 후 링크하자 실행 파일의 debug 섹션은 0개였고, `dsymutil`이 `.o`들을 읽어 `tools-macho.dSYM/Contents/Resources/DWARF/tools-macho`에 `__debug_info`(0xac바이트)·`__debug_line` 등을 모았습니다. 2026-12-01의 Homebrew clang 23.1.6에서는 한 줄 빌드(`clang -g -O2 tools.c -o one-shot`)도 드라이버가 임시 오브젝트를 지우기 전에 `dsymutil`을 자동 호출해 `one-shot.dSYM`을 만들었고, CU·함수 DIE를 확인했습니다. 반면 빌드가 끝난 뒤 `dsymutil`을 다시 호출해 새 번들을 만들면 임시 `.o`가 없어 `unable to open object file`·`no debug symbols` 경고가 났습니다. 자동 생성된 번들의 존재와 나중의 재생성 실패를 구분해야 합니다.
-- **PDB**는 별도의 디버그 형식이며 DWARF를 담는 컨테이너가 아닙니다.
-- **WASM** — `clang --target=wasm32 -g -c`로 만든 오브젝트에 `.debug_info`·`.debug_line` 등이 custom section으로 들어갔습니다(`llvm-objdump -h`).
-
-```bash
-# macOS — dSYM 안의 DWARF 보기
-llvm-dwarfdump MyApp.dSYM/Contents/Resources/DWARF/MyApp
-```
-
-LLVM 도구는 이 형식들을 모두 읽지만, pyelftools는 ELF 파서라서 Mach-O·WASM 파일은 열지 못합니다.
-
-## 표준 진행 상태
-
-2026-12-01에 확인한 [공식 사이트](https://dwarfstd.org/)는 "Version 6 of the standard is currently under development"라고 적고, Version 6 working draft 스냅샷과 검토 중인 이슈 목록을 따로 링크합니다. 현재 발행된 최신판은 이 시리즈가 인용한 DWARF 5(2017-02-13)입니다.
-
-## 운영 권장 셋업
-
-이 장의 도구를 한 흐름으로 묶은 구성 예시입니다.
-
-1. **빌드 옵션**
-   ```text
-   -g3 -gdwarf-5 -gsplit-dwarf
-   -fno-omit-frame-pointer
-   -Wl,--build-id=sha1
-   ```
-2. **링크 시**
-   - debuginfo `.dwo`를 `.dwp` 하나로 묶음.
-   - 본 ELF는 stripped.
-3. **저장**
-   - `.dwp` + `<build-id>.debug`를 사내 debuginfod 서버에 인덱싱.
-4. **운영 머신**
-   - `DEBUGINFOD_URLS`로 사내 서버 가리킴.
-   - core dump에 build-id 기록.
-5. **사고 분석**
-   - `coredumpctl debug` 또는 `gdb exe core`.
-   - debuginfo 자동 다운로드.
-   - 인라인 trace + 변수 검사.
-
-핵심은 배포한 바이너리와 debug 산출물이 build-id로 짝지어 보관되는 것입니다. 한 가지 주의할 점은 `.dwp`의 서빙입니다. elfutils debuginfod는 build-id로 `debuginfo`·`executable`·`source`를 제공하는데, split DWARF의 `.dwp`는 DWO ID로 찾으므로 이 흐름에서는 `.dwp`를 실행 파일 옆에 두거나 디버거의 검색 경로에 넣는 절차를 따로 둡니다.
-
-## 직접 확인 — split·압축·참조 해석
-
-macOS의 clang 23.1.5로 x86-64 Linux ELF 오브젝트를 만들어, 일반 DWARF·split 산출물·zlib 압축 파일을 비교하고 같은 Python 파서로 읽습니다. debuginfod·dwz·GDB의 탐색은 앞 절에서 게스트로 따로 돌렸습니다.
-
-```c title="tools.c"
-__attribute__((noinline)) int leaf(int value) { return value + 1; }
-int wrapper(int value) { return leaf(value) + 2; }
-int main(void) { return wrapper(39) == 42 ? 0 : 1; }
-```
-
-```python title="elf-summary.py"
-import sys
-from elftools.elf.elffile import ELFFile
 from elftools.dwarf.descriptions import describe_form_class
+from elftools.elf.elffile import ELFFile
+
+
+def name_of(die):
+    """Follow the origin links until a DIE that carries the name."""
+    while "DW_AT_name" not in die.attributes:
+        for link in ("DW_AT_abstract_origin", "DW_AT_specification"):
+            if link in die.attributes:
+                die = die.get_DIE_from_attribute(link)
+                break
+        else:
+            return "?"
+    return die.attributes["DW_AT_name"].value.decode()
+
+
+def size_of(die):
+    low, high = die.attributes["DW_AT_low_pc"], die.attributes["DW_AT_high_pc"]
+    if describe_form_class(high.form) == "constant":
+        return high.value               # length, not an address
+    return high.value - low.value
+
 
 with open(sys.argv[1], "rb") as stream:
-    elf = ELFFile(stream)
-    dwarf = elf.get_dwarf_info()
-    functions = []
-    edges = []
-    for cu in dwarf.iter_CUs():
+    units = list(ELFFile(stream).get_dwarf_info().iter_CUs())
+    if not units:
+        sys.exit("no DWARF in this file")
+    if any(cu.get_top_DIE().tag == "DW_TAG_skeleton_unit" for cu in units):
+        sys.exit("skeleton units only: the function DIEs are in the .dwo/.dwp files")
+    sizes, borrowed, scattered = [], 0, 0
+    for cu in units:
         for die in cu.iter_DIEs():
-            attrs = die.attributes
-            if die.tag == "DW_TAG_subprogram" and "DW_AT_name" in attrs:
-                low, high = attrs.get("DW_AT_low_pc"), attrs.get("DW_AT_high_pc")
-                if low and high:
-                    kind = describe_form_class(high.form)
-                    if kind in ("address", "constant"):
-                        size = high.value - low.value if kind == "address" else high.value
-                        functions.append((attrs["DW_AT_name"].value.decode(), size))
-            for name in ("DW_AT_call_origin", "DW_AT_abstract_origin"):
-                if name in attrs:
-                    target = die.get_DIE_from_attribute(name)
-                    if target and "DW_AT_name" in target.attributes:
-                        edges.append(target.attributes["DW_AT_name"].value.decode())
-    print("functions=", sorted(functions))
-    print("observed_origins=", sorted(set(edges)))
-```
+            if die.tag != "DW_TAG_subprogram":
+                continue
+            if "DW_AT_ranges" in die.attributes:
+                scattered += 1
+            elif "DW_AT_low_pc" in die.attributes:
+                sizes.append((size_of(die), name_of(die)))
+                borrowed += "DW_AT_name" not in die.attributes
 
-```bash
-clang --target=x86_64-unknown-linux-gnu -g -gdwarf-5 -O2 -c tools.c -o full.o
-clang --target=x86_64-unknown-linux-gnu -g -gdwarf-5 -gsplit-dwarf -O2 -c tools.c -o split.o
-llvm-dwp split.dwo -o package.dwp
-llvm-objcopy --compress-debug-sections=zlib full.o compressed.o
-llvm-dwarfdump --verify full.o
-python3 elf-summary.py full.o
-python3 elf-summary.py compressed.o
+for size, name in sorted(sizes, reverse=True)[:8]:
+    print(f"{size:6} {name}")
+print(f"{len(sizes)} functions, {borrowed} named through another DIE, {scattered} in several ranges")
 ```
 
 ```text
-$ ls -l full.o split.o split.dwo package.dwp compressed.o
--rw-r--r--@ 1 hawk  wheel  3600 11월 16 13:48 compressed.o
--rw-r--r--@ 1 hawk  wheel  3544 11월 16 13:48 full.o
--rw-r--r--@ 1 hawk  wheel  1488 11월 16 13:48 package.dwp
--rw-r--r--@ 1 hawk  wheel  1216 11월 16 13:48 split.dwo
--rw-r--r--@ 1 hawk  wheel  3248 11월 16 13:48 split.o
-$ llvm-dwarfdump --verify full.o | tail -1
-No errors.
-$ python3 elf-summary.py full.o
-functions= [('leaf', 4), ('main', 23)]
-observed_origins= ['leaf', 'value', 'wrapper']
-$ python3 elf-summary.py compressed.o
-functions= [('leaf', 4), ('main', 23)]
-observed_origins= ['leaf', 'value', 'wrapper']
+$ python3 func-size.py full/app.elf
+   532 prvTimerTask
+   412 pvPortMalloc
+   400 xQueueSemaphoreTake
+   386 xQueueGenericSend
+   370 xQueueReceive
+   366 xQueuePeek
+   364 xTaskGenericNotifyFromISR
+   348 xTaskIncrementTick
+138 functions, 15 named through another DIE, 0 in several ranges
 ```
 
-pyelftools 0.32는 압축된 `.debug_info`(`C` 플래그, 0xa9 → 0x84바이트)를 투명하게 풀어 같은 결과를 냈습니다. `functions`에 `wrapper`가 없는 것은 `-O2`에서 `wrapper`의 독립 사본이 `DW_AT_name` 없이 `DW_AT_abstract_origin`만 가진 concrete DIE로 나오기 때문입니다. 이름은 abstract DIE에 있으므로, 함수 크기를 빠짐없이 세려면 origin을 따라가 이름을 가져와야 합니다. `observed_origins`의 `value`는 인라인된 인자의 `DW_TAG_formal_parameter`가 가리킨 origin입니다.
+138개 모두 심벌 테이블의 크기(`arm-none-eabi-nm -S`)와 일치했습니다. 마지막 줄의 15개는 자기 DIE에 이름이 없는 함수입니다. 어딘가에 인라인된 함수는 이름과 타입을 적은 DIE 하나와, 실제 코드가 있는 곳의 주소를 적은 DIE로 나뉩니다. 주소 쪽 DIE에는 이름 대신 `DW_AT_abstract_origin`이라는 링크만 있습니다. `name_of`가 이 링크를 따라가지 않으면 **15개 함수가 조용히 빠지고**, 1위 `prvTimerTask`부터 표에서 사라집니다.
+
+스크립트가 멈추는 두 경우도 확인했습니다. 디버그 정보가 없는 `none/app.elf`는 `no DWARF in this file`, split 빌드는 `skeleton units only`로 끝납니다. 이 검사가 없으면 둘 다 "함수 0개"라는 그럴듯한 결과가 나옵니다. 라이브러리 함수는 다른 문제입니다. C 라이브러리의 `_malloc_r`은 1,432바이트로 이 펌웨어에서 가장 큰 함수지만, 라이브러리가 디버그 정보 없이 빌드되어 DWARF에는 없습니다. 플래시 전체를 따질 때는 `nm`이나 [맵 파일](/blog/tools/debugging/embedded/chapter05-elf-map)을 봅니다.
+
+같은 방법으로 호출 관계(`DW_TAG_call_site`)나 전역 변수 주소(`DW_OP_addr`)도 뽑을 수 있습니다. 다만 호출 관계에는 함수 포인터와 인터럽트로 들어오는 길이 빠집니다. 그래서 "호출한 곳이 안 보인다"는 결과는 지워도 된다는 뜻이 아니라 살펴볼 후보라는 뜻입니다. 위치 식을 읽는 예제는 [4장](/blog/tools/debugging/dwarf-elf/chapter04-debug-loc), CFI를 읽는 예제는 [5장](/blog/tools/debugging/dwarf-elf/chapter05-cfi-eh-frame)에 있습니다.
+
+## llvm-dwarfdump로 찾고 검사하기
+
+스크립트를 쓰기 전에 `llvm-dwarfdump`로 되는지 먼저 봅니다. Arm용으로 빌드한 파일도 그대로 읽습니다.
+
+| 알고 싶은 것 | 명령 |
+|------|------|
+| 이 주소가 어느 함수의 몇 번째 줄인가 | `llvm-dwarfdump --lookup=0x85be app.elf` |
+| 이 이름의 DIE | `llvm-dwarfdump --name=sensor_task app.elf` |
+| 원시 바이트까지 | `llvm-dwarfdump -v app.elf` |
+| 변수 위치를 얼마나 알 수 있나 | `llvm-dwarfdump --statistics app.elf` |
+| 형식 오류 | `llvm-dwarfdump --verify app.elf` |
+
+이름으로 찾을 때 `--find`는 피합니다. `--find`는 `.debug_names` 같은 색인 섹션만 뒤지는데, GCC가 만든 이 파일에는 색인이 없어서 있는 함수도 못 찾고 아무 말 없이 끝납니다.
+
+`--verify`도 그대로 CI의 합격 조건으로 쓰기는 어렵습니다. 문제없이 디버깅되는 `full/app.elf`에서 다음과 같이 1로 끝났습니다.
+
+```text
+$ llvm-dwarfdump --verify full/app.elf | tail -4
+error: Aggregated error counts:
+error: Call site nested entry within inlined subroutine occurred 94 time(s).
+error: Subprogram with call site entry has no DW_AT_call attribute occurred 1 time(s).
+Errors detected.
+```
+
+반대로 split 빌드는 `No errors.`였지만, 실행 파일의 skeleton만 검사하고 `.dwo`는 열지 않은 결과입니다. 툴체인을 올릴 때 이전 버전의 오류 종류와 개수를 기록해 두고, 새로 생긴 종류가 있는지 비교하는 용도로 씁니다.
+
+## 디버그 정보가 안 보일 때
+
+디버거의 메시지는 비슷한데 원인이 다른 경우가 있습니다. 가운데 열의 확인을 먼저 합니다.
+
+| 증상 | 확인할 것 | 원인과 조치 |
+|------|------|------|
+| `Could not find DWO CU` | 메시지의 경로에 `.dwo`가 있는가 | 없으면 `.dwp`를 실행 파일 옆에 둔다. 있으면 `DWO_id`가 다른 새 빌드이므로 원래 빌드의 것을 찾는다 |
+| `does not match … (CRC mismatch)` | `.gnu_debuglink`가 가리키는 파일 | 이름만 같은 다른 빌드의 디버그 파일이다 |
+| 아무 경고 없이 `No struct type named` | `readelf -SW`에 `.debug_info`가 있는가 | 없으면 strip된 파일이므로 build-id로 디버그 파일을 찾는다. 있으면 `-g1` 빌드인지 본다 |
+| 도구가 `.debug_info`를 못 읽는다 | 플래그 열의 `C` | `objcopy --decompress-debug-sections`로 풀어서 준다 |
+
+두 번째 줄은 build-id 대신 파일 이름으로 짝을 짓는 `objcopy --add-gnu-debuglink` 방식에서 나옵니다. 이 방식은 이름과 CRC32를 실행 파일에 적습니다.
+
+## macOS — `.dSYM`
+
+macOS의 실행 파일에는 DWARF가 들어가지 않습니다. DWARF는 `.o`에 남고, `dsymutil`이 그것을 모아 `.dSYM` 번들을 만듭니다. 한 줄로 컴파일과 링크를 함께 하면(`clang -g tools.c -o tool`) clang이 임시 `.o`를 지우기 전에 `dsymutil`을 불러 줍니다. 나눠 빌드하면 직접 불러야 하며, 이때 `.o`가 남아 있어야 합니다. 이미 지웠다면 `unable to open object file` 경고와 함께 내용 없는 번들이 생깁니다.
+
+```bash
+clang -g -c tools.c -o tools.o
+clang tools.o -o tool
+dsymutil tool
+llvm-dwarfdump tool.dSYM/Contents/Resources/DWARF/tool
+```
+
+pyelftools는 ELF만 읽으므로 이 파일은 열지 못합니다. 윈도우의 PDB는 DWARF를 담은 파일이 아니라 별도의 디버그 형식입니다.
 
 ## 정리
 
-- DWARF 크기 문제: split-DWARF (분리), dwz (중복 제거), `-gline-tables-only` (line만).
-- Split-DWARF: 링크 입력에서 디버그 본체를 빼고, `.dwo`/`.dwp`를 따로 보관해야 합니다.
-- dwz: 중복 DIE를 partial unit으로 공유합니다. 예제에서 `.debug_info`가 0x557 → 0x32b로 줄었고, Debian 디버그 파일도 dwz 공용 파일을 씁니다.
-- Build-id가 *바이너리 정체성* — debuginfo 매칭의 핵심.
-- debuginfod로 *네트워크 자동 다운로드*.
-- ELF 압축 헤더·SHF_COMPRESSED와 옛 GNU .zdebug_* 방식을 구분합니다.
-- pyelftools로 압축 섹션까지 읽는 자체 분석 도구를 만듭니다.
-- `llvm-dwarfdump --statistics`로 위치 커버리지를 수치로 봅니다.
-- `--verify`로 도구 체인 검증.
-- 운영 셋업은 build-id로 바이너리와 debug 산출물을 짝짓는 것이 중심이고, split DWARF를 쓰면 `.dwp` 보관 경로를 따로 정합니다.
+- 디버그 정보를 붙여도 이 펌웨어의 코드는 1바이트도 바뀌지 않았습니다. 릴리스도 `-g`로 빌드하고 배포 직전에 떼어 냅니다.
+- 용량이 문제면 `-gz=zlib`부터 씁니다. split-DWARF는 링크 입력을 줄이는 방법이고, 합계는 오히려 커질 수 있습니다.
+- split 빌드는 `.dwp`까지 있어야 완성입니다. 빌드한 PC에서 열리는 것만으로는 확인이 되지 않으므로, `.dwo`가 없는 다른 PC에서 열어 봅니다.
+- 펌웨어에 `--build-id`를 켜면 링커 스크립트에 자리를 정해 주고, 벡터 테이블과 build-id의 주소를 함께 확인합니다.
+- 직접 만든 도구는 "함수 0개" 같은 결과를 성공으로 내지 않게 합니다.
 
 ## 시리즈 정리
 
-- **Ch 1** ELF — 한 파일 두 시각 (섹션/세그먼트), 헤더, dynamic linking.
-- **Ch 2** DWARF 개관 — DIE/abbrev, TAG/AT/FORM 카탈로그.
-- **Ch 3** `.debug_line` — PC↔소스의 바이트코드 VM.
-- **Ch 4** `.debug_loc` — 변수 위치의 스택 머신 표현.
-- **Ch 5** CFI — 콜스택 unwinding의 표.
-- **Ch 6** (이 장) 도구·기법 — split/dwz/debuginfod/pyelftools.
+- [1장](/blog/tools/debugging/dwarf-elf/chapter01-elf-overview)은 ELF 파일을 섹션과 세그먼트 두 관점에서 읽었습니다.
+- [2장](/blog/tools/debugging/dwarf-elf/chapter02-dwarf-overview)은 함수·변수·타입을 담은 DIE 트리를 봤습니다.
+- [3장](/blog/tools/debugging/dwarf-elf/chapter03-debug-line)은 주소와 소스 줄을 잇는 줄 표를 풀었습니다.
+- [4장](/blog/tools/debugging/dwarf-elf/chapter04-debug-loc)은 변수가 지금 어디에 있는지 적은 위치 식을 계산했습니다.
+- [5장](/blog/tools/debugging/dwarf-elf/chapter05-cfi-eh-frame)은 스택을 거슬러 올라가는 CFI를 읽었습니다.
+- 이 장은 그 데이터를 줄이고, 옮기고, 다시 찾는 방법을 다뤘습니다.
 
-이 시리즈로 디버거가 읽는 주요 데이터(섹션·심볼·DIE·줄 표·위치 식·CFI)를 실제 바이트로 확인했습니다. GDB/LLDB의 `bt`·`print`·`break`가 무엇을 근거로 답하는지는 이 데이터를 따라가면 보입니다.
+시리즈는 DWARF 5(2017-02-13)를 기준으로 했습니다. 2026-12-01에 [dwarfstd.org](https://dwarfstd.org/)는 다음 판인 Version 6을 작업 중이라고 적고 있었습니다.
 
-## 관련 항목 (시리즈 전체)
+## 관련 항목
 
-- [Ch 1: ELF 포맷](/blog/tools/debugging/dwarf-elf/chapter01-elf-overview)
-- [Ch 2: DWARF 개관](/blog/tools/debugging/dwarf-elf/chapter02-dwarf-overview)
-- [Ch 3: .debug_line VM](/blog/tools/debugging/dwarf-elf/chapter03-debug-line)
-- [Ch 4: DWARF expression VM](/blog/tools/debugging/dwarf-elf/chapter04-debug-loc)
-- [Ch 5: CFI](/blog/tools/debugging/dwarf-elf/chapter05-cfi-eh-frame)
-
-## 외부 자료
-
-- [DWARF 5 표준](https://dwarfstd.org/doc/DWARF5.pdf)
-- [pyelftools GitHub](https://github.com/eliben/pyelftools)
-- [LLVM dwp](https://llvm.org/docs/CommandGuide/llvm-dwp.html)
-- [dwz GitHub](https://sourceware.org/git/?p=dwz.git)
-- [debuginfod 공식](https://sourceware.org/elfutils/Debuginfod.html)
-- [Fedora debuginfod](https://debuginfod.fedoraproject.org/)
-- [Embedded Debugging Ch 5: ELF/MAP](/blog/tools/debugging/embedded/chapter05-elf-map)
-- [GDB and LLDB 시리즈](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install)
+- [포스트모템 4장: debuginfod와 minidump](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation) — 보관한 디버그 파일로 core dump를 자동 분석하는 흐름
+- [GDB와 LLDB 1장](/blog/tools/debugging/gdb-lldb/chapter01-intro-and-install) — 이 데이터를 읽는 디버거를 처음부터 익힐 때
+- [GDB와 LLDB 12장: DWARF](/blog/tools/debugging/gdb-lldb/chapter12-dwarf) — 같은 방법을 리눅스 C++ 프로그램에 적용해 크기를 비교한 개관
+- [Embedded Debugging 5장: ELF와 맵 파일](/blog/tools/debugging/embedded/chapter05-elf-map) — 라이브러리까지 포함한 플래시 사용량
+- [DWARF 5 표준](https://dwarfstd.org/doc/DWARF5.pdf) — split 형식은 3.1.2절과 7.3절
+- [pyelftools](https://github.com/eliben/pyelftools) — 예제 스크립트 모음이 `examples/`에 있습니다
+- [llvm-dwp](https://llvm.org/docs/CommandGuide/llvm-dwp.html) — `.dwp`를 만드는 도구의 옵션
+- [dwz](https://sourceware.org/dwz/) — 중복 제거 도구의 배포 페이지
