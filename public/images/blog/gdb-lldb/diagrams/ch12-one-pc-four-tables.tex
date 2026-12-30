@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+  pc/.style={draw=absbord, fill=absfill, rounded corners=2pt, minimum width=2.6cm, minimum height=1.3cm, align=center, font=\small},
+  tab/.style={draw=black!55, fill=clifill, rounded corners=2pt, minimum width=4.0cm, minimum height=1.05cm, align=center, font=\small},
+  ans/.style={draw=impbord, fill=impfill, rounded corners=2pt, minimum width=5.6cm, minimum height=1.05cm, align=center, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=black!65}]
+\node[font=\small\bfseries] at (0,1.0) {가진 것};
+\node[font=\small\bfseries] at (4.9,1.0) {찾아보는 표};
+\node[font=\small\bfseries] at (11.0,1.0) {디버거의 답};
+\node[pc] (pc) at (0,-2.25) {PC \texttt{0x5a}\\[2pt](\texttt{pump\_run} 안)};
+\node[tab] (l) at (4.9,0) {\texttt{.debug\_line}};
+\node[tab] (i) at (4.9,-1.5) {\texttt{.debug\_info}};
+\node[tab] (o) at (4.9,-3.0) {\texttt{.debug\_loclists}};
+\node[tab] (f) at (4.9,-4.5) {\texttt{.debug\_frame}};
+\node[ans] (la) at (11.0,0) {\texttt{pump.c}의 9행};
+\node[ans] (ia) at (11.0,-1.5) {\texttt{pump\_run} 안에 펼쳐진 \texttt{to\_ticks}};
+\node[ans] (oa) at (11.0,-3.0) {\texttt{pump\_run}의 \texttt{rate}는 \texttt{r1}에 있음};
+\node[ans] (fa) at (11.0,-4.5) {\texttt{pump\_run}을 부른 곳은 \texttt{main}};
+\foreach \x in {l,i,o,f} \draw[arr] (pc.east) -- (\x.west);
+\foreach \x/\y in {l/la,i/ia,o/oa,f/fa} \draw[arr] (\x) -- (\y);
+\end{tikzpicture}
+\end{document}
