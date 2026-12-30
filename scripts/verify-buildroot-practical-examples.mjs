@@ -97,21 +97,22 @@ const exported = spawnSync('sh', ['-c', 'SYSROOT=/tmp/sdk/sysroot; export SYSROO
 check(exported.status === 0, 'exported SDK SYSROOT is visible to child build process');
 
 const chapter10 = cArticle;
-check(chapter10.includes('BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.38"')
-  && chapter10.includes('BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE="2026.07"'),
-'chapter10 2026.08 defconfig sample matches pinned upstream');
+// U-Boot 2026.01 on this board does not read uEnv.txt, and omap2plus_defconfig has no overlayfs.
+check(/"extlinux\/extlinux\.conf"|extlinux\/extlinux\.conf/.test(chapter10) && chapter10.includes("`CONFIG_OVERLAY_FS=y`"),
+'chapter10 boots from extlinux.conf and enables overlayfs in the kernel');
 check(chapter10.includes('image = "data.ext4"') && /image data\.ext4\s*\{[\s\S]*?empty = true/.test(chapter10),
 'chapter10 data filesystem is a separate empty ext4 image');
 check(!chapter10.includes('of=/dev/mmcblk1') && !chapter10.includes('umount /dev/sdb*'),
 'chapter10 destructive wildcard/device wipe examples removed');
 
 const chapter08 = readFileSync(join(sourceDir, 'chapter08-filesystems.md'), 'utf8');
-check(chapter08.includes('0x88000000:${initrd_size}') && !chapter08.includes('mkfs.ext4 -L data "$DATA_DEV"'),
+check(/booti\s+\S+\s+\S+:\S+/.test(chapter08) && !chapter08.includes('mkfs.ext4 -L data "$DATA_DEV"'),
 'chapter08 initramfs size supplied and boot-time autoformat removed');
 
 const chapter16 = readFileSync(join(sourceDir, 'chapter16-ota.md'), 'utf8');
-check(/altbootcmd=if test \$\{BOOT_ORDER\} = "A B"; then setenv BOOT_ORDER "B A"; else setenv BOOT_ORDER "A B"/.test(chapter16),
-'chapter16 rollback command branches on active boot order');
+check(/for BOOT_SLOT in "\$\{BOOT_ORDER\}"/.test(chapter16) && /setexpr BOOT_B_LEFT \$\{BOOT_B_LEFT\} - 1/.test(chapter16)
+  && /saveenv/.test(chapter16),
+'chapter16 boot script follows BOOT_ORDER, spends one try and saves it');
 
 for (const command of ['genimage', 'qemu-system-aarch64', 'buildroot']) {
   const result = spawnSync('sh', ['-c', `command -v ${command}`], { encoding: 'utf8' });
