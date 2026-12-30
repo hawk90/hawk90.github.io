@@ -22,7 +22,7 @@ topics: ["embedded"]
 | 흔한 짐작 | 재 보니 | 글 |
 |---|---|---|
 | 스레드를 늘리면 빨라진다 | 가상 머신에서 일을 전부 잠금 안에 두자 스레드 8개가 1개보다 느렸습니다 | [잠금 경합](/blog/embedded/performance-engineering/part4-03-lock-contention) |
-| mutex를 atomic으로 바꾸면 빨라진다 | Mac에서 스레드 8개일 때 46.0 → 17.5 Mpps로 느려졌고, 가상 머신에서는 24.5 → 38.9 Mpps로 빨라졌습니다. 여전히 스레드 1개보다는 느립니다 | [사례: 잠금 경합](/blog/embedded/performance-engineering/part6-03-case-lock-contention) |
+| mutex를 atomic으로 바꾸면 빨라진다 | M2 Pro에서 스레드 8개일 때, 패킷 하나에 약 6 ns가 들면 67.1 → 21.2 Mpps로 느려졌고, 약 105 ns가 들면 4.95 → 13.4 Mpps로 빨라졌습니다. 105 ns에서도 스레드마다 나눈 카운터(71.1)에는 한참 못 미칩니다 | [사례: 잠금 경합](/blog/embedded/performance-engineering/part6-03-case-lock-contention) |
 | 읽기만 한다면 reader-writer lock이 유리하다 | 가상 머신에서 짧게 읽자, 읽기 100%에서도 처리량이 mutex의 3분의 1 아래였습니다(스레드 4개, 9.70 대 34.50 Mops/s) | [Reader-Writer Lock](/blog/embedded/performance-engineering/part4-06-rw-lock) |
 | 대역폭을 거의 안 쓰는 스레드는 옆 스레드의 영향을 안 받는다 | 다른 스레드 여섯이 `memcpy`를 돌리자 읽기 한 번이 121 ns에서 300~559 ns가 됐습니다 | [버스 경합](/blog/embedded/performance-engineering/part3-02-bus-contention) |
 | 행렬 곱이 느린 것은 캐시 미스 때문이다 | 미스만 줄이자 가상 머신에서는 1,244 → 1,236 ms로 거의 그대로였고, Mac에서는 1.6배 빨라졌습니다. 앞 결과를 기다리는 덧셈까지 나누자 두 곳 모두 약 255 ms가 됐습니다. 병목은 둘이었습니다 | [사례: 행렬 곱](/blog/embedded/performance-engineering/part6-02-case-cache-thrashing) |
@@ -157,7 +157,7 @@ CPU 바깥의 병목인 버스, DMA, 인터럽트, 클록, 온도를 봅니다. 
 | 4-04 | [Spinlock 성능](/blog/embedded/performance-engineering/part4-04-spinlock) | 언제 spinlock이 유리한가 |
 | 4-05 | [Mutex 성능](/blog/embedded/performance-engineering/part4-05-mutex) | 컨텍스트 스위치 비용 |
 | 4-06 | [Reader-Writer Lock](/blog/embedded/performance-engineering/part4-06-rw-lock) | 읽기 우선, 쓰기 우선 |
-| 4-07 | [Lock-free 기초](/blog/embedded/performance-engineering/part4-07-lock-free) | CAS, ABA 문제 |
+| 4-07 | [Lock-free 기초](/blog/embedded/performance-engineering/part4-07-lock-free) | 멈춘 스레드, 메모리 회수, 바꿀지 정하기 |
 | 4-08 | [Memory Ordering](/blog/embedded/performance-engineering/part4-08-memory-ordering) | Acquire-release, barrier |
 | 4-09 | [Cache Coherency](/blog/embedded/performance-engineering/part4-09-cache-coherency) | MESI, 멀티코어 동기화 |
 | 4-10 | [SMP 성능 분석](/blog/embedded/performance-engineering/part4-10-smp-analysis) | 코어별 부하, affinity |

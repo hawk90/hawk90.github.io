@@ -335,7 +335,7 @@ ESP-IDF v5.4.2의 `CONFIG_COMPILER_CXX_EXCEPTIONS`는 기본값이 n입니다. K
 
 ## 다음 장 예고
 
-다음 편은 **Ch 3: 메모리 맵·플래시·SPIFFS/LittleFS**입니다. 이 장에서 PMP 표로 본 DROM·DRAM·IRAM 경계를 `soc.h` 주소로 풀고, partition table과 OTA가 flash를 어떻게 나누는지 다룹니다.
+다음 편은 **Ch 3: 메모리 맵·플래시·SPIFFS/LittleFS**입니다. 설정을 저장하는 중에 전원이 끊기면 무엇이 남는지 보고 NVS·SPIFFS·LittleFS를 고릅니다. 이어서 partition table과 OTA가 flash를 어떻게 나누는지, SRAM과 flash가 어떤 주소로 보이는지 다룹니다.
 
 
 ## 관련 항목
