@@ -2,7 +2,7 @@
 title: "루트 파일시스템 구축 — Buildroot 기초·Package·Toolchain"
 slug: "embedded/modern-recipes/part7-14-rootfs-buildroot"
 date: 2026-04-16T09:13:00
-description: "Buildroot 2026.08로 QEMU arm64 rootfs를 빌드하고 custom package, overlay, post-build script, savedefconfig, toolchain·init 선택을 실제 빌드로 정리합니다."
+description: "Buildroot로 내 프로그램이 부팅할 때 저절로 도는 작은 rootfs를 만듭니다. 코드를 고치고 make를 했는데 보드에서는 옛 프로그램이 돌 때, 변경이 어느 단계에서 멈췄는지 찾는 스크립트도 만듭니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 88
 tags: [recipes, linux, buildroot, rootfs]
@@ -11,40 +11,64 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Buildroot는 `make` 한 번으로 cross toolchain, kernel, rootfs image를 만드는 빌드 시스템입니다."** 이 글은 Buildroot 2026.08의 `qemu_aarch64_virt_defconfig`에 custom package 하나, overlay, post-build script를 붙여 빌드하고, 만든 image를 QEMU로 부팅해 세 가지가 rootfs에 들어갔는지 확인합니다.
+> **Buildroot의 `make`는 내 소스가 바뀌었는지 보지 않습니다.** 코드를 고쳤으면 `make myapp-rebuild`로 그 프로그램을 다시 만들고, 이어서 `make`로 이미지를 다시 만듭니다.
 
 ## 어떤 상황에서 쓰나
 
-보드 하나에 필요한 toolchain, kernel, BusyBox 기반 rootfs를 한 저장소의 설정 파일 하나로 재현하고 싶을 때 씁니다. 아래 빌드에서 defconfig 파일 하나(19줄)가 toolchain, kernel 버전과 설정 파일, rootfs 형식, 추가 package, overlay와 hook 경로를 모두 담았고, 그 파일에서 다시 만든 `.config`는 원래 것과 `BR2_DEFCONFIG` 경로 한 줄만 달랐습니다.
+커널은 부팅하는데 그다음이 없습니다. 셸과 C 라이브러리, 그리고 내 프로그램이 든 파일 묶음이 있어야 합니다. 이것을 rootfs(root filesystem)라고 하고, 커널이 부팅 끝에 `/`로 붙입니다. Buildroot는 크로스 컴파일러부터 커널, rootfs 이미지까지 `make` 한 번으로 만들어 줍니다.
 
-Yocto와의 선택은 이 글에서 다루지 않습니다. 두 도구를 같은 조건으로 빌드해 비교하지 않았기 때문입니다. 옮겨 갈 때의 개념 대응은 [Buildroot → Yocto 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration)에 있습니다.
+첫 이미지는 금방 만듭니다. 막히는 것은 그다음 날입니다. `myapp.c`의 문장 하나를 고치고 `make`를 했습니다. 오류는 없고, 이미지 파일의 시각도 방금입니다. 그런데 부팅하면 **어제 문장이 그대로 나옵니다.**
 
-## 핵심 개념
+이 글은 프로그램 `myapp`이 부팅할 때 저절로 도는 이미지를 만든 다음, 이 문제를 풉니다. 여러 보드와 팀이 함께 쓰는 구성은 [Buildroot Ch 6](/blog/embedded/buildroot/chapter06-br2-external)에서 다룹니다.
 
-Buildroot 소스 트리에서 이 글이 만지는 곳은 다음과 같습니다.
+## 고친 것이 보드에 닿기까지
 
-| 경로 | 내용 | 이 글의 빌드에서 |
-|------|------|------|
-| `configs/<이름>_defconfig` | board별 기본 설정 | `qemu_aarch64_virt_defconfig`에서 시작해 `myboard_defconfig`로 저장 |
-| `package/<이름>/` | package마다 `Config.in`과 `<이름>.mk` | 2026.08 트리에 `.mk` 파일이 2,971개(`ls package/*/*.mk`), 여기에 `myapp` 추가 |
-| `board/<회사>/<보드>/` | overlay, hook script | `board/vendor/myboard/` |
-| `output/images/` | kernel, rootfs image | `Image`(13,302,272 B), `rootfs.ext2`(60 MiB) |
-| `output/target/` | image로 묶기 전의 rootfs 디렉터리 | 4.6 MB |
-| `output/host/` | cross toolchain과 host 도구 | 607 MB |
+![소스 myapp.c가 output/build와 output/target을 거쳐 rootfs.ext2 이미지가 되고 보드로 간다. 소스에서 output/target까지는 make myapp-rebuild가, overlay와 post-build를 output/target에 넣고 이미지를 만드는 일은 make가 한다](/images/blog/modern-recipes/diagrams/part7-14-change-path.svg)
 
-`make`는 package를 순서대로 download → extract → patch → configure → build → install하고, target 디렉터리에 overlay를 복사하고 post-build script를 부른 뒤 filesystem image를 만들고 post-image script를 부릅니다. 아래 빌드 로그의 마지막 단계들이 그 순서대로 찍힙니다.
+내 프로그램은 네 곳을 거칩니다. 소스는 `output/build/`로 복사되어 컴파일되고, 결과가 `output/target/`에 설치됩니다. `output/target/`은 rootfs가 될 파일을 모아 둔 폴더입니다. 이것을 파일 하나로 묶은 것이 `rootfs.ext2`입니다.
 
-## 코드 / 실제 사용 예
+Buildroot는 단계를 마칠 때마다 표시 파일(stamp)을 남기고, 표시가 있으면 건너뜁니다. 소스가 표시보다 새것인지는 비교하지 않습니다. 그래서 그냥 `make`를 하면 소스에서 `output/target/`까지는 건너뛰고, 마지막 이미지 만들기만 다시 합니다. 이미지는 새것인데 프로그램은 어제 것인 이유입니다.
 
-재현 환경은 다음과 같습니다.
+반대로 `make myapp-rebuild`는 `output/target/`에서 멈춥니다. [매뉴얼](https://github.com/buildroot/buildroot/blob/2026.08/docs/manual/rebuilding-packages.adoc#L121-L125)에도 이미지는 다시 만들지 않는다고 적혀 있습니다. **둘을 차례로 해야 끝까지 갑니다.**
 
-- 빌드: Debian 13.7 arm64 VM(QEMU `-accel hvf`, vCPU 6개, RAM 8 GiB, Apple M2 Pro host), GNU Make 4.4.1
-- Buildroot: `https://github.com/buildroot/buildroot.git`의 태그 `2026.08`(commit `d5180309`)
-- 부팅: macOS의 QEMU 11.1.3 `qemu-system-aarch64`
+| 고친 것 | 칠 명령 |
+|---|---|
+| `myapp`의 소스, `myapp.mk`의 설치 명령 | `make myapp-rebuild && make` |
+| `myapp.mk`의 빌드 명령(컴파일 옵션 등) | `make myapp-dirclean && make` |
+| menuconfig에서 이미 빌드한 패키지의 옵션 | `make <패키지>-reconfigure && make` |
+| overlay의 파일, post-build 스크립트 | `make` |
+| menuconfig에서 새 패키지를 켬 | `make` |
+| 패키지를 끔, 컴파일러나 C 라이브러리를 바꿈 | `make clean` 뒤 `make` |
 
-### Custom package — myapp
+컴파일 옵션만 바꾸면 `myapp.c`는 그대로입니다. `-rebuild`가 부른 `make`는 할 일이 없다고 보고 옛 실행 파일을 남깁니다. 그래서 폴더를 지우고 다시 빌드합니다.
 
-package는 `Config.in`(menuconfig에 보일 항목)과 `myapp.mk`(받고 빌드하고 설치하는 규칙) 두 파일입니다. 소스는 로컬 디렉터리에서 가져오도록 `MYAPP_SITE_METHOD = local`을 썼습니다.
+새 패키지를 켤 때는 예외가 있습니다. 새로 켠 것이 라이브러리이고, 이미 빌드한 다른 패키지가 그것을 골라 쓸 수 있다면 그 패키지도 `-reconfigure`합니다. 패키지를 껐을 때 `make clean`까지 하는 것은 Buildroot가 어느 패키지가 무엇을 설치했는지 기억하지 않기 때문입니다. 끈 패키지의 파일은 `output/target/`에 남습니다.
+
+overlay에서 지우거나 이름을 바꾼 파일도 `output/target/`에 남습니다. `S99myapp`의 이름을 바꾸면 옛 스크립트와 새 스크립트가 둘 다 실행됩니다. 옛 파일을 `output/target/`에서 직접 지우고 `make`합니다.
+
+## 만들기
+
+아래는 Buildroot 2026.08의 QEMU 보드 설정에 세 가지를 더해 빌드하고 부팅한 것입니다. 2026.08의 지원은 [2026년 12월에 끝나므로](https://buildroot.org/download.html) 새로 시작한다면 2026.11처럼 지원 중인 버전을 받습니다. 빌드는 Debian 13.7 arm64 VM(CPU 6개, RAM 8 GB)에서 했습니다.
+
+경로의 `/root`는 한 번 쓰고 버리는 VM이라서 나온 것입니다. 매뉴얼은 **일반 사용자로 빌드하라**고 권합니다. 패키지의 설치 스크립트가 잘못되어도 PC의 파일을 건드리지 못하게 하기 위해서입니다.
+
+### 1. 프로그램을 패키지로 — `myapp`
+
+한 줄을 찍고 끝나는 프로그램과 그 `Makefile`입니다. 컴파일러 이름 `CC`는 Buildroot가 넘겨 줍니다.
+
+```c
+/* /root/myapp-src/myapp.c */
+#include <stdio.h>
+int main(void) { puts("myapp: hello from a Buildroot package"); return 0; }
+```
+
+```makefile
+# /root/myapp-src/Makefile
+myapp: myapp.c
+	$(CC) $(CFLAGS) -o $@ $<
+```
+
+패키지는 파일 두 개입니다. `Config.in`은 메뉴에 보일 항목이고, `myapp.mk`는 만드는 방법입니다.
 
 ```text
 # package/myapp/Config.in
@@ -72,32 +96,24 @@ endef
 $(eval $(generic-package))
 ```
 
-```c
-/* /root/myapp-src/myapp.c */
-#include <stdio.h>
-int main(void) { puts("myapp: hello from a Buildroot package"); return 0; }
-```
-
-```makefile
-# /root/myapp-src/Makefile
-myapp: myapp.c
-	$(CC) $(CFLAGS) -o $@ $<
-```
-
-`Config.in`을 menuconfig에 보이게 하려면 `package/Config.in`의 메뉴 하나에 `source` 줄을 넣습니다. 이 빌드에서는 `menu "Miscellaneous"` 첫 줄에 넣었습니다.
+`SITE_METHOD = local`은 인터넷에서 받지 않고 내 폴더에서 복사하라는 뜻입니다. `$(@D)`는 복사된 빌드 폴더, `$(TARGET_DIR)`은 `output/target`입니다. 메뉴에 나타나게 하려면 본체의 `package/Config.in`에도 한 줄을 넣습니다.
 
 ```text
 menu "Miscellaneous"
 	source "package/myapp/Config.in"
 ```
 
-### Overlay와 post-build script
+### 2. 부팅할 때 실행 — overlay와 post-build
+
+이미지에 파일을 그대로 넣고 싶으면 overlay에 둡니다. overlay는 rootfs와 같은 모양으로 만든 폴더이고, `make`가 `output/target/` 위에 덮어 복사합니다. 복사로 안 되는 일은 그 뒤에 도는 post-build 스크립트가 합니다. 첫 인자 `$1`로 `output/target`의 경로를 받습니다. 파일은 두 개입니다.
 
 ```text
 board/vendor/myboard/
 ├── overlay/etc/init.d/S99myapp     # mode 644 in the source tree
 └── post-build.sh                   # mode 755
 ```
+
+`S99myapp`은 부팅할 때 `myapp`을 실행합니다.
 
 ```sh
 #!/bin/sh
@@ -107,6 +123,8 @@ case "$1" in
 esac
 ```
 
+`post-build.sh`는 보드 이름을 적은 파일을 만들고, `S99myapp`에 실행 권한을 줍니다.
+
 ```sh
 #!/bin/sh
 # board/vendor/myboard/post-build.sh
@@ -115,17 +133,22 @@ echo "myboard v1.0" > $TARGET_DIR/etc/board_info
 chmod 755 $TARGET_DIR/etc/init.d/S99myapp
 ```
 
-Buildroot 매뉴얼은 post-build script에 "The path to the target filesystem is passed as the first argument"라고 적고, 스크립트는 Buildroot 트리를 현재 디렉터리로 해서 돕니다(`docs/manual/customize-rootfs.adoc` 57–62행). 그래서 `$1`이 `output/target`입니다. overlay의 `S99myapp`은 일부러 mode 644로 두었습니다. 그 이유는 "자주 보는 함정"에서 봅니다.
+기본 init인 BusyBox는 부팅할 때 `/etc/init.d/`에서 `S`와 숫자로 시작하는 스크립트를 번호 순서로 실행합니다.
 
-### 설정과 빌드
+### 3. 설정하고 빌드
 
-`qemu_aarch64_virt_defconfig`에서 시작해 menuconfig로 세 가지를 바꿨습니다. Target packages → Miscellaneous에서 `myapp`을 켜고, System configuration에서 Root filesystem overlay directories와 Custom scripts to run before creating filesystem images를 위 경로로 정했습니다. 그리고 Host utilities의 host qemu를 껐습니다. 이 defconfig는 `BR2_PACKAGE_HOST_QEMU=y`로 QEMU까지 빌드하지만(`configs/qemu_aarch64_virt_defconfig` 17행), 부팅은 Mac의 QEMU로 했기 때문입니다. 바꾼 설정은 `savedefconfig`로 파일에 남깁니다.
+`menuconfig`에서 바꾼 것은 넷입니다. Target packages → Miscellaneous에서 `myapp`을 켰습니다. System configuration의 `Root filesystem overlay directories`에 `board/vendor/myboard/overlay`를, `Custom scripts to run before creating filesystem images`에 `board/vendor/myboard/post-build.sh`를 적었습니다. 부팅은 Mac의 QEMU로 하므로 Host utilities에서 host qemu를 껐습니다.
 
 ```bash
 make qemu_aarch64_virt_defconfig
 make menuconfig
 make savedefconfig BR2_DEFCONFIG=configs/myboard_defconfig
 ```
+
+마지막 줄은 기본값과 다른 것만 골라 19줄짜리 파일로 남깁니다. 이 파일과 위의 폴더들을 커밋하면 다른 사람도 `make myboard_defconfig && make`로 같은 설정에서 시작합니다. 다른 폴더에서 이 파일로 만든 `.config`를 견줘 보니 `BR2_DEFCONFIG`의 경로 한 줄만 달랐습니다. `myapp`의 소스는 이 트리 밖(`MYAPP_SITE`)에 있으므로 따로 관리합니다.
+
+<details>
+<summary>myboard_defconfig 전문</summary>
 
 ```text
 $ cat configs/myboard_defconfig
@@ -150,9 +173,7 @@ BR2_TARGET_ROOTFS_EXT2_4=y
 # BR2_TARGET_ROOTFS_TAR is not set
 ```
 
-Toolchain 메뉴에서 온 줄은 kernel headers 버전(`BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_6_18`) 하나뿐입니다. toolchain 종류와 C library는 기본값(Buildroot toolchain, glibc)을 그대로 써서 적히지 않았습니다. savedefconfig는 기본값과 다른 항목만 적습니다. 이 파일을 다른 output 디렉터리에서 `make O=/root/brtest myboard_defconfig`로 풀어 `.config`를 비교했더니 `BR2_DEFCONFIG` 경로 한 줄만 달랐습니다. 이 파일을 commit해 두면 다른 사람이 `make myboard_defconfig && make`로 같은 설정을 얻습니다.
-
-빈 output에서 `time make`를 돌린 결과입니다(소스 download 포함, `>>>` 줄만 발췌).
+</details>
 
 ```text
 $ time make
@@ -177,11 +198,11 @@ lrwxrwxrwx 1 root root       11 Nov 16 15:21 rootfs.ext4 -> rootfs.ext2
 -rwxr-xr-x 1 root root      809 Nov 16 15:21 start-qemu.sh
 ```
 
-Buildroot가 남기는 `output/build/build-time.log`를 단계별로 더하면 build 796초, download 581초, configure 185초였고, package로는 host-cmake 450초, glibc 211초, host-gcc-final 196초, host-gcc-initial 176초, linux 128초, busybox 100초 순이었습니다. 가장 오래 걸린 host-cmake는 defconfig에 적지 않은 host 도구입니다. 받은 소스는 `dl/`(1.1 GB)에 남습니다.
+순서를 봅니다. overlay를 복사하고, post-build를 부르고, 그다음 이미지를 만듭니다. 같은 파일을 패키지와 overlay가 모두 넣으면 나중에 복사하는 overlay가 이깁니다.
 
-### QEMU로 부팅해 확인
+### 4. 부팅해서 확인
 
-`board/qemu/aarch64-virt/readme.txt`의 명령에서 경로와 image 이름(`rootfs.ext4` 대신 symlink 대상 `rootfs.ext2`)만 바꿔 Mac에서 띄웠습니다.
+만들어진 `Image`와 `rootfs.ext2`를 Mac으로 가져와 띄웁니다.
 
 ```bash
 qemu-system-aarch64 -M virt -cpu cortex-a53 -nographic -smp 1 -kernel Image \
@@ -219,90 +240,103 @@ Mem:            112          10          98           0           4          98
 Swap:             0           0           0
 ```
 
-세 가지가 모두 들어갔습니다. package가 설치한 `/usr/bin/myapp`이 있고, overlay의 `S99myapp`은 BusyBox init의 `rcS`가 부팅 끝에 실행해 `myapp`의 출력과 post-build가 만든 `/etc/board_info`를 찍었습니다. 60 MiB ext4 image 중 사용량은 4.3 MB였습니다. 커널 버전 문자열의 `-dirty`는 Buildroot git 트리에서 추적되는 파일 `package/Config.in`에 `source` 줄을 넣고 commit하지 않았기 때문입니다. `support/scripts/setlocalversion`은 `git diff-index`로 추적 파일의 변경만 보므로(41–43행), 새로 만든 `package/myapp`과 `board/vendor`는 `-dirty`에 영향을 주지 않습니다.
+셋 다 들어갔습니다. `myapp`의 문장은 패키지가, 그것을 실행한 `S99myapp`은 overlay가, `myboard v1.0`은 post-build가 넣은 것입니다.
 
-### 한 package만 다시 빌드
+## 고쳤는데 그대로일 때
 
-`myapp.c`를 고친 뒤에는 그 package만 다시 빌드합니다. 아래는 `touch /root/myapp-src/myapp.c`로 소스를 바꾼 것으로 만든 뒤 잰 결과입니다(`>>>`·컴파일 줄과 시간만 발췌). 매뉴얼은 `<package>-rebuild`가 root filesystem image를 다시 만들지 않는다("do not trigger re-creating the root filesystem image")고 하고, image가 필요하면 `make`를 한 번 더 돌리라고 적습니다(`docs/manual/rebuilding-packages.adoc` 121–125행).
+이제 어제 문장이 나오는 문제를 풉니다. 새 코드에만 있는 문장 하나를 정해, 네 곳을 앞에서부터 뒤집니다. 계산식만 고쳐서 새 문장이 없다면 `puts("myapp build 2")`처럼 찍는 문장을 하나 넣고 고칠 때마다 숫자를 바꿉니다. 처음으로 없는 곳이 멈춘 자리입니다.
 
-```text
-$ time make myapp-rebuild
->>> myapp 1.0 Syncing from source dir /root/myapp-src
->>> myapp 1.0 Building
-/usr/bin/make -j7 CC="/root/br/output/host/bin/aarch64-buildroot-linux-gnu-gcc" -C /root/br/output/build/myapp-1.0
-/root/br/output/host/bin/aarch64-buildroot-linux-gnu-gcc  -o myapp myapp.c
->>> myapp 1.0 Installing to target
-real	0m6.557s
-$ time make
->>>   Finalizing host directory
->>>   Finalizing target directory
->>>   Sanitizing RPATH in target tree
->>>   Sanity check in overlays board/vendor/myboard/overlay
->>>   Copying overlay board/vendor/myboard/overlay
->>>   Executing post-build script board/vendor/myboard/post-build.sh
->>>   Generating root filesystems common tables
->>>   Generating filesystem image rootfs.ext2
->>>   Executing post-image script board/qemu/post-image.sh
-real	0m6.817s
+```sh title="where.sh"
+#!/bin/sh
+# where.sh - how far has my change travelled? run in the Buildroot tree
+# usage: where.sh TEXT SOURCE-FILE BUILT-FILE TARGET-PATH
+#   TEXT  a string that only the new program contains
+OUT=${O:-output}
+IMG=$OUT/images/rootfs.ext2
+[ $# -eq 4 ] || { echo "usage: $0 TEXT SOURCE-FILE BUILT-FILE TARGET-PATH" >&2; exit 2; }
+
+look() {        # stage, file, what to do when the text is missing
+	if [ ! -s "$2" ]; then echo "$1: missing -> $3"; exit 1; fi
+	if grep -aqF -- "$TEXT" "$2"; then echo "$1: new"; return; fi
+	echo "$1: OLD -> $3"
+	exit 1
+}
+
+TEXT=$1
+[ -n "$TEXT" ] && [ -x "$OUT/host/sbin/debugfs" ] ||
+	{ echo "empty TEXT, or no debugfs in $OUT/host/sbin" >&2; exit 2; }
+tmp=$(mktemp) || exit 2
+trap 'rm -f "$tmp"' EXIT
+"$OUT/host/sbin/debugfs" -R "cat $4" "$IMG" > "$tmp" 2>/dev/null
+
+look source "$2" "save the file, or check the text"
+look build "$OUT/build/$3" "make <package>-rebuild"
+look target "$OUT/target$4" "make <package>-reinstall, then check the install path"
+look image "$tmp" "make"
+echo "image is new: is this the image you booted?"
 ```
 
-두 번째 `make`는 package를 다시 빌드하지 않고 target 디렉터리 마무리(finalize)부터 image 생성까지만 다시 했습니다. overlay 복사와 post-build는 `make`를 돌릴 때마다 한 번씩 다시 돕니다.
+`myapp.c`의 문장을 `myapp: hello v2`로 고쳤다면 이렇게 부릅니다. 셋째 인자는 `output/build/` 아래의 경로입니다.
 
-### Toolchain과 C library
-
-menuconfig의 Toolchain → Toolchain type은 두 가지입니다(`toolchain/Config.in`).
-
-| Toolchain type | 내용 |
-|----------------|------|
-| Buildroot toolchain | binutils·gcc·C library를 소스부터 빌드합니다. 위 빌드가 이것이고, gcc 15.3.0과 glibc로 만들어졌습니다 |
-| External toolchain | "Buildroot can either download automatically a toolchain, or use an already installed toolchain"(같은 파일의 help) |
-
-Buildroot toolchain에서 고를 수 있는 C library는 uClibc-ng, glibc, musl 세 가지입니다(`toolchain/toolchain-buildroot/Config.in`). 위 빌드 시간 중 host-gcc-initial·host-gcc-final·glibc가 합해 582초였으므로, external toolchain을 쓰면 이 부분이 빠집니다. 다만 external toolchain으로 같은 설정을 빌드해 재지는 않았습니다. 두 방식의 차이는 [Buildroot Toolchain 선택](/blog/embedded/buildroot/chapter11-toolchain)에서 다룹니다.
-
-### Init 시스템
-
-System configuration → Init system의 선택지는 BusyBox, systemV, OpenRC, systemd, catatonit, tini, tiny init, Custom (none) 여덟 가지이고 기본값은 BusyBox입니다(`system/Config.in` 86–194행). 위 부팅의 `/proc/1/comm`이 `init`이고 `/etc/init.d/rcS`가 `S??*` script를 번호 순서로 실행한 것이 BusyBox init 구성입니다. systemd와 BusyBox init의 크기나 부팅 시간은 이 글에서 재지 않았습니다.
-
-### Reproducible build
-
-`BR2_REPRODUCIBLE`의 menuconfig 항목 이름은 "Make the build reproducible (experimental)"입니다. help는 같은 설정에서 "exactly identical binaries"를 만드는 것이 목표라고 적습니다. 다만 지금 구현은 "restricted to builds with the same output directory"이고, "not all packages behave properly to ensure reproducibility"여서 experimental로 둔다고 덧붙입니다(`Config.in` 770–787행). 같은 결과가 나오는지는 같은 `O=` 경로에서 두 번 빌드해 image를 비교해야 알 수 있고, 이 글은 그 비교를 하지 않았습니다.
-
-## 측정 / 성능 비교
-
-이 글의 빌드 하나에서 잰 숫자를 모읍니다. 조건은 위 재현 환경(Debian 13 arm64 VM, vCPU 6개)입니다.
-
-| 항목 | 값 |
-|------|------|
-| 빈 output에서 첫 `make` (download 포함) | 27분 55초 (user 76분 28초) |
-| 그중 download 단계 합 | 581초 |
-| `make myapp-rebuild` (소스 `touch` 뒤) | 6.6초 |
-| 이어서 image 다시 만들기(`make`) | 6.8초 |
-| `output/host` | 607 MB |
-| `output/build` | 11 GB |
-| `dl/` | 1.1 GB |
-| `rootfs.ext2` / 그 안의 사용량 | 60 MiB / 4.3 MB |
-| kernel `Image` | 13,302,272 B |
-| 부팅 직후 `free -m` (`-m` 지정 없음) | total 112, used 10 |
-
-`output/build` 11 GB 중 큰 것은 `linux-6.18.7` 2.0 GB, `linux-headers-6.18.7` 1.7 GB, `host-gcc-initial`과 `host-gcc-final` 각 1.5 GB였습니다. 빌드 머신의 디스크 용량은 이 디렉터리 크기를 기준으로 잡습니다.
-
-## 자주 보는 함정
-
-> ⚠️ host 도구 누락
-
-Debian 13 기본 설치에서 첫 `make`는 바로 멈췄습니다.
-
-```text
-You must install 'wget' on your build machine
-You must install 'unzip' on your build machine
-make: *** [support/dependencies/dependencies.mk:27: dependencies] Error 1
+```bash
+sh where.sh "hello v2" /root/myapp-src/myapp.c myapp-1.0/myapp /usr/bin/myapp
 ```
 
-`support/dependencies/dependencies.sh`가 빌드 전에 host 도구를 검사한 결과입니다. 이 경우는 `apt install wget unzip` 뒤 다시 `make`하면 됩니다. CI에서는 이 목록을 빌드 이미지에 미리 넣어 둡니다.
+소스만 고치고 `make`만 했을 때의 답입니다.
 
-> ⚠️ overlay 파일의 실행 권한
+```text
+source: new
+build: OLD -> make <package>-rebuild
+```
 
-overlay는 `system/system.mk`의 `SYSTEM_RSYNC`로 복사되고, 그 옵션은 `rsync -a --ignore-times ... --chmod=u=rwX,go=rX`입니다. 대문자 `X`는 원본에 실행 권한이 있을 때만 실행 권한을 줍니다. 같은 옵션으로 직접 복사해 봤습니다.
+`make myapp-rebuild`까지만 했다면 한 단계 더 갑니다.
+
+```text
+source: new
+build: new
+target: new
+image: OLD -> make
+```
+
+이 스크립트는 같은 모양으로 만든 폴더와 작은 ext4 이미지로 단계마다 시험했고, 위의 28분짜리 빌드에서 돌린 것은 아닙니다. 파일의 해시를 비교하지 않는 데는 이유가 있습니다. 이미지를 만들기 직전에 디버그 정보를 떼어 내므로(strip) `output/build`와 `output/target`의 파일은 같은 프로그램이라도 다를 수 있습니다.
+
+스크립트의 답과 다르게 보이면 셋을 확인합니다.
+
+- **네 곳이 모두 새것인데 보드만 옛것**: 다른 이미지로 부팅했습니다. QEMU라면 `file=`의 경로를, 보드라면 새로 구웠는지를 봅니다.
+- **두 명령을 모두 했는데 `target`이나 `image`만 옛것**: overlay에 같은 이름의 옛 파일이 있는지 찾습니다.
+- **`BR2_PER_PACKAGE_DIRECTORIES`를 켰는데 `target`이 옛것**: 이 옵션에서는 `output/target`이 `make` 때 채워집니다. `make`부터 합니다.
+
+두 명령에 걸린 시간은 이렇습니다. `myapp.c`를 `touch`한 뒤에 쟀습니다.
+
+| 명령 | 시간 | 한 일 |
+|---|---:|---|
+| `make myapp-rebuild` | 6.6초 | 소스 복사, 컴파일, `output/target`에 설치 |
+| 이어서 `make` | 6.8초 | overlay, post-build, 이미지 |
+
+고칠 때마다 28분을 기다릴 필요가 없습니다. 보드에 SSH 서버를 켜 두었다면 `output/target/usr/bin/myapp`만 `scp`로 보드에 복사해 시험하고, 다 고친 뒤에 이미지를 만듭니다.
+
+## 부팅 스크립트에서 자주 막히는 곳
+
+### 로그인 화면이 나오지 않습니다
+
+위의 `myapp`은 한 줄을 찍고 끝납니다. 실제 프로그램은 대개 끝나지 않습니다. 시작 스크립트는 하나가 끝나야 다음으로 넘어가고, 로그인 화면은 모두 끝난 뒤에 나옵니다. 그래서 끝나지 않는 프로그램을 그대로 적으면 **부팅이 거기서 멈춘 것처럼 보입니다.** 뒤에서 돌게 합니다.
+
+```sh title="board/vendor/myboard/overlay/etc/init.d/S99myapp"
+#!/bin/sh
+PIDFILE=/var/run/myapp.pid
+case "$1" in
+  start) start-stop-daemon --start --background --make-pidfile \
+           --pidfile "$PIDFILE" --exec /usr/bin/myapp ;;
+  stop)  start-stop-daemon --stop --pidfile "$PIDFILE" --exec /usr/bin/myapp
+         rm -f "$PIDFILE" ;;
+esac
+```
+
+Buildroot가 `crond`를 띄우는 `S50crond`와 같은 방식입니다. `--background`가 뒤로 보내고, 번호를 적은 파일 덕분에 `stop`이 어느 프로세스를 끝낼지 압니다. 이때 프로그램의 출력은 `/dev/null`로 갑니다. 콘솔에 문장이 나오지 않아도 정상이니 `ps`로 확인합니다. 출력을 보려면 `--exec` 앞에 `--output /dev/console`을 넣습니다. 이 스크립트는 문법만 확인했습니다. 프로그램이 죽었을 때 다시 띄우는 일은 하지 않으므로, 필요하면 BusyBox의 `/etc/inittab`에 `respawn`으로 적습니다.
+
+### `Permission denied`
+
+스크립트에 실행 권한이 없는 경우입니다. Buildroot는 overlay를 복사할 때 **원본에 실행 권한이 있어야만** 실행 권한을 줍니다([`system.mk`](https://github.com/buildroot/buildroot/blob/2026.08/system/system.mk#L64-L68)의 `--chmod=u=rwX,go=rX`). 같은 옵션으로 복사해 보면 이렇습니다.
 
 ```text
 $ chmod 644 s/a; chmod 755 s/b
@@ -312,36 +346,65 @@ total 8
 -rwxr-xr-x 1 root root 1 Nov 16 15:23 b
 ```
 
-그래서 overlay에 mode 644로 둔 `S99myapp`은 그대로 복사됐다면 실행되지 않았을 것이고, 위 빌드에서는 post-build의 `chmod 755`가 이를 755로 바꿨습니다. git은 실행 비트를 기록합니다(이 트리의 `board/qemu/post-image.sh`는 `git ls-files -s`로 mode `100755`). 실행 비트가 빠지는 것은 파일을 만들 때 `chmod +x`를 하지 않았거나, 실행 비트를 보존하지 못하는 filesystem에서 파일을 만들어 commit했을 때입니다. 쓰기 권한 같은 다른 mode는 overlay로 보존되지 않으므로 device table로 정합니다. 그 실험은 [Buildroot 보드 Customize](/blog/embedded/buildroot/chapter07-board-customize)에 있습니다.
+위의 빌드에서는 일부러 권한 없이 두고 post-build의 `chmod 755`로 고쳤습니다. 보통은 원본에 `chmod +x`를 하고 커밋하는 편이 낫습니다. Git도 실행 권한은 기억합니다. 소유자나 `0600` 같은 권한은 이 방법으로 지정할 수 없어 [Buildroot Ch 7](/blog/embedded/buildroot/chapter07-board-customize)의 device table을 씁니다.
 
-> ⚠️ toolchain 설정을 바꾼 뒤 부분 rebuild
+### `make`가 시작하자마자 멈춥니다
 
-매뉴얼은 "When the toolchain configuration is changed, a complete rebuild generally is needed"라고 적습니다(`docs/manual/rebuilding-packages.adoc` 24–28행). compiler 버전이나 C library를 바꾼 뒤 `<package>-rebuild`만 하면 이미 빌드된 다른 package는 옛 toolchain으로 만든 그대로 남습니다. `make clean all`로 처음부터 다시 빌드합니다.
+Debian을 새로 설치한 VM에서 처음 만난 오류입니다.
 
-> ⚠️ 나중에 켠 library를 기존 package가 쓰지 않음
+```text
+You must install 'wget' on your build machine
+You must install 'unzip' on your build machine
+make: *** [support/dependencies/dependencies.mk:27: dependencies] Error 1
+```
 
-같은 문서는 library package를 새로 켜면 그 package는 빌드하지만, 그 library를 선택적으로 쓸 수 있는 이미 빌드된 package는 다시 빌드하지 않는다고 적고 `ctorrent`와 `openssl`을 예로 듭니다(30–44행). 해당 package를 `-rebuild`(설정이 바뀌어야 하면 `-reconfigure`)하거나 전체를 다시 빌드합니다.
+PC에 필요한 도구가 없다는 말입니다. 적힌 것을 설치하고 다시 `make`합니다.
 
-> ⚠️ download 경로
+## 시간과 디스크
 
-`BR2_DL_DIR`의 기본값은 `$(TOPDIR)/dl`이고, 같은 이름의 환경 변수가 있으면 그 값이 설정을 덮어씁니다(`Config.in` 237–249행). 여러 Buildroot 트리나 CI job이 소스를 한 번만 받게 하려면 이 경로를 공유합니다.
+처음 28분이 어디에 쓰였는지 알면 무엇을 줄일지 보입니다. `output/build/build-time.log`를 패키지별로 더한 값입니다.
+
+| 만든 것 | 시간 |
+|---|---:|
+| CMake (PC에서 쓸 빌드 도구) | 450초 |
+| glibc | 211초 |
+| GCC (둘째 단계) | 196초 |
+| GCC (첫 단계) | 176초 |
+| 커널 | 128초 |
+| BusyBox | 100초 |
+
+glibc와 GCC를 합하면 10분 가까이 됩니다. 이 몫은 미리 만든 컴파일러를 받아 쓰면 줄지만, 켤 수 있는 패키지와 제품에 들어가는 glibc 버전도 함께 바뀝니다. 바꾸기 전에 [Buildroot Ch 11](/blog/embedded/buildroot/chapter11-toolchain)을 봅니다. 소스를 받는 데는 모두 581초가 걸렸고, 이것은 `dl/`을 지우지 않으면 다시 들지 않습니다.
+
+| 폴더나 파일 | 크기 |
+|---|---:|
+| `output/build` | 11 GB |
+| `dl/` | 1.1 GB |
+| `output/host` | 607 MB |
+| `rootfs.ext2` | 60 MB. 이 가운데 4.3 MB 사용 |
+| 커널 `Image` | 12.7 MB |
+
+보드에 들어가는 것은 아래 두 줄뿐이지만, 빌드하는 PC에는 13 GB쯤 필요합니다.
+
+## 정하고 넘어갈 것
+
+- **init**: 기본은 BusyBox입니다. 서비스가 몇 개뿐이고 순서만 맞으면 되면 그대로 둡니다. 서로 의존하는 서비스가 많거나 죽은 서비스를 관리해야 하면 systemd를 검토합니다.
+- **C 라이브러리**: 기본은 glibc이고 uClibc-ng와 musl도 고를 수 있습니다. 바꾸면 전체를 다시 빌드하므로 초기에 정합니다.
+- **두 번 빌드해 똑같은 이미지**가 필요하면 `BR2_REPRODUCIBLE`이 있습니다. 2026.08에서도 experimental이고 같은 출력 경로에서만 보장하려는 기능이라, 켠 뒤 두 이미지를 직접 견줘 봅니다.
 
 ## 정리
 
-- Buildroot 2026.08 `qemu_aarch64_virt_defconfig`에 package 하나, overlay, post-build를 더한 빌드는 이 VM에서 28분, `rootfs.ext2` 안의 사용량은 4.3 MB였습니다.
-- custom package는 `Config.in`과 `<이름>.mk` 두 파일이고, `package/Config.in`에 `source` 줄을 넣어야 menuconfig에 보입니다.
-- post-build script의 첫 인자가 target 디렉터리입니다. overlay 복사와 post-build는 `make`를 돌릴 때마다 다시 돕니다.
-- overlay는 원본 파일의 실행 비트를 따르므로, 실행할 파일은 원본에서 `+x`를 주거나 post-build에서 `chmod`합니다.
-- `savedefconfig`로 남긴 파일 하나에서 같은 `.config`가 다시 나왔습니다. 이 파일을 commit합니다.
-- `<package>-rebuild`는 image를 다시 만들지 않습니다. toolchain 설정을 바꿨으면 전체를 다시 빌드합니다.
+- 소스를 고치면 `make myapp-rebuild`와 `make`를 차례로 합니다. overlay만 고쳤으면 `make`면 됩니다.
+- 보드가 옛것이면 소스, `output/build`, `output/target`, 이미지 순서로 새 문장을 찾습니다.
+- 패키지를 끄거나 컴파일러를 바꿨으면 비우고 다시 만듭니다. 내보낼 이미지도 비운 상태에서 한 번 더 만듭니다.
 
-다음 편부터 Part 8로 넘어가 [임베디드 동적 메모리](/blog/embedded/modern-recipes/part8-01-dynamic-memory)를 다룹니다.
+## 다음 편
+
+rootfs 안에서 프로그램이 돌기 시작했습니다. [8-01: 임베디드 동적 메모리](/blog/embedded/modern-recipes/part8-01-dynamic-memory)부터는 그 프로그램과 펌웨어가 쓰는 메모리를 다룹니다.
 
 ## 관련 항목
 
-- [7-01: Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow)
-- [7-02: U-Boot 활용](/blog/embedded/modern-recipes/part7-02-uboot-usage)
-- [7-05: 커널 빌드](/blog/embedded/modern-recipes/part7-05-kernel-build)
-- [7-06: Kernel Module 기초](/blog/embedded/modern-recipes/part7-06-kernel-module)
-- [Buildroot 첫 빌드 — QEMU에서 동작하는 시스템 만들기](/blog/embedded/buildroot/chapter04-first-build)
-- [Buildroot 보드 Customize — overlay·post-build·post-image 흐름](/blog/embedded/buildroot/chapter07-board-customize)
+- [7-01: Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) — 커널이 rootfs를 찾아 `/sbin/init`을 실행하기까지
+- [7-05: 커널 빌드](/blog/embedded/modern-recipes/part7-05-kernel-build) — 커널만 따로 고쳐 빌드할 때
+- [Buildroot Ch 5: 패키지 시스템](/blog/embedded/buildroot/chapter05-package-system) — 패키지가 이미지에 아예 없을 때
+- [Buildroot Ch 6: BR2_EXTERNAL](/blog/embedded/buildroot/chapter06-br2-external) — `package/`에 넣은 `myapp`을 회사 폴더로 옮기는 방법
+- [Buildroot Ch 20: Yocto 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration) — Yocto와의 개념 대응
