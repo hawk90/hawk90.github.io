@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+% 출처: 본문 repeat.cpp의 자원 세 개
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bx/.style={draw, line width=0.5pt, minimum width=3.6cm, minimum height=1.05cm, align=center, font=\sffamily\small, text=inkc, rounded corners=1.5pt},
+  own/.style={bx, fill=clifill, draw=clibord},
+  res/.style={bx, fill=absfill, draw=absbord},
+  stp/.style={bx, fill=warnfill, draw=warnbord},
+  arr/.style={-{Stealth[length=2mm]}, draw=edgec, line width=0.7pt},
+  lab/.style={font=\sffamily\footnotesize, text=inkc}]
+\node[own] (words) at (0,0) {words\\ 명령 하나 동안};
+\node[res] (line) at (5.6,0) {line\\ 512바이트 버퍼};
+\node[stp] (lf) at (11.2,0) {line\_full\\ 알리고 멈춤};
+\node[own] (last) at (0,-2.3) {last\\ 다음 명령까지};
+\node[res] (keep) at (5.6,-2.3) {keep\\ 512바이트 버퍼};
+\node[stp] (kf) at (11.2,-2.3) {keep\_full\\ 알리고 멈춤};
+\node[own] (any) at (0,-4.6) {자원을 안 적은\\ 컨테이너};
+\node[stp] (fg) at (11.2,-4.6) {forgotten\\ 알리고 멈춤};
+\draw[arr] (words) -- node[lab, above] {할당} (line);
+\draw[arr] (line) -- node[lab, above] {모자라면} (lf);
+\draw[arr] (last) -- node[lab, above] {할당} (keep);
+\draw[arr] (keep) -- node[lab, above] {모자라면} (kf);
+\draw[arr] (any) -- node[lab, above] {기본 자원} (fg);
+\draw[arr] (words) -- node[lab, right] {keep을 적어 복사} (last);
+\end{tikzpicture}
+\end{document}

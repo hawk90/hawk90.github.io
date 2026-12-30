@@ -3,26 +3,31 @@
 \setmainfont{Apple SD Gothic Neo}
 \setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  call/.style={cls, fill=absfill, draw=absbord, minimum width=40mm, minimum height=10mm},
-  mode/.style={cls, minimum width=42mm, minimum height=14mm, align=center}
+  stp/.style={rectangle, rounded corners=2pt, draw=nodebord, line width=0.4pt,
+    inner sep=4pt, align=center, font=\sffamily\footnotesize,
+    minimum width=68mm, minimum height=8mm},
+  mod/.style={stp, fill=clifill, draw=clibord},
+  cfg/.style={stp, fill=impfill, draw=impbord},
+  lab/.style={font=\sffamily\footnotesize, text=inkc, align=left, anchor=west}
 ]
-
-\node[call] (fp) at (0, 3.0) {find\_package(Foo)};
-
-\node[mode, fill=impfill, draw=impbord] (cfg) at (-3.5, 1.0) {Config 모드\\\sffamily\footnotesize FooConfig.cmake};
-\node[mode, fill=clifill, draw=clibord] (mod) at (3.5, 1.0) {Module 모드\\\sffamily\footnotesize FindFoo.cmake};
-
-\draw[arr, line width=0.7pt] (fp.south) -- (cfg.north);
-\draw[arr, line width=0.7pt] (fp.south) -- (mod.north);
-
-\node[call, fill=confill, draw=conbord, minimum width=70mm] (res) at (0, -1.5) {패키지 정보 설정 (타겟, 변수, 경로 등)};
-
-\draw[arr] (cfg.south) -- (res.north -| cfg.south);
-\draw[arr] (mod.south) -- (res.north -| mod.south);
-
+\node[stp, fill=absfill, draw=absbord] (call) at (0,0) {\texttt{find\_package(thermo)}};
+\node[mod] (m) at (0,-1.7) {\texttt{Findthermo.cmake}};
+\node[cfg] (c1) at (0,-3.7) {캐시의 \texttt{thermo\_DIR}};
+\node[cfg] (c2) at (0,-4.9) {\texttt{thermo\_ROOT}};
+\node[cfg] (c3) at (0,-6.1) {\texttt{CMAKE\_PREFIX\_PATH}};
+\node[cfg] (c4) at (0,-7.3) {\texttt{PATH}의 윗단계, 시스템 경로};
+\node[stp, fill=confill, draw=conbord] (err) at (0,-9.0) {오류 (\texttt{REQUIRED}일 때)};
+\draw[uses] (call) -- (m);
+\draw[uses] (m) -- node[right, font=\sffamily\scriptsize] {없으면} (c1);
+\draw[uses] (c1) -- (c2);
+\draw[uses] (c2) -- (c3);
+\draw[uses] (c3) -- (c4);
+\draw[uses] (c4) -- node[right, font=\sffamily\scriptsize] {모두 없으면} (err);
+\node[lab] at (4.0,-1.7) {\textbf{Module 모드}\\[2pt]있으면 여기서 끝난다};
+\node[lab] at (4.0,-5.5) {\textbf{Config 모드}\\[2pt]\texttt{thermo-config.cmake}를 찾고\\[2pt]버전이 맞으면 멈춘다};
 \end{tikzpicture}
 \end{document}

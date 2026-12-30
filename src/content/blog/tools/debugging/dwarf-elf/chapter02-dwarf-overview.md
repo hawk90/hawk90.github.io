@@ -549,7 +549,7 @@ with open('my_prog', 'rb') as f:
                     print(f"  fn {name.value.decode()} @ {low.value:#x}")
 ```
 
-pyelftools 0.32로 `main.o`와 아래 `types.o`에 돌리면 `CU: main.cpp` / `fn main @ 0x0`, `CU: types.c` / `fn sum @ 0x0`이 나옵니다. 재배치 전 오브젝트라 주소는 0입니다. `DW_AT_name`이 `DW_FORM_strx1`이어도 pyelftools가 `.debug_str_offsets`를 따라가 문자열로 풀어 줍니다. 함수 크기·호출 관계를 뽑는 도구로 넓히는 방법은 6장에서 봅니다.
+pyelftools 0.32로 `main.o`와 아래 `types.o`에 돌리면 `CU: main.cpp` / `fn main @ 0x0`, `CU: types.c` / `fn sum @ 0x0`이 나옵니다. 재배치 전 오브젝트라 주소는 0입니다. `DW_AT_name`이 `DW_FORM_strx1`이어도 pyelftools가 `.debug_str_offsets`를 따라가 문자열로 풀어 줍니다. 함수 크기를 뽑는 도구로 넓히는 방법은 6장에서 봅니다.
 
 ## 컴파일러 차이
 

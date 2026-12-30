@@ -540,4 +540,4 @@ flash 88 of 256, ram 8 of 256
 
 ## 다음 글
 
-[Part 1-05: ABI 호환성](/blog/embedded/embedded-cpp/part1-05-abi-compatibility) — C와 C++를 함께 링크할 때 이름과 호출 규약이 어긋나는 경우를 다룹니다.
+[Part 1-05: ABI 호환성](/blog/embedded/embedded-cpp/part1-05-abi-compatibility) — C와 C++를 함께 링크할 때 이름, 호출 규약, 구조체 배치가 어긋나는 경우를 다룹니다.

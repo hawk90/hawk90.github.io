@@ -16,17 +16,16 @@ for(const f of ['part11-01-fpga-basics.md','part11-03-pcie-bar.md']){
  const s=articles[f]=readFileSync(root+f,'utf8');
  const old=spawnSync('git',['show','HEAD:'+root+f],{encoding:'utf8'});assert.equal(old.status,0);
  assert.equal(s.split('---')[1],old.stdout.split('---')[1],f+' metadata');
- for(const [,body] of s.matchAll(/^```verilog\n([\s\S]*?)^```/gm)){
-  const name=body.match(/module (\w+)/)?.[1];if(name)put(name+'.v',body);
+ for(const [,body] of s.matchAll(/^```verilog(?: title="[^"]+")?\n([\s\S]*?)^```/gm)){
+  const name=body.match(/^module (\w+)/m)?.[1];if(name)put(name+'.v',body);
  }
 }
-put('bram_async.v',readFileSync(join(work,'bram_demo.v'),'utf8').replace('bram_demo','bram_async').replace('        dout <= mem[addr];','').replace('    end\nendmodule','    end\n    always @* dout = mem[addr];\nendmodule'));
 put('tb.v',`module tb;
  reg clk=0;always #5 clk=~clk;
  reg a=0,b=0,c=0,d=0;wire y;integer i;lut_demo lut(a,b,c,d,y);
- reg rst=1;reg signed [15:0] ma=0,mb=0;wire signed [39:0] acc;reg signed [39:0] expected=0;
- mac_demo mac(clk,rst,ma,mb,acc);
- reg we=0;reg [11:0] addr=0;reg [7:0] din=0;wire [7:0] dout;bram_demo ram(clk,we,addr,din,dout);
+ reg rst=1;reg signed [15:0] ma=0,mb=0;wire signed [47:0] acc;reg signed [47:0] expected=0;
+ mac u_mac(clk,rst,ma,mb,acc);
+ reg we=0;reg [11:0] addr=0;reg [7:0] din=0;wire [7:0] dout;wire busy;buffer ram(clk,1'b0,we,addr[10:0],addr[10:0],din,dout,busy);
  reg async_in=0;wire sync_out;sync2 sync(clk,async_in,sync_out);
  wire led;blink bl(clk,led);
  reg arst_n=1;wire rst_n;rst_sync rs(clk,arst_n,rst_n);
@@ -34,27 +33,27 @@ put('tb.v',`module tb;
   #1;arst_n=0;#1;if(rst_n!==0)$fatal(1,"async assert");
   for(i=0;i<16;i=i+1)begin {a,b,c,d}=i[3:0];#1;if(y!==((a&b)|(~c&d)))$fatal(1,"LUT");end
   @(negedge clk);rst=0;ma=-32768;mb=32767;async_in=1;arst_n=1;
-  @(posedge clk);expected=expected-40'sd1073709056;#1;
+  @(posedge clk);expected=expected-48'sd1073709056;#1;
   if(acc!==expected||sync_out!==0||rst_n!==0)$fatal(1,"first edge");
-  @(posedge clk);expected=expected-40'sd1073709056;#1;
+  @(posedge clk);expected=expected-48'sd1073709056;#1;
   if(acc!==expected||sync_out!==1||rst_n!==1)$fatal(1,"second edge");
-  @(negedge clk);ma=-1;mb=-1;we=1;addr=4095;din=8'ha5;
+  @(negedge clk);ma=-1;mb=-1;we=1;addr=2047;din=8'ha5;
   @(posedge clk);expected=expected+1;#1;if(acc!==expected)$fatal(1,"signed MAC");
   @(negedge clk);we=0;@(posedge clk);#1;if(dout!==8'ha5)$fatal(1,"BRAM");
   #2;arst_n=0;#1;if(rst_n!==0)$fatal(1,"reassert");
-  @(negedge clk);mac.acc=40'h7fffffffff;ma=1;mb=1;bl.cnt=26'h1ffffff;
-  @(posedge clk);#1;if(acc!==40'h8000000000||led!==1)$fatal(1,"MAC wrap/blink rise");
+  @(negedge clk);u_mac.acc=48'h7fffffffffff;ma=1;mb=1;bl.cnt=26'h1ffffff;
+  @(posedge clk);#1;if(acc!==48'h800000000000||led!==1)$fatal(1,"MAC wrap/blink rise");
   @(negedge clk);bl.cnt=26'h3ffffff;
   @(posedge clk);#1;if(led!==0)$fatal(1,"blink wrap");
   $display("PASS LUT exhaustive, signed MAC/reset/wrap, BRAM, CDC/reset, blink boundaries");$finish;
  end
 endmodule
 `);
-const modules=['lut_demo','mac_demo','bram_demo','sync2','rst_sync','blink'];
+const modules=['lut_demo','mac','buffer','sync2','rst_sync','blink'];
 run('iverilog',['-g2012','-s','tb','-o','sim','tb.v',...modules.map(n=>n+'.v')]);
 assert.match(run('vvp',['sim']),/PASS LUT/);
 for(const name of modules){
- const args=['--lint-only','-Wall','--top-module',name];if(name==='blink')args.push('-Wno-PROCASSINIT');
+ const args=['--lint-only','-Wall','--top-module',name];if(name==='blink'||name==='buffer')args.push('-Wno-PROCASSINIT');
  run('verilator',[...args,name+'.v']);
 }
 assert.match(run('verilator',['--lint-only','-Wall','loop_demo.v'],{status:1}),/UNOPTFLAT/);
@@ -65,12 +64,11 @@ put('barmap.c',cblocks.find(s=>s.includes('// barmap.c')));
 put('bad_deref.c',cblocks.find(s=>s.includes('bad_read')));
 put('Makefile','obj-m += edu_bar.o\n');
 put('guest-check.py',`import json,collections
-for n in ['lut_demo','bram_demo','bram_async','mac_demo','blink','sync2','rst_sync']:
+for n in ['lut_demo','buffer','mac','blink','sync2','rst_sync']:
  d=json.load(open(n+'.json'));c=collections.Counter(v['type'] for v in d['modules'][n]['cells'].values());print(n,dict(c))
  if n=='lut_demo':assert c['LUT4']==1
- if n=='bram_demo':assert c['RAMB36E1']==1
- if n=='bram_async':assert not c['RAMB36E1'] and c['RAM256X1S']==128
- if n=='mac_demo':assert c['DSP48E1']==1 and not c['FDRE']
+ if n=='buffer':assert c['RAMB18E1']==1
+ if n=='mac':assert c['DSP48E1']==1 and not c['FDRE']
  if n=='blink':assert c['FDRE']==26 and c['CARRY4']==7
 `);
 put('pci-check.py',`import pathlib,subprocess
@@ -114,10 +112,10 @@ gcc --version | head -1
 yosys -V
 iverilog -V 2>&1 | head -1
 command -v vivado || true
-for m in lut_demo bram_demo bram_async mac_demo blink sync2 rst_sync; do
+for m in lut_demo buffer mac blink sync2 rst_sync; do
  yosys -Q -p "read_verilog $m.v; synth_xilinx -family xc7 -top $m; stat; write_json $m.json" > "$m.yosys.log" 2>&1
 done
-iverilog -g2012 -s tb -o sim tb.v lut_demo.v bram_demo.v mac_demo.v sync2.v rst_sync.v blink.v
+iverilog -g2012 -s tb -o sim tb.v lut_demo.v buffer.v mac.v sync2.v rst_sync.v blink.v
 vvp sim
 python3 guest-check.py
 make -C /lib/modules/$(uname -r)/build M=$PWD W=1 C=2 modules > kbuild.log 2>&1
@@ -130,6 +128,6 @@ printf 'obj-m += edu_bar.o\\n' > Makefile
 echo 'PASS guest synthesis, HDL, PCI mapping, module cleanup, sparse control'
 `);
 const share='/private/tmp/recipes-linux-guest-20261129/share/fpga-pcie';mkdirSync(share,{recursive:true});
-for(const f of [...modules.map(n=>n+'.v'),'bram_async.v','tb.v','edu_bar.c','barmap.c','bad_deref.c','Makefile','guest-run.sh','guest-check.py','pci-check.py'])copyFileSync(join(work,f),join(share,f));
+for(const f of [...modules.map(n=>n+'.v'),'tb.v','edu_bar.c','barmap.c','bad_deref.c','Makefile','guest-run.sh','guest-check.py','pci-check.py'])copyFileSync(join(work,f),join(share,f));
 console.log('Guest fixtures: '+share+'; evidence: '+work);
 

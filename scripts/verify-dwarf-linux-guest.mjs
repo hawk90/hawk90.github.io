@@ -55,7 +55,7 @@ for version in [4,5]:
  for level in [0,2]:
   obj='locals'+str(version)+str(level)+'.o'
   run(['gcc','-g','-gdwarf-'+str(version),'-O'+str(level),'-c','locals.c','-o',obj],p)
-  run(['python3','locations.py',obj],p,match='global LocationExpr')
+  run(['python3','visible.py',obj,'sample'],p,match='tracked: ')
 p=root/'chapter05'
 run(['gcc','-g','-O2','-fomit-frame-pointer','-rdynamic','bt.c','-o','bt'],p)
 out=gdb('bt',['break h','run','bt'],p)
@@ -72,6 +72,7 @@ before=metrics('shared');run(['dwz','shared'],p);after=metrics('shared')
 assert after['debugInfo']<before['debugInfo'] and after['structures']<before['structures']
 (root/'dwz-metrics.json').write_text(json.dumps({'before':before,'after':after},indent=2))
 run(['readelf','-SW','shared.orig'],p);run(['readelf','-SW','shared'],p);run(['readelf','--debug-dump=info','shared'],p)
+(p/'foo.c').write_text('struct point { int x, y; };\n__attribute__((noinline)) int dist(struct point p) { return p.x * p.x + p.y * p.y; }\nint main(void) { struct point p = {3, 4}; return dist(p) == 25 ? 0 : 1; }\n')
 run(['gcc','-g','-O0','-gdwarf-5','-gsplit-dwarf','-c','foo.c','-o','foo.o'],p);run(['gcc','foo.o','-o','split'],p)
 gdb('split',['break dist','run','print p'],p,match='x = 3, y = 4')
 (p/'foo.dwo').rename(p/'foo.dwo.hidden')

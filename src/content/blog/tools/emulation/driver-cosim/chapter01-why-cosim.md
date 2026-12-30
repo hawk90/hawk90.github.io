@@ -334,7 +334,7 @@ delay=5 failed: 0 of 8
 | FPGA 프로토타입 | 같은 설계를 옮긴 회로 | 긴 실행, OS 부팅, 외부 장치 | 미리 고르지 않은 내부 신호 |
 | 실제 칩 | 제조된 회로 | 진짜 캐시, 버스, 부하 | 디버그용으로 내놓지 않은 내부 |
 
-속도 차이는 설계 크기에 따라 크게 달라집니다. [3장](/blog/tools/emulation/driver-cosim/chapter03-verilator#waveform--vcd-vs-fst)의 32비트 카운터는 Apple M2 Pro에서 1초에 1,600만 사이클 넘게 돌았습니다. 반면 RISC-V 칩을 통째로 만드는 Chipyard의 1.13.0 문서는 [소프트웨어 RTL 시뮬레이터가 1 kHz 수준](https://github.com/ucb-bar/chipyard/blob/1.13.0/docs/Simulation/index.rst?plain=1#L9-L13)이라고 적습니다. 1 GHz로 돌 칩의 1초가 10억 사이클이므로, 1 kHz라면 100만 초, 열하루가 넘습니다. 이만한 크기의 설계에서 OS 부팅을 여기서 돌리지 않는 이유입니다.
+속도 차이는 설계 크기에 따라 크게 달라집니다. [3장](/blog/tools/emulation/driver-cosim/chapter03-verilator#waveform--vcd-vs-fst)의 32비트 카운터는 Apple M2 Pro에서 1초에 2,000만 사이클 넘게 돌았습니다. 반면 RISC-V 칩을 통째로 만드는 Chipyard의 1.13.0 문서는 [소프트웨어 RTL 시뮬레이터가 1 kHz 수준](https://github.com/ucb-bar/chipyard/blob/1.13.0/docs/Simulation/index.rst?plain=1#L9-L13)이라고 적습니다. 1 GHz로 돌 칩의 1초가 10억 사이클이므로, 1 kHz라면 100만 초, 열하루가 넘습니다. 이만한 크기의 설계에서 OS 부팅을 여기서 돌리지 않는 이유입니다.
 
 같은 문서는 FireSim으로 FPGA에서 가속한 시뮬레이션이 100 MHz 수준이라 OS 부팅과 전체 작업에 맞지만, 컴파일에 여러 시간이 걸리고 내부를 보기는 더 어렵다고 비교합니다. FPGA 프로토타입의 속도를 잰 값은 아닙니다.
 

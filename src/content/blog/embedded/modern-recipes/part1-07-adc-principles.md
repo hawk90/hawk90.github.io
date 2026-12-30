@@ -2,7 +2,7 @@
 title: "ADC 동작 원리 — SAR·Sigma-Delta 비교"
 slug: "embedded/modern-recipes/part1-07-adc-principles"
 date: 2026-04-10T09:07:00
-description: "Sampling·quantization·SNR·ENOB의 기본, SAR와 Σ-Δ를 8채널 처리량·ENOB·입력 필터로 비교, STM32F407 내장 ADC의 source 저항과 sampling time 계산."
+description: "만충한 배터리를 ADC로 읽었는데 4.2 V가 아니라 3.6 V로 나옵니다. SAR와 Σ-Δ가 값을 찾는 방법을 따라가며 원인을 계산하고, 샘플 시간과 핀의 커패시터를 고른 뒤 어느 쪽 ADC가 맞는지 정합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 7
 tags: [recipes, adc, hw-basics]
@@ -13,81 +13,138 @@ lastVerified: 2026-10-11
 
 ## 한 줄 요약
 
-> **"비트 수는 SNR의 상한만 정하고, 실제 선택은 채널당 rate와 source 저항이 정합니다."** 여러 채널을 빠르게 돌리면 SAR, 채널당 rate가 낮아도 되고 노이즈가 작아야 하면 Σ-Δ이며, MCU 내장 SAR는 sampling cycle 수가 허용 source 저항을 정합니다.
+> **ADC가 틀린 값을 낼 때는 비트 수보다 입력을 받아 두는 시간을 먼저 봅니다.** MCU 안의 ADC는 작은 커패시터에 입력 전압을 옮겨 담은 뒤에 잽니다. 다 담기 전에 재면 12비트가 모두 엉뚱한 전압을 정확하게 읽습니다.
 
-이 글은 세 가지 질문에 답합니다. 비트 수가 SNR을 얼마나 정하는가, SAR와 Σ-Δ 중 무엇을 고르는가, MCU 내장 SAR에 source를 직결해도 되는가. 옴의 법칙과 RC 시정수는 안다고 가정합니다. 인용한 자료의 판과 링크는 「참고 자료」에 모았습니다.
+## 어떤 상황에서 쓰나
+
+리튬 배터리의 전압을 STM32F407의 핀으로 읽습니다. 최대 4.2 V는 핀에 바로 넣을 수 없어 100 kΩ 두 개로 반을 나눴습니다. 저항을 크게 한 것은 배터리에서 새는 전류를 줄이려는 것입니다. 만충한 배터리를 달고 테스터로 핀을 재니 2.1 V로 맞습니다. ADC가 입력을 받아 두는 시간은 ADC 클록 15개(15 cycle)로 두었습니다. 그런데 ADC의 값을 전압으로 바꾸면 배터리가 약 3.6 V로 나옵니다. 배터리만 읽을 때는 괜찮고, **다른 채널과 번갈아 읽을 때만** 틀립니다.
+
+이 글은 ADC(Analog-to-Digital Converter)가 전압을 숫자로 바꾸는 과정을 따라가며 이 0.6 V가 어디로 갔는지 찾습니다. 같은 원리를 알면 외장 ADC를 고를 때 데이터시트의 무엇을 봐야 하는지도 정해집니다. 옴의 법칙, 그리고 저항과 커패시터를 이으면 전압이 천천히 따라간다는 것만 알면 됩니다.
+
+글의 전압과 오차는 데이터시트의 값으로 **계산한 것**이고 보드에서 잰 것이 아닙니다. 계산 코드는 [글 끝](#계산-코드)에 있습니다. Python 3만 있으면 숫자를 바꿔 볼 수 있습니다.
 
 ## 핵심 개념
 
-### Sampling과 Nyquist
+### 숫자 하나는 전압의 한 칸입니다
 
-연속 신호를 일정 간격으로 sampling해 이산 신호로 만듭니다. 대역 제한된 신호를 복원하려면 sampling rate가 신호 최대 주파수의 2배보다 높아야 합니다.
+12비트 ADC는 0 V부터 기준 전압(V_REF+)까지를 2^12 = 4096칸으로 나누고, 입력이 몇째 칸인지 답합니다. 기준이 3.3 V이면 한 칸은 약 0.8 mV이고 이것을 1 LSB(Least Significant Bit)라고 부릅니다. 2.1 V는 2606번 칸입니다.
 
-이 조건을 어기면 없던 신호가 보입니다. 주파수 f인 성분을 rate f_s로 sampling하면 |f − k·f_s|(k는 정수)에 있는 성분과 구별되지 않습니다. 1 kHz sine을 1.5 kHz로 sampling하면 |1 − 1.5| = 0.5 kHz의 가짜 신호로 보입니다. 그래서 SAR 앞에는 f_s/2 위 성분을 줄이는 아날로그 LPF를 둡니다.
-
-### Quantization과 SNR
-
-N-bit ADC는 입력 범위를 2^N 단계로 나눕니다. 양자화 오차만 있는 이상적인 ADC에 full-scale sine을 넣었을 때 SNR은 다음과 같습니다.
+칸보다 작은 차이는 보이지 않으므로 이상적인 ADC에도 오차가 있습니다. 이것을 신호와 잡음의 비(SNR, Signal-to-Noise Ratio)로 쓰면 다음과 같습니다. N은 비트 수이고, 입력 범위를 꽉 채운 사인파를 넣었을 때의 값입니다.
 
 SNR (dB) = 6.02 × N + 1.76
 
-실제 ADC의 노이즈와 왜곡까지 포함한 SINAD를 이 식의 SNR 자리에 넣고 N을 풀면 ENOB, 곧 "몇 비트짜리 이상적 ADC와 같은가"가 나옵니다(SBAS343C의 ENOB 정의 SINAD = 6.02 × ENOB + 1.76).
-
-| 비트 수 | 이론 SNR | 이 글의 예 |
-| ---: | ---: | --- |
-| 12 | 74.0 dB | STM32F407 내장 ADC |
-| 16 | 98.1 dB | ADS8326 |
-| 24 | 146.2 dB | ADS1256 |
-
-이 표는 이상적인 ADC의 상한입니다. 부품별 실제 ENOB는 [SAR vs Sigma-Delta](#sar-vs-sigma-delta)의 비교 표에 있습니다.
+12비트는 74.0 dB, 16비트는 98.1 dB, 24비트는 146.2 dB입니다. **이것은 넘을 수 없는 위쪽 끝이고, 실제 ADC는 자기 잡음 때문에 이보다 낮습니다.** 실제로 잰 값을 같은 식에 넣어 거꾸로 구한 비트 수가 ENOB(Effective Number Of Bits, 유효 비트 수)입니다. 24비트 ADC의 ENOB가 20이면 아래 네 비트는 잡음입니다.
 
 ### SAR vs Sigma-Delta
 
-**SAR.** 입력을 sampling 커패시터에 잡아 두고 비교기로 한 비트씩 결정합니다. ADS8326은 capacitive redistribution 구조라 sample-and-hold가 내장돼 있습니다. 변환에 16 DCLOCK, sampling까지 포함한 한 주기에 최소 22 DCLOCK이 필요합니다. 250 kSPS 특성 조건은 f_DCLOCK = 24 × f_SAMPLE = 6 MHz여서, 167 ns마다 한 비트를 결정하고 한 주기는 24 DCLOCK = 4 µs입니다(SBAS343C 전기적 특성 표 머리글, serial interface timing 그림 주석 1, Layout 절). 한 sample의 결과는 그 주기 안에 나옵니다.
+숫자를 찾는 방법이 둘입니다.
 
-**Σ-Δ.** modulator가 입력을 빠르게 oversampling하고, 뒤의 디지털 필터가 평균을 내서 해상도를 얻습니다. ADS1256은 4차 Δ-Σ modulator와 프로그래머블 디지털 필터로 되어 있고, 데이터 레이트를 낮춰 평균을 늘릴수록 노이즈가 줄어듭니다(SBAS288K Noise Performance 절). 대가는 채널을 바꿀 때의 지연입니다. 30 kSPS로 설정해도 입력 multiplexer를 바꿔 가며 채널을 순환하면 정착된 데이터는 4374 Hz로 나옵니다(SBAS288K Table 14, f_CLKIN = 7.68 MHz, 3-byte WREG, f_SCLK = f_CLKIN/4).
+**SAR**(Successive Approximation Register, 축차 비교형)는 저울에 추를 큰 것부터 올려 보는 방법입니다. 전체의 절반과 비교해 입력이 크면 그 비트를 남기고 작으면 버립니다. 그다음 4분의 1, 8분의 1로 내려갑니다. 1.85 V를 찾는 과정입니다.
 
-세 부품을 같은 질문, "8채널을 돌리면 채널당 몇 sample인가"로 놓으면 다음과 같습니다.
+```text
+clock  1  try 2048 = 1.6500 V  keep
+clock  2  try 3072 = 2.4750 V  drop
+clock  3  try 2560 = 2.0625 V  drop
+clock  4  try 2304 = 1.8562 V  drop
+...
+clock 12  try 2297 = 1.8506 V  drop
+code 2296 = 1.8498 V
+```
 
-| 부품 (구조, 해상도) | 단일 채널 최대 rate | 8채널 순환 시 채널당 rate | ENOB (데이터시트 typ, 조건) |
-| --- | --- | --- | --- |
-| STM32F407 (내장 SAR, 12 bit) | 2 MS/s (f_ADC = 30 MHz, t_S = 3 cycles, single ADC) | 138.9 kS/s (t_S = 15 cycles: 30 MHz ÷ (27 cycles × 8)) | 데이터시트에 없음 |
-| ADS8326 (외장 SAR, 16 bit) | 250 kS/s | 해당 없음 (입력 1쌍) | 14.69 (SINAD 90 dB, I grade, 5 V_PP 2 kHz sine, V_REF = 5 V, f_SAMPLE = 250 kHz) |
-| ADS1256 (Σ-Δ, 24 bit) | 30 kS/s | 546.75 S/s (Table 14의 4374 Hz ÷ 8) | 19.8 (입력 단락 rms 노이즈 기준, 30 kSPS, PGA 1, buffer on, V_REF = 2.5 V, AVDD = 5 V, 25 °C) |
+비트 하나에 비교 한 번이라 12비트는 12클록이면 끝납니다. STM32F407의 변환 시간에 늘 12 cycle이 붙는 까닭입니다. 대신 열두 번을 비교하는 동안 입력이 움직이면 안 되므로, 먼저 입력을 커패시터에 옮겨 담고 회로에서 떼어 냅니다. 우리의 0.6 V는 이 단계에서 사라졌습니다.
 
-- STM32F407의 단일 채널 rate는 DS8626 Rev 12 Table 67 값입니다. 8채널 값은 RM0090의 T_conv = sampling time + 12 cycles를 채널 수만큼 더해 이 글이 계산했습니다. scan mode는 한 채널 변환이 끝나면 다음 채널을 자동으로 변환합니다(RM0090 13.3.8). 15 cycles를 고른 이유는 [Source impedance와 sampling time](#source-impedance와-sampling-time)에 있습니다. DS8626에는 ENOB나 SINAD 항목이 없어서 그 칸은 비워 두었습니다.
-- ENOB 두 값은 정의가 다릅니다. ADS8326은 SINAD에서 구한 값이고(10 kHz 입력에서는 14.28), ADS1256은 입력을 단락하고 잰 rms 노이즈로 ln(FSR / rms noise) / ln 2를 계산한 값입니다(SBAS288K Table 2). 왜곡이 들어가지 않은 값이라 ADS8326과 같은 잣대로 비교할 수 없습니다. 데이터시트의 ENOB를 비교하기 전에 어느 정의인지부터 봅니다.
+**Σ-Δ**(Sigma-Delta)는 비교기 하나로 "기준보다 큰가"만 아주 자주 묻고, 틀린 만큼을 쌓아 두었다가 다음 질문에 보탭니다. 답은 0과 1뿐이지만 평균을 내면 입력에 가까워집니다. 같은 1.85 V를 가장 단순한 1차 구조로 계산했습니다.
 
-8채널이면 채널당 rate는 F407이 ADS1256의 약 254배입니다. 입력 필터 요구도 다릅니다. F407을 위 조건으로 돌리면 채널당 f_s/2가 69.4 kHz이므로, 그 위를 줄이는 아날로그 LPF가 채널마다 필요합니다. ADS1256은 디지털 필터가 30 kSPS 설정에서 −3 dB 대역폭 6106 Hz의 LPF로 동작하고(SBAS288K Table 12), 이 응답이 modulator rate f_CLKIN/4(1.92 MHz)의 배수마다 반복됩니다. 데이터시트는 그 반복 주파수 위에 큰 노이즈가 있으면 외부 필터로 제거하라고 하고, 그 필터를 간단한 RC 필터로 할 수 있다고 적습니다(SBAS288K Figure 25).
+```text
+average of   16 bits  1.8562 V  error +6.2 mV
+average of  256 bits  1.8434 V  error -6.6 mV
+average of 4096 bits  1.8498 V  error -0.2 mV
+```
 
-그래서 채널마다 수십 kS/s 이상이 필요하면 SAR를, 채널당 수백 S/s로 충분하고 노이즈 기준 ENOB 19.8 수준이 필요하면 Σ-Δ를 고릅니다.
+오차는 들쭉날쭉하지만 많이 모을수록 한계가 좁아집니다. **시간을 주고 정밀도를 얻는 셈입니다.** 실제 칩은 더 나은 구조와 필터로 같은 정밀도를 훨씬 빨리 얻습니다. ADS1256은 4차 구조입니다. 그래도 성질은 남습니다. 입력 채널을 바꾸면 필터 안에 앞 채널의 값이 섞여 있어, 새 값으로 채워질 때까지 기다려야 합니다.
+
+두 방법의 차이는 채널을 돌려 가며 읽을 때 가장 크게 드러납니다.
+
+| 부품 | 한 채널만 | 8채널을 돌 때 채널마다 | ENOB |
+|---|---:|---:|---:|
+| STM32F407 내장(SAR, 12비트) | 초당 200만 | 138,900 | 문서에 없음 |
+| ADS8326(SAR, 16비트) | 250,000 | 입력이 하나 | 14.69 |
+| ADS1256(Σ-Δ, 24비트) | 30,000 | **547** | 19.8 |
+
+- F407의 8채널 값은 채널마다 15 cycle을 받아 두고 12 cycle에 변환할 때를 계산한 것입니다. 30 MHz ÷ (27 × 8)입니다.
+- ADS1256은 한 채널만 읽으면 초당 30,000개지만, 채널을 바꿔 가며 읽으면 모두 합해 4,374개로 줄고(데이터시트 Table 14) 이것을 8로 나눕니다.
+- ENOB 둘은 **재는 방법이 달라 바로 견줄 수 없습니다.** ADS8326은 2 kHz 사인파로 잡음과 왜곡을 함께 잰 값이고, ADS1256은 입력을 묶어 두고 잡음만 잰 값입니다. 데이터시트의 ENOB를 볼 때는 숫자보다 조건을 먼저 읽습니다.
+
+### 너무 드물게 읽으면 없는 신호가 보입니다
+
+어느 쪽이든 읽는 횟수의 절반보다 빠른 신호는 느린 가짜 신호로 보입니다. 1 kHz 사인파를 초당 1,500번 읽으면 500 Hz가 나옵니다. 읽은 뒤에는 진짜와 구별할 수 없으므로 읽기 전에 저항과 커패시터로 줄여야 합니다. 이 필터의 요구가 두 구조에서 다릅니다.
+
+- SAR는 읽는 횟수의 절반 위를 필터로 막아야 합니다. 위의 F407이라면 채널마다 69.4 kHz입니다.
+- Σ-Δ는 안의 디지털 필터가 대부분을 막습니다. ADS1256에서 바깥 필터가 막을 것은 1.92 MHz의 배수 근처뿐이라 간단한 RC로 됩니다.
 
 ### Source impedance와 sampling time
 
-SAR는 sampling 시간 안에 내부 커패시터 C_ADC를 입력 전압까지 충전해야 합니다. 충전 경로는 source 저항 R_AIN과 sampling switch 저항 R_ADC를 거치므로, sampling 시간이 짧을수록 허용되는 R_AIN이 작아집니다.
+이제 사라진 0.6 V를 찾습니다. ADC가 입력을 받아 두는 부분은 이렇게 생겼습니다.
 
-STM32F405/407 데이터시트 DS8626 Rev 12는 오차 1/4 LSB 이내를 기준으로 다음 식(Equation 1)을 줍니다. k는 `ADC_SMPRx`로 고른 sampling cycle 수이고 N = 12입니다.
+![센서나 분압 회로의 전압이 저항 R_AIN을 지나 핀에 온다. MCU 안에서 sampling 동안만 닫히는 스위치와 저항 R_ADC를 거쳐 커패시터 C_ADC를 채운다. 핀에는 배선과 부품의 용량이 붙어 있고, C_ADC에는 앞 채널의 전압이 남아 있다](/images/blog/modern-recipes/diagrams/part1-07-sampling-path.svg)
 
-R_AIN = (k − 0.5) / (f_ADC × C_ADC × ln(2^(N+2))) − R_ADC
+스위치가 닫혀 있는 동안 C_ADC는 핀의 전압을 따라갑니다. 처음 전압은 0이 아니라 **바로 앞에 읽은 채널의 전압**입니다. 그래서 배터리만 읽을 때는 이미 2.1 V가 담겨 있어 티가 안 나고, 0 V인 채널 다음에 읽으면 끌려 내려갑니다.
 
-Table 67의 입력값에는 조건이 붙어 있습니다. C_ADC는 4 pF typ입니다. R_ADC는 최대값 6 kΩ만 있고, 그 값은 V_DD = 1.8 V 조건입니다(3.3 V 값은 비어 있음). f_ADC 최대는 V_DDA 1.8~2.4 V에서 18 MHz, 2.4~3.6 V에서 36 MHz(typ 30 MHz)이고, V_DDA는 V_DD에 연결해야 합니다(DS8626 3.14절). 그래서 R_ADC = 6 kΩ과 f_ADC = 30 MHz는 한 칩에서 함께 성립하지 않습니다. 아래 표는 두 동작점을 따로 계산했습니다. C_ADC = 4 pF는 대표값이므로 이 RC 계산을 부품 편차까지 포함한 정착 보장으로 쓰지 않습니다. 외부 R_AIN의 최대값 50 kΩ은 R_AIN + R_ADC 합의 상한과 별도로 적용합니다. 변환 시간은 RM0090 Rev 22 13.5절의 T_conv = sampling time + 12 cycles입니다.
+채우는 길에 있는 저항이 문제입니다. 100 kΩ 두 개로 나눈 분압은 핀에서 보면 50 kΩ짜리 전원과 같습니다(두 저항의 병렬). 받아 두는 시간을 바꿔 가며, 앞 채널이 0 V일 때 배터리 핀을 몇 칸 틀리게 읽는지 계산했습니다. 핀 쪽 용량도 세 가지로 두었습니다.
 
-| sampling (cycles) | R_AIN 상한 (V_DD = V_DDA = 1.8 V, f_ADC = 18 MHz, R_ADC = 6 kΩ) | R_AIN + R_ADC 상한 (V_DDA 2.4~3.6 V, f_ADC = 30 MHz) | T_conv @ 30 MHz |
-| ---: | ---: | ---: | ---: |
-| 3 | 음수: 만족하지 못함 | 2.1 kΩ | 0.5 µs |
-| 15 | 14.8 kΩ | 12.5 kΩ | 0.9 µs |
-| 28 | 33.4 kΩ | 23.6 kΩ | 1.33 µs |
-| 56 | 50 kΩ (식은 73.4 kΩ, Table 67의 R_AIN max 50 kΩ이 상한) | 47.7 kΩ | 2.27 µs |
-| 84 | 50 kΩ (식은 113.5 kΩ) | 71.7 kΩ (합); 별도로 R_AIN ≤ 50 kΩ | 3.2 µs |
-| 480 | 50 kΩ (식은 680.3 kΩ) | 411.8 kΩ (합); 별도로 R_AIN ≤ 50 kΩ | 16.4 µs |
+```text
+error in LSB  pin 0.1 pF   pin 10 pF  pin 100 nF
+  3 cycles       -1774.4      -708.5       -81.5
+ 15 cycles        -308.2      -394.8        -0.6
+ 56 cycles          -0.8       -57.1        -0.6
+ 84 cycles          -0.0       -15.3        -0.6
+144 cycles          -0.0        -0.9        -0.6
+480 cycles          -0.0        -0.0        -0.6
+```
 
-1.8 V 동작점에서 3 cycles는 R_AIN = 0이어도 1/4 LSB 기준을 만족하지 못합니다. R_ADC 하나만으로 상한을 넘기 때문에 op-amp buffer로 source 저항을 낮춰도 이 행은 살아나지 않습니다. buffer가 살리는 것은 15·28 cycles 행입니다. source 저항이 14.8 kΩ보다 큰 센서도 buffer를 거치면 15 cycles를 쓸 수 있습니다.
+핀 쪽 용량 10 pF는 배선과 패드로 있을 법한 값을 가정한 것입니다. 이때 15 cycle이면 395칸, 0.32 V가 모자랍니다. 분압을 되돌려 두 배를 하면 배터리가 **4.2 V가 아니라 3.56 V**입니다. 찾던 0.6 V입니다. 핀 쪽 용량을 0.1 pF로 거의 없애도 15 cycle에서는 308칸이 모자라 3.70 V로 읽힙니다. 용량을 정확히 몰라도 원인이 받아 두는 시간이라는 결론은 같습니다.
 
-30 MHz 동작점에서는 R_AIN과 R_ADC의 합만 정해집니다. 3 cycles에서는 합이 2.1 kΩ 이하여야 하는데, DS8626이 3.3 V의 R_ADC를 주지 않으므로 buffer를 달아도 3 cycles가 이 기준을 만족하는지는 이 데이터시트로 판정할 수 없습니다. 비교 표의 8채널 계산은 15 cycles를 가정한 처리량입니다. 이 선택만으로 임의 source가 정착한다는 뜻은 아니며 합 12.5 kΩ 조건과 source·기생 용량을 따로 확인해야 합니다.
+고치는 방법이 표에 함께 있습니다.
+
+1. **받아 두는 시간을 늘립니다.** 핀 쪽이 10 pF라면 144 cycle로 한 칸 안에 들어옵니다. 20 pF라면 같은 시간에도 8칸이 모자라므로, 용량을 모르면 480 cycle부터 시작합니다. 144 cycle일 때 변환까지 156 cycle, 30 MHz에서 5.2 µs면 한 번을 읽습니다. 배터리처럼 가끔 읽는 값은 이것으로 끝입니다. 채널마다 따로 정할 수 있으므로 저항이 큰 채널만 늘립니다.
+2. **핀에 커패시터를 답니다.** 100 nF는 C_ADC의 25,000배라, 잠깐 나눠 줘도 전압이 거의 안 변합니다. 15 cycle로도 0.6칸입니다. 대신 두 가지를 내줍니다. 신호가 느려지고(50 kΩ과 100 nF면 약 32 Hz까지), 자주 읽으면 저항이 커패시터를 다시 채우지 못합니다.
+3. **op-amp를 사이에 둡니다.** 빠른 신호를 자주 읽는데 전원의 저항이 크다면 이 방법입니다. 이득 1의 op-amp는 출력 저항이 작아 R_AIN을 거의 없앱니다.
+
+2번에서 자주 읽을 때의 오차입니다.
+
+```text
+pin 100 nF, 480 cycles, read every
+    1 ms            -0.6
+  100 us            -5.3
+   20 us           -25.9
+```
+
+읽을 때마다 전하를 조금씩 가져가니 저항에 전류가 흐르는 것과 같습니다. 이때는 받아 두는 시간을 늘려도 줄지 않습니다. **읽는 간격을 늘려야** 합니다.
+
+### 데이터시트의 식은 핀 쪽 용량을 뺀 값입니다
+
+ST는 허용되는 저항을 식으로 줍니다(DS8626 Equation 1). 오차 1/4 LSB를 기준으로, k는 받아 두는 cycle 수입니다.
+
+R_AIN = (k − 0.5) / (f_ADC × C_ADC × ln(2^14)) − R_ADC
+
+| 받아 두는 시간 | R_AIN + R_ADC의 상한 (30 MHz) | R_AIN의 상한 (V_DD 1.8 V, 18 MHz) | 한 번 읽는 시간 (30 MHz) |
+|---:|---:|---:|---:|
+| 3 cycle | 2.1 kΩ | 만족하지 못함 | 0.5 µs |
+| 15 | 12.5 kΩ | 14.8 kΩ | 0.9 µs |
+| 28 | 23.6 kΩ | 33.4 kΩ | 1.33 µs |
+| 56 | 47.7 kΩ | 50 kΩ | 2.27 µs |
+| 84 | 71.7 kΩ | 50 kΩ | 3.2 µs |
+| 480 | 411.8 kΩ | 50 kΩ | 16.4 µs |
+
+C_ADC는 대표값 4 pF입니다. R_ADC는 최대 6 kΩ인데 V_DD가 1.8 V일 때의 값뿐이고 3.3 V의 값은 문서에 없습니다. 그래서 30 MHz 열은 둘의 합으로 적었습니다. 식의 결과가 커도 R_AIN은 50 kΩ을 넘기지 않습니다(Table 67).
+
+이 표로는 우리 회로에 84 cycle이면 충분합니다. 50 + 6 = 56 kΩ이니까요. 앞의 계산에서도 핀 쪽 용량이 0.1 pF일 때는 맞습니다. 하지만 10 pF가 붙자 15칸이 틀렸습니다. **식에는 핀 쪽 용량이 없기 때문입니다.** 표는 아래쪽 끝으로 보고, 저항이 수십 kΩ이라면 한두 단계 길게 잡거나 커패시터를 답니다.
+
+1.8 V에서 18 MHz로 돌리면 3 cycle을 쓸 수 없습니다. 안쪽 저항만으로도 시간이 모자라, 앞에 op-amp를 달아도 나아지지 않습니다. cycle을 늘리거나 ADC 클록을 낮춥니다.
 
 ## 코드 / 실제 사용 예
 
-STM32F407에서 PA0(ADC123_IN0)을 ADC1로 한 번 변환하는 bare-metal 코드입니다. 레지스터 이름은 [cmsis-device-f4 v2.6.9 `stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.9/Include/stm32f407xx.h)에 있는 매크로입니다. 클럭 트리는 다른 곳에서 HCLK = 120 MHz, PCLK2 = 60 MHz로 맞춰 두었고 V_DDA는 2.4~3.6 V라고 가정합니다. PCLK2 = 60 MHz는 DS8626 Table 68과 RM0090 13.5절 예제의 조건입니다. ADC1·공통 ADC 설정을 이 코드가 단독으로 소유하고 ADC2/3·DMA·IRQ가 정지한 초기화 구간을 전제로 합니다. EOC polling의 timeout과 오류 처리는 실제 드라이버에서 추가합니다.
+STM32F407에서 PA0을 ADC1로 한 번 읽는 코드입니다. 다른 곳에서 CPU 클록(HCLK)을 120 MHz, ADC가 붙은 버스의 클록(PCLK2)을 60 MHz로 맞춰 두었고 V_DDA는 2.4~3.6 V라고 가정합니다. ADC2와 ADC3, DMA, 인터럽트는 쓰지 않습니다. 레지스터 이름은 [`stm32f407xx.h`](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.9/Include/stm32f407xx.h)를 따릅니다.
 
 ```c
 #include "stm32f407xx.h"
@@ -126,13 +183,15 @@ float adc_to_volt(uint16_t code, float vref) {
 }
 ```
 
-- `ADCPRE`는 `ADC_CCR`의 17:16 비트이고 00이 PCLK2/2입니다(RM0090 13.13.16). 클럭이 다르면 f_ADC가 Table 67 최대값을 넘지 않게 고릅니다. HCLK 168 MHz, APB2 84 MHz(DS8626의 APB2 최대)에서 /2는 42 MHz로 V_DDA 2.4~3.6 V의 최대 36 MHz를 넘으므로 /4(21 MHz)를 씁니다.
-- PA0을 analog mode로 두면 출력 버퍼, Schmitt trigger, pull-up/down이 꺼집니다(RM0090 8.3.12).
-- `0b111`은 480 cycles입니다(RM0090 13.13.5 `ADC_SMPR2`). R_AIN 상한이 Table 67의 50 kΩ까지 올라가는 대신, 30 MHz에서 T_conv는 492 cycles = 16.4 µs입니다(Table 67 t_CONV 최대값과 같음).
-- ADON 뒤 첫 변환 전에 power-up time t_STAB(Table 67 최대 3 µs)을 기다립니다. 반복 한 번이 HCLK 한 cycle 이상 걸리므로 360회 반복은 120 MHz에서 3 µs 이상입니다.
-- 1 LSB = V_REF+/2^n는 DS8626 Figure 49의 정의입니다. 그래서 4095가 아니라 4096으로 나눕니다.
+다른 보드로 옮길 때 바꿀 곳입니다.
 
-위 코드는 `cmsis_device_f4` 헤더로 다음과 같이 경고 없이 빌드됩니다(`arm-none-eabi-gcc` 16.2.0). 보드에서는 실행하지 않았습니다. QEMU 11.1의 STM32F405 ADC 모델(`hw/adc/stm32f2xx_adc.c`)은 `ADON`과 `SWSTART`가 켜져 있을 때 `DR`을 읽으면 이전 값에 7을 더한 가짜 값을 돌려주고 `SWSTART`를 지우며(그 밖에는 0), `SR`의 `EOC`는 세우지 않으므로, `adc_read()`의 `EOC` 대기 루프가 끝나지 않아 실제 변환 정확도는 검증할 수 없습니다. QEMU 11.1.4에서 `EOC`를 1,000번 읽어도 0이었고, `DR`을 직접 읽으면 7, 14로 늘었습니다.
+- **ADC 클록.** `ADCPRE`가 00이면 PCLK2의 절반, 여기서는 30 MHz입니다. 최대는 36 MHz입니다. PCLK2가 84 MHz라면 절반인 42 MHz는 넘치므로 4로 나눠 21 MHz로 씁니다.
+- **받아 두는 시간.** `SMP0`의 `0b111`은 가장 긴 480 cycle입니다. 먼저 이 값으로 맞는지 보고, 여러 채널을 빨리 읽어야 할 때 줄입니다.
+- **핀.** analog 모드로 두면 디지털 입력과 pull-up, pull-down이 끊깁니다. 이 줄을 빠뜨리면 디지털 입력 회로가 붙은 채로 남고, 앞에서 pull 저항을 켜 둔 핀이라면 그 저항이 분압에 끼어듭니다.
+- **켠 뒤의 기다림.** `ADON` 뒤에는 최대 3 µs를 기다립니다.
+- **4096으로 나누기.** 한 칸이 V_REF+ / 4096이므로 4095가 아닙니다.
+
+`EOC`(End Of Conversion)를 기다리는 반복문에는 제품에서 시간제한을 둡니다. `arm-none-eabi-gcc` 16.2.0으로 경고 없이 빌드되며, 보드에서 돌리지는 않았습니다. QEMU의 F4 보드 모델은 `EOC`를 세우지 않아 이 반복문에서 멈춥니다.
 
 ```bash
 arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2 \
@@ -140,29 +199,143 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2
   -I CMSIS_5/CMSIS/Core/Include -Wall -Wextra -c adc.c
 ```
 
-연속 변환을 DMA로 메모리에 쌓는 코드는 [4-10: 임베디드 DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics)의 "ADC → memory" 절에 있습니다.
+이 코드는 채널 0만 읽습니다. 채널을 바꿔 읽으려면 변환할 채널 번호를 먼저 넣습니다.
+
+```c
+uint16_t adc_read_channel(uint32_t ch) {            // ch = 0..9
+    ADC1->SQR3 = ch;                                // next conversion uses this channel
+    return adc_read();
+}
+```
+
+새 채널의 핀도 analog 모드로 두고 `SMPR2`에 그 채널의 시간을 넣어야 합니다. 위의 초기화는 채널 0만 480 cycle로 정했으므로 나머지는 가장 짧은 3 cycle로 남아 있습니다.
+
+여러 번 읽은 값을 DMA로 메모리에 쌓는 코드는 [4-10](/blog/embedded/modern-recipes/part4-10-dma-basics)에 있습니다.
+
+## 값이 틀릴 때 찾는 순서
+
+| 보이는 것 | 의심할 것 | 확인하는 법 |
+|---|---|---|
+| 채널을 돌리면 틀리고 하나만 읽으면 맞음 | 받아 두는 시간 | 같은 채널을 **연달아 두 번** 읽음. 둘째 값이 더 가까우면 이것 |
+| 옆 채널의 전압을 바꾸면 따라 움직임 | 같음 | 480 cycle로 바꿔 줄어드는지 봄 |
+| 하나만 읽어도 늘 조금 낮고, 천천히 읽으면 나아짐 | 읽는 간격이 짧아 저항이 못 채움 | 간격을 10배로 |
+| 모든 채널이 같은 비율로 틀림 | V_REF+의 실제 전압 | 테스터로 재서 `vref`에 넣음 |
+| 값이 떨림 | 전원과 접지의 잡음 | V_REF+의 커패시터, 접지 배선 |
+| 느린 파도 모양이 보임 | 드물게 읽어 생긴 가짜 신호 | 읽는 횟수를 바꿔 파도의 주기도 바뀌는지 봄 |
+
+첫 줄의 시험은 배터리 채널을 읽는 줄을 한 번 더 쓰면 됩니다. `adc_read_channel(0); code = adc_read_channel(0);`처럼 앞의 값은 버립니다. 두 번 읽고 앞의 것을 버리는 방법은 급할 때의 해결책도 됩니다. 앞에 읽은 전압에서 이어서 채우므로 시간을 두 배쯤 준 것과 비슷합니다. 다만 원인이 저항이라는 것을 알았다면 시간을 늘리는 편이 분명합니다.
 
 ## 자주 보는 함정
 
-> ⚠️ V_REF+ 디커플링 누락
+> ⚠️ V_REF+의 커패시터를 빠뜨림
 
-변환 결과는 기준 전압에 대한 비율이라 V_REF+가 부하에 따라 흔들리지 않아야 합니다(AN2834 4.2.2절). AN2834 4.2.1절 본문은 100/144-pin 패키지에서 V_REF+에 별도 기준 전압을 넣으면 이 핀에 10 nF와 1 µF, 두 커패시터를 달아야 한다고 적고, V_REF+를 2.4 V와 V_DDA 사이에 두라고 합니다. 같은 절의 Figure 20은 V_REF+ 쪽에 1 µF // 100 nF, V_DDA 쪽에 1 µF // 10 nF를 그려서 V_REF+ 값이 본문과 다릅니다.
+결과는 기준 전압에 대한 비율이라 V_REF+가 흔들리면 모든 값이 같이 흔들립니다. ST의 AN2834는 별도의 기준 전압을 넣을 때 이 핀에 10 nF와 1 µF를 함께 달고, 전압은 2.4 V와 V_DDA 사이에 두라고 합니다(4.2.1절). 다른 칩이라면 그 데이터시트의 전원 그림에서 값을 확인합니다.
 
-> ⚠️ 채널을 바꾼 직후의 잔류 전하
+> ⚠️ 아날로그 접지와 디지털 접지를 여러 곳에서 이음
 
-sampling switch가 닫히면 sampling 커패시터에 남은 전하가 입력 핀으로 넘어가 source 저항을 거쳐 방전되고, sampling 시간이 끝날 때 남은 전압이 결과에 더해집니다(AN2834 4.4.2절). 채널을 순환하면 이전 채널 전압이 이 잔류 전하가 됩니다. AN2834 4.4.3절은 이 오차를 1/2 LSB 이내로 묶는 식 T_S ≥ f_ADC × R_in × C_sh × ln(2^(N+1))을 줍니다. [Source impedance와 sampling time](#source-impedance와-sampling-time)의 표는 더 엄격한 DS8626 1/4 LSB 기준입니다. Equation 1의 ln(2^(N+2))를 ln(2^(N+1))로 바꾸면 R_AIN + R_ADC 상한이 14/13배가 됩니다. sampling cycle은 채널마다 따로 정할 수 있으므로(RM0090 13.5절) source 저항이 큰 채널만 표에 맞춰 늘립니다.
+AN2834는 두 접지를 **한 점에서만** 이으라고 권합니다(4.2.13절). 여러 곳에서 이으면 디지털 회로의 전류가 아날로그 접지를 지나갑니다.
 
-> ⚠️ Analog/digital ground를 여러 점에서 연결
+> ⚠️ 비트 수로 ADC를 고름
 
-AN2834 4.2.13절은 analog ground와 digital ground를 star 구조로 한 점에서만 연결하라고 권합니다. 디지털 스위칭 노이즈와 전류 서지가 analog 전원 회로로 들어가는 것을 막기 위해서입니다.
+16비트 ADC로 바꿔도 앞의 0.6 V는 그대로입니다. 받아 둔 전압이 틀렸기 때문입니다. 외장 SAR도 입력 커패시터가 있으므로 데이터시트에서 입력 용량과 받아 두는 시간을 찾습니다.
 
 ## 정리
 
-- 비트 수는 SNR 상한(12 bit에서 74.0 dB)만 정합니다. 부품 비교는 정의가 같은 ENOB끼리 합니다.
-- 여러 채널을 돌릴 때는 채널당 rate로 비교합니다. 숫자는 [SAR vs Sigma-Delta](#sar-vs-sigma-delta)의 비교 표에 있습니다.
-- MCU 내장 SAR는 sampling cycle 수가 허용 source 저항을 정합니다. buffer는 15·28 cycles 행을 살리고, 1.8 V의 3 cycles는 살리지 못합니다.
+- 배터리가 약 3.6 V로 보인 것은 50 kΩ을 통해 C_ADC를 채우기에 15 cycle이 짧았기 때문입니다. 핀 쪽을 10 pF로 보고 계산하면 3.56 V입니다. 144 cycle로 늘리거나(핀 쪽 용량을 모르면 480) 핀에 100 nF를 답니다.
+- 데이터시트의 저항 표에는 핀 쪽 용량이 빠져 있습니다. 저항이 수십 kΩ이면 여유를 둡니다.
+- 채널마다 초당 수만 번 이상이 필요하면 SAR, 수백 번으로 충분하고 작은 차이를 봐야 하면 Σ-Δ를 고릅니다. 배터리 감시는 내장 SAR로 충분합니다.
+- ENOB는 재는 조건이 같을 때만 견줍니다.
 
-다음 편에서는 **DAC 동작 원리**를 다룹니다. ADC의 반대 방향입니다.
+다음 편 [1-08](/blog/embedded/modern-recipes/part1-08-dac-principles)은 반대로 숫자를 전압으로 바꾸는 DAC(Digital-to-Analog Converter)입니다. 거기서도 핀의 전압이 표와 다른 까닭을 찾습니다.
+
+## 계산 코드
+
+```bash
+python3 adc.py sar
+python3 adc.py sd
+python3 adc.py scan
+```
+
+`scan()` 안의 `v`, `r`, 용량을 내 회로의 값으로 바꾸면 필요한 cycle 수가 나옵니다. R_ADC는 1.8 V의 최대값 6 kΩ을 넣었으므로 3.3 V에서는 조금 넉넉한 쪽일 것으로 봅니다. 문서에 값이 없어 확인하지는 못했습니다. 앞 채널은 0 V로 두었습니다. 앞 채널의 전압이 가까울수록 오차는 작아집니다.
+
+<details>
+<summary>adc.py</summary>
+
+```python title="adc.py"
+# adc.py - three small models of an ADC. Everything printed is calculated.
+#   python3 adc.py sar     how a 12-bit SAR finds a voltage
+#   python3 adc.py sd      how a sigma-delta gets a fine value from one bit
+#   python3 adc.py scan    a battery divider read right after another channel
+import math, sys
+
+VREF = 3.3
+LSB = VREF / 4096
+R_ADC, C_ADC, F_ADC = 6e3, 4e-12, 30e6      # switch, sampling capacitor, ADC clock
+
+def sar(v, bits=12):
+    code = 0
+    for i in range(bits):
+        trial = code | 1 << (bits - 1 - i)
+        level = trial * VREF / 2 ** bits
+        keep = v >= level
+        if keep:
+            code = trial
+        if i < 4 or i == bits - 1:
+            print(f"clock {i + 1:2}  try {trial:4} = {level:.4f} V  {'keep' if keep else 'drop'}")
+        elif i == 4:
+            print("...")
+    print(f"code {code} = {code * LSB:.4f} V")
+
+def sigma_delta(v):
+    store, ones = 0.0, 0
+    for n in range(1, 4097):
+        bit = store >= 0                    # the comparator: one bit per clock
+        store += v - (VREF if bit else 0)   # keep what that bit got wrong
+        ones += bit
+        if n in (16, 256, 4096):
+            got = ones / n * VREF
+            print(f"average of {n:4} bits  {got:.4f} V  error {(got - v) * 1000:+.1f} mV")
+
+def on_time(cycles):
+    return (cycles - 0.5) / F_ADC           # same half cycle as Equation 1
+
+def small_pin(v, r_source, c_pin, cycles, steps=20000):
+    """Error when C_ADC starts at 0 V and the pin has only stray capacitance."""
+    pin, cap, dt = v, 0.0, on_time(cycles) / steps
+    a, b, c = dt / (R_ADC * C_ADC), dt / (R_ADC * c_pin), dt / (r_source * c_pin)
+    for _ in range(steps):                  # implicit Euler, two capacitors
+        pin = (pin + c * v + b * cap / (1 + a)) / (1 + b + c - a * b / (1 + a))
+        cap = (cap + a * pin) / (1 + a)
+    return (cap - v) / LSB
+
+def large_pin(v, r_source, c_pin, cycles, period):
+    """Error after many reads when a large capacitor sits at the pin."""
+    fill = 1 - math.exp(-on_time(cycles) / (R_ADC * C_ADC))
+    keep = math.exp(-period / (r_source * c_pin))
+    pin = v
+    for _ in range(int(20 * r_source * c_pin / period) + 1):
+        pin *= 1 - C_ADC / (C_ADC + c_pin)  # C_ADC takes its charge from the pin
+        seen = pin * fill
+        pin = v + (pin - v) * keep          # the source refills it slowly
+    return (seen - v) / LSB
+
+def scan():
+    v, r = 2.1, 50e3                        # 4.2 V battery, 100 k over 100 k
+    print("error in LSB  pin 0.1 pF   pin 10 pF  pin 100 nF")
+    for cycles in (3, 15, 56, 84, 144, 480):
+        print(f"{cycles:3} cycles    {small_pin(v, r, 0.1e-12, cycles):10.1f}  "
+              f"{small_pin(v, r, 10e-12, cycles):10.1f}  "
+              f"{large_pin(v, r, 100e-9, cycles, 1e-3):10.1f}")
+    print("pin 100 nF, 480 cycles, read every")
+    for period, name in ((1e-3, "1 ms"), (100e-6, "100 us"), (20e-6, "20 us")):
+        print(f"{name:>8}      {large_pin(v, r, 100e-9, 480, period):10.1f}")
+
+if __name__ == "__main__":
+    what = sys.argv[1] if len(sys.argv) > 1 else "scan"
+    {"sar": lambda: sar(1.85), "sd": lambda: sigma_delta(1.85), "scan": scan}[what]()
+```
+
+</details>
 
 ## 참고 자료
 
@@ -177,7 +350,7 @@ TI 링크(`/lit/ds/symlink/`)는 항상 최신판을 열고, ST 링크도 판이
 
 ## 관련 항목
 
-- 이전 편: [1-06: I2C 하드웨어 분석](/blog/embedded/modern-recipes/part1-06-i2c-hardware)
-- 다음 편: [1-08: DAC 동작 원리](/blog/embedded/modern-recipes/part1-08-dac-principles)
-- [1-09: PWM 신호 생성 분석](/blog/embedded/modern-recipes/part1-09-pwm-signal)
-- [4-10: 임베디드 DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics) — ADC 연속 변환을 DMA circular mode로 받는 예제
+- [1-08: DAC 동작 원리](/blog/embedded/modern-recipes/part1-08-dac-principles) — 다음 편. 숫자를 전압으로 바꿀 때 생기는 차이
+- [4-10: 임베디드 DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics) — ADC의 값을 CPU 없이 계속 받는 법
+- [ESP32-C3 ADC](/blog/embedded/riscv/esp32-c3-mastering/chapter06-adc-touch) — 같은 배터리 분압을 다른 칩에서 읽고 보정하는 법
+- [1-06: I2C 하드웨어 분석](/blog/embedded/modern-recipes/part1-06-i2c-hardware) — 외장 ADC와 센서를 잇는 버스

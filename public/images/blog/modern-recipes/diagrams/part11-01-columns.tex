@@ -1,0 +1,54 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\small\bfseries, text=inkc, align=center},
+  tile/.style={cls, minimum width=17mm, inner sep=0pt, align=center},
+  mem/.style={abs, minimum width=17mm, inner sep=0pt, align=center},
+  mul/.style={con, minimum width=17mm, inner sep=0pt, align=center}
+]
+% one clock region: CLB, BRAM, DSP, CLB columns
+\foreach \i in {0,...,3} {
+  \node[tile, minimum height=8mm] at (0,{4.6-\i*0.95}) {};
+  \node[tile, minimum height=8mm] at (0,{-0.35-\i*0.95}) {};
+  \node[tile, minimum height=8mm] at (6.9,{4.6-\i*0.95}) {};
+  \node[tile, minimum height=8mm] at (6.9,{-0.35-\i*0.95}) {};
+}
+\foreach \i in {0,1} {
+  \node[mem, minimum height=17.5mm] at (2.3,{4.125-\i*1.9}) {};
+  \node[mem, minimum height=17.5mm] at (2.3,{-0.825-\i*1.9}) {};
+}
+\foreach \i in {0,...,3} {
+  \node[mul, minimum height=8mm] at (4.6,{4.6-\i*0.95}) {};
+  \node[mul, minimum height=8mm] at (4.6,{-0.35-\i*0.95}) {};
+}
+\draw[line width=1.6pt, draw=warnbord] (-1.3,0.7) -- (8.2,0.7);
+\node[small, text=warnbord, anchor=east] at (-1.5,0.7) {클록이 들어와\\[2pt]위아래로 퍼지는 줄};
+\node[head] at (0,5.7) {CLB};
+\node[head] at (2.3,5.7) {BRAM};
+\node[head] at (4.6,5.7) {DSP};
+\node[head] at (6.9,5.7) {CLB};
+\node[small] at (0,-4.0) {한 열에 50개};
+\node[small] at (2.3,-4.0) {10개};
+\node[small] at (4.6,-4.0) {20개};
+\node[small] at (6.9,-4.0) {50개};
+% zoom into one slice
+\node[head] at (12.8,5.7) {CLB 하나 = slice 두 개};
+\foreach \i in {0,...,3} {
+  \node[abs, minimum width=22mm, minimum height=9mm] (l\i) at (11.4,{4.4-\i*1.3}) {6입력 LUT};
+  \node[con, minimum width=16mm, minimum height=9mm] (f\i) at (14.6,{4.4-\i*1.3}) {FF 두 개};
+  \draw[arr] (l\i) -- (f\i);
+}
+\begin{scope}[on background layer]
+\node[draw=inkc, fill=none, rounded corners, fit=(l0)(f3), inner sep=4mm] (sl) {};
+\end{scope}
+\node[small, anchor=north] at (sl.south) {slice 하나. 덧셈용 carry 회로도 들어 있음};
+\draw[dashed, draw=inkc] (7.8,4.6) -- (sl.west |- 0,4.6);
+\end{tikzpicture}
+\end{document}

@@ -244,7 +244,7 @@ $ DEBUGINFOD_URLS=https://debuginfod.debian.net gdb -q -batch -iex "set debuginf
 #5  0x0000aaaab7dd23f4 [PAC] in main (argc=<optimized out>, argv=<optimized out>) at src/sleep.c:141
 ```
 
-`[PAC]`는 오류가 아닙니다. arm64의 포인터 인증 기능이 복귀 주소에 붙인 서명을 GDB가 떼고 보여 준다는 표시입니다. 어느 라이브러리의 디버그 정보가 빠졌는지는 `info sharedlibrary`에서 `(*)`가 붙은 줄로 확인합니다. debuginfod의 서버 목록과 캐시는 [Postmortem Ch 4](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation#debuginfod--네트워크-자동-다운로드)에서 다룹니다.
+`[PAC]`는 오류가 아닙니다. arm64의 포인터 인증 기능이 복귀 주소에 붙인 서명을 GDB가 떼고 보여 준다는 표시입니다. 어느 라이브러리의 디버그 정보가 빠졌는지는 `info sharedlibrary`에서 `(*)`가 붙은 줄로 확인합니다. debuginfod의 서버 지정과 캐시는 [Postmortem Ch 4](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation#debuginfod--네트워크-자동-다운로드)에서 다룹니다.
 
 ## 3. 원인을 좁힌다
 

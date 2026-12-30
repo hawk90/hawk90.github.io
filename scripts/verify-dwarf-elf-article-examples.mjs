@@ -31,10 +31,21 @@ if(chapter==='03'){
 if(chapter==='04'){
  for(const version of [4,5])for(const level of [0,2]){
   const obj='locals'+version+level+'.o';compile('locals.c',obj,['-gdwarf-'+version,'-O'+level]);run('llvm-dwarfdump',['--verify',obj]);
-  const output=run('python3',['locations.py',obj]);assert.match(output,/global LocationExpr/);assert.match(output,/tracked (LocationExpr|list)/);
+  const output=run('python3',['visible.py',obj,'sample']);
+  if(level===0){assert.match(output,/input: (\d+)\/\1 bytes/);assert.match(output,/tracked: (\d+)\/\1 bytes/);}
+  else{assert.ok(article.includes(output.trim())||version===4);assert.match(output,/input: 26\/26 bytes/);assert.match(output,/tracked: 5\/26 bytes\n\s+0x6-0xb \(DW_OP_reg5 \(rdi\)\)/);assert.match(output,version===4?/DW_OP_GNU_entry_value/:/DW_OP_entry_value/);}
  }
- run('llvm-dwarfdump',['--debug-info','--debug-loclists','locals52.o']);
- assert.match(run('python3',['expr-bytes.py']),/typed size=4 type_offset=64/);
+ run('python3',['visible.py','locals52.o','missing'],{fail:/no such function/});
+ compile('ip.c','ip.o',['-gdwarf-5','-O2']);assert.match(run('python3',['visible.py','ip.o','f']),/x: 10\/10 bytes\n\s+0x0-0xa constant\n\s+p: 0\/10 bytes/);
+ const armgcc=(source,out)=>run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-g','-O2','-c',source,'-o',out]);
+ armgcc('locals.c','m4.o');assert.match(run('python3',['visible.py','m4.o','sample']),/DW_OP_breg5 \(r5\): -3; DW_OP_stack_value/);
+ armgcc('piece.c','piece.o');assert.ok(article.includes(run('python3',['visible.py','piece.o','pass']).trim()));
+ // A default_location entry is shown but not counted.
+ run(clang,['--target=x86_64-unknown-linux-gnu','-g','-gdwarf-5','-O2','-S','locals.c','-o','locals.s']);
+ const lines=readFileSync(join(work,'locals.s'),'utf8').split('\n');const last=lines.findLastIndex(l=>l.includes('DW_LLE_offset_pair'));
+ lines.splice(last,3,'\t.byte 5');writeFileSync(join(work,'default.s'),lines.join('\n'));
+ run(clang,['--target=x86_64-unknown-linux-gnu','-c','default.s','-o','default.o']);
+ assert.match(run('python3',['visible.py','default.o','sample']),/tracked: 0\/26 bytes\n\s+0x0-0x0 default: \(DW_OP_reg5/);
 }
 if(chapter==='05'){
  run(clang,['--target=x86_64-unknown-linux-gnu','-c','rules.S','-o','rules.o']);
@@ -42,12 +53,36 @@ if(chapter==='05'){
  assert.match(run('python3',['cfi.py','rules.o']),/undefined and same_value remain distinct/);
 }
 if(chapter==='06'){
- compile('tools.c','full.o',['-gdwarf-5','-O2']);compile('tools.c','split.o',['-gdwarf-5','-O2','-gsplit-dwarf']);
- assert.match(run('llvm-dwarfdump',['--debug-info','split.o']),/DW_UT_skeleton/);
- run('llvm-dwp',['split.dwo','-o','package.dwp']);assert.match(run('llvm-readelf',['-S','package.dwp']),/\.debug_cu_index/);
- run('llvm-objcopy',['--compress-debug-sections=zlib','full.o','compressed.o']);run('llvm-dwarfdump',['--verify','full.o']);run('llvm-dwarfdump',['--verify','compressed.o']);
- const normal=run('python3',['elf-summary.py','full.o']);assert.match(normal,/leaf/);assert.match(normal,/observed_origins=.*leaf/);
- assert.equal(run('python3',['elf-summary.py','compressed.o']),normal);
- run('python3',['-c',"from elftools.elf.elffile import ELFFile; f=open('compressed.o','rb'); e=ELFFile(f); assert e.get_section_by_name('.debug_info')['sh_flags'] & 0x800; assert e.get_section_by_name('.zdebug_info') is None; print('ELF compression flag verified')"]);
+ // Needs arm-none-eabi-gcc with newlib and KERNEL=<FreeRTOS-Kernel V11.2.0 directory>; GDB=<path> adds the debugger checks.
+ assert.ok(process.env.KERNEL,'set KERNEL to a FreeRTOS-Kernel V11.2.0 directory');
+ const builds={none:[],full:['-g'],g3:['-g3'],gz:['-g','-gz=zlib'],split:['-g','-gsplit-dwarf'],line:['-g1']};
+ const elf=name=>readFileSync(join(work,name));
+ for(const[name,flags]of Object.entries(builds)){
+  run('sh',['build.sh',name,...flags]);
+  run('arm-none-eabi-objcopy',['-O','binary','-R','.note.gnu.build-id',`${name}/app.elf`,`${name}/app.bin`]);
+  assert.ok(elf(`${name}/app.bin`).length>20000&&elf(`${name}/app.bin`).equals(elf('none/app.bin')),name+': code changed');
+ }
+ const size=name=>elf(`${name}/app.elf`).length;
+ assert.ok(size('none')<size('line')&&size('line')<size('gz')&&size('gz')<size('split')&&size('split')<size('full')&&size('full')<size('g3'));
+ run('llvm-dwp',['-e','split/app.elf','-o','split/app.elf.dwp']);assert.ok(size('split')+elf('split/app.elf.dwp').length>size('full'));
+ const sizes=run('python3',['func-size.py','full/app.elf']);assert.match(sizes,/532 prvTimerTask/);assert.match(sizes,/138 functions, 15 named through another DIE/);
+ assert.equal(run('python3',['func-size.py','gz/app.elf']),sizes);assert.equal(run('python3',['func-size.py','line/app.elf']),sizes);
+ run('python3',['func-size.py','none/app.elf'],{fail:/no DWARF/});run('python3',['func-size.py','split/app.elf'],{fail:/skeleton units only/});
+ run('llvm-dwarfdump',['--verify','full/app.elf'],{fail:/Call site nested entry/});
+ const id=run('sh',['release.sh','full/app.elf','symbols']).trim();
+ assert.ok(elf(`symbols/.build-id/${id.slice(0,2)}/${id.slice(2)}.debug`).length>100000);
+ run('sh',['release.sh','full/app.elf.stripped','symbols'],{fail:/no \.debug_info/});run('sh',['release.sh','none/app.elf','symbols'],{fail:/no \.debug_info/});
+ const address=(script,out)=>{run('arm-none-eabi-gcc',['-mcpu=cortex-m4','-mthumb','-nostdlib','-e','main','-T',script,'-Wl,--build-id=sha1','vectors.c','-o',out]);return run('arm-none-eabi-readelf',['-SW',out]).match(/\.isr_vector\s+PROGBITS\s+(\w+)/)[1];};
+ assert.equal(address('flash.ld','moved.elf'),'08000024');
+ const vector='  .isr_vector : { KEEP(*(.isr_vector)) } > FLASH\n',note='  .note.gnu.build-id : { KEEP(*(.note.gnu.build-id)) } > FLASH\n';
+ assert.ok(article.includes(vector+note));
+ writeFileSync(join(work,'fixed.ld'),elf('flash.ld').toString().replace(vector,vector+note));assert.equal(address('fixed.ld','fixed.elf'),'08000000');
+ if(process.env.GDB){
+  const gdb=(file,...args)=>run(process.env.GDB,['-q','-nx','-batch',...args,'-ex','ptype struct sample','-ex','echo end\\n',file]);
+  assert.match(gdb('full/app.elf'),/celsius_x10/);assert.match(gdb('gz/app.elf'),/celsius_x10/);assert.match(gdb('line/app.elf'),/No struct type/);
+  assert.match(gdb('full/app.elf.stripped'),/No struct type/);assert.match(gdb('full/app.elf.stripped','-iex',`set debug-file-directory ${join(work,'symbols')}`),/celsius_x10/);
+  run('rm',['split/main.dwo']);assert.match(gdb('split/app.elf'),/celsius_x10/);
+  run('mv',['split/app.elf.dwp','split/other.dwp']);assert.match(gdb('split/app.elf'),/Could not find DWO CU/);
+ }else console.log('SKIPPED debugger checks: GDB is not set');
 }
 console.log(`PASS DWARF ELF chapter ${chapter}`);

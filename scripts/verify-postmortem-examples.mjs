@@ -15,8 +15,6 @@ const names = [
   'chapter05-cxl-device-postmortem.md', 'chapter06-cxl-fabric-postmortem.md',
 ];
 const paths = names.map((name) => `${base}/${name}`);
-// Directory that holds pyelftools 0.32: python3 -m pip install --target DIR pyelftools==0.32
-const pyelftools = process.env.POSTMORTEM_PYELFTOOLS ?? '/private/tmp/adsense-pyelftools-2026-10-22';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'postmortem-examples-'));
 const logs = [];
 const checks = new Map(names.map((_, i) => [String(i + 1).padStart(2, '0'), []]));
@@ -76,33 +74,6 @@ function write(name, value) {
   return path.join(tmp, name);
 }
 
-function makeElfNoteFixture() {
-  const note = Buffer.alloc(24);
-  note.writeUInt32LE(5, 0); // namesz, including NUL
-  note.writeUInt32LE(4, 4); // descsz
-  note.writeUInt32LE(1, 8); // NT_PRSTATUS
-  note.write('CORE\0', 12, 'ascii');
-  note.writeUInt32LE(0x12345678, 20);
-
-  const elf = Buffer.alloc(120 + note.length);
-  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1], 0); // ELF64, little-endian
-  elf.writeUInt16LE(4, 16); // ET_CORE
-  elf.writeUInt16LE(62, 18); // EM_X86_64
-  elf.writeUInt32LE(1, 20); // EV_CURRENT
-  elf.writeBigUInt64LE(64n, 32); // e_phoff
-  elf.writeUInt16LE(64, 52); // e_ehsize
-  elf.writeUInt16LE(56, 54); // e_phentsize
-  elf.writeUInt16LE(1, 56); // e_phnum
-  elf.writeUInt32LE(4, 64); // PT_NOTE
-  elf.writeUInt32LE(0, 68); // p_flags
-  elf.writeBigUInt64LE(120n, 72); // p_offset
-  elf.writeBigUInt64LE(BigInt(note.length), 96); // p_filesz
-  elf.writeBigUInt64LE(BigInt(note.length), 104); // p_memsz
-  elf.writeBigUInt64LE(4n, 112); // p_align
-  note.copy(elf, 120);
-  return elf;
-}
-
 const dispositions = [
   { status: 'remediated', reason: '확인된 API·시그널·설명 오류를 수정했으며, Linux core 생성은 실행하지 않음.' },
   { status: 'remediated', reason: '확인된 시그널 상수 오류를 수정하고 노트 레이아웃 모델을 검증했으며, 실제 커널 core/ABI는 검증하지 않음.' },
@@ -148,7 +119,7 @@ const evidence = [
     validationAndResidualRisk: 'static check and bash -n PASS; user GDB config, auto-load behavior, actual core symbols and outputs remain unverified.',
   },
   {
-    contextAndScope: 'Build-ID matching, debuginfod, minidump, CI, and Python/pyelftools examples, `/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation`.',
+    contextAndScope: 'Build-ID matching, debuginfod, minidump, CI, and Python examples, `/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation`.',
     signalAndRefutation: 'SHA-1 length claim, unconditional core build-id, noninteractive GDB download assumption, CI `|| true` plus `failure()`, Python join TypeError and incomplete ELF parser were incorrect or overbroad.',
     causeAndAlternatives: 'Format lengths, core contents, debugger defaults, Actions status conditions and Python types were conflated. Clarify conditional behavior; require explicit inputs; keep unsupported ABI decoding out of sample.',
     evidence: '[GNU ld build-id docs](https://sourceware.org/binutils/docs/ld/Options.html), [GDB debuginfod settings](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Debuginfod-Settings.html), [elfutils debuginfod](https://sourceware.org/elfutils/Debuginfod.html), [GitHub Actions status functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions), [Sanitizer common flags](https://github.com/google/sanitizers/wiki/SanitizerCommonFlags).',
@@ -216,7 +187,7 @@ try {
   expect(result.status === 0, `ELF layout model assertions failed: ${result.output}`);
   record('02', 'named C layout arithmetic model compile/run and SIZE_MAX overflow rejection passed; this is not a kernel ABI test');
 
-  for (const [chapter, title] of [['03', 'gdb-core-batch.sh'], ['04', 'postmortem.sh']]) {
+  for (const [chapter, title] of [['03', 'gdb-core-batch.sh'], ['04', 'postmortem.sh'], ['04', 'check-core.sh']]) {
     const markdown = docs[Number(chapter) - 1];
     const source = code(markdown, 'bash', title);
     const script = write(`${title}.bash`, source);
@@ -225,7 +196,7 @@ try {
     record(chapter, `named ${title} extracted from article and bash -n passed`);
   }
 
-  for (const [chapter, title] of [['04', 'analyze.py'], ['04', 'core-notes.py'], ['05', 'drgn-cxl-region.py'], ['05', 'drgn-cxl-nodes.py'], ...['addr.py', 'where.py', 'naive.py', 'clock.py', 'records.py', 'fabric_pm.py', 'kvd.py'].map((title) => ['06', title])]) {
+  for (const [chapter, title] of [['04', 'analyze.py'], ['05', 'drgn-cxl-region.py'], ['05', 'drgn-cxl-nodes.py'], ...['addr.py', 'where.py', 'naive.py', 'clock.py', 'records.py', 'fabric_pm.py', 'kvd.py'].map((title) => ['06', title])]) {
     const markdown = docs[Number(chapter) - 1];
     const source = code(markdown, 'python', title);
     const script = write(`${title.replaceAll('/', '-')}` , source);
@@ -234,14 +205,21 @@ try {
     record(chapter, `named ${title} extracted and Python syntax-compiled (no GDB/drgn execution)`);
   }
 
-  const notes = write('core-notes.py', code(ch4, 'python', 'core-notes.py'));
-  fs.writeFileSync(path.join(tmp, 'synthetic-core.elf'), makeElfNoteFixture());
-  result = run('python3', [notes, path.join(tmp, 'synthetic-core.elf')], {
-    cwd: root,
-    env: { ...process.env, PYTHONPATH: pyelftools },
-  });
-  expect(result.status === 0 && result.output.includes('NT_PRSTATUS') && result.output.includes('description-bytes= 4'), `synthetic PT_NOTE parse failed: ${result.output}`);
-  record('04', 'named pyelftools example parsed a synthetic ELF64 PT_NOTE fixture with pyelftools 0.32; not a Linux core test');
+  // check-core.sh runs with stub tools that print the outputs shown in chapter 2.
+  const stubs = path.join(tmp, 'stubs');
+  fs.mkdirSync(stubs);
+  const moduleList = ch2.split('$ eu-unstrip -n --core core\n')[1].split('$ readelf')[0];
+  const goodId = ch2.match(/Build ID: ([0-9a-f]{40})/)[1];
+  fs.writeFileSync(path.join(stubs, 'modules'), moduleList);
+  fs.writeFileSync(path.join(stubs, 'eu-unstrip'), `#!/bin/sh\ncat '${path.join(stubs, 'modules')}'\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(stubs, 'readelf'), `#!/bin/sh\ncase $2 in none) ;; other) echo "    Build ID: 84485053";; *) echo "    Build ID: ${goodId}";; esac\n`, { mode: 0o755 });
+  const check = write('check-core.sh', code(ch4, 'bash', 'check-core.sh'));
+  const stubEnv = { env: { ...process.env, PATH: `${stubs}:${process.env.PATH}` } };
+  for (const [exe, status, message] of [['server', 0, ''], ['other', 3, 'is not in'], ['none', 3, 'no build-id']]) {
+    result = run('bash', [check, exe, 'core'], stubEnv);
+    expect(result.status === status && result.output.includes(message), `check-core.sh ${exe}: ${result.status} ${result.output}`);
+  }
+  record('04', 'check-core.sh accepts the matching build-id and rejects another one and a missing one (stub readelf/eu-unstrip output from chapter 2)');
 
   const dumpable = code(ch1, 'c', 'nodump.c');
   expect(dumpable.includes('PR_SET_DUMPABLE, 0') && dumpable.includes('PR_GET_DUMPABLE'), 'dumpable example must clear and read the flag');
@@ -348,7 +326,6 @@ try {
     'Postmortem debugging article example verification',
     'date: 2026-10-22',
     `compiler: ${compiler}`,
-    `pyelftools: 0.32 (PYTHONPATH=${pyelftools})`,
     'NOT RUN: Linux core generation, GDB, coredumpctl, systemd, debuginfod server, CI runner, Breakpad/crashpad runtime, CXL hardware/fabric, CXL vmcore/drgn runtime.',
     `PUBLISH GATE: blocking checks PASS; upstream cited-symbol audit ${upstreamNote}.`,
     'INLINE MATH: PASS for all six chapters.',

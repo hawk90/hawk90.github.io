@@ -2,7 +2,7 @@
 title: "C++ ABI 호환성 — Itanium ABI·name mangling·vtable 레이아웃"
 slug: "embedded/embedded-cpp/part1-05-abi-compatibility"
 date: 2026-04-28T09:05:00
-description: "C와 C++가 한 바이너리에서 살아남는 법 — name mangling, extern \"C\", calling convention, struct layout."
+description: "C로 된 모터 라이브러리를 C++에서 부르자 처음에는 링크가 실패하고, 고친 뒤에는 500 ms가 47105 ms로 전달됐습니다. 이름, 호출 규약, 구조체 배치 가운데 링커가 잡아 주는 것과 놓치는 것을 나누고, 놓치는 것은 빌드에서 멈추게 합니다."
 series: "Embedded C++ for Real Systems"
 seriesOrder: 5
 tags: [cpp, c, embedded, abi, name-mangling, extern-c, calling-convention]
@@ -12,297 +12,263 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **C/C++ 경계는 이름, 호출 규약, 데이터 배치와 수명 계약을 함께 맞춥니다.** `extern "C"`는 언어 linkage를 지정하며, 메모리 할당·해제와 실패 전달 방식까지 해결하지는 않습니다.
+> **링크가 됐다고 C와 C++가 서로를 바르게 읽는 것은 아닙니다.** 링커는 이름을 맞추고 일부 옵션만 비교합니다. 구조체의 크기와 필드 위치는 두 언어가 함께 읽는 헤더에 `static_assert`로 적어 둡니다.
 
 ## 어떤 문제를 푸는가
 
-C++로 쓰는 임베디드 프로젝트에도 C가 섞입니다. 벤더가 제공하는 HAL(STM32Cube HAL 등)은 C이고 애플리케이션은 C++인 경우입니다. 또는 legacy C 코드베이스에 C++ 신규 모듈을 얹기도 합니다.
+모터 드라이버 회사가 C 라이브러리를 줬습니다. 설정을 구조체에 담아 함수 하나를 부르면 됩니다.
 
-이 통신 경계에서 세 가지 ABI 문제가 발생합니다.
+```c title="motor.h"
+#ifndef MOTOR_H
+#define MOTOR_H
+#include <stdint.h>
 
-1. **Name mangling**: C++는 함수 이름에 타입 정보를 더합니다. C는 함수 이름 그대로 씁니다.
-2. **Calling convention**: 인자 전달, 반환값, stack 정리 규칙을 결정합니다.
-3. **Struct layout**: 패딩, 정렬, virtual table 포함 여부를 결정합니다.
+typedef struct {
+    uint8_t  channel;
+    uint16_t ramp_ms;
+    uint32_t max_rpm;
+} MotorConfig;
 
-링커는 이 셋을 모두 검사하지 않습니다. 이름이 맞아 링크가 성공해도 구조체 packing이나 수명·소유권 계약이 다르면 실행은 잘못될 수 있습니다.
+void motor_start(const MotorConfig *config);
 
-## Name Mangling — 왜 필요한가
-
-C는 함수 이름이 unique하다고 가정합니다. 오버로드도 없고 namespace도 없습니다.
-
-```c
-// C: 두 함수 이름 같으면 컴파일 에러
-int add(int, int);
-int add(double, double);   // 에러: 재정의
+#endif
 ```
 
-C++는 같은 이름의 함수가 여러 개 가능합니다(overload). 링커가 구분하려면 고유한 심볼 이름이 필요합니다.
+우리 펌웨어는 C++입니다. 같은 파일에서 무선 프레임도 쓰므로 헤더 두 개를 포함하고, 채널 1을 500 ms에 걸쳐 3000 rpm까지 올리라고 부릅니다.
 
-```cpp
-// C++: 오버로드 가능
-int add(int, int);
-double add(double, double);
-template<typename T> T add(T, T);
+```cpp title="main.cpp"
+#include "radio_frame.h"
+#include "motor.h"
+
+static const MotorConfig config{1, 500, 3000};
+
+int main() { motor_start(&config); }
 ```
 
-컴파일러가 함수 시그니처 정보를 심볼 이름에 인코딩합니다. 이것이 name mangling입니다(이 글의 ELF 예시는 Itanium C++ ABI 계열입니다). MSVC ABI 등 다른 대상까지 같은 이름이나 vtable 배치를 보장하지 않습니다.
+두 번 어긋납니다. 처음에는 링크가 실패합니다. 고치고 나면 링크도 되고 경고도 없는데, 라이브러리가 받은 값이 이렇습니다.
 
 ```text
-# 원래 이름                         # mangled
-int add(int, int)                    _Z3addii
-double add(double, double)           _Z3adddd
-namespace foo { int bar(int); }      _ZN3foo3barEi
-class C { void m(int); }             _ZN1C1mEi
+ch 1, ramp 47105 ms, max 11 rpm
 ```
 
-오른쪽 열은 네 함수를 정의해 arm-none-eabi-g++ 16.2.0으로 컴파일한 오브젝트의 `arm-none-eabi-nm` 출력 그대로입니다. 같은 파일의 `extern "C" int add_c(int, int)`는 `add_c`로 나왔습니다. `nm`에서 보이는 길고 이상한 이름이 이것이고, `nm --demangle`로 원래 이름을 복원합니다.
+두 문제 모두 ABI가 어긋나서 생깁니다. ABI(Application Binary Interface)는 따로 컴파일한 파일들이 기계어 수준에서 지키는 약속입니다. 여기서는 세 가지를 봅니다.
 
-## C에서 C++ 함수를 부르려면
+| 약속 | 어긋나면 |
+| --- | --- |
+| 함수의 이름을 오브젝트 파일에 어떻게 적는가 | 링크 오류 |
+| 인자와 반환값을 어느 레지스터로 주고받는가 | 링크 오류가 나거나, 조용히 틀린 값 |
+| 구조체의 필드가 몇 번째 바이트에 있는가 | 조용히 틀린 값 |
 
-C 컴파일러는 mangling을 모릅니다. C++ 함수를 그냥 선언하면 링크 실패가 납니다.
+보드가 없어도 PC에서 그대로 재현됩니다. 이 글의 `motor.c`는 받은 값을 화면에 찍기만 하는 대역입니다.
 
-```c
-// fail.c
-extern int add(int, int);   // C는 mangled name 모름
+```c title="motor.c"
+#include <stdio.h>
+#include "motor.h"
 
-int main() {
-    return add(1, 2);   // link error: undefined reference
+void motor_start(const MotorConfig *config) {
+    printf("ch %u, ramp %u ms, max %lu rpm\n", (unsigned)config->channel,
+           (unsigned)config->ramp_ms, (unsigned long)config->max_rpm);
 }
 ```
 
-```cpp
-// lib.cpp
-int add(int a, int b) { return a + b; }   // mangled as _Z3addii
+## 첫 번째: 이름이 달라 링크가 실패한다
+
+C 파일은 C 컴파일러로, C++ 파일은 C++ 컴파일러로 만들어 링크합니다. `motor.h`에 빠진 것이 있어 여기서 멈춥니다. `radio_frame.h`는 뒤에서 봅니다.
+
+```bash
+arm-none-eabi-gcc -std=c11   -mcpu=cortex-m4 -mthumb -Wall -Wextra -c motor.c  -o motor.o
+arm-none-eabi-g++ -std=c++17 -mcpu=cortex-m4 -mthumb -Wall -Wextra -c main.cpp -o main.o
+arm-none-eabi-g++ -mcpu=cortex-m4 -mthumb --specs=nano.specs --specs=nosys.specs main.o motor.o
 ```
 
-해결책은 C++ 측에서 `extern "C"`로 mangling을 비활성화하는 것입니다.
-
-```cpp
-// lib.cpp
-extern "C" int add(int a, int b) { return a + b; }
-//        ^^^^^^^^^^ C linkage — no mangling
+```text
+main.cpp:(.text+0x6): undefined reference to `motor_start(MotorConfig const*)'
 ```
 
-이제 C가 `add`라는 이름으로 찾을 수 있습니다.
+`motor.c`에 분명히 있는 함수가 없다고 합니다. 두 오브젝트가 적어 둔 이름을 보면 이유가 나옵니다. `U`는 다른 파일에서 찾아야 하는 이름, `T`는 이 파일에 있는 함수입니다.
 
-## `extern "C"`가 하는 일
-
-`extern "C"`는 이름과 함수 타입에 C language linkage를 지정합니다. 심볼 표기와 호출 규약의 구체적인 효과는 대상 구현의 C ABI가 정합니다. 같은 `abi_add`가 ARM ELF에서는 `abi_add`이지만, macOS의 Mach-O에서는 C 심볼에 선행 밑줄이 붙어 링커가 `_abi_add`를 찾습니다(아래 [재현](#재현--cc-링크와-심볼-경계) 절의 링크 에러). `extern "C"`는 ARM의 hard/soft-float 옵션이나 구조체 packing 불일치를 맞춰 주지 않습니다.
-
-`extern "C"`로 감쌀 수 있는 것은 다음과 같습니다.
-
-- 함수 선언 또는 정의
-- 변수 선언
-
-감쌀 수 없는 것은 다음과 같습니다.
-
-- 클래스 정의를 블록 안에 놓을 수는 있지만 멤버 함수와 멤버 이름의 C++ linkage는 바뀌지 않습니다
-- 템플릿(C에 없습니다)
-- 오버로드(`extern "C"`는 한 이름만 허용합니다)
-
-```cpp
-// 한 함수
-extern "C" int add(int, int);
-
-// 여러 함수 — 블록
-extern "C" {
-    int add(int, int);
-    int sub(int, int);
-    void* alloc(size_t);
-}
+```text
+$ arm-none-eabi-nm motor.o | grep motor
+00000000 T motor_start
+$ arm-none-eabi-nm main.o | grep motor
+         U _Z11motor_startPK11MotorConfig
 ```
 
-## 헤더 분리 패턴 — C/C++ 양쪽에서 사용
+### C++는 이름에 인자의 타입을 넣는다
 
-C 헤더를 C와 C++ 양쪽에서 inclusion 가능하게 만드는 표준 패턴입니다.
+C++에는 이름이 같고 인자가 다른 함수가 여럿 있을 수 있습니다. 링커가 이들을 구분하도록 컴파일러가 인자의 타입까지 이름에 적는데, 이것을 맹글링(mangling)이라고 합니다. C에는 그런 함수가 없으므로 이름을 그대로 씁니다.
 
-```c
-// driver.h — C와 C++ 양쪽 사용
+| 소스 | 오브젝트 파일의 이름 |
+| --- | --- |
+| `int add(int, int)` | `_Z3addii` |
+| `double add(double, double)` | `_Z3adddd` |
+| `namespace motor { int start(int); }` | `_ZN5motor5startEi` |
+| `int Counter::add(int)` | `_ZN7Counter3addEi` |
+| `extern "C" int add_c(int, int)` | `add_c` |
 
-#ifndef DRIVER_H
-#define DRIVER_H
+이 규칙은 [Itanium C++ ABI](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling)에 적혀 있고, GCC와 Clang이 ARM용으로도 씁니다. 이름은 옛 Intel CPU에서 왔을 뿐 그 CPU 전용은 아닙니다. 반환 타입은 보통 함수의 이름에 들어가지 않습니다. `nm -C`를 쓰면 원래 모양으로 풀어 줍니다.
 
-#include <stddef.h>
+### `extern "C"`로 C의 이름을 쓴다
+
+C++ 컴파일러에게 "이 함수는 C의 약속을 따른다"고 알려 주면 됩니다. C 컴파일러는 `extern "C"`라는 문법을 모르므로 C++일 때만 보이게 감쌉니다. `__cplusplus`는 C++ 컴파일러만 정의하는 매크로입니다.
+
+```c title="motor.h"
+#ifndef MOTOR_H
+#define MOTOR_H
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct {
-    int fd;
-    int flags;
-} Driver;
+    uint8_t  channel;
+    uint16_t ramp_ms;
+    uint32_t max_rpm;
+} MotorConfig;
 
-void driver_init(Driver* d);
-int  driver_read(Driver* d, void* buf, size_t n);
-void driver_close(Driver* d);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif // DRIVER_H
-```
-
-`__cplusplus`는 C++ 컴파일러만 정의하는 매크로입니다. C 컴파일러는 정의하지 않습니다.
-
-C로 컴파일하면 `extern "C" {`/`}` 블록이 사라지고, C++로 컴파일하면 활성화됩니다. 같은 헤더로 양쪽 모두 처리할 수 있습니다.
-
-STMicroelectronics의 `stm32f4xx_hal.h`도 24번째 줄에서 이 블록을 열고 291번째 줄에서 닫습니다(GitHub `stm32f4xx-hal-driver` master).
-
-## C++ 클래스를 C에 노출 — Opaque Pointer 패턴
-
-C는 class를 모릅니다. C++ 객체를 C에서 다루려면 opaque pointer로 감싸 C 인터페이스만 노출합니다.
-
-```c title="logger.h"
-// logger.h — C/C++ 양쪽
-#ifndef EMBEDDED_LOGGER_H
-#define EMBEDDED_LOGGER_H
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-typedef struct Logger Logger;   // forward declaration, 내용은 모름
-
-Logger* logger_create(int level);
-void    logger_destroy(Logger* l);
-void    logger_log(Logger* l, const char* msg);
+void motor_start(const MotorConfig *config);
 
 #ifdef __cplusplus
 }
 #endif
-#endif // EMBEDDED_LOGGER_H
+
+#endif
 ```
 
-```cpp title="logger.cpp"
-// logger.cpp — C++ 구현
-#include "logger.h"
-#include <new>
-class LoggerImpl {
-public:
-    LoggerImpl(int level) noexcept : level_(level) {}
-    void log(const char* msg) noexcept { /* */ }
-private:
-    int level_;
-};
+C와 C++가 함께 읽는 헤더는 모두 이 모양으로 씁니다. ST의 HAL 헤더도 같습니다([stm32f4xx_hal.h v1.8.3](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.3/Inc/stm32f4xx_hal.h)). 고칠 수 없는 헤더라면 포함하는 줄을 감쌉니다. 그 방법은 뒤의 `motor_abi.h`에 나옵니다.
 
-extern "C" {
+`extern "C"` 안에서 쓸 수 없는 것도 있습니다. 이름만 같고 인자가 다른 함수 두 개를 두면 `conflicting declaration of C function`, 템플릿을 두면 `template with C linkage` 오류가 납니다. 둘 다 이름 하나로는 구분할 수 없기 때문입니다. 네임스페이스 안에 두는 것은 되지만 이름에는 남지 않습니다. `namespace motor { extern "C" int stop(); }`의 이름은 그냥 `stop`이라, 다른 네임스페이스의 `extern "C" stop`과 같은 함수가 됩니다.
 
-Logger* logger_create(int level) {
-    return reinterpret_cast<Logger*>(new (std::nothrow) LoggerImpl(level));
-}
+반대로 C에서 C++ 함수를 부를 때도 같은 헤더 모양을 씁니다. 함수를 정의하는 `.cpp`가 그 헤더를 포함하면 정의에도 C의 이름이 붙습니다.
 
-void logger_destroy(Logger* l) {
-    delete reinterpret_cast<LoggerImpl*>(l);
-}
+## 두 번째: 링크는 되는데 값이 다르다
 
-void logger_log(Logger* l, const char* msg) {
-    if (l && msg) reinterpret_cast<LoggerImpl*>(l)->log(msg);
-}
-
-}   // extern "C"
-```
-
-C에서의 사용은 다음과 같습니다.
-
-```c title="app.c"
-// app.c
-#include "logger.h"
-
-void run() {
-    Logger* l = logger_create(2);
-    logger_log(l, "hello");
-    logger_destroy(l);
-}
-```
-
-C 코드는 Logger의 내부를 모릅니다. 불투명한 핸들만 다룹니다. C++ 구현은 핸들 계약을 지키며 바꿀 수 있습니다. 위 생성자는 실패 시 null을 반환하고, 이 예시의 생성자와 log 본문은 예외를 던지지 않습니다. 실제 구현이 예외를 던진다면 wrapper에서 잡아 오류 코드로 바꿔야 합니다. create로 만든 핸들은 같은 모듈의 destroy로 한 번만 해제합니다.
-
-## C 콜백을 C++가 받기
-
-C 라이브러리의 콜백 선언도 함수 타입과 언어 linkage를 맞춰야 합니다. 아래 typedef가 실제 C 헤더에서 `extern "C"` 안에 선언된 상황을 가정합니다.
-
-```c
-// C 라이브러리
-typedef void (*callback_t)(int event);
-void register_callback(callback_t cb);
-```
-
-C++ 멤버 함수는 암묵의 `this`를 받으므로 C 함수 포인터로 사용할 수 없습니다. static이나 free function만 가능합니다.
-
-```cpp
-// 해결 1: free function + 글로벌 객체
-EventHandler* g_handler = nullptr;
-
-extern "C" void on_event(int event) {
-    if (g_handler) g_handler->handle(event);
-}
-
-void setup() {
-    static EventHandler handler;
-    g_handler = &handler;
-    register_callback(&on_event);
-}
-```
-
-```cpp
-// 표준상 C linkage 함수 타입과 다름: static 멤버 + this 캐시
-class EventHandler {
-public:
-    static EventHandler* instance;
-
-    void handle(int event) { /* */ }
-
-    static void trampoline(int event) {
-        instance->handle(event);
-    }
-};
-
-EventHandler* EventHandler::instance = nullptr;
-
-void setup() {
-    static EventHandler h;
-    EventHandler::instance = &h;
-    register_callback(&EventHandler::trampoline);
-}
-```
-
-```cpp
-// 표준상 C linkage 함수 타입과 다름: capture 없는 lambda
-register_callback([](int event) {
-    // capture 없는 lambda는 함수 포인터로 변환 가능합니다
-});
-```
-
-static 멤버와 capture 없는 lambda의 변환 결과는 C++ linkage 함수입니다. 표준은 "언어 linkage가 다른 두 함수 타입은 다른 점이 없어도 서로 다른 타입"이라고 정합니다([dcl.link]/1). 그런데 `callback_t`를 `extern "C"` 블록 안에 선언한 헤더로 두 호출을 컴파일하면 g++-16과 Clang 23.1.5 모두 `-Wall -Wextra -pedantic`에서 경고 없이 받아들입니다. 두 컴파일러가 이 타입 구분을 구현하지 않기 때문입니다. 이식 가능한 경계에는 첫 예처럼 명시적인 `extern "C"` free function을 둡니다. capture 있는 lambda는 일반 함수 포인터로 변환할 수 없습니다. 그런 경우에는 `user_data` 포인터 인자가 있는 C API를 쓰거나 trampoline 패턴을 사용합니다.
-
-등록된 callback의 대상은 마지막 호출이 끝날 때까지 살아 있어야 합니다. 위 static 대상은 종료 시점을 제외하면 수명이 유지되지만, instance를 바꾸거나 대상을 해제하는 구현에는 등록 해제와 실행 중 호출의 종료를 기다리는 절차가 필요합니다. 포인터를 null로 바꾸는 것만으로 이미 진입한 호출과의 race가 해결되지는 않습니다.
-
-## Calling Convention — ARM 예시
-
-함수 호출 시 인자가 어디로 전달되는지, 반환값이 어디로 가는지, 어느 레지스터를 보존하는지를 정한 규약입니다.
-
-ARM AAPCS(ARM Architecture Procedure Call Standard)의 규칙은 다음과 같습니다.
-
-- r0-r3: 기본 규약의 argument word 전달에 사용합니다. 64-bit 값·정렬·복합 인자·숨은 반환 포인터 때문에 첫 네 인자와 단순 일대일 대응하지는 않습니다.
-- r0-r1: 반환값(64-bit는 r0-r1, 작으면 r0)
-- r4-r8, r10-r11과 sp: callee-saved. r9의 역할과 보존 의무는 플랫폼 변형을 확인합니다
-- r12(ip): scratch
-- r13(sp): stack pointer
-- r14(lr): link register(반환 주소)
-- r15(pc): program counter
-
-FPU 존재와 인자 전달 규약은 별개입니다. `-mfloat-abi=hard`의 AAPCS-VFP에서는 적격 float 인자를 VFP 인자 레지스터로 전달하며, `soft`/`softfp`는 기본 규약을 사용합니다. 가변 인자 함수 등에는 예외가 있으므로 서로 다른 float ABI 오브젝트를 섞지 않습니다.
-
-`int add(int a, int b)`를 arm-none-eabi-g++ 16.2.0(`-mcpu=cortex-m4 -mthumb -Os`)으로 컴파일한 결과입니다.
+이제 링크가 됩니다. PC용으로 만들어 실행하면 처음에 본 값이 나옵니다. GCC는 `-Wall -Wextra`에서도 조용하고, 두 오브젝트의 이름은 똑같습니다.
 
 ```text
-00000000 <_Z3addii>:
-   0:	add	r0, r1
-   2:	bx	lr
+$ gcc-16 -std=c11 -Wall -Wextra -c motor.c -o motor.o
+$ g++-16 -std=c++17 -Wall -Wextra main.cpp motor.o -o app && ./app
+ch 1, ramp 47105 ms, max 11 rpm
 ```
 
-아래처럼 int를 반환하는 단순 비정적 멤버 함수는 this를 r0, int 인자를 r1에 받습니다. 복합 반환값의 숨은 인자와 가변 인자·VFP 규약은 별도로 확인합니다.
+원인은 `main.cpp`가 먼저 포함한 헤더에 있습니다.
+
+```cpp title="radio_frame.h"
+#ifndef RADIO_FRAME_H
+#define RADIO_FRAME_H
+#include <stdint.h>
+
+#pragma pack(push, 1)
+struct RadioFrame {
+    uint8_t  sync;
+    uint16_t length;
+    uint32_t crc;
+};
+
+#endif
+```
+
+`#pragma pack(push, 1)`은 "지금부터 필드 사이를 띄우지 말라"는 뜻입니다. 되돌리는 `#pragma pack(pop)`이 빠졌습니다. 헤더를 포함하면 그 내용이 그대로 이어지므로, 바로 다음에 읽은 `motor.h`의 `MotorConfig`도 띄우지 않은 구조체가 됩니다. `motor.c`는 이 헤더를 모르니 평소대로 `channel` 뒤에 한 바이트를 띄웁니다. 이렇게 비워 둔 바이트를 패딩(padding)이라고 하고, 띄우는 규칙은 [뒤에서](#padding과-alignment) 봅니다.
+
+![C++는 channel, ramp_ms, max_rpm을 오프셋 0, 1, 3에 붙여 쓰고 C는 0, 2, 4에서 읽어, 같은 바이트가 ramp 47105와 max 11로 읽히는 그림](/images/blog/embedded-cpp/diagrams/part1-05-layout.svg)
+
+메모리에 있는 바이트는 그대로인데 읽는 자리가 한 칸씩 다릅니다. C는 마지막 필드를 읽으면서 구조체 밖의 바이트까지 하나 읽었습니다. 여기서는 그 값이 0이라 11이 나왔지만, 다른 값이면 훨씬 큰 rpm이 됩니다.
+
+`main.cpp`에서 두 `#include`의 순서를 바꾸면 값이 맞게 나옵니다. 그래서 헤더를 정리하다 생기거나 사라지는 버그가 됩니다. Clang은 이 실수를 알려 줍니다. 제품을 GCC로 만들더라도 PC에서 Clang으로 한 번 컴파일해 볼 이유가 됩니다.
+
+```text
+warning: the current #pragma pack alignment value is modified in the included file [-Wpragma-pack]
+warning: unterminated '#pragma pack (push, ...)' at end of file [-Wpragma-pack]
+```
+
+### 공유 구조체를 검사하는 패턴
+
+컴파일러의 경고에 기대지 않으려면 두 언어가 합의한 배치를 헤더에 적습니다. 벤더의 헤더는 고치지 않고, 우리 헤더 하나로 감쌉니다.
+
+```c title="motor_abi.h"
+#ifndef MOTOR_ABI_H
+#define MOTOR_ABI_H
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+#include "motor.h"
+#ifdef __cplusplus
+}
+#endif
+
+static_assert(sizeof(MotorConfig) == 8, "MotorConfig: size");
+static_assert(offsetof(MotorConfig, ramp_ms) == 2, "MotorConfig: ramp_ms moved");
+static_assert(offsetof(MotorConfig, max_rpm) == 4, "MotorConfig: max_rpm moved");
+
+#endif
+```
+
+`offsetof`는 필드가 몇 번째 바이트에서 시작하는지 알려 줍니다. C11에서는 `<assert.h>`를 포함하면 `static_assert`를 C++와 같은 이름으로 쓸 수 있습니다. 표준 헤더를 `extern "C"` 앞에 두는 이유도 있습니다. 벤더 헤더가 다시 포함하더라도 이미 읽은 뒤라 블록 안으로 들어오지 않습니다.
+
+이 헤더를 **양쪽에서** 읽어야 검사가 됩니다. C++에서는 `motor.h` 대신 이것을 포함하고, C 쪽에는 한 줄짜리 파일을 하나 둡니다.
+
+```c title="motor_abi.c"
+#include "motor_abi.h"   // built with the same options as motor.c
+```
+
+`main.cpp`의 `motor.h`를 `motor_abi.h`로 바꾸자 C 파일은 통과하고 C++ 파일에서 멈춥니다. 첫 오류만 옮겼습니다. 어느 쪽이 어긋났는지도 나옵니다.
+
+```text
+motor_abi.h:15:35: error: static assertion failed: MotorConfig: size
+   15 | static_assert(sizeof(MotorConfig) == 8, "MotorConfig: size");
+      |               ~~~~~~~~~~~~~~~~~~~~^~~~
+motor_abi.h:15:35: note: the comparison reduces to '(7 == 8)'
+```
+
+`radio_frame.h`의 구조체 뒤에 `#pragma pack(pop)`을 넣으면 두 파일 모두 빌드되고 `ch 1, ramp 500 ms, max 3000 rpm`이 나옵니다.
+
+벤더가 소스 없이 `.a` 파일만 줬다면 `motor_abi.c`는 우리 컴파일러의 C 쪽만 확인합니다. 그 라이브러리를 만든 옵션은 문서나 벤더에게 확인하고, 쓰기 전에 값을 되돌려 주는 함수로 한 번 대조합니다. 이 검사는 바이트 순서나 값의 단위도 봐 주지 않습니다.
+
+### `virtual`이 있는 구조체는 넘기지 않는다
+
+C++에서 `virtual` 함수를 하나 넣으면 필드의 자리가 밀립니다. GCC에 `-fdump-lang-class`를 주면 배치를 볼 수 있습니다.
+
+```cpp
+struct Drawable {
+    int x, y;
+    virtual void draw();
+};
+```
+
+```text
+Vtable for Drawable
+Drawable::_ZTV8Drawable: 3 entries
+0     (int (*)(...))0
+4     (int (*)(...))(& _ZTI8Drawable)
+8     (int (*)(...))Drawable::draw
+
+Class Drawable
+   size=12 align=4
+```
+
+`Vtable for Drawable` 아래의 세 줄은 표의 칸입니다. 앞의 두 칸은 여러 클래스를 상속할 때 객체의 시작을 찾는 값과 타입 정보의 주소이고, 셋째 칸이 `draw()`의 주소입니다([Part 1-04](/blog/embedded/embedded-cpp/part1-04-code-size-analysis#워크플로-4--vtable-크기-추적)). 객체 쪽도 달라집니다. `int` 두 개는 8바이트인데 Cortex-M4에서 12바이트가 됐습니다. 맨 앞에 숨은 포인터 vptr이 들어가기 때문입니다. vptr은 이 타입의 가상 함수 주소를 모은 표(vtable)를 가리킵니다. C가 이 메모리를 `x`, `y`만 있는 구조체로 읽으면 `x` 자리에서 vptr을 읽습니다.
+
+C와 나누는 구조체에는 `virtual`을 쓰지 않습니다. C++ 파일에서 `static_assert(std::is_standard_layout_v<Drawable>);`을 적어 두면 `virtual`이 들어온 순간 빌드가 멈춥니다. [표준 배치](https://timsong-cpp.github.io/cppwp/n4659/class#7) 타입인지 묻는 검사입니다. 이것은 "C에도 있을 수 있는 모양인가"를 볼 뿐이라, `pack`으로 어긋난 구조체도 통과합니다. 크기와 오프셋 검사를 대신하지 못합니다.
+
+## 세 번째: 인자가 오가는 레지스터
+
+함수를 부르는 쪽과 불리는 쪽은 인자를 어디에 둘지도 약속합니다. 이것이 호출 규약(calling convention)입니다. 32비트 ARM의 규약은 [AAPCS32](https://github.com/ARM-software/abi-aa/blob/2024Q3/aapcs32/aapcs32.rst)에 있고, 정수와 포인터는 이렇게 다닙니다.
+
+| 레지스터 | 역할 |
+| --- | --- |
+| `r0`~`r3` | 앞쪽 인자. 넘치는 인자는 스택에 둠 |
+| `r0`, `r1` | 반환값. 32비트까지는 `r0` 하나, 64비트는 둘 다 |
+| `r4`~`r8`, `r10`, `r11`, `sp` | 불린 함수가 원래 값으로 돌려놓아야 함 |
+| `r9` | 플랫폼이 정함 |
+| `r12` | 자유롭게 써도 됨 |
+| `lr` | 돌아갈 주소 |
+
+C와 C++ 컴파일러는 같은 규약을 쓰므로 보통 신경 쓸 일이 없습니다. 멤버 함수도 마찬가지인데, 인자가 하나 숨어 있을 뿐입니다.
 
 ```cpp
 class Counter {
@@ -314,284 +280,359 @@ private:
 int Counter::add(int x) { return value + x; }
 ```
 
-같은 컴파일러의 결과입니다. `r0`로 받은 `this`에서 `value`를 읽고, `x`는 `r1`에 있습니다.
+```text
+<_ZN7Counter3addEi>:
+    ldr     r0, [r0, #0]
+    add     r0, r1
+    bx      lr
+```
+
+`x`가 `r0`이 아니라 `r1`에 있습니다. `r0`에는 객체의 주소 `this`가 왔습니다. 그래서 멤버 함수의 주소는 C의 함수 포인터 자리에 넣을 수 없습니다.
+
+### 소수를 넘기는 자리는 옵션이 정한다
+
+`float`은 옵션에 따라 자리가 달라집니다. `float motor_ratio(float percent)`가 `percent * 0.01f`를 돌려줄 때 만들어지는 명령입니다.
 
 ```text
-00000010 <_ZN7Counter3addEi>:
-  10:	ldr	r0, [r0, #0]
-  12:	add	r0, r1
-  14:	bx	lr
+# -mfloat-abi=hard -mfpu=fpv4-sp-d16      # -mfloat-abi=soft
+vldr      s15, [pc, #8]                   push  {r3, lr}
+vmul.f32  s0, s0, s15                     ldr   r1, [pc, #8]
+bx        lr                              bl    __aeabi_fmul
+                                          pop   {r3, pc}
 ```
 
-이 암묵 `this`가 C에서 멤버 함수를 직접 부를 수 없는 이유입니다.
+`hard`는 FPU의 `s0`에서 인자를 찾고, `soft`는 `r0`에서 찾습니다. 섞이면 서로 엉뚱한 자리를 읽습니다. `softfp`는 FPU 명령을 쓰면서도 인자는 `r0`로 주고받으므로 `soft`와는 섞을 수 있습니다([GCC ARM 옵션](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/ARM-Options.html)).
 
-## struct Layout — C와 C++의 차이
+## 링커가 잡는 것과 놓치는 것
 
-공유 C 호환 헤더를 같은 대상 ABI·정렬·packing 옵션으로 컴파일해야 합니다. 단순 구조체라도 C++ 타입 특성만으로 임의의 C 컴파일러, 다른 CPU, 네트워크 wire format과의 배치 일치를 보장하지 않습니다.
+`float` 문제는 링커가 잡아 줍니다. ARM용 오브젝트에는 어떤 옵션으로 만들었는지가 적혀 있고 링커가 이를 비교하기 때문입니다. 하지만 모든 약속이 적혀 있지는 않습니다. C 파일과 C++ 파일의 옵션이나 선언을 한 가지씩 일부러 어긋나게 만들어 링크한 결과입니다. GNU ld의 메시지는 핵심만 옮겼습니다.
 
-```cpp
-// POD — C와 동일
-struct Point {
-    int x, y;
+| 어긋난 것 | 링크할 때 |
+| --- | --- |
+| `extern "C"` 누락 | 오류. `undefined reference` |
+| `-mfloat-abi=hard`와 `soft` | 오류. `uses VFP register arguments, r.o does not` |
+| `-fshort-enums`와 `-fno-short-enums` | **경고.** `use of enum values across objects may fail` |
+| `-fshort-wchar` 유무 | **경고.** `use of wchar_t values across objects may fail` |
+| `#pragma pack`, `packed` | 아무 말 없음 |
+| `extern "C"` 함수의 인자 개수나 타입 | 아무 말 없음 |
+
+`enum`의 크기는 놓치기 쉽습니다. `arm-none-eabi-gcc`는 값이 모두 1바이트에 들어가는 `enum`을 1바이트로 만들지만, `-fno-short-enums`를 주면 4바이트입니다. 구조체에 `enum` 필드가 있으면 그 뒤가 모두 밀립니다. 경고로 끝나므로 빌드는 성공합니다. C++라면 `enum class Mode : uint8_t`처럼 크기를 적을 수 있지만 C11에는 없는 문법이라, 공유 구조체의 필드는 `uint8_t`로 두는 쪽이 안전합니다.
+
+마지막 줄은 벤더가 라이브러리를 올렸을 때 생깁니다. 새 라이브러리의 `motor_set(channel, ramp, rpm)`을 옛 헤더의 `motor_set(channel, rpm)`으로 부르면 어떻게 될까요?
+
+```text
+ch 1 ramp 3000 rpm 1836902280
+```
+
+rpm을 넘긴 자리를 ramp로 읽고, 마지막 인자는 레지스터에 남아 있던 값을 읽습니다. 그래서 rpm은 실행할 때마다 달랐습니다. C++ 함수였다면 이름에 타입이 들어 있어 링크가 실패했을 텐데, `extern "C"`는 그 보호까지 끕니다. **함수를 정의하는 `.c`도 자기 헤더를 포함해야 합니다.** 그래야 선언과 정의가 어긋났을 때 컴파일이 멈춥니다. 라이브러리를 올릴 때는 헤더와 `.a`를 함께 바꿉니다.
+
+받은 `.a`가 어떤 약속으로 만들어졌는지는 직접 읽을 수 있습니다.
+
+```text
+$ arm-none-eabi-readelf -A libmotor.a | grep -E 'VFP_args|enum_size|wchar'
+  Tag_ABI_PCS_wchar_t: 4
+  Tag_ABI_enum_size: small
+  Tag_ABI_VFP_args: VFP registers
+```
+
+`Tag_ABI_VFP_args: VFP registers`는 `hard`로 만들었다는 뜻입니다. `soft`나 `softfp`면 이 줄이 없습니다. `enum_size`는 `small`이 1바이트부터, `int`가 4바이트입니다.
+
+빌드 스크립트에서는 약속을 바꾸는 옵션과 C++에만 쓰는 옵션을 나눠 적습니다. `arm-none-eabi-gcc`와 `arm-none-eabi-g++`를 고르는 toolchain 파일은 이 예에서 뺐습니다. 그 파일은 `-DCMAKE_TOOLCHAIN_FILE=`로 따로 줍니다.
+
+```cmake title="CMakeLists.txt"
+cmake_minimum_required(VERSION 3.20)
+project(firmware C CXX)
+
+# These change the ABI: every C and C++ file gets the same ones.
+add_compile_options(-mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16)
+
+# These are about the C++ language only.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")
+
+add_library(motor STATIC motor.c motor_abi.c)      # motor_abi.c checks the C side
+add_library(app STATIC main.cpp)
+target_compile_features(app PRIVATE cxx_std_17)
+target_link_libraries(app PRIVATE motor)
+```
+
+링크 경고를 없애겠다고 C 파일을 C++로 컴파일하지는 않습니다. `int* p = malloc(4);`처럼 C에서만 맞는 코드가 오류가 됩니다.
+
+## C에서 C++ 객체를 쓰게 하려면
+
+반대 방향도 있습니다. C로 된 진단 셸이 우리 C++ 객체의 고장 횟수를 읽어야 합니다. C는 클래스의 배치를 모르고 알 필요도 없습니다. 이름만 알려 주고 내용은 숨긴 포인터를 줍니다. 이런 포인터를 불투명 포인터(opaque pointer)라고 합니다.
+
+```c title="fault_log.h"
+#ifndef FAULT_LOG_H
+#define FAULT_LOG_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct FaultLog FaultLog;                 /* C sees the name, not the members */
+
+FaultLog *fault_log(void);
+int fault_log_count(const FaultLog *log, int channel);   /* -1: no such channel */
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+```
+
+C에서 `FaultLog l;`처럼 객체를 직접 만들려 하면 `storage size of 'l' isn't known` 오류가 납니다. 크기를 모르니 배치가 어긋날 일도 없고, C++ 쪽은 멤버를 마음대로 바꿔도 됩니다.
+
+### 콜백에는 객체의 주소를 함께 넘긴다
+
+고장은 모터 라이브러리가 콜백으로 알려 줍니다. 등록할 때 넘긴 `user`를 부를 때 그대로 돌려주는 모양입니다. C 라이브러리의 콜백에서 흔히 봅니다.
+
+```c title="motor_events.h"
+#ifndef MOTOR_EVENTS_H
+#define MOTOR_EVENTS_H
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef void (*MotorFault)(void *user, int channel);
+
+void motor_on_fault(MotorFault callback, void *user);
+void motor_fault_interrupt(int channel);          /* the library's interrupt handler calls this */
+
+#ifdef __cplusplus
+}
+#endif
+#endif
+```
+
+이제 C++ 쪽입니다. `extern "C"` 함수가 `user`를 원래 타입으로 되돌려 멤버 함수를 부릅니다.
+
+```cpp title="fault_log.cpp"
+#include <array>
+#include "fault_log.h"
+#include "motor_events.h"
+
+struct FaultLog {
+    void add(int channel) {
+        if (valid(channel)) ++counts_[channel];
+    }
+    int count(int channel) const { return valid(channel) ? counts_[channel] : -1; }
+
+private:
+    static bool valid(int channel) { return channel >= 0 && channel < 4; }
+    std::array<int, 4> counts_{};
 };
-// size = 8, layout: [x: 4][y: 4]
+
+static FaultLog instance;                         // lives as long as the firmware
+
+extern "C" {
+
+static void on_motor_fault(void* user, int channel) {
+    static_cast<FaultLog*>(user)->add(channel);
+}
+
+FaultLog* fault_log(void) { return &instance; }
+
+int fault_log_count(const FaultLog* log, int channel) { return log->count(channel); }
+
+}   // extern "C"
+
+void watch_faults() { motor_on_fault(on_motor_fault, &instance); }
 ```
 
-```cpp
-// vtable 있으면 다름
-struct Drawable {
-    int x, y;
-    virtual void draw() = 0;
-};
-// arm-none-eabi (Cortex-M4): sizeof 12, alignof 4 (vptr 4 + int 2개)
-// aarch64 macOS (g++-16):    sizeof 16, alignof 8 (vptr 8 + int 2개)
+라이브러리와 셸의 대역을 붙여 채널 1의 고장을 두 번 일으키면 C 셸이 이렇게 읽습니다.
+
+```text
+channel 1: 2, channel 9: -1
 ```
 
-Itanium ABI의 vtable에는 함수 entry 외에도 offset-to-top과 RTTI pointer가 있으며, 객체의 vptr는 표의 address point를 가리킵니다. 표의 시작 주소와 vptr 값이 항상 같다고 가정하면 안 됩니다.
+여기서 지킬 것이 다섯입니다.
 
-단순한 위 클래스의 Itanium 계열 배치에서는 vtable 포인터(`vptr`)가 앞에 놓입니다. 다중·가상 상속은 추가 vptr과 조정 정보를 가질 수 있으므로 이 그림을 일반 규칙으로 쓰면 안 됩니다. C에서 이 struct를 다루면 offset이 어긋납니다. C와 통신할 struct에는 virtual 함수를 금지합니다.
+- **콜백은 `extern "C"` 함수로 둡니다.** `&FaultLog::add`를 넘기면 `this` 때문에 `cannot convert` 오류가 납니다. `static` 멤버 함수와 캡처가 없는 람다는 GCC와 Clang이 경고 없이 받아 줍니다. 그러나 C++ 표준은 C의 함수와 C++의 함수를 [서로 다른 타입](https://timsong-cpp.github.io/cppwp/n4659/dcl.link#1)으로 보므로 다른 컴파일러까지 보장되지는 않습니다.
+- **`user`를 받지 않는 콜백이라면** `extern "C"` 함수가 전역 객체를 직접 부릅니다. 여기서는 `instance.add(channel)`처럼 적습니다. 객체가 여럿이면 콜백이 주는 핸들이나 채널 번호로 표에서 찾습니다.
+- **객체가 콜백보다 오래 살아야 합니다.** 지역 변수의 주소를 등록하면 함수가 끝난 뒤 사라진 자리를 고칩니다. 객체를 없애야 한다면 먼저 등록을 풀고, 이미 실행 중인 콜백이 끝났는지까지 확인합니다.
+- **예외가 C 함수를 지나가게 하지 않습니다.** C 파일은 보통 예외가 지나갈 때 쓰는 정보 없이 컴파일됩니다([`-fexceptions`](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Code-Gen-Options.html)). 예외를 켜고 쓰는 프로젝트라면 `extern "C"` 함수 안에서 모두 잡아 오류 코드로 바꿉니다.
+- **콜백이 인터럽트에서 불리면** `counts_`는 두 곳에서 동시에 만지는 값이 됩니다. PC 예제는 이것을 다루지 않습니다. 제품에서는 [Part 4-03](/blog/embedded/embedded-cpp/part4-03-lock-free-basics)의 `std::atomic`을 씁니다.
 
-### 공유 구조체를 검사하는 패턴
-
-```cpp
-struct Packet {
-    uint32_t id;
-    uint16_t length;
-    uint8_t  type;
-    uint8_t  reserved;
-    char     data[256];
-};
-
-static_assert(std::is_standard_layout_v<Packet>);
-static_assert(std::is_trivially_copyable_v<Packet>);
-static_assert(sizeof(Packet) == 264);
-```
-
-이 세 `static_assert`는 호스트 g++-16에서 그대로 통과했습니다. 이 글의 arm-none-eabi-g++ 16.2.0에는 `<type_traits>`가 없어, ARM 쪽에서는 `sizeof(Packet) == 264`와 같은 trait의 컴파일러 builtin(`__is_standard_layout`, `__is_trivially_copyable`)으로 확인했습니다.
-
-`std::is_standard_layout_v`는 C++의 standard-layout 조건을 검사합니다. C 쪽과의 실제 일치는 양쪽의 `sizeof`, `_Alignof`/`alignof`, `offsetof`와 빌드 옵션을 대조해야 합니다.
-`std::is_trivially_copyable_v`는 `memcpy`로 복사 가능한지를 확인합니다.
-
-이 static_assert는 일부 회귀를 잡습니다. 직렬화에는 padding을 포함한 객체 표현을 그대로 쓰지 말고 endian·field encoding을 별도로 정합니다.
+C에 객체를 만들고 지우는 함수까지 준다면 지우는 일도 같은 라이브러리의 함수에 맡깁니다. C++의 `new`로 만든 것을 C의 `free()`로 지우면 안 됩니다.
 
 ## Padding과 Alignment
 
-C struct의 member 간 padding은 alignment 요구에 따라 결정됩니다.
+마지막으로 배치가 정해지는 규칙입니다. `uint16_t`는 2의 배수, `uint32_t`는 4의 배수인 주소에 놓입니다. 이것이 정렬(alignment)이고, 자리를 맞추려고 비워 둔 바이트가 패딩(padding)입니다. `MotorConfig`의 `channel` 뒤 한 바이트가 패딩이었습니다. 그래서 순서만 바꿔도 크기가 달라집니다.
 
-```cpp
-struct Bad {
-    char  a;     // offset 0
-    int   b;     // offset 4 (3 bytes padding)
-    char  c;     // offset 8
-    int   d;     // offset 12 (3 bytes padding)
-};
-// total: 16 bytes (6 bytes padding)
-
-struct Good {
-    int   b;     // offset 0
-    int   d;     // offset 4
-    char  a;     // offset 8
-    char  c;     // offset 9
-    // 2 bytes tail padding
-};
-// total: 12 bytes
+```cpp title="pad.cpp"
+struct Bad  { char a; int b; char c; int d; };   // 16 bytes
+struct Good { int b; int d; char a; char c; };   // 12 bytes
 ```
 
-두 크기는 Cortex-M4와 aarch64 호스트에서 `static_assert`로 확인했습니다. member 순서만 바꿔 4바이트를 줄였습니다. 정렬 요구가 큰 member를 앞으로 모으면 padding이 줄어듭니다. 이미 공개된 ABI나 wire format의 member 순서는 크기를 줄이려고 임의로 바꾸지 않습니다.
-
-`-Wpadded`를 켜면 GCC가 padding을 넣는 자리마다 경고합니다. 위 두 구조체에 대한 arm-none-eabi-g++ 16.2.0의 경고입니다.
+어디에 패딩이 들어갔는지는 `-Wpadded`가 알려 줍니다.
 
 ```text
-m.cpp:12:26: warning: padding struct to align 'Bad::b' [-Wpadded]
-m.cpp:12:41: warning: padding struct to align 'Bad::d' [-Wpadded]
-m.cpp:13:8: warning: padding struct size to alignment boundary with 2 bytes [-Wpadded]
+$ arm-none-eabi-g++ -mcpu=cortex-m4 -mthumb -Wpadded -c pad.cpp
+pad.cpp:1:27: warning: padding struct to align 'Bad::b' [-Wpadded]
+pad.cpp:1:42: warning: padding struct to align 'Bad::d' [-Wpadded]
+pad.cpp:2:8: warning: padding struct size to alignment boundary with 2 bytes [-Wpadded]
 ```
 
-`Good`도 끝의 tail padding 2바이트 때문에 경고가 하나 남습니다.
+`Good`에도 끝에 두 바이트가 남습니다. 배열로 놓았을 때 다음 원소의 `b`를 4의 배수에 맞추려는 것입니다. 순서를 바꾸는 일은 우리 코드 안에서만 쓰는 구조체에 합니다. 벤더의 구조체나 이미 저장된 데이터의 순서를 바꾸면 이 글의 버그를 직접 만드는 셈입니다.
 
-### `__attribute__((packed))` — 위험
+### `packed`와 `#pragma pack`의 위험
 
-GCC 계열 packed 속성은 이 선언의 member alignment와 padding을 줄입니다. 일반 memory layout의 도구이며, MMIO에 적용할 때는 장치가 허용하는 접근 폭·정렬·부수 효과를 별도로 확인해야 합니다.
+`__attribute__((packed))`는 구조체 하나에만 붙으므로 `#pragma pack`처럼 다음 헤더로 새지 않습니다. 경고에서도 차이가 납니다. 두 방법으로 같은 구조체를 만들고 `length`의 주소를 `uint16_t*`로 꺼내 봤습니다.
 
-```cpp
-struct __attribute__((packed)) NetworkHeader {
-    uint8_t  version;
-    uint16_t length;
-    uint32_t checksum;
-};
-// total: 7 bytes (no padding)
-```
+| 만든 방법 | `return &f.length;`에 대한 GCC와 Clang의 반응 |
+| --- | --- |
+| `struct __attribute__((packed)) B` | `taking address of packed member … may result in an unaligned pointer value` |
+| `#pragma pack(push, 1)` | 경고 없음 |
 
-`sizeof(NetworkHeader) == 7`은 Cortex-M4와 호스트에서 확인했습니다. 위험은 member 주소를 일반 포인터로 꺼낼 때 생깁니다. 컴파일러는 `h.length`를 직접 읽을 때는 정렬되지 않은 위치임을 알고 코드를 만들지만, `uint16_t*`로 꺼낸 뒤에는 그 정보가 사라집니다. GCC는 이 지점을 경고합니다.
+`f.length`로 직접 읽을 때는 컴파일러가 어긋난 자리임을 알고 맞는 명령을 고릅니다. 포인터로 꺼내면 그 정보가 사라집니다. 코어와 명령에 따라 HardFault가 날 수 있습니다. 통신으로 받은 바이트는 구조체 포인터로 바꾸지 말고 `memcpy`나 바이트 조립으로 읽습니다. 코어별로 무엇이 멈추는지와 읽는 방법의 비교는 [Modern Recipes 8-02](/blog/embedded/modern-recipes/part8-02-memory-alignment)에 있습니다.
 
-```text
-m.cpp:23:46: warning: taking address of packed member of 'NetworkHeader' may result in an unaligned pointer value [-Waddress-of-packed-member]
-   23 | uint16_t* len_ptr(NetworkHeader& h) { return &h.length; }
-```
+## 어긋난 곳 찾기
 
-packed는 endian 변환이나 MMIO 접근 폭도 정하지 않습니다.
-
-대안은 명시적 byte buffer와 memcpy를 쓰는 것입니다.
-
-```cpp
-uint8_t buffer[7];
-uint16_t length;
-std::memcpy(&length, buffer + 1, sizeof(length));   // 일반 메모리의 정렬 문제 회피
-// wire endian이 host와 다르면 별도로 변환
-```
-
-## C/C++ 혼합 빌드 패턴
-
-CMake 예시는 다음과 같습니다.
-
-```cmake
-project(firmware CXX C ASM)
-
-# C 소스
-add_library(hal STATIC
-    hal/gpio.c
-    hal/uart.c
-)
-target_compile_options(hal PRIVATE
-    -std=c11
-)
-
-# C++ 소스
-add_library(app STATIC
-    app/logger.cpp
-    app/state_machine.cpp
-)
-target_compile_options(app PRIVATE
-    -std=c++17
-    -fno-exceptions
-    -fno-rtti
-)
-
-# 링크
-add_executable(firmware main.cpp startup.s)
-target_link_libraries(firmware PRIVATE app hal)
-```
-
-C 소스를 C++로 다시 컴파일하면 C++ linkage 규칙을 따르므로, 기존 C 오브젝트와의 ABI 경계가 사라지지 않고 오히려 이름이 바뀝니다. C와 C++는 언어 규칙도 다릅니다. `int* p = malloc(4);`는 C에서 맞지만 C++에서는 `void*`의 암묵 변환이 없어 컴파일 오류입니다. 그래서 위 예처럼 C 소스는 C 컴파일러로 따로 컴파일합니다.
-
-## 자주 보는 함정과 안티패턴
-
-### 1. 헤더에 `extern "C"` 누락
-
-헤더의 조건부 linkage 블록이 빠져 있어도 C는 원래 C linkage로 선언합니다. C++에서 읽으면 기본 C++ linkage를 기대하므로, C로 빌드한 구현의 이름과 달라져 link error가 납니다. 아래 재현 절의 `BAD_LINKAGE` 빌드가 방향만 반대인 같은 실패입니다.
-
-```c
-// driver.h — wrong
-void init(void);   // C++에서 include하면 _Z4initv 기대
-```
-
-C++에서도 포함할 공용 C API 헤더에 조건부 `extern "C"` 블록을 둡니다. C++ 전용 선언이나 이미 linkage가 지정된 헤더까지 무조건 다시 감싸지는 않습니다.
-
-### 2. C++ class를 C에 직접 노출
-
-```c
-// app.c
-struct Logger* l;   // OK: 불완전 타입 포인터
-// struct Logger value;  // Bad: 정의가 없으면 객체 크기를 알 수 없음
-```
-
-위 포인터 선언 자체는 올바른 opaque pointer 패턴입니다. C++ class 정의를 C 컴파일러가 파싱하거나 불완전 타입의 객체를 값으로 만들 때 오류가 납니다.
-
-### 3. 멤버 함수를 C callback으로 사용
-
-```cpp
-register_callback(&MyClass::method);   // 컴파일 에러
-```
-
-static method나 trampoline으로 우회합니다.
-
-### 4. virtual struct를 C와 공유
-
-vptr 등 C++ ABI 요소가 포함됩니다. 공유 C 헤더의 단순 구조체와 검증한 target ABI만 경계로 사용합니다.
-
-### 5. packed struct member에 직접 access
-
-일반 정렬 포인터로 packed member 주소를 넘기면 정렬 계약을 위반할 수 있습니다. 일반 메모리는 memcpy로 복사하고, MMIO는 장치가 허용하는 폭과 정렬을 따릅니다.
-
-### 6. namespace 안 함수를 `extern "C"`로 선언
-
-```cpp
-namespace foo {
-    extern "C" void bar();   // ← 의도 모호
-}
-```
-
-namespace 안의 C linkage 선언은 표준에 정의되어 있습니다. `foo::bar`라는 C++ 이름 검색 경로는 있어도 C 심볼이 namespace별로 분리되는 것은 아닙니다. 서로 다른 namespace에서 같은 C linkage 이름을 충돌시키지 않도록 공용 C 헤더에서 한 번 선언합니다.
-
-## 재현 — C/C++ 링크와 심볼 경계
-
-다음 두 파일을 각각 C11, C++17로 컴파일합니다. Apple Silicon의 Homebrew Clang 23.1.5에서 host 링크·실행을 하고, ELF 심볼 표기는 `--target=arm-none-eabi -mcpu=cortex-m4 -mthumb` 오브젝트로 확인했습니다.
-
-```c title="abi-caller.c"
-#include <stddef.h>
-struct Logger;
-extern int abi_add(int, int);
-int main(void) { return abi_add(20, 22) == 42 ? 0 : 1; }
-```
-
-```cpp title="abi-library.cpp"
-#ifdef BAD_LINKAGE
-int abi_add(int a, int b) { return a + b; }
-#else
-extern "C" int abi_add(int a, int b) { return a + b; }
-#endif
-namespace diagnostics { extern "C" int abi_probe() { return 7; } }
-int overloaded(int value) { return value; }
-int overloaded(double value) { return static_cast<int>(value); }
-```
-
-```bash
-clang -std=c11 -c abi-caller.c -o caller.o
-clang++ -std=c++17 -c abi-library.cpp -o library.o
-clang++ caller.o library.o -o abi-check
-./abi-check
-clang++ --target=arm-none-eabi -mcpu=cortex-m4 -mthumb -std=c++17 -c abi-library.cpp -o arm.o
-llvm-nm arm.o
-```
-
-정상 프로그램은 exit 0으로 끝났습니다. `llvm-nm arm.o`의 출력입니다.
-
-```text
-00000020 T _Z10overloadedd
-00000014 T _Z10overloadedi
-         U __aeabi_d2iz
-00000000 T abi_add
-00000010 T abi_probe
-```
-
-C linkage의 `abi_add`·`abi_probe`와 C++의 `_Z10overloadedi`·`_Z10overloadedd`가 함께 있습니다. `namespace diagnostics` 안에서 정의한 `abi_probe`도 namespace가 없는 C 심볼이 됐습니다. `double`을 `int`로 바꾸는 `static_cast`는 libgcc/compiler-rt의 `__aeabi_d2iz` 호출이 됐습니다. 이 빌드는 float ABI를 지정하지 않아 soft-float이지만, `-mfloat-abi=hard -mfpu=fpv4-sp-d16`을 줘도 같은 호출이 남았습니다. Cortex-M4의 FPU는 단정밀도만 다루기 때문입니다. `-DBAD_LINKAGE`로 라이브러리를 다시 컴파일해 링크하면 macOS 링커가 이렇게 멈춥니다.
-
-```text
-Undefined symbols for architecture arm64:
-  "_abi_add", referenced from:
-      _main in caller.o
-ld: symbol(s) not found for architecture arm64
-```
-
-## 1차 자료
-
-- [C++ draft: language linkage](https://eel.is/c++draft/dcl.link) — 언어 linkage와 namespace 규칙
-- [Itanium C++ ABI: data layout·vtable·mangling](https://itanium-cxx-abi.github.io/cxx-abi/abi.html) — 이 글의 ELF 설명 범위
-- [Arm AAPCS32](https://github.com/ARM-software/abi-aa/blob/main/aapcs32/aapcs32.rst) — 기본 인자 전달과 VFP 변형
+| 증상 | 먼저 볼 것 |
+| --- | --- |
+| `undefined reference`에 인자 타입까지 나옴 | C++가 맹글된 이름을 찾는 중. 헤더에 `extern "C"`가 있는지 봄 |
+| `undefined reference`에 이름만 나옴 | C의 이름을 찾는 중. 정의한 `.cpp`가 헤더를 포함하는지, 그 파일이나 `.a`를 링크했는지 봄 |
+| `uses VFP register arguments` | 메시지에 나온 파일의 `-mfloat-abi`. `readelf -A`로 확인 |
+| 첫 필드는 맞고 뒤가 틀림 | 구조체 배치. 양쪽에서 `sizeof`와 `offsetof` 비교 |
+| 첫 필드부터 틀리고 큰 수가 나옴 | `virtual`이 들어갔는지, 포인터를 잘못 넘겼는지 |
+| 인자가 한 칸씩 밀림 | 헤더와 라이브러리의 버전 |
+| 1이 256이나 16777216으로 나옴 | 배치가 아니라 바이트 순서 |
 
 ## 정리
 
-- C와 C++ 통신은 `extern "C"`와 C-only 헤더 패턴으로 처리합니다.
-- 클래스를 C에 노출할 때는 opaque pointer와 생성·해제·실패 계약을 사용합니다.
-- C callback은 user_data와 명시적 C linkage free-function wrapper를 우선 사용합니다.
-- 공유 struct는 C 호환 선언과 target ABI를 맞추고 크기·정렬·offset을 양쪽에서 검사합니다.
-- padding을 의식해 멤버 순서로 RAM을 절약하며(`Bad` 16 → `Good` 12바이트), packed member의 주소는 일반 포인터로 꺼내지 않습니다.
+- C와 C++가 함께 읽는 헤더는 `extern "C"`로 감쌉니다. 이름과 호출 규약을 맞출 뿐, 구조체 배치와 인자 개수는 검사하지 않습니다.
+- 공유하는 구조체는 크기와 필드 위치를 `static_assert`로 적고, 그 헤더를 C와 C++ 양쪽에서 컴파일합니다.
+- 링크 경고도 읽습니다. `enum` 크기가 어긋난 것은 오류가 아니라 경고로만 나옵니다.
+- C++ 객체는 불투명 포인터로 주고, 콜백에는 `extern "C"` 함수와 객체의 주소를 함께 등록합니다.
+- 소스가 없는 라이브러리는 `readelf -A`로 어떤 옵션으로 만들었는지부터 확인합니다.
+
+## 재현에 쓴 파일
+
+ARM용 결과는 Arm GNU Toolchain 14.2.Rel1(GCC 14.2.1), 실행 결과는 Apple Silicon Mac의 g++-16(16.2.0)에서 얻었습니다. ARM용으로 만든 것은 링크와 역어셈블까지만 했고 보드에서 실행하지는 않았습니다. `Drawable`은 포인터가 8바이트인 이 Mac에서는 16바이트입니다.
+
+<details>
+<summary>링크 결과표와 콜백에 쓴 나머지 파일</summary>
+
+```cpp title="names.cpp"
+int add(int a, int b) { return a + b; }
+double add(double a, double b) { return a + b; }
+namespace motor { int start(int channel) { return channel; } }
+class Counter { public: int add(int x); private: int value; };
+int Counter::add(int x) { return value + x; }
+extern "C" int add_c(int a, int b) { return a + b; }
+namespace motor { extern "C" int stop() { return 0; } }
+```
+
+```c title="ratio.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef enum { STOP, RUN } Mode;
+typedef struct { Mode mode; unsigned char channel; } Drive;
+void motor_drive(const Drive *d);
+float motor_ratio(float percent);
+#ifdef __cplusplus
+}
+#endif
+```
+
+```c title="ratio.c"
+#include "ratio.h"
+volatile int seen;
+void motor_drive(const Drive *d) { seen = d->mode + d->channel; }
+float motor_ratio(float percent) { return percent * 0.01f; }
+```
+
+```cpp title="app.cpp"
+#include "ratio.h"
+const Drive d{RUN, 3};
+volatile float r = 5;
+int main() { motor_drive(&d); r = motor_ratio(r); return sizeof(Drive); }
+```
+
+```bash title="mix.sh"
+#!/bin/bash
+# usage: ./mix.sh "options for ratio.c" "options for app.cpp"
+base="-mcpu=cortex-m4 -mthumb -Os"
+arm-none-eabi-gcc $base $1 -c ratio.c -o r.o || exit 1
+arm-none-eabi-g++ $base -fno-exceptions $2 -c app.cpp -o a.o || exit 1
+arm-none-eabi-g++ $base $2 -nostdlib -Wl,-e,main a.o r.o -lgcc -o mix.elf && echo linked
+```
+
+```bash
+chmod +x mix.sh
+./mix.sh "" "-mfloat-abi=hard -mfpu=fpv4-sp-d16"            # error
+./mix.sh "-mfloat-abi=softfp -mfpu=fpv4-sp-d16" ""          # linked
+./mix.sh "" "-fno-short-enums"                              # warning, linked
+./mix.sh "-fshort-wchar" ""                                 # warning, linked
+```
+
+```c title="motor_events.c"
+#include "motor_events.h"
+
+static MotorFault saved_callback;
+static void *saved_user;
+
+void motor_on_fault(MotorFault callback, void *user) {   /* call before interrupts are on */
+    saved_user = user;
+    saved_callback = callback;
+}
+void motor_fault_interrupt(int channel) {
+    if (saved_callback) saved_callback(saved_user, channel);
+}
+```
+
+```c title="shell.c"
+#include <stdio.h>
+#include "fault_log.h"
+
+void shell_faults(void) {
+    const FaultLog *log = fault_log();
+    printf("channel 1: %d, channel 9: %d\n", fault_log_count(log, 1), fault_log_count(log, 9));
+}
+```
+
+```cpp title="faults_main.cpp"
+#include "motor_events.h"
+
+extern "C" void shell_faults(void);
+void watch_faults();
+
+int main() {
+    watch_faults();
+    motor_fault_interrupt(1);
+    motor_fault_interrupt(1);
+    shell_faults();
+}
+```
+
+```bash
+gcc-16 -std=c11 -Wall -Wextra -c motor_events.c shell.c
+g++-16 -std=c++17 -Wall -Wextra faults_main.cpp fault_log.cpp motor_events.o shell.o -o faults
+./faults
+```
+
+인자 개수가 어긋난 예는 아래 두 파일입니다. 일부러 헤더를 나누지 않았습니다.
+
+```c title="new_library.c"
+#include <stdio.h>
+void motor_set(int channel, int ramp, int rpm) {
+    printf("ch %d ramp %d rpm %d\n", channel, ramp, rpm);
+}
+```
+
+```cpp title="old_caller.cpp"
+extern "C" void motor_set(int channel, int rpm);   // from last year's header
+int main() { motor_set(1, 3000); }
+```
+
+</details>
 
 ## 관련 항목
 
-- [Part 1-03: 런타임 요구사항](/blog/embedded/embedded-cpp/part1-03-runtime-requirements) — C++ runtime이 C와 통신
-- [Part 1-06: 스타트업 코드](/blog/embedded/embedded-cpp/part1-06-startup-code) — 전역 객체의 생성자를 부르는 것과 그 순서가 바뀌는 경우
-- [Part 5-03: Peripheral 추상화](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) — C HAL을 C++ class로 wrap
+- [Part 1-04: 코드 크기 분석](/blog/embedded/embedded-cpp/part1-04-code-size-analysis) — `nm`의 나머지 옵션과 맵 파일
+- [Part 1-01: 임베디드 C++ vs C](/blog/embedded/embedded-cpp/part1-01-cpp-vs-c) — C 프로젝트에 C++ 파일 하나를 처음 섞을 때
+- [Part 5-03: Peripheral 추상화](/blog/embedded/embedded-cpp/part5-03-peripheral-abstraction) — 주변장치 드라이버를 C++ 클래스로 만드는 방법
+- [Modern Recipes 8-02: 메모리 정렬](/blog/embedded/modern-recipes/part8-02-memory-alignment) — 어긋난 주소에서 멈추는 명령과 안전하게 읽는 방법
 
 ## 다음 글
 

@@ -2,7 +2,7 @@
 title: "포스트모템 자동화 — debuginfod·Minidump 파이프라인"
 slug: "tools/debugging/postmortem/chapter04-debuginfod-minidump-automation"
 date: 2026-06-01T09:04:00
-description: "build-id 기반 debuginfo 조회 설정, Breakpad/crashpad minidump, CI 사후 분석 자동화."
+description: "strip한 운영 서버가 죽고 core만 남았을 때, 사람 손 없이 함수 인자와 줄 번호가 있는 보고서를 만듭니다. build-id로 짝을 확인하고, debuginfod로 디버그 정보를 받고, core가 생기면 분석을 부르는 과정과 minidump를 쓸 때를 다룹니다."
 tags: [debuginfod, minidump, breakpad, sentry, automation, postmortem]
 series: "Postmortem Debugging"
 seriesOrder: 4
@@ -10,44 +10,46 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-[Ch 3](/blog/tools/debugging/postmortem/chapter03-gdb-core-analysis)의 콜스택에는 `??`가 많았습니다. 시스템 라이브러리의 debuginfo가 없었기 때문입니다. core가 하루에 몇 개씩 쌓이는 환경이라면 사람이 매번 맞는 debuginfo를 찾아 붙일 수 없습니다. 이 장은 그 일을 기계에 넘깁니다. build-id로 debuginfo를 찾는 규칙, 네트워크에서 받아 오는 debuginfod, 클라이언트용 minidump, 그리고 core가 생기면 자동으로 분석하는 CI·운영 구성을 다룹니다.
+새벽에 운영 서버가 죽고 core 하나가 남았습니다. 배포한 실행 파일은 strip해서 디버그 정보가 없고, 그 사이 새 버전이 두 번 더 나갔습니다. 아침에 출근한 사람이 맞는 빌드를 찾아 GDB를 여는 대신, **보고서가 먼저 와 있게** 만들 수 있을까요?
 
-모든 실행은 Debian 13.7 arm64 QEMU VM(커널 6.12.116, GDB 16.3, binutils 2.44, elfutils 0.192)에서 했습니다.
+필요한 것은 세 가지입니다. core를 만든 바로 그 빌드의 디버그 정보를 찾을 것, 짝이 틀리면 멈출 것, core가 생기는 순간 이 일을 시작할 것. 이 장은 `0xdeadbeef`를 읽다 죽은 서버의 core 하나를 놓고 세 가지를 차례로 만듭니다.
+
+실행 결과는 Debian 13.7 arm64 QEMU VM(커널 6.12.116, GDB 16.3, binutils 2.44, elfutils 0.192)에서 나온 것입니다.
 
 :::tldr
-build-id는 링커가 산출물에 넣는 식별자이고, GDB와 debuginfod는 이 값으로 debuginfo를 찾습니다. Debian 13은 debuginfod 클라이언트를 기본으로 꺼 두며, GDB batch 모드에서는 `-ex`가 아니라 `-iex 'set debuginfod enabled on'`이어야 다운로드가 됩니다. minidump는 core와 별개 포맷이고 Breakpad의 `dump_syms`·`minidump_stackwalk`로 심볼을 붙입니다.
+배포할 때마다 strip하기 전의 빌드를 보관하고, debuginfod로 build-id를 색인합니다. `postmortem.sh`로 보고서를 만들기 전에 `check-core.sh`로 실행 파일의 build-id가 core 안에 있는지 확인합니다. GDB를 batch 모드로 쓸 때는 `-ex`가 아니라 `-iex 'set debuginfod enabled on'`이라야 디버그 정보를 내려받습니다.
 :::
 
-## Build-ID — 정체성
+## 전체 흐름
 
-build-id는 링크 결과물마다 붙는 ID입니다. 파일 이름이나 경로가 바뀌어도 그대로라서, "이 core를 만든 바로 그 바이너리"를 찾는 열쇠가 됩니다. GNU ld 2.44의 `ld(1)`은 스타일을 이렇게 정의합니다.
+![strip하기 전 빌드를 보관소에 두고 debuginfod가 build-id로 색인한다. 배포한 실행 파일이 죽어 남긴 core에도 같은 build-id가 있어, GDB가 그 값으로 debuginfod에 물어 디버그 정보를 받는다](/images/blog/tools/diagrams/build-id-matching.svg)
+
+위쪽 줄은 운영 서버에서, 아래쪽 줄은 빌드 서버에서 일어나는 일입니다. 둘을 잇는 것은 파일 이름도 버전 번호도 아니고 `b4ec55…`라는 **build-id** 하나입니다. 그래서 새 버전이 몇 번 나갔든 옛 core의 짝을 찾습니다.
+
+## build-id로 짝을 찾는다
+
+build-id는 링커가 결과물에 넣는 식별자입니다. strip해도, 파일 이름을 바꿔도 그대로입니다. Debian의 `gcc`는 링크할 때 항상 `--build-id`를 넘깁니다. 직접 만든 툴체인이라면 `readelf -n`으로 있는지부터 봅니다.
+
+```bash
+readelf -n ./myapp | grep 'Build ID'
+```
+
+아무것도 나오지 않으면 링크 옵션에 `-Wl,--build-id`를 더합니다. 값을 만드는 방식은 고를 수 있습니다.
 
 | 스타일 | 길이 | 성질 |
 | --- | --- | --- |
-| `sha1` | 160비트 | 스타일을 생략하면 이것. 출력 내용의 해시 |
-| `md5` | 128비트 | 출력 내용의 해시 |
-| `xx` | 128비트 | 출력 내용의 XXHASH |
+| `sha1` | 160비트 | 생략하면 이것. 결과물이 같으면 값도 같다 |
+| `md5`, `xx` | 128비트 | 결과물이 같으면 값도 같다 |
 | `uuid` | 128비트 | 링크할 때마다 무작위 |
 | `0x<hex>` | 지정한 길이 | 직접 준 값 |
-| `none` | — | 앞의 `--build-id`를 끔 |
 
-`ld(1)`은 해시 스타일이 "같은 출력에는 늘 같은 값"이고 "체크섬으로 비교하라고 만든 것은 아니"라고 적습니다. Debian의 `gcc`는 링크할 때 `--build-id`를 항상 넘깁니다(`gcc -v`의 collect2 줄). 같은 소스를 스타일만 바꿔 링크했습니다.
+특별한 이유가 없으면 기본값을 씁니다. `uuid`를 고르면 같은 소스를 같은 옵션으로 다시 빌드해도 값이 달라져, 잃어버린 디버그 정보를 재빌드로 복구할 수 없습니다. 해시 방식이라도 툴체인과 빌드 경로까지 같아야 같은 값이 나오므로, 재빌드에 기대지 말고 원본을 보관합니다.
 
-```text
-sha1:     Build ID: b358f6d9585111b5771325b3549e70c2b8c43677
-md5:     Build ID: 5ac71bfd45e3aaf7497181a66e20a37b
-uuid:     Build ID: da53723546d6650bcc5fc0d2e5440c0b
-0xdeadbeef:     Build ID: deadbeef
-none: no-build-id
-```
+core에도 build-id가 들어 있습니다. 커널이 실행 파일과 라이브러리의 첫 페이지를 core에 함께 저장하기 때문입니다. `eu-unstrip -n --core core`로 뽑으며, 출력 읽는 법은 [Ch 2](/blog/tools/debugging/postmortem/chapter02-elf-core-format#build-id-매칭)에 있습니다.
 
-같은 명령으로 두 번 빌드한 `r1`, `r2`는 sha1 build-id가 `b358f6d9…`로 같았고, 같은 소스를 `uuid`로 한 번 더 링크한 세 번째 파일은 위의 `da537235…`과 다른 `b0481f36…`이었습니다. 재현 가능한 빌드를 원하면 해시 스타일을 씁니다.
+## 디버그 정보를 떼어 보관한다
 
-core에서 build-id를 뽑는 방법은 [Ch 2](/blog/tools/debugging/postmortem/chapter02-elf-core-format)에서 봤습니다(`eu-unstrip -n --core`). 기본 `coredump_filter`가 매핑의 첫 페이지를 남기기 때문에 가능하고, 비트 4를 끄면 vDSO만 남습니다.
-
-## 별도 debuginfo
-
-배포 바이너리에서 DWARF를 떼어 따로 보관하는 세 단계입니다.
+배포하기 전에 디버그 정보를 따로 떼어 둡니다. 순서가 중요합니다. strip을 먼저 하면 떼어 낼 것이 남지 않습니다.
 
 ```bash
 objcopy --only-keep-debug myapp myapp.debug
@@ -55,24 +57,18 @@ strip --strip-debug myapp
 objcopy --add-gnu-debuglink=myapp.debug myapp
 ```
 
-`--add-gnu-debuglink`는 `.gnu_debuglink` 섹션에 파일 이름과 CRC32를 넣습니다.
+`--strip-debug`는 함수 이름이 든 심벌 테이블을 남깁니다. 그래서 디버그 정보를 못 찾은 GDB는 `parse_port ()`까지만 말하고, 찾으면 `parse_port (s=0xffffcbaa0e71 "x") at server.c:13`이라고 인자와 줄 번호까지 말합니다. 보고서가 어느 쪽인지 보면 짝을 찾았는지 바로 알 수 있습니다.
 
-```text
-$ readelf -x .gnu_debuglink myapp
-Hex dump of section '.gnu_debuglink':
-  0x00000000 6d796170 702e6465 62756700 b1d08d9c myapp.debug.....
-```
-
-GDB가 debuginfo를 찾는 위치를 하나씩 옮겨 가며 확인했습니다. 실행 파일은 `/root/c4/myapp`, build-id는 `b4ec5591…`입니다. 네 위치 모두에서 `bt`가 `parse_port (s=0xffffcbaa0e71 "x") at server.c:13`으로 인자와 줄 번호까지 나왔고, 파일을 치우자 `parse_port ()`만 남았습니다.
+서버가 하나뿐이면 네트워크 없이 파일만 제자리에 두어도 됩니다. 실행 파일이 `/root/c4/myapp`일 때 GDB가 찾아낸 네 위치입니다.
 
 | 위치 | 경로 |
 | --- | --- |
 | 실행 파일과 같은 디렉터리 | `/root/c4/myapp.debug` |
 | 그 아래 `.debug/` | `/root/c4/.debug/myapp.debug` |
 | 전역 디렉터리 + 실행 파일 경로 | `/usr/lib/debug/root/c4/myapp.debug` |
-| build-id 디렉터리 | `/usr/lib/debug/.build-id/b4/ec559172d5f1136de14969a1835a793f34953f.debug` |
+| build-id 디렉터리 | `/usr/lib/debug/.build-id/b4/ec559172….debug` |
 
-`--strip-debug`는 심볼 테이블을 남기므로 debuginfo가 없어도 함수 이름은 나옵니다. 인자와 줄 번호가 DWARF에서 옵니다. 전역 디렉터리는 `debug-file-directory`가 정하고, 여러 경로를 콜론으로 이어 줄 수 있습니다.
+앞의 셋은 이름으로 찾으므로 버전마다 파일이 덮어써집니다. **여러 버전을 함께 보관하려면 마지막 방식**이 맞습니다. build-id의 앞 두 글자가 디렉터리, 나머지가 파일 이름입니다. 전역 디렉터리는 GDB 설정으로 바꿉니다.
 
 ```text
 (gdb) show debug-file-directory
@@ -80,44 +76,37 @@ The directory where separate debug symbols are searched for is "/usr/lib/debug".
 (gdb) set debug-file-directory /opt/symbols:/usr/lib/debug
 ```
 
-## Build-ID 디렉터리 구조
-
-build-id 디렉터리는 앞 2글자가 하위 디렉터리, 나머지가 파일 이름입니다. 16진수 두 글자라 하위 디렉터리는 최대 256개입니다.
-
-```text
-/usr/lib/debug/.build-id/
-├── b4/
-│   └── ec559172d5f1136de14969a1835a793f34953f.debug    # myapp
-├── 5f/
-│   └── 3926d9963ff284b8173bf3601bbb00c3abad16.debug    # libc.so.6
-└── ...
-```
-
-```bash title="inspect-build-id.sh"
-build_id=$(readelf -n ./myapp | awk '/Build ID/ {print $3}')
-ls /usr/lib/debug/.build-id/${build_id:0:2}/${build_id:2}.debug
-```
-
-배포판은 이 구조로 debuginfo 패키지를 냅니다. Debian 13에서 확인한 이름입니다.
-
-| 대상 | 패키지 | 저장소 |
-| --- | --- | --- |
-| glibc | `libc6-dbg` (2.41-12+deb13u4) | 기본 `main` |
-| libstdc++ | `libstdc++6-dbgsym` (14.2.0-19) | `deb http://deb.debian.org/debian-debug trixie-debug main`을 추가해야 보임 |
-
-패키지를 일일이 깔지 않고 필요한 파일만 받는 방법이 debuginfod입니다.
+배포판 라이브러리의 디버그 정보도 같은 구조로 설치됩니다. Debian 13에서 glibc는 `libc6-dbg` 패키지이고, `libstdc++6-dbgsym`처럼 이름이 `-dbgsym`으로 끝나는 패키지는 `trixie-debug` 저장소를 추가해야 보입니다.
 
 ## debuginfod — 네트워크 자동 다운로드
 
-debuginfod는 build-id를 URL에 넣어 HTTP로 debuginfo·실행 파일·소스를 받는 프로토콜입니다. 클라이언트는 `DEBUGINFOD_URLS`에 적힌 서버에 `/buildid/<id>/debuginfo` 같은 경로를 요청합니다.
+서버가 여러 대면 파일을 대마다 복사하는 대신 물어보게 합니다. debuginfod는 build-id를 주면 HTTP로 디버그 정보, 실행 파일, 소스를 내주는 서버입니다. GDB와 elfutils 도구가 클라이언트이고, 물어볼 서버는 환경 변수 `DEBUGINFOD_URLS`에 적습니다.
 
-![Build-ID 매칭 + debuginfod 자동 다운로드 흐름](/images/blog/tools/diagrams/build-id-matching.svg)
+### 사내 서버를 띄운다
 
-Debian 13은 클라이언트를 기본으로 꺼 둡니다. `libdebuginfod-common`의 debconf 값 `libdebuginfod/usedebiandebuginfod`가 `false`였고, 로그인 셸의 `DEBUGINFOD_URLS`가 비어 있었습니다. 설치는 됐지만 `/etc/debuginfod/elfutils.urls`(내용 `https://debuginfod.debian.net`)를 읽는 `/etc/profile.d` 스크립트가 연결되지 않은 상태입니다.
+공개 서버는 배포판 패키지만 압니다. 자체 빌드는 보관소를 직접 색인합니다.
+
+```bash title="start-debuginfod.sh"
+debuginfod -F -d /var/tmp/debuginfod.sqlite -p 8002 /opt/builds
+```
+
+`-F`는 뒤에 준 경로에서 ELF와 DWARF 파일을 찾으라는 옵션입니다. `-d`는 색인을 저장할 SQLite 파일, `-p`는 포트(기본 8002)입니다. 소스 코드도 내줄 수 있으므로 외부에서 닿지 않는 망에 둡니다.
+
+`/opt/builds`에 디버그 정보가 있는 빌드를 두고, 운영 쪽에는 strip한 같은 실행 파일을 배포해 죽였습니다. 그 core를 열자 GDB가 71 KB를 받아 인자와 줄 번호를 채웁니다.
+
+```text
+$ DEBUGINFOD_URLS=http://127.0.0.1:8002/ gdb -q -nx -batch \
+    -iex 'set debuginfod enabled on' -ex 'bt 2' ./myapp2 core
+Downloading 71.34 K separate debug info for /root/c4/prod/myapp2...
+#0  0x0000aaaae8dc091c in parse_port (s=0xffffe16bde56 "--config=prod.yaml") at server.c:13
+#1  0x0000aaaae8dc09cc in main (argc=2, argv=0xffffe16bdb48) at server.c:20
+```
+
+첫 줄의 `Downloading`이 성공 신호입니다. 이 줄이 없는데 줄 번호도 없다면 다음 함정에 걸린 것입니다.
 
 ### batch 모드의 함정: `-ex`가 아니라 `-iex`
 
-URL만 주고 GDB를 batch로 돌리면 아무것도 받지 않습니다. `show debuginfod enabled`는 `Debuginfod functionality is currently set to "ask".`였습니다. 그래서 `-ex 'set debuginfod enabled on'`을 붙였더니 그래도 받지 않았습니다.
+자동화에서는 GDB를 `-batch`로 부릅니다. 이때 `-ex`로 debuginfod를 켜면 이미 늦습니다. `assert`로 죽은 [Ch 3](/blog/tools/debugging/postmortem/chapter03-gdb-core-analysis)의 core를 Debian 공개 서버에 물은 결과입니다.
 
 ```text
 $ DEBUGINFOD_URLS=https://debuginfod.debian.net gdb -q -nx -batch \
@@ -132,7 +121,7 @@ To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
 #3  0x0000ffff8554f8bc [PAC] in ?? () from /lib/aarch64-linux-gnu/libc.so.6
 ```
 
-GDB는 명령줄의 실행 파일과 core를 `-ex`보다 먼저 읽습니다. 그 순간 debuginfod를 쓸지 묻고, 터미널이 없으니 N으로 답한 뒤 꺼 버립니다. 파일을 읽기 전에 실행되는 `-iex`로 옮기자 다운로드가 일어났습니다.
+GDB는 명령줄의 실행 파일과 core를 `-ex`보다 **먼저** 읽습니다. 그 순간 debuginfod를 쓸지 묻고, 터미널이 없으니 스스로 N이라고 답한 뒤 꺼 버립니다. `-iex`는 파일을 읽기 전에 실행됩니다.
 
 ```text
 $ DEBUGINFOD_URLS=https://debuginfod.debian.net gdb -q -nx -batch \
@@ -153,26 +142,13 @@ Download failed: Invalid argument.  Continuing without source file ./nptl/./nptl
 #5  0x0000aaaabcd81a88 [PAC] in do_validate (x=-1) at patterns.cpp:35
 ```
 
-Ch 3의 패턴 5에서 `??`였던 프레임이 `__assert_fail_base`이고, `#0`은 `__pthread_kill_implementation`이었습니다. 소스 파일 요청은 `debuginfod.debian.net`에서 `Invalid argument`로 실패했고, 줄 번호까지만 나왔습니다.
+`??`였던 `#3`의 자리가 `__assert_fail_base`로 풀렸습니다(위쪽 libc 프레임이 하나 더 나뉘어 번호는 `#4`가 됐습니다). 모듈 여섯 개의 디버그 정보 17 MB를 받느라 처음에는 63초, 캐시가 생긴 두 번째는 1.3초 걸렸습니다. libc의 소스 파일은 내려받지 못해 줄 번호까지만 나왔습니다.
 
-첫 실행은 6개 모듈(vDSO, ld.so, libm, libc, libgcc_s, libstdc++)의 debuginfo 17 MB를 받느라 63초 걸렸고, 같은 명령을 다시 돌리자 1.3초에 끝났습니다. 첫 실행 시간은 내려받는 양과 네트워크 상태를 따릅니다. GDB 매뉴얼의 [Debuginfod Settings](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Debuginfod-Settings.html)에 따르면 대화형 기본값은 `ask`입니다. `.gdbinit`에 `set debuginfod enabled on`을 넣는 방법도 있지만, `-nx`로 부르는 자동화에서는 `-iex`가 확실합니다.
+Debian 13은 클라이언트를 설치해도 `DEBUGINFOD_URLS`를 비워 둡니다. 스크립트에서는 셸 설정에 기대지 말고 직접 지정합니다. 여러 서버는 공백으로 나누며, 사내 서버를 앞에 둡니다. 배포판별 공개 서버 주소는 [debuginfod 페이지](https://sourceware.org/elfutils/Debuginfod.html)에 있습니다.
 
-### 캐시
+### 캐시와 시간 제한
 
-받은 파일은 build-id별 디렉터리에 쌓입니다. 위 실행 뒤의 캐시입니다.
-
-```text
-$ find ~/.cache/debuginfod_client -type f -exec ls -l {} \; | awk '{print $5, $9}'
-5 /root/.cache/debuginfod_client/cache_clean_interval_s
-468536 /root/.cache/debuginfod_client/d7be73c7b2bf2531fb3e11318f0949141af7063a/debuginfo
-38840 /root/.cache/debuginfod_client/cc00a9dd32953bb934aac887a0cbec5fdccf3165/debuginfo
-9361560 /root/.cache/debuginfod_client/42f7f063581c06d0944bac51464a918ebb9a54d8/debuginfo
-1205704 /root/.cache/debuginfod_client/524ecf1cd0f388db5317b0ec58c3b30e6f789944/debuginfo
-5449288 /root/.cache/debuginfod_client/5f3926d9963ff284b8173bf3601bbb00c3abad16/debuginfo
-356928 /root/.cache/debuginfod_client/3cc7ba55e94cd9fd48973153fdec044d369fbcb0/debuginfo
-```
-
-디렉터리 이름이 `eu-unstrip -n --core core.assert`가 보여 준 build-id와 같습니다(`5f3926d9…`가 libc.so.6). 캐시는 크기가 아니라 시간으로 정리됩니다. `debuginfod-client-config(7)`의 기본값입니다.
+받은 파일은 `~/.cache/debuginfod_client/<build-id>/`에 쌓입니다. 분석 서버를 오래 돌릴 때 볼 설정은 다음과 같습니다.
 
 | 설정 | 기본값 | 의미 |
 | --- | --- | --- |
@@ -183,57 +159,13 @@ $ find ~/.cache/debuginfod_client -type f -exec ls -l {} \; | awk '{print $5, $9
 | `$DEBUGINFOD_MAXSIZE` | 0 (제한 없음) | 내려받을 **파일 하나**의 최대 크기 |
 | `$DEBUGINFOD_TIMEOUT` | 90초 | 100K를 받기 전까지 기다리는 시간 |
 
-`DEBUGINFOD_MAXSIZE`는 캐시 한도가 아닙니다. 캐시 전체 크기에는 상한이 없으므로, 디스크가 걱정되면 `DEBUGINFOD_CACHE_PATH`를 큰 파티션으로 옮기거나 `max_unused_age_s`를 줄입니다.
+이름과 달리 `DEBUGINFOD_MAXSIZE`는 캐시 한도가 아닙니다. 캐시 전체 크기에는 상한이 없고 시간으로만 정리합니다. 디스크가 걱정되면 `DEBUGINFOD_CACHE_PATH`를 큰 파티션으로 옮기거나 `max_unused_age_s`를 줄입니다.
 
-### 알려진 서버
+보관소에 빌드를 뒤늦게 넣었다면 `cache_miss_s`를 봅니다. 이때는 두 가지를 기다려야 합니다. 서버는 기본 5분마다 디렉터리를 다시 훑고, 클라이언트는 "없다"는 답을 받은 때부터 10분 동안 재사용합니다. 급하면 서버 프로세스에 `SIGUSR1`을 보내 바로 훑게 하고, 클라이언트의 `cache_miss_s`를 0으로 바꿉니다.
 
-[sourceware.org의 debuginfod 페이지](https://sourceware.org/elfutils/Debuginfod.html)에 실린 공개 서버 중 일부입니다. 2026-11-16에 모두 HTTP 응답을 확인했습니다(fedoraproject·ubuntu는 브라우저 요청에 안내 페이지로 301 리다이렉트).
+### GDB 없이 확인한다
 
-| 서버 | URL | 페이지가 밝힌 대상 |
-|------|-----|------|
-| Fedora | `https://debuginfod.fedoraproject.org/` | Fedora 35+ |
-| CentOS | `https://debuginfod.centos.org/` | CentOS |
-| Ubuntu | `https://debuginfod.ubuntu.com/` | 지원 중인 Ubuntu 릴리스 |
-| Debian | `https://debuginfod.debian.net/` | Debian 주요 배포(main distributions), arm64 포함 9개 아키텍처 |
-| Arch | `https://debuginfod.archlinux.org/` | Arch Linux |
-| elfutils | `https://debuginfod.elfutils.org/` | 선택한 서버들을 federation |
-
-`DEBUGINFOD_URLS`에는 여러 URL을 공백으로 나열합니다. 같은 변수에 `ima:enforcing` 같은 태그를 넣으면 그 뒤 URL에서 받은 파일의 IMA 서명을 검사합니다(`debuginfod-client-config(7)`).
-
-```bash
-export DEBUGINFOD_URLS="https://debuginfod.debian.net https://debuginfod.elfutils.org/"
-```
-
-### 사내 debuginfod
-
-공개 서버는 배포판 패키지만 압니다. 자체 빌드 산출물은 사내 서버에 인덱싱합니다. `-F`는 ELF/DWARF 파일을 스캔하라는 플래그이고 뒤의 경로가 스캔 대상입니다.
-
-```bash title="start-debuginfod.sh"
-debuginfod -F -d /var/tmp/debuginfod.sqlite -p 8002 /opt/builds
-```
-
-| 옵션 | 의미 |
-| --- | --- |
-| `-F` | 경로 인자 아래 ELF/DWARF 파일을 스캔 |
-| `-d` | SQLite 인덱스 파일 |
-| `-p` | 리슨 포트 (기본 8002) |
-| `/opt/builds` | 스캔할 경로 |
-
-`/opt/builds`에 debuginfo가 있는 빌드를 두고, 운영 쪽에는 strip한 같은 바이너리를 배포했습니다. 운영 바이너리가 만든 core를 열자 GDB가 사내 서버에서 71 KB를 받아 인자와 줄 번호를 채웠습니다.
-
-```text
-$ DEBUGINFOD_URLS=http://127.0.0.1:8002/ gdb -q -nx -batch \
-    -iex 'set debuginfod enabled on' -ex 'bt 2' ./myapp2 core
-Downloading 71.34 K separate debug info for /root/c4/prod/myapp2...
-#0  0x0000aaaae8dc091c in parse_port (s=0xffffe16bde56 "--config=prod.yaml") at server.c:13
-#1  0x0000aaaae8dc09cc in main (argc=2, argv=0xffffe16bdb48) at server.c:20
-```
-
-서버의 `/metrics`는 Prometheus 형식으로 스캔 상태를 내보냅니다. 이 실험에서는 `scanned_files_total{source="file"} 1`이었습니다.
-
-### debuginfod-find 직접
-
-GDB 없이 파일만 받을 때 씁니다. build-id 대신 ELF 파일 경로를 줘도 그 파일의 build-id로 조회합니다.
+디버그 정보가 안 붙을 때 GDB 문제인지 서버 문제인지 가르는 도구가 `debuginfod-find`입니다. build-id나 ELF 파일 경로를 주면 받은 파일의 경로를 찍습니다.
 
 ```text
 $ debuginfod-find debuginfo b4ec559172d5f1136de14969a1835a793f34953f
@@ -244,15 +176,38 @@ $ debuginfod-find debuginfo /root/c4/myapp2
 /var/tmp/dcache/b4ec559172d5f1136de14969a1835a793f34953f/debuginfo
 ```
 
-elfutils 도구도 같은 클라이언트를 씁니다. 아래 `eu-stack -s`가 `DEBUGINFOD_URLS`만으로 libc의 소스 줄을 찾은 것이 그 예입니다.
+여기서 경로가 나오는데 GDB가 못 찾으면 `-iex`를 확인하고, 여기서도 안 나오면 서버 주소와 색인을 확인합니다.
 
-## 자동 사후 분석 — 한 스크립트
+## 보고서 스크립트
 
-실행 파일과 core를 받아 보고서를 찍는 스크립트입니다. `-iex`로 debuginfod를 켜고, `-nx`로 사용자 설정의 영향을 끊습니다.
+### 먼저 짝을 확인한다
+
+틀린 실행 파일로 연 core는 오류 대신 **그럴듯한 가짜 콜스택**을 보여 줄 수 있습니다. GDB의 `core file may not match specified executable file` 경고에 기댈 수도 없습니다. GDB 16.3은 build-id가 다르고 *파일 이름도 다를 때만* 이 경고를 냅니다. 운영 서버의 core를 내 PC로 가져와, 이름이 같은 다른 빌드로 여는 경우가 그렇습니다. 상황마다 나오는 경고는 [GDB와 LLDB 7장](/blog/tools/debugging/gdb-lldb/chapter07-core-dump#linux에서는-build-id를-비교한다)에 정리했습니다.
+
+그래서 GDB를 부르기 전에 build-id를 직접 비교합니다.
+
+```bash title="check-core.sh"
+#!/usr/bin/env bash
+# check-core.sh EXECUTABLE CORE - succeed only if CORE came from EXECUTABLE
+set -euo pipefail
+exe_id=$(readelf -n "$1" | awk '/Build ID:/ {print $3}')
+[[ -n "$exe_id" ]] || { echo "no build-id in $1" >&2; exit 3; }
+core_ids=$(eu-unstrip -n --core "$2" | awk '{sub(/@.*/, "", $2); print $2}')
+grep -qxF "$exe_id" <<< "$core_ids" || {
+    echo "build-id of $1 is not in $2" >&2
+    exit 3
+}
+```
+
+`eu-unstrip` 출력의 둘째 칸은 `build-id@주소` 꼴이라 `@` 뒤를 잘라 냅니다. 종료 코드 3이면 실행 파일이 바뀐 것이니 보관소에서 core의 build-id로 찾습니다. strip한 실행 파일도 debuginfod 서버가 훑는 곳에 두었다면 `debuginfod-find executable <build-id>`로 받습니다. `coredump_filter`의 비트 4를 끈 core에는 build-id가 저장되지 않아, 맞는 파일을 줘도 여기서 멈춥니다.
+
+### 보고서를 만든다
+
+짝이 맞으면 GDB를 한 번 불러 필요한 것을 모두 찍습니다. `-nx`는 사용자의 `.gdbinit`이 결과를 바꾸지 못하게 합니다.
 
 ```bash title="postmortem.sh"
 #!/usr/bin/env bash
-# postmortem.sh — core dump 자동 분석
+# postmortem.sh — automatic core dump report
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -283,7 +238,7 @@ gdb -q -nx -batch \
     "$EXE" "$CORE" 2>&1
 ```
 
-위 운영 core에 사내 서버만 `DEBUGINFOD_URLS`로 지정해 돌리자 54줄 보고서가 나왔습니다. 앞부분입니다. 공개 서버를 빼서 libc 프레임은 `??`로 남았습니다.
+사내 서버만 지정해 위의 core에 돌린 보고서의 앞부분입니다.
 
 ```text
 $ DEBUGINFOD_URLS=http://127.0.0.1:8002/ ./postmortem.sh prod/myapp2 prod/core > /root/c4/report.txt
@@ -312,31 +267,165 @@ Thread 3 (Thread 0xffff94b4f180 (LWP 12931)):
 ...
 ```
 
-`info registers pc sp x0 x30`은 arm64 레지스터 이름입니다. x86-64라면 `rip rsp rdi`로 바꿉니다.
+위에서부터 읽습니다. 잘못된 주소는 `0xdeadbeef`이고, 그 주소는 `parse_port`의 지역 변수 `bad`에 있었으며, 인자는 `"--config=prod.yaml"`이었습니다. libc 프레임이 `??`인 것은 공개 서버를 뺐기 때문입니다. 레지스터 이름은 arm64의 것이므로 x86-64에서는 `rip rsp rdi`로 바꿉니다.
 
-실행 파일이 core와 맞는지는 GDB의 경고로 판단하지 않습니다. GDB 16.3의 `core file may not match specified executable file` 경고는 build-id가 다르고 **파일 이름도 다를 때만** 나옵니다. [Ch 2](/blog/tools/debugging/postmortem/chapter02-elf-core-format#build-id-매칭)에서 경고가 나온 것은 `server2`라는 다른 이름을 줬기 때문입니다. CI가 만든 다른 버전처럼 이름이 같으면 이 문자열 없이 틀린 스택이 나올 수 있습니다. 그래서 GDB를 부르기 전에 build-id를 직접 비교합니다.
+보고서에는 인자와 지역 변수의 *값*이 그대로 들어갑니다. 비밀번호나 개인정보가 섞일 수 있으니, core와 같은 권한으로 보관하고 채팅방에는 요약만 보냅니다.
 
-```bash
-exe_id=$(readelf -n "$EXE" | awk '/Build ID:/ {print $3}')
-[[ -n "$exe_id" ]] || { echo "no build-id in $EXE" >&2; exit 3; }
-core_ids=$(eu-unstrip -n --core "$CORE" | awk '{sub(/@.*/, "", $2); print $2}')
-grep -qxF "$exe_id" <<< "$core_ids" || {
-    echo "build-id of $EXE is not in $CORE" >&2
-    exit 3
-}
+## core가 생기면 부른다
+
+### 운영 서버: systemd path unit
+
+[Ch 1](/blog/tools/debugging/postmortem/chapter01-core-generation)의 systemd-coredump를 쓰는 서버라면, 저장 디렉터리가 바뀔 때 서비스를 부르는 path unit을 둡니다. 파일은 두 개입니다.
+
+```ini title="/etc/systemd/system/postmortem.service"
+[Unit]
+Description=Postmortem analyzer
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/analyze-cores.sh
 ```
 
-`postmortem.sh`의 `export DEBUGINFOD_URLS` 줄 앞에 넣습니다. `coredump_filter`의 비트 4를 끈 core에는 build-id가 없으므로 맞는 실행 파일을 줘도 여기서 멈춥니다. 이 조각은 Ch 2에 실은 `readelf`와 `eu-unstrip`의 출력을 넣어 시험했고, 위의 보고서를 만들 때는 없었습니다.
+```ini title="/etc/systemd/system/postmortem.path"
+[Path]
+PathChanged=/var/lib/systemd/coredump
+Unit=postmortem.service
 
-## minidump — 클라이언트 분포
+[Install]
+WantedBy=multi-user.target
+```
 
-데스크톱 앱이나 게임처럼 사용자 PC에서 죽는 프로그램은 core를 받을 수 없습니다. 크기도 크고, 사용자 메모리 전체를 서버로 올릴 수도 없습니다. **minidump**는 크래시 순간의 스레드·모듈·예외와 스택 일부만 담는 별도 포맷입니다. [Ch 2](/blog/tools/debugging/postmortem/chapter02-elf-core-format)에서 본 대로 같은 0xdeadbeef 크래시의 minidump는 14,760바이트였고, 스트림 13개 중 환경 변수(`MD_LINUX_ENVIRON`)도 들어 있었습니다.
+`systemctl enable --now postmortem.path`로 켭니다. 새 파일 이름만 찍는 시험용 `analyze-cores.sh`를 두고 서버를 죽이자 journal에 다음이 남았습니다.
 
-### Breakpad / crashpad
+```text
+Starting postmortem.service - Postmortem analyzer...
+new core: /var/lib/systemd/coredump/core.server.0.cae0f96507a64bf391aea4deff2b3dc8.13499.1794808979000000.zst
+postmortem.service: Deactivated successfully.
+Finished postmortem.service - Postmortem analyzer.
+```
 
-[Google Breakpad](https://chromium.googlesource.com/breakpad/breakpad/)는 크래시를 잡아 minidump를 쓰는 클라이언트 라이브러리와 서버 쪽 도구 모음입니다. 후속인 [Crashpad](https://chromium.googlesource.com/crashpad/crashpad)는 별도 handler 프로세스가 minidump를 쓰는 구조입니다. Debian 13에는 Breakpad 패키지가 없어서 upstream(커밋 `94c818ea`)을 VM에서 빌드했습니다.
+path unit은 "디렉터리가 바뀌었다"만 알리고 어느 core인지는 알려 주지 않습니다. 실제 `analyze-cores.sh`는 마지막으로 처리한 것 뒤에 생긴 core를 골라야 합니다. PID를 알면 실행 파일 경로와 core를 `coredumpctl`로 꺼내 앞의 두 스크립트에 넘깁니다. PID는 core 파일 이름에 들어 있습니다. 위 예에서는 `13499`입니다.
 
-클라이언트 쪽 코드는 `ExceptionHandler` 객체 하나입니다. 콜백은 dump를 쓴 뒤 불립니다. 아래가 실험에 쓴 `app.cc` 전체이고, `parse_port()`가 0xdeadbeef를 역참조합니다.
+```bash
+pid=13499
+work=$(mktemp -d)
+exe=$(coredumpctl -q -1 -F COREDUMP_EXE list "$pid")
+coredumpctl -q -1 -o "$work/core" dump "$pid"
+/usr/local/bin/check-core.sh "$exe" "$work/core" &&
+    /usr/local/bin/postmortem.sh "$exe" "$work/core" > "$work/report.txt"
+```
+
+systemd-coredump는 core를 압축해 두므로 GDB에 바로 줄 수 없고, `dump`가 풀어 줍니다. PID는 다시 쓰일 수 있어 `-1`로 가장 최근 것만 고릅니다. systemd-coredump는 core 파일을 먼저 저장하고, 스택을 푼 뒤에야 journal에 기록합니다([`coredump.c`](https://github.com/systemd/systemd/blob/v257/src/coredump/coredump.c)). path unit은 파일이 생긴 순간 깨어나고 `coredumpctl`은 journal을 읽으므로, 처음에는 `No coredumps found.`라고 답할 수 있습니다. 몇 초 간격으로 몇 번 다시 물어보게 합니다. 두 스크립트를 절대 경로로 부른 까닭은 systemd 서비스가 `/`에서 시작하기 때문입니다. 죽은 뒤에 새 버전이 배포됐다면 `$exe`는 다른 파일입니다. 이 경우를 `check-core.sh`가 막습니다.
+
+### CI: 테스트가 죽었을 때
+
+CI에서는 core를 작업 디렉터리에 남기고, 테스트가 실패해도 분석 단계를 실행합니다. `ulimit`은 그 셸에만 적용되므로 테스트와 같은 단계에 둡니다.
+
+```yaml title="test.yml"
+# .github/workflows/test.yml
+- name: Run tests
+  run: |
+    sudo sysctl -w kernel.core_pattern="$PWD/core.%e.%p"
+    ulimit -c unlimited
+    ./test_runner
+
+- name: Analyze cores
+  if: ${{ !cancelled() }}
+  run: |
+    shopt -s nullglob
+    for core in core.*; do
+      echo "=== $core ==="
+      gdb -q -nx -batch -ex 'bt' -ex 'thread apply all bt' \
+          ./test_runner "$core"
+    done
+```
+
+`if: !cancelled()`가 핵심입니다. 이 조건이 없으면 테스트가 실패하는 순간 뒤 단계를 건너뛰어 정작 필요할 때 분석이 돌지 않습니다. GitHub 문서도 `always()` 대신 이 식을 권합니다. 분석이 성공해도 앞 단계의 실패는 그대로 남아 작업은 실패로 끝납니다. 두 단계의 셸 명령은 VM에서 차례로 돌려 확인했고, GitHub Actions에서 돌린 결과는 아닙니다.
+
+AddressSanitizer 빌드는 기본 설정에서 core를 남기지 않고, 원인은 stderr의 보고서에 있습니다. 이런 빌드라면 core보다 로그를 먼저 보존합니다. core도 필요할 때의 옵션은 [Ch 1](/blog/tools/debugging/postmortem/chapter01-core-generation#asan--tsan과-core)에 있습니다.
+
+## 같은 사고를 묶는다
+
+같은 버그로 core가 백 개 쌓이면 보고서 백 개가 아니라 "이 버그, 백 번"이 필요합니다. 콜스택에서 앱 코드의 프레임만 골라 문자열 하나로 이으면 그것이 묶는 열쇠, 곧 서명(signature)이 됩니다. `bt`의 글자를 자르면 주소와 `[PAC]` 표시가 섞이므로, GDB의 Python API로 프레임을 하나씩 읽습니다.
+
+```python title="analyze.py"
+import json
+import gdb
+
+def analyze_core(exe_path, core_path):
+    gdb.execute(f"file {exe_path}", to_string=True)
+    gdb.execute(f"core-file {core_path}", to_string=True)
+    si = gdb.parse_and_eval("$_siginfo")
+    frames, f = [], gdb.newest_frame()
+    while f is not None and len(frames) < 8:
+        sal = f.find_sal()
+        where = f"{sal.symtab.filename}:{sal.line}" if sal.symtab else "?"
+        frames.append(f"{f.name() or '??'}@{where}")
+        f = f.older()
+    # Grouping signature: only the frames that have a source line.
+    sig = "|".join(x for x in frames if not x.endswith("@?"))
+    print(json.dumps({"signo": int(si["si_signo"]), "code": int(si["si_code"]),
+                      "signature": sig, "frames": frames}))
+```
+
+Ch 3의 core 세 개에 돌린 결과입니다.
+
+```text
+$ gdb -q -nx -batch -ex "source analyze.py" -ex 'python analyze_core("patterns", "core.assert")'
+{"signo": 6, "code": -6, "signature": "do_validate@patterns.cpp:35|main@patterns.cpp:56", "frames": ["??@?", "raise@?", "abort@?", "??@?", "do_validate@patterns.cpp:35", "main@patterns.cpp:56"]}
+$ gdb -q -nx -batch -ex "source analyze.py" -ex 'python analyze_core("patterns", "core.wild")'
+{"signo": 11, "code": 1, "signature": "handle_wild@patterns.cpp:21|main@patterns.cpp:53", "frames": ["handle_wild@patterns.cpp:21", "main@patterns.cpp:53"]}
+$ gdb -q -nx -batch -ex "source analyze.py" -ex 'python analyze_core("patterns", "core.uaf")'
+{"signo": 11, "code": 1, "signature": "use_after_free@patterns.cpp:42|main@patterns.cpp:57", "frames": ["use_after_free@patterns.cpp:42", "main@patterns.cpp:57"]}
+```
+
+첫 줄에서 `raise`와 `abort`는 `frames`에는 있지만 `signature`에는 없습니다. 소스 줄이 없는 프레임을 뺐기 때문입니다. **그래서 이 스크립트에는 `-iex`로 debuginfod를 켜지 않습니다.** 켜면 libc 프레임에도 소스 줄이 생겨 서명에 들어가고, 같은 사고가 분석 환경에 따라 둘로 갈라집니다. 앱의 디버그 정보는 앞의 네 위치 가운데 하나로 줍니다.
+
+서명에 줄 번호가 들어가므로 코드가 바뀌면 같은 버그도 새 서명이 됩니다. 버전을 넘어 묶고 싶으면 줄 번호를 빼고 함수 이름만 쓰되, 한 함수 안의 다른 버그가 합쳐지는 것을 감수해야 합니다.
+
+## gcore — 살아 있는 프로세스
+
+서버가 죽지 않고 멈추면 core가 생기지 않으니 위의 자동화도 돌지 않습니다. 이때는 직접 뜹니다.
+
+```bash
+gcore -o /tmp/core <pid>      # writes /tmp/core.<pid>
+```
+
+뜨는 동안 프로세스가 멈춥니다. [Ch 1](/blog/tools/debugging/postmortem/chapter01-core-generation)의 측정에서는 메모리 1 GB에 1.8초였습니다. 이 시간이 부담되면 `eu-stack`으로 콜스택만 봅니다. Ch 3의 데드락 프로세스에서 `eu-stack -p <pid>`는 21 ms에 끝났습니다. 아래처럼 `-s`와 debuginfod를 더하면 libc의 이름과 소스 줄까지 나오는 대신, 디버그 정보를 처음 받을 때는 그 시간이 더 듭니다.
+
+```text
+$ DEBUGINFOD_URLS=https://debuginfod.debian.net eu-stack -s -p 7125
+TID 7125:
+#0  0x0000ffff9ca9f228 __syscall_cancel_arch
+    ../sysdeps/unix/sysv/linux/aarch64/syscall_cancel.S:50
+#1  0x0000ffff9ca928b8 __internal_syscall_cancel
+    ./nptl/cancellation.c:49:12
+#2  0x0000ffff9ca92c50 __GI___futex_abstimed_wait_cancelable64
+    ./nptl/futex-internal.c:57:12
+#3  0x0000ffff9ca97d54 __pthread_clockjoin_ex
+    ./nptl/pthread_join_common.c:108:14
+#4  0x0000ffff9cceb5c4 std::thread::join()
+    /build/reproducible-path/gcc-14-14.2.0/build/aarch64-linux-gnu/libstdc++-v3/include/aarch64-linux-gnu/bits/gthr-default.h:682:33
+#5  0x0000aaaab6d91d30 main
+    /root/c3/patterns.cpp:55:96
+```
+
+메인 스레드가 `join()`에서 기다린다는 것은 알 수 있습니다. 변수 값은 없으므로 누가 어떤 lock을 쥐었는지 보려면 `gcore`가 필요합니다.
+
+## minidump — 사용자 PC에서 죽는 프로그램
+
+지금까지는 core를 가져올 수 있는 서버의 이야기였습니다. 사용자 PC에서 죽는 앱은 메모리 전체를 서버로 올릴 수 없습니다. **minidump**는 크래시 순간의 스레드·모듈·예외와 스택 일부만 담는 별도 포맷입니다. 같은 `0xdeadbeef` 크래시에서 14,760바이트였습니다.
+
+짝을 찾는 원리는 같고 도구만 다릅니다.
+
+| 하는 일 | 서버 core | Breakpad minidump |
+| --- | --- | --- |
+| 덤프를 쓴다 | 커널 | 앱에 넣은 `ExceptionHandler` |
+| 짝을 찾는 값 | build-id | build-id로 만든 모듈 ID |
+| 디버그 정보 | DWARF | `dump_syms`가 만든 `.sym` 텍스트 |
+| 콜스택을 푼다 | GDB | `minidump_stackwalk` |
+
+[Breakpad](https://chromium.googlesource.com/breakpad/breakpad/)는 앱 안에서 덤프를 쓰고, 후속인 [Crashpad](https://chromium.googlesource.com/crashpad/crashpad/)는 별도 프로세스가 씁니다. Debian 13에는 Breakpad 패키지가 없어 소스에서 빌드합니다. 앱에 넣을 코드는 객체 하나입니다.
 
 ```cpp title="app.cc"
 #include <cstdio>
@@ -360,11 +449,11 @@ int main(int argc, char** argv) {
 g++ -g -O0 -I breakpad/src -o app app.cc breakpad/src/client/linux/libbreakpad_client.a -lpthread
 ```
 
-크래시 후 `dumps/85cf9437-8eaf-4e1c-5236109a-b8770b1f.dmp`(14,760 B)가 생겼고, 셸은 `Segmentation fault (core dumped)`를 찍었습니다. Breakpad 핸들러가 minidump를 쓴 뒤에도 프로세스는 원래 시그널로 죽었고, 커널 core(`core.app`, 548,864 B)도 함께 만들어졌습니다. 둘 다 원하지 않으면 `ulimit -c 0`이나 `core_pattern`으로 커널 쪽을 끕니다.
+실행하면 `dumps/`에 `.dmp` 파일이 생깁니다. 핸들러가 덤프를 쓴 뒤 프로세스는 원래 시그널로 죽으므로, 한도가 열려 있으면 커널 core도 함께 남습니다.
 
-### symbol server
+### 심벌 파일을 올려 둔다
 
-minidump에는 심볼이 없습니다. 빌드할 때 `dump_syms`로 Breakpad 텍스트 심볼 파일을 만듭니다.
+빌드할 때 `dump_syms`로 심벌 파일을 만듭니다. 디버그 정보 보관소에 해당하는 단계입니다.
 
 ```text
 $ dump_syms ./app > app.sym
@@ -376,14 +465,14 @@ $ wc -l app.sym
 11244 app.sym
 ```
 
-`CODE_ID`는 GNU build-id 그대로이고, `MODULE` 줄의 ID는 그 앞 16바이트를 GUID 바이트 순서로 바꾸고 0을 붙인 값입니다. `minidump_stackwalk`는 `<심볼 디렉터리>/<모듈 이름>/<MODULE ID>/<모듈 이름>.sym`을 찾으므로 그 구조로 둡니다.
+`CODE_ID`는 build-id 그대로입니다. `MODULE` 줄의 ID는 그 앞 16바이트에서 처음 4, 2, 2바이트를 각각 뒤집고(`8A756CDF`가 `DF6C758A`로) 끝에 0을 붙인 값입니다. `minidump_stackwalk`는 이 ID가 든 경로에서 파일을 찾으므로 그 구조로 둡니다.
 
 ```bash
 id=$(head -1 app.sym | cut -d' ' -f4)
 mkdir -p symbols/app/$id && mv app.sym symbols/app/$id/
 ```
 
-### Stack walking
+이제 덤프와 `symbols` 디렉터리를 함께 넘깁니다. 레지스터와 나머지 모듈은 생략했습니다.
 
 ```text
 $ minidump_stackwalk dumps/85cf9437-8eaf-4e1c-5236109a-b8770b1f.dmp symbols
@@ -409,256 +498,46 @@ Loaded modules:
 0xffffad4d0000 - 0xffffad55dfff  libm.so.6  ???
 0xffffad580000 - 0xffffad71bfff  libc.so.6  ???  (WARNING: No symbols, libc.so.6, D926395F3F9684F2B8173BF3601BBB000)
 ...
-(레지스터 덤프와 나머지 모듈 생략)
 ```
 
-`Found by:` 줄이 각 프레임을 어떻게 찾았는지 알려 줍니다. `call frame info`는 심볼 파일의 CFI 레코드로 풀었다는 뜻입니다. libc에 `WARNING: No symbols`가 붙은 것은 libc의 `.sym`을 만들지 않았기 때문입니다. 운영 symbol server는 앱뿐 아니라 배포 대상의 시스템 라이브러리 `.sym`도 같은 구조로 쌓아야 합니다.
+`parse_port`의 9번째 줄까지 풀렸습니다. libc의 `WARNING: No symbols`는 libc의 `.sym`을 만들지 않았다는 뜻입니다. 실제로 운영한다면 앱이 쓰는 시스템 라이브러리의 `.sym`도 쌓아 둡니다.
 
-## Sentry / Crashlytics
+### 서비스에 맡길 때
 
-minidump 수집·심볼화·집계를 서비스로 받는 방법도 있습니다. [Sentry](https://sentry.io/)는 프로젝트별 minidump 엔드포인트를 두고, [문서](https://docs.sentry.io/platforms/native/guides/minidumps/)에 따르면 `upload_file_minidump` 필드에 minidump를 담은 POST를 받습니다. [Firebase Crashlytics](https://firebase.google.com/docs/crashlytics)는 모바일 앱 중심의 크래시 보고 서비스입니다.
+수집, 심벌 맞추기, 같은 크래시 묶기, 알림을 서비스에 맡길 수도 있습니다. [Sentry](https://docs.sentry.io/platforms/native/guides/minidumps/)는 minidump를 HTTP POST로 받고, [Firebase Crashlytics](https://firebase.google.com/docs/crashlytics)는 모바일 앱 중심입니다. Sentry를 직접 설치하는 [self-hosted](https://github.com/getsentry/self-hosted)는 소규모용이며, 설치 스크립트가 메모리 14,000 MB와 CPU 4개(오류 수집만 하는 구성은 7,000 MB와 2개)를 최소로 검사합니다.
 
-![Sentry / Crashlytics pipeline — client → server → stackwalker + aggregation → dashboard](/images/blog/postmortem/diagrams/ch04-sentry-pipeline.svg)
+올리기 전에 무엇이 나가는지 정합니다. minidump에는 스택과 환경 변수가 들어 있어 토큰이나 입력값이 섞일 수 있습니다.
 
-이런 서비스가 자체 스크립트 대신 맡는 일은 다음과 같습니다.
+## 보고서가 이상할 때
 
-- 같은 콜스택의 크래시를 하나의 이슈로 묶습니다.
-- 버전별 발생 수로 regression을 찾습니다.
-- 업로드된 심볼 파일과 모듈 ID를 맞춰 스택을 풉니다.
-- 알림을 보냅니다.
+| 보고서의 모습 | 원인 | 확인할 것 |
+| --- | --- | --- |
+| 앱 프레임에 줄 번호가 없고 `Downloading`도 없다 | debuginfod를 켜지 못했다 | `-ex`가 아니라 `-iex`인지, `DEBUGINFOD_URLS`가 있는지 |
+| `Downloading` 없이 줄 번호만 없고 설정은 맞다 | 서버가 그 build-id를 모른다 | `debuginfod-find debuginfo <build-id>`, 서버가 다시 훑었는지(기본 5분), 마지막 실패에서 10분이 지났는지 |
+| `build-id of … is not in …` | 실행 파일이 바뀌었다 | 보관소에서 core의 build-id로 찾는다 |
+| 앱 프레임은 풀렸고 libc만 `??` | 배포판 서버를 뺐다 | 필요하면 공개 서버를 URL에 더한다 |
+| 보고서 자체가 없다 | core가 안 생겼거나 path unit이 꺼졌다 | [Ch 1](/blog/tools/debugging/postmortem/chapter01-core-generation)의 네 관문, `systemctl status postmortem.path` |
 
-### Sentry 자체 호스팅
+## 정리
 
-[getsentry/self-hosted](https://github.com/getsentry/self-hosted)는 README에서 스스로를 "low-volume deployments and proofs-of-concept"용 패키지라고 소개합니다. 설치 스크립트의 `install/_min-requirements.sh`는 전체 프로필에 RAM 14,000 MB·CPU 4개, `errors-only` 프로필에 RAM 7,000 MB·CPU 2개를 최소값으로 검사합니다.
+이 순서로 하나씩 붙이면 중간에 멈춰도 쓸모가 있습니다.
 
-```bash
-git clone https://github.com/getsentry/self-hosted
-cd self-hosted && ./install.sh
-```
+1. 빌드에 build-id가 있는지 확인하고, strip하기 전 결과물을 버전마다 보관합니다. 이것만 해도 옛 core를 손으로 열 수 있습니다.
+2. 보관소를 debuginfod로 색인합니다.
+3. `check-core.sh`와 `postmortem.sh`로 보고서를 만듭니다. 짝이 틀리면 보고서를 내지 않습니다.
+4. path unit이나 CI 단계로 자동으로 부릅니다.
+5. core가 많아지면 서명으로 묶습니다.
+6. 사용자 PC에서 도는 앱만 minidump로 바꿉니다.
 
-## ASan / TSan과 core
+## 다음 장 예고
 
-Sanitizer 빌드에서 core를 얻는 조건은 [Ch 1](/blog/tools/debugging/postmortem/chapter01-core-generation)에서 실측했습니다. GCC 14 libasan 기준으로 요약하면 다음과 같습니다.
+[Ch 5](/blog/tools/debugging/postmortem/chapter05-cxl-device-postmortem)는 프로그램 하나의 core가 아니라 커널 메모리 전체를 담은 vmcore를 엽니다. CXL 메모리가 사라진 서버에서, 장치가 죽은 것인지 처음부터 올라오지 않은 것인지 가려냅니다.
 
-| `ASAN_OPTIONS` | 결과 |
-| --- | --- |
-| (없음) | `_exit(1)`, core 없음 |
-| `abort_on_error=1` | SIGABRT, 하지만 libasan이 soft core 한도를 0으로 내려 core 없음 |
-| `abort_on_error=1:disable_coredump=0` | core 생성 (use-after-free 예에서 48 MB, 실제 할당 6.6 MiB) |
-| 위 + `use_madv_dontdump=0` | shadow까지 dump, 120초가 지나도 끝나지 않아 겉보기 7.1 TB에서 강제 종료 |
+## 관련 항목
 
-```bash
-ASAN_OPTIONS="abort_on_error=1:disable_coredump=0" ./prog
-```
-
-ASan 보고서 자체(어느 줄에서 무엇을 읽었고 언제 해제됐는지)는 stderr에 찍히고 core에는 없습니다. CI에서 sanitizer 빌드를 돌린다면 core보다 stderr 로그를 먼저 보존합니다.
-
-## gcore — 살아 있는 프로세스
-
-운영 서비스가 죽지는 않고 멈췄다면 `gcore`로 사진을 찍습니다. 형식과 노트는 Ch 2에서, 정지 시간은 Ch 1에서 쟀습니다(RSS 1 GiB에 1.8초).
-
-```bash
-gcore -o /tmp/core <pid>      # /tmp/core.<pid>
-```
-
-정지 시간이 부담되면 `eu-stack`으로 콜스택만 뜹니다. Ch 3의 데드락 프로세스에 걸어 봤습니다.
-
-```text
-$ eu-stack -p 7125
-PID 7125 - process
-TID 7125:
-#0  0x0000ffff9ca9f228
-#1  0x0000ffff9ca928b8
-#2  0x0000ffff9ca92c50
-#3  0x0000ffff9ca97d54
-#4  0x0000ffff9cceb5c4 std::thread::join()
-#5  0x0000aaaab6d91d30 main
-...
-```
-
-21 ms에 끝났고, 메모리는 쓰지 않습니다. `-s`를 주고 `DEBUGINFOD_URLS`를 설정하면 libc 프레임까지 이름과 소스 줄이 붙습니다.
-
-```text
-$ DEBUGINFOD_URLS=https://debuginfod.debian.net eu-stack -s -p 7125
-TID 7125:
-#0  0x0000ffff9ca9f228 __syscall_cancel_arch
-    ../sysdeps/unix/sysv/linux/aarch64/syscall_cancel.S:50
-#1  0x0000ffff9ca928b8 __internal_syscall_cancel
-    ./nptl/cancellation.c:49:12
-#2  0x0000ffff9ca92c50 __GI___futex_abstimed_wait_cancelable64
-    ./nptl/futex-internal.c:57:12
-#3  0x0000ffff9ca97d54 __pthread_clockjoin_ex
-    ./nptl/pthread_join_common.c:108:14
-#4  0x0000ffff9cceb5c4 std::thread::join()
-    /build/reproducible-path/gcc-14-14.2.0/build/aarch64-linux-gnu/libstdc++-v3/include/aarch64-linux-gnu/bits/gthr-default.h:682:33
-#5  0x0000aaaab6d91d30 main
-    /root/c3/patterns.cpp:55:96
-```
-
-`eu-stack`은 변수 값을 보여 주지 않으므로, 메인 스레드가 `join()`에서 기다린다는 것까지만 알 수 있습니다. 누가 어떤 락을 쥐었는지 보려면 `gcore`로 메모리를 떠야 합니다.
-
-## 자동화 — CI / Production
-
-### CI
-
-GitHub Actions의 Linux runner는 비밀번호 없는 `sudo`를 씁니다([GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)). 그래서 runner의 기존 `core_pattern`에 기대지 않고 작업 디렉터리로 직접 지정합니다. 각 step은 별도 셸이므로 `ulimit`은 테스트와 같은 step에 둡니다.
-
-```yaml title="test.yml"
-# .github/workflows/test.yml
-- name: Run tests
-  run: |
-    sudo sysctl -w kernel.core_pattern="$PWD/core.%e.%p"
-    ulimit -c unlimited
-    ./test_runner
-
-- name: Analyze cores
-  if: ${{ !cancelled() }}
-  run: |
-    shopt -s nullglob
-    for core in core.*; do
-      echo "=== $core ==="
-      gdb -q -nx -batch -ex 'bt' -ex 'thread apply all bt' \
-          ./test_runner "$core"
-    done
-```
-
-GitHub 문서는 `always()` 대신 `!cancelled()`를 권장합니다. 테스트가 실패해도 분석 step은 돌고, workflow는 앞 step의 실패로 실패 상태가 됩니다. 두 step의 `run:` 내용을 VM에서 step마다 별도 `bash -e`로 같은 순서로 돌려 확인했습니다. `test_runner`는 Ch 3 패턴 1의 `handle_null(nullptr)`만 부르는 작은 프로그램이고, VM에는 `sudo`가 없어 root 셸에서 `sudo`를 그대로 넘기는 함수로 대신했습니다. minicoredumper 파이프가 걸려 있던 VM에서도 패턴을 바꾼 뒤 `core.test_runner.13839`가 작업 디렉터리에 생겼습니다. 첫 step은 종료 코드 139로 실패했고, 분석 step은 `#0  0x0000aaaac6cc0778 in handle_null (req=0x0) at /root/c4/test_runner.cpp:8`을 찍고 0으로 끝났습니다.
-
-### Production
-
-systemd-coredump를 쓰는 호스트라면 새 core가 저장될 때 분석기를 부르는 path unit을 둡니다. 파일 두 개입니다.
-
-```ini title="/etc/systemd/system/postmortem.service"
-[Unit]
-Description=Postmortem analyzer
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/analyze-cores.sh
-```
-
-```ini title="/etc/systemd/system/postmortem.path"
-[Path]
-PathChanged=/var/lib/systemd/coredump
-Unit=postmortem.service
-
-[Install]
-WantedBy=multi-user.target
-```
-
-시험용 `analyze-cores.sh`는 마지막 실행 이후 생긴 `core.*.zst`를 찍기만 합니다. `systemctl enable --now postmortem.path` 뒤 서버를 한 번 죽이자 journal에 다음이 남았습니다.
-
-```text
-Starting postmortem.service - Postmortem analyzer...
-new core: /var/lib/systemd/coredump/core.server.0.cae0f96507a64bf391aea4deff2b3dc8.13499.1794808979000000.zst
-postmortem.service: Deactivated successfully.
-Finished postmortem.service - Postmortem analyzer.
-```
-
-`PathModified=`로 바꿔도 똑같이 한 번 불렸습니다. 실제 분석기라면 `coredumpctl dump -o`로 core를 꺼내 `postmortem.sh`에 넘기고, 결과를 알림 시스템으로 보냅니다.
-
-### 자체 분석 함수 — GDB Python
-
-같은 원인의 크래시를 묶으려면 core마다 같은 서명을 만들어야 합니다. GDB Python API로 프레임을 직접 순회해, 소스 줄이 있는 프레임(우리 코드)만으로 서명을 만듭니다. 문자열 `bt` 출력을 `split()`으로 자르는 방식은 프레임 번호·주소·`[PAC]` 표시가 섞여 서명이 흔들립니다.
-
-```python title="analyze.py"
-import json
-import gdb
-
-def analyze_core(exe_path, core_path):
-    gdb.execute(f"file {exe_path}", to_string=True)
-    gdb.execute(f"core-file {core_path}", to_string=True)
-    si = gdb.parse_and_eval("$_siginfo")
-    frames, f = [], gdb.newest_frame()
-    while f is not None and len(frames) < 8:
-        sal = f.find_sal()
-        where = f"{sal.symtab.filename}:{sal.line}" if sal.symtab else "?"
-        frames.append(f"{f.name() or '??'}@{where}")
-        f = f.older()
-    # 같은 크래시를 묶을 서명: 우리 코드(소스 줄이 있는 프레임)만
-    sig = "|".join(x for x in frames if not x.endswith("@?"))
-    print(json.dumps({"signo": int(si["si_signo"]), "code": int(si["si_code"]),
-                      "signature": sig, "frames": frames}))
-```
-
-Ch 3의 core 세 개(`core.assert`, `core.wild`, `core.uaf`)에 돌린 결과입니다.
-
-```text
-$ gdb -q -nx -batch -ex "source analyze.py" -ex 'python analyze_core("patterns", "core.assert")'
-{"signo": 6, "code": -6, "signature": "do_validate@patterns.cpp:35|main@patterns.cpp:56", "frames": ["??@?", "raise@?", "abort@?", "??@?", "do_validate@patterns.cpp:35", "main@patterns.cpp:56"]}
-$ gdb -q -nx -batch -ex "source analyze.py" -ex 'python analyze_core("patterns", "core.wild")'
-{"signo": 11, "code": 1, "signature": "handle_wild@patterns.cpp:21|main@patterns.cpp:53", "frames": ["handle_wild@patterns.cpp:21", "main@patterns.cpp:53"]}
-$ gdb -q -nx -batch -ex "source analyze.py" -ex 'python analyze_core("patterns", "core.uaf")'
-{"signo": 11, "code": 1, "signature": "use_after_free@patterns.cpp:42|main@patterns.cpp:57", "frames": ["use_after_free@patterns.cpp:42", "main@patterns.cpp:57"]}
-```
-
-libc 프레임은 debuginfod가 있으면 이름이 바뀌므로 서명에서 뺐습니다. 그래야 같은 크래시가 분석 환경에 따라 다른 이슈로 갈라지지 않습니다. 전송은 인증·재시도·개인정보 정책을 갖춘 별도 notifier에 맡깁니다.
-
-## 자체 분석 — pyelftools
-
-GDB 없이 Python만으로 core의 노트를 훑을 수도 있습니다. Debian의 `python3-pyelftools`로 note 이름과 크기를 찍는 예입니다.
-
-```python title="core-notes.py"
-import sys
-from elftools.elf.elffile import ELFFile
-
-with open(sys.argv[1], 'rb') as f:
-    elf = ELFFile(f)
-    for seg in elf.iter_segments():
-        if seg.header.p_type == 'PT_NOTE':
-            for note in seg.iter_notes():
-                if note['n_type'] in ('NT_PRSTATUS', 'NT_FILE', 'NT_AUXV'):
-                    print(note['n_type'], 'name=', note['n_name'],
-                          'description-bytes=', note['n_descsz'])
-```
-
-Ch 2의 스레드 3개짜리 core에 돌린 결과입니다.
-
-```text
-$ python3 core-notes.py core
-NT_PRSTATUS name= CORE description-bytes= 392
-NT_AUXV name= CORE description-bytes= 368
-NT_FILE name= CORE description-bytes= 599
-NT_PRSTATUS name= CORE description-bytes= 392
-NT_PRSTATUS name= CORE description-bytes= 392
-```
-
-크기가 `eu-readelf`의 392·368·599와 같습니다. 레지스터나 NT_FILE 내용을 풀려면 아키텍처별 구조체(Ch 2의 `elf_prstatus`, `fill_files_note()` 형식)를 직접 해석해야 합니다. 콜스택까지 필요하면 GDB나 `eu-stack`을 쓰는 편이 짧습니다.
-
-## 시리즈 정리
-
-앞의 네 장에서 core dump 분석 흐름을 다뤘습니다. 이 시리즈에는 뒤이어 CXL 디바이스와 fabric postmortem 장도 있습니다.
-
-- **Ch 1** Core 생성 메커니즘 — ulimit, core_pattern, systemd-coredump.
-- **Ch 2** ELF core 포맷 — PT_NOTE, NT_PRSTATUS, NT_FILE.
-- **Ch 3** GDB로 core 분석 — 8가지 패턴, siginfo, 변수 검사.
-- **Ch 4** (이 장) 자동화 — debuginfod, minidump, CI.
-- **Ch 5–6** CXL 디바이스와 fabric 사례.
-
-이 장의 실험을 운영 순서로 엮으면 다음과 같습니다.
-
-1. 서비스에 core가 남도록 `LimitCORE`와 `core_pattern`을 정합니다(Ch 1).
-2. CI에서 build-id가 있는 바이너리를 만들고 debuginfo를 떼어 보관합니다.
-3. 사내 debuginfod가 그 보관소를 인덱싱합니다.
-4. 사고가 나면 path unit이 `postmortem.sh`를 부르고, GDB가 `-iex`로 debuginfod를 켭니다.
-5. 우리 코드 프레임만으로 만든 서명으로 같은 사고를 묶습니다.
-6. 사용자 PC에서 도는 앱은 minidump와 symbol server로 같은 일을 합니다.
-
-## 관련 항목 (시리즈 전체)
-
-- [Ch 1: core 생성](/blog/tools/debugging/postmortem/chapter01-core-generation)
-- [Ch 2: ELF core 포맷](/blog/tools/debugging/postmortem/chapter02-elf-core-format)
-- [Ch 3: GDB로 core 분석](/blog/tools/debugging/postmortem/chapter03-gdb-core-analysis)
-- [Ch 5: CXL 디바이스 Core Dump 분석](/blog/tools/debugging/postmortem/chapter05-cxl-device-postmortem)
-
-## 외부 자료
-
-- [debuginfod 공식](https://sourceware.org/elfutils/Debuginfod.html), `debuginfod-client-config(7)`, `debuginfod(8)`
-- [GDB: Debuginfod Settings](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Debuginfod-Settings.html), [Separate Debug Files](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Separate-Debug-Files.html)
-- [GNU ld `--build-id`](https://sourceware.org/binutils/docs/ld/Options.html)
-- [Google Breakpad](https://chromium.googlesource.com/breakpad/breakpad/), [Crashpad](https://chromium.googlesource.com/crashpad/crashpad/)
-- [Sentry Minidumps](https://docs.sentry.io/platforms/native/guides/minidumps/), [getsentry/self-hosted](https://github.com/getsentry/self-hosted)
-- [GitHub Actions expressions: status check functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)
-- [DWARF and ELF Internals — Ch 6: debuginfod](/blog/tools/debugging/dwarf-elf/chapter06-split-dwarf-tools)
-- [Embedded Debugging](/blog/tools/debugging/embedded/chapter01-rsp-protocol)
-- [GDB Extension and IDE](/blog/tools/debugging/gdb-extension/chapter01-python-api-basics)
+- [Ch 1: core 생성](/blog/tools/debugging/postmortem/chapter01-core-generation) — core가 아예 남지 않을 때
+- [Ch 3: GDB로 core 분석](/blog/tools/debugging/postmortem/chapter03-gdb-core-analysis) — 자동 보고서를 받은 뒤 사람이 이어서 보는 방법
+- [DWARF and ELF Internals Ch 6](/blog/tools/debugging/dwarf-elf/chapter06-split-dwarf-tools) — 펌웨어의 디버그 정보를 나누고 보관하는 방법
+- [GDB 매뉴얼: Separate Debug Files](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Separate-Debug-Files.html), [Debuginfod Settings](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Debuginfod-Settings.html)
+- [`debuginfod-client-config(7)`](https://manpages.debian.org/trixie/libdebuginfod-common/debuginfod-client-config.7.en.html), [`coredumpctl(1)`](https://manpages.debian.org/trixie/systemd-coredump/coredumpctl.1.en.html)
+- [GitHub Actions: 상태 확인 함수](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions)

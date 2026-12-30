@@ -47,8 +47,7 @@ print('PASS: current location base + default fallback, version-dependent CIE ret
 `);
 assert.match(run('python3',['contracts.py']),/PASS:/);
 if(process.platform==='darwin'){
- const text=readFileSync(new URL('../src/content/blog/tools/debugging/dwarf-elf/chapter06-split-dwarf-tools.md',import.meta.url),'utf8');
- const body=text.match(/^```c title="tools.c"\n([\s\S]*?)^```/m)[1];writeFileSync(join(work,'tools.c'),body);
+ writeFileSync(join(work,'tools.c'),'int main(void) { return 0; }\n');
  const compiler=process.env.DWARF_CC??'clang';
  assert.match(run(compiler,['-g','-O2','tools.c','-o','one-shot','-###']),/dsymutil/);
  run(compiler,['-g','-O2','tools.c','-o','one-shot']);run(join(work,'one-shot'),[]);

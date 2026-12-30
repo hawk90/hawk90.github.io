@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  act/.style={rectangle, rounded corners=2pt, line width=0.4pt, inner sep=5pt,
+    align=center, font=\sffamily\footnotesize, minimum width=38mm, minimum height=17mm},
+  lab/.style={font=\sffamily\footnotesize, text=inkc},
+  tick/.style={dashed, draw=gray, line width=0.4pt}
+]
+% clock
+\node[lab, anchor=east] at (-0.4,0.4) {\texttt{clk}};
+\draw[line width=0.9pt, draw=absbord] (0,0.8) -- (0.6,0.8) -- (0.6,0) -- (6.6,0) -- (6.6,0.8) -- (12.6,0.8) -- (12.6,0) -- (13.4,0);
+% steps
+\node[act, draw=nodebord, fill=nodefill] (a) at (-0.6,-2.3) {\textbf{1. 입력을 쓴다}\\[2pt]\texttt{addr}, \texttt{wdata}, \texttt{we}\\[2pt]회로는 그대로};
+\node[act, draw=impbord, fill=impfill] (b) at (4.0,-2.3) {\textbf{2.} \texttt{clk=0; eval()}\\[2pt]조합 논리가 따라온다\\[2pt]\texttt{rdata}가 바뀐다};
+\node[act, draw=conbord, fill=confill] (c) at (8.6,-2.3) {\textbf{3.} \texttt{clk=1; eval()}\\[2pt]레지스터가 바뀌고\\[2pt]조합 논리가 다시 따라온다};
+\draw[uses] (b.north) -- (4.0,-0.1);
+\draw[uses] ([xshift=-10mm]c.north) -- (6.7,-0.1);
+\draw[uses] (a) -- (b);
+\draw[uses] (b) -- (c);
+\node[lab, text=gray] at (3.6,0.4) {\texttt{timeInc(5)}};
+\node[lab, text=gray] at (9.6,0.4) {\texttt{timeInc(5)}};
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,27 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+% Medians of five runs of smploss.c on an Apple M2 Pro, divided by the one-thread median
+\begin{tikzpicture}[blog,background rectangle/.style={fill=white},show background rectangle]
+\begin{axis}[width=12.5cm,height=8.2cm,xmin=0.6,xmax=8.4,ymin=0,ymax=8.4,
+  axis lines=left,tick label style={font=\sffamily\small,text=inkc},label style={font=\sffamily\small,text=inkc},
+  axis line style={draw=edgec},tick style={draw=edgec},clip=false,
+  xlabel={스레드 수},ylabel={1개일 때 대비 처리량(배)},xtick={1,2,3,4,6,8},ytick={0,1,2,3,4,5,6,7,8}]
+\addplot[draw=gridc,dashed,line width=0.8pt] coordinates {(1,1) (8,8)};
+\addplot[draw=absbord,line width=1.5pt,mark=*,mark options={fill=absbord,draw=absbord}] coordinates {(1,1.00) (2,1.95) (3,2.93) (4,3.90) (6,5.83) (8,7.13)};
+\addplot[draw=impbord,line width=1.5pt,mark=square*,mark options={fill=impbord,draw=impbord}] coordinates {(1,1.00) (2,1.98) (3,2.88) (4,2.81) (6,2.83) (8,2.78)};
+\addplot[draw=warnbord,line width=1.5pt,mark=triangle*,mark options={fill=warnbord,draw=warnbord}] coordinates {(1,1.00) (2,0.39) (3,0.22) (4,0.15) (6,0.10) (8,0.06)};
+\node[font=\sffamily\small,text=mutec,anchor=south east] at (axis cs:6.9,7.35) {점선: 스레드 수만큼};
+\node[font=\sffamily\small,text=absbord,anchor=west,align=left] at (axis cs:8.2,6.9) {free\\[2pt]7.5개가 바쁨};
+\node[font=\sffamily\small,text=impbord,anchor=west,align=left] at (axis cs:8.2,2.78) {lock\\[2pt]3.0개만 바쁨};
+\node[font=\sffamily\small,text=warnbord,anchor=west,align=left] at (axis cs:8.2,0.95) {share\\[2pt]7.9개가 바쁨};
+\end{axis}
+\end{tikzpicture}
+\end{document}

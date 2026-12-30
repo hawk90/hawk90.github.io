@@ -2,7 +2,7 @@
 title: "CMake find_package와 외부 의존성 — Module·Config·FetchContent"
 slug: "tools/build/cmake/chapter05-find-package"
 date: 2026-06-02T09:05:00
-description: "외부 라이브러리 탐색, FetchContent, 그리고 의존성 관리."
+description: "라이브러리를 새 버전으로 바꿨는데 CMake는 계속 옛 버전을 링크합니다. find_package가 어느 파일을 골랐는지 확인하고, 탐색 순서와 캐시와 버전 조건으로 원하는 것을 고르게 한 뒤, 없으면 FetchContent로 가져옵니다."
 tags: [cmake, build, cpp, dependencies]
 series: "CMake"
 seriesOrder: 5
@@ -10,843 +10,441 @@ draft: false
 topics: ["tools", "tools/build"]
 ---
 
-## 왜 `find_package`가 필요한가
+온도 변환 라이브러리 `thermo`를 1.2.0에서 2.0.0으로 올렸습니다. 새 버전의 경로를 CMake에 알려 주고 다시 빌드했는데, 프로그램은 이렇게 답합니다.
 
-프로젝트가 OpenSSL과 zlib을 사용한다고 합시다. Makefile로 *손으로* 작성하면 OS마다 경로가 흩어져 있어 곤란해집니다.
-
-```makefile
-# Linux
-CFLAGS += -I/usr/include/openssl
-LDFLAGS += -L/usr/lib -lssl -lcrypto -lz
-
-# macOS (Homebrew Apple Silicon)
-CFLAGS += -I/opt/homebrew/opt/openssl/include
-LDFLAGS += -L/opt/homebrew/opt/openssl/lib -lssl -lcrypto -lz
-
-# macOS (Homebrew Intel) — 또 다름
-CFLAGS += -I/usr/local/opt/openssl/include
-# ...
-
-# Windows + vcpkg — 또 다름
-# ...
+```text
+ninja: no work to do.
+thermo 1.2.0: 25 C = 77 F
 ```
 
-플랫폼마다 경로가 다르고, 패키지 매니저마다 또 다릅니다. 버전이 바뀌면 경로도 바뀝니다. *이 정보를 직접 추적하는 것은 정상적인 개발자의 일이 아닙니다*.
+오류는 없습니다. **CMake는 어떤 `thermo`를 골랐고, 왜 새것을 보지 않았을까요?** `find_package`는 여러 곳을 정해진 순서로 뒤져 처음 맞는 것을 쓰고, 그 답을 기억합니다. 그래서 "못 찾음"보다 "엉뚱한 것을 찾음"이 더 골치 아픕니다.
 
-CMake의 답은 단순합니다. *라이브러리 이름만 알려 줘라. CMake가 찾는다*.
+이 장은 `thermo`를 두 버전으로 설치해 놓고, CMake가 고른 것을 확인하는 법과 고르게 만드는 법을 차례로 봅니다. 마지막에는 설치돼 있지 않을 때 소스를 가져오는 FetchContent를 씁니다. 네트워크 없이 모두 따라 할 수 있습니다. 출력은 CMake 4.5.2, Ninja 1.13.2, macOS 27.2, AppleClang 21에서 얻었고, 작업 디렉터리의 긴 경로는 `...`로 줄였습니다.
 
-```cmake
-find_package(OpenSSL REQUIRED)
-find_package(ZLIB REQUIRED)
+## 실험 준비 — 같은 라이브러리 두 버전
 
-add_executable(myapp main.cpp)
-target_link_libraries(myapp PRIVATE
-    OpenSSL::SSL
-    OpenSSL::Crypto
-    ZLIB::ZLIB
-)
+라이브러리는 헤더 하나입니다. 버전은 매크로로 넘겨, 어느 쪽이 쓰였는지 프로그램이 스스로 말하게 합니다.
+
+```cpp title="thermo/include/thermo.h"
+#pragma once
+inline double to_fahrenheit(double c) { return c * 9.0 / 5.0 + 32.0; }
 ```
 
-이 코드는 패키지의 개발 파일과 탐색 경로가 준비되어 있다는 전제에서 사용합니다. 모든 OS에서 패키지를 자동 설치한다는 뜻은 아닙니다. CMake는:
-1. OS와 패키지 매니저별 *표준 경로*를 순회하며 라이브러리를 찾고,
-2. 헤더 경로·라이브러리 경로를 *임포트 타겟*(`OpenSSL::SSL`, `ZLIB::ZLIB`)에 묶고,
-3. 그 타겟을 사용하는 모든 코드에 *전이적으로 옵션을 전파*합니다.
+아래 파일은 이 라이브러리를 설치하는 쪽입니다. 지금 볼 것은 끝부분에서 `thermo-config.cmake`와 버전 파일을 함께 설치한다는 점뿐입니다. 자세한 뜻은 [Ch 7](/blog/tools/build/cmake/chapter07-install)에서 다룹니다.
 
-`target_link_libraries`에 적은 `OpenSSL::SSL`이 어떻게 펼쳐지는지 보면, 결과적으로 위의 `-I.../include` + `-l ssl -l crypto` 같은 컴파일러 옵션이 *자동으로* 명령에 들어갑니다. 하지만 *우리 코드*에서는 이름만 보입니다. 이게 Modern CMake의 큰 그림입니다.
+```cmake title="thermo/CMakeLists.txt"
+cmake_minimum_required(VERSION 3.25)
+set(THERMO_VERSION 2.0.0 CACHE STRING "Version to install")
+project(thermo VERSION ${THERMO_VERSION} LANGUAGES NONE)
+include(CMakePackageConfigHelpers)
 
-이 챕터는 다음을 다룹니다.
+add_library(thermo INTERFACE)
+add_library(thermo::thermo ALIAS thermo)
+target_include_directories(thermo INTERFACE
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>)
+target_compile_definitions(thermo INTERFACE THERMO_VERSION="${PROJECT_VERSION}")
 
-1. `find_package`의 *두 가지 동작 모드* — Module 모드와 Config 모드.
-2. 라이브러리가 없는 시스템에서 *FetchContent로 자동 다운로드*하기.
-3. `find_package` + FetchContent의 *하이브리드 패턴* (3.24+).
-
-실행 확인은 CMake 4.5.0·Ninja 1.13.2·macOS 27.2·AppleClang 21을 기준으로 합니다. 실제 패키지 예로는 Homebrew로 설치된 fmt 12.2.1과 macOS SDK의 zlib 1.2.12를 썼고, FetchContent·ExternalProject 예제는 GitHub와 zlib.net에서 실제로 내려받아 빌드했습니다. 마지막 예제는 로컬에서 만든 Find 모듈과 Config 파일을 대조하므로 네트워크 없이 재현됩니다.
-
----
-
-## find_package 기초
-
-### 기본 사용법
-
-```cmake
-find_package(ZLIB REQUIRED)
-
-add_executable(myapp main.cpp)
-target_link_libraries(myapp PRIVATE ZLIB::ZLIB)
+install(DIRECTORY include/ DESTINATION include)
+install(TARGETS thermo EXPORT thermo)
+install(EXPORT thermo FILE thermo-config.cmake NAMESPACE thermo::
+    DESTINATION lib/cmake/thermo)
+write_basic_package_version_file(thermo-config-version.cmake
+    COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
+install(FILES "${PROJECT_BINARY_DIR}/thermo-config-version.cmake"
+    DESTINATION lib/cmake/thermo)
 ```
 
-`REQUIRED`는 필수 의존성을 의미합니다. 찾지 못하면 CMake가 오류로 중단합니다.
+쓰는 쪽은 `find_package`로 찾고 타겟 이름으로 연결합니다.
+
+```cmake title="app/CMakeLists.txt"
+cmake_minimum_required(VERSION 3.25)
+project(station LANGUAGES CXX)
+
+find_package(thermo REQUIRED)
+
+add_executable(station main.cpp)
+target_link_libraries(station PRIVATE thermo::thermo)
+```
+
+```cpp title="app/main.cpp"
+#include <cstdio>
+#include <thermo.h>
+
+int main() {
+    std::printf("thermo %s: 25 C = %.0f F\n", THERMO_VERSION, to_fahrenheit(25));
+}
+```
+
+두 버전을 서로 다른 디렉터리에 설치합니다. 컴파일할 것이 없어 곧바로 설치할 수 있습니다.
+
+```bash
+export CMAKE_GENERATOR=Ninja
+for v in 1.2.0 2.0.0; do
+    cmake -S thermo -B build-thermo-$v -DTHERMO_VERSION=$v
+    cmake --install build-thermo-$v --prefix "$PWD/opt/thermo-$v"
+done
+```
+
+## 오류 메시지가 알려 주는 것
+
+경로를 알려 주지 않고 앱을 구성하면 실패합니다. 길지만 필요한 정보가 다 들어 있습니다.
+
+```text
+$ cmake -S app -B build
+CMake Error at CMakeLists.txt:4 (find_package):
+  By not providing "Findthermo.cmake" in CMAKE_MODULE_PATH this project has
+  asked CMake to find a package configuration file provided by "thermo", but
+  CMake did not find one.
+
+  Could not find a package configuration file provided by "thermo" with any
+  of the following names:
+
+    thermo.cps
+    thermoConfig.cmake
+    thermo-config.cmake
+
+  Add the installation prefix of "thermo" to CMAKE_PREFIX_PATH or set
+  "thermo_DIR" to a directory containing one of the above files.  If "thermo"
+  provides a separate development package or SDK, be sure it has been
+  installed.
+```
+
+CMake가 찾아다닌 것은 `.so`나 헤더가 아닙니다. 첫 문단은 `Findthermo.cmake`를, 둘째 문단은 `thermo-config.cmake`를 찾았다고 말합니다. **`find_package`가 찾는 것은 라이브러리가 아니라 라이브러리를 설명하는 CMake 파일**입니다. 그래서 `.so`가 분명히 있어도 이 파일이 없으면 실패합니다. 목록 맨 앞의 `thermo.cps`는 CMake 4.3부터 함께 찾는 새 형식(Common Package Specification)의 파일이고, 이 장에서는 쓰지 않습니다. 배포판에서 헤더와 이 파일은 대개 개발용 패키지(`-dev`, `-devel`)에 들어 있습니다.
 
 ### 동작 방식 — Module 모드와 Config 모드
 
-`find_package`가 라이브러리를 찾는 방법은 *두 가지 완전히 다른 메커니즘*이 있습니다. 이 둘의 차이를 이해하지 않으면 *왜 어떤 라이브러리는 잘 찾는데 어떤 라이브러리는 안 찾히는지* 디버깅이 어렵습니다.
+두 파일은 만드는 사람이 다릅니다.
 
-![find_package — Config vs Module 모드](/images/blog/cmake/diagrams/ch05-find-package-modes.svg)
+| | Module 모드 | Config 모드 |
+| --- | --- | --- |
+| 찾는 파일 | `Find<이름>.cmake` | `<이름>Config.cmake`, `<이름>-config.cmake` |
+| 만드는 쪽 | CMake 또는 내 프로젝트 | 라이브러리 자신 |
+| 하는 일 | 헤더와 라이브러리를 직접 찾아본다 | 설치할 때 적어 둔 위치를 알려 준다 |
+| 예 | `FindZLIB`, `FindOpenSSL`, `FindThreads` | fmt, nlohmann_json, `thermo` |
 
-**Module 모드** — *CMake가 가진 Find 스크립트*
+Config 파일은 라이브러리와 함께 설치되므로 버전과 위치가 정확합니다. Module은 CMake로 만들지 않은 오래된 라이브러리를 위한 것입니다. `find_package(thermo)`처럼 모드를 적지 않으면 **Module을 먼저, 없으면 Config를** 찾습니다. 오류 메시지의 두 문단이 바로 이 순서입니다.
 
-CMake 자체에 `FindXxx.cmake` 스크립트가 내장되어 있습니다(`$CMAKE/Modules/` 디렉터리). Homebrew CMake 4.5.0의 `share/cmake/Modules/`에는 `Find*.cmake`가 162개 있습니다. 이 스크립트는 *전통적인 라이브러리*를 시스템 표준 위치에서 찾아 줍니다 — zlib, OpenSSL, Threads, X11, JPEG 같이 *오래된, 그리고 CMake보다 먼저 존재한* 라이브러리들.
+![find_package의 탐색 순서. Findthermo.cmake가 있으면 Module 모드로 끝난다. 없으면 Config 모드로 넘어가 캐시의 thermo_DIR, thermo_ROOT, CMAKE_PREFIX_PATH, PATH와 시스템 경로를 차례로 보고, 모두 없으면 오류를 낸다](/images/blog/cmake/diagrams/ch05-find-package-modes.svg)
 
-```text
-$CMAKE/Modules/
-├── FindZLIB.cmake
-├── FindOpenSSL.cmake
-├── FindThreads.cmake
-├── FindJPEG.cmake
-└── ... (수십 개)
-```
+위에서 아래로, 먼저 맞는 곳에서 멈춥니다. 이 장에서 겪을 문제는 모두 "내가 기대한 칸보다 위에서 멈췄다"는 한 문장으로 설명됩니다.
 
-Module 모드 흐름:
-1. `find_package(ZLIB)` 호출
-2. CMake가 `FindZLIB.cmake`를 실행
-3. 이 스크립트가 *직접 코드를 써서* 라이브러리 위치 탐색 (시스템 경로, 환경변수, 표준 위치)
-4. 찾으면 `ZLIB_FOUND`, `ZLIB_INCLUDE_DIRS`, `ZLIB_LIBRARIES` 같은 *변수*에 결과를 채움
-5. 내장 모듈 상당수는 *imported 타겟*도 함께 만듦(4.5.0의 `Find*.cmake` 162개 중 116개 파일에 `IMPORTED`나 "Imported Targets"가 나옴, grep 기준). `FindZLIB`의 `ZLIB::ZLIB`는 3.1, `FindJPEG`의 `JPEG::JPEG`와 `FindCURL`의 `CURL::libcurl`은 3.12에 추가됨(각 모듈 문서의 `versionadded`)
+어느 쪽이든 찾고 나면 `thermo::thermo` 같은 **imported 타겟**이 생깁니다. 이 타겟에 헤더 경로와 매크로가 붙어 있어 `target_link_libraries` 한 줄이면 모두 전달됩니다([Ch 3](/blog/tools/build/cmake/chapter03-targets)).
 
-이 모드의 한계는 *라이브러리 자체가 아니라 CMake가 검색 로직을 안다*는 점입니다. 라이브러리가 새 버전을 내거나 새 옵션을 추가해도, CMake의 Find 스크립트가 따라가지 못하면 활용할 수 없습니다.
+## 경로를 알려 준다
 
-**Config 모드** — *라이브러리가 제공한 정보 파일*
-
-CMake로 빌드하는 라이브러리는 *자기 자신에 대한 CMake 정보 파일*을 설치할 때 함께 깝니다. Homebrew로 설치한 fmt 12.2.1의 디렉터리입니다.
+설치 위치를 `CMAKE_PREFIX_PATH`로 줍니다. 헤더나 `lib`가 아니라 그 위의 **설치 루트**를 적습니다.
 
 ```text
-/opt/homebrew/lib/cmake/fmt/
-├── fmt-config-version.cmake  ← 버전 정보 (PACKAGE_VERSION "12.2.1")
-├── fmt-config.cmake          ← find_package(fmt)가 찾는 파일
-├── fmt-targets-release.cmake ← Release 구성의 라이브러리 경로
-└── fmt-targets.cmake         ← imported 타겟 정의
+$ cmake -S app -B build -DCMAKE_PREFIX_PATH="$PWD/opt/thermo-1.2.0"
+$ cmake --build build && ./build/station
+thermo 1.2.0: 25 C = 77 F
 ```
 
-Config 모드 흐름:
-1. `find_package(fmt)` 호출
-2. CMake가 시스템 경로에서 `fmt-config.cmake` (또는 `fmtConfig.cmake`)를 검색
-3. 찾으면 그 파일을 *그대로 실행*
-4. 그 파일이 *imported 타겟*과 변수를 모두 정의
+어느 파일을 골랐는지는 캐시에 남습니다. 패키지 문제를 만나면 가장 먼저 볼 줄입니다.
 
-라이브러리가 *자기 정보를 직접 들고 다닌다*는 점에서 훨씬 정확합니다. CMake가 새 버전 라이브러리를 알 필요가 없습니다.
-
-**우선순위 — 기본 서명은 Module이 먼저**
-
-일반적인 `find_package(X)` 호출은 Module을 먼저 시도하고, 찾지 못하면 Config로 폴백합니다. `CMAKE_FIND_PACKAGE_PREFER_CONFIG=ON`이면 순서를 바꿉니다. 명시적인 CONFIG/MODULE 모드나 dependency provider·FetchContent 리디렉션을 쓰는 경우는 기본 탐색 순서와 구분합니다. [공식 탐색 모드](https://cmake.org/cmake/help/v4.4/command/find_package.html#search-modes)를 기준으로 판단합니다.
-
-특정 모드만 쓰고 싶을 때는 명시할 수 있습니다.
-
-```cmake
-# Config 모드 강제 — Find 스크립트는 무시
-find_package(fmt REQUIRED CONFIG)
-
-# Module 모드 강제 — Config 파일은 무시
-find_package(ZLIB REQUIRED MODULE)
+```text
+$ grep thermo_DIR build/CMakeCache.txt
+thermo_DIR:PATH=.../opt/thermo-1.2.0/lib/cmake/thermo
 ```
 
-### 검색 경로 — CMake가 어디를 보는가
+경로를 주는 방법은 몇 가지이고, 위에 있는 것이 이깁니다.
 
-`find_package`가 실제로 어디를 뒤지는지는 모드마다 다르고, 직접 보려면 `--debug-find` 옵션을 씁니다(`--debug-find-pkg`는 3.23에 추가).
+| 방법 | 언제 쓰나 |
+| --- | --- |
+| `-Dthermo_DIR=<Config 파일이 있는 디렉터리>` | 이 파일이라고 못 박을 때 |
+| `-Dthermo_ROOT=<설치 루트>` | 패키지 하나만 다른 곳에서 가져올 때 |
+| `-DCMAKE_PREFIX_PATH=<설치 루트;설치 루트>` | 여러 패키지가 든 곳을 알려 줄 때 |
+| 환경 변수 `CMAKE_PREFIX_PATH` | 셸이나 CI 전체에 적용할 때 |
+
+`CMAKE_PREFIX_PATH`에 2.0.0을, `thermo_ROOT`에 1.2.0을 함께 주면 1.2.0이 선택됩니다. 목록을 나누는 글자도 다릅니다. CMake 변수는 어디서나 세미콜론이고, 환경 변수는 운영체제의 경로 구분자(Unix는 콜론, Windows는 세미콜론)입니다. 세미콜론은 셸에서 명령의 끝이므로 따옴표로 감쌉니다.
+
+## 새 버전을 줬는데 옛것을 쓴다
+
+이제 처음의 문제를 만듭니다. 같은 빌드 디렉터리에 2.0.0의 경로를 줍니다.
+
+```text
+$ cmake -S app -B build -DCMAKE_PREFIX_PATH="$PWD/opt/thermo-2.0.0"
+...
+CMake Warning (unused-cli):
+  Manually-specified variables were not used by the project:
+
+    CMAKE_PREFIX_PATH
+...
+$ cmake --build build && ./build/station
+ninja: no work to do.
+thermo 1.2.0: 25 C = 77 F
+$ grep 'thermo_DIR\|PREFIX_PATH' build/CMakeCache.txt
+CMAKE_PREFIX_PATH:UNINITIALIZED=.../opt/thermo-2.0.0
+thermo_DIR:PATH=.../opt/thermo-1.2.0/lib/cmake/thermo
+```
+
+경고가 원인을 정확히 말합니다. `CMAKE_PREFIX_PATH`를 **읽지 않았습니다**. 지난번에 찾은 `thermo_DIR`가 캐시에 있고, 그것이 여전히 쓸 만하니 탐색을 하지 않은 것입니다. 두 가지로 풉니다.
 
 ```bash
-cmake --debug-find -B build
-# 또는 특정 패키지만
-cmake --debug-find-pkg=fmt -B build
+cmake --fresh -S app -B build -DCMAKE_PREFIX_PATH="$PWD/opt/thermo-2.0.0"   # forget the whole cache
+cmake -S app -B build -Uthermo_DIR -DCMAKE_PREFIX_PATH="$PWD/opt/thermo-2.0.0"   # forget one answer
 ```
 
-이 글 끝의 실전 예제를 4.5.0에서 `--debug-find-pkg=Demo`로 구성하면 Module 모드에서는 Find 스크립트 위치만 찍힙니다.
+`--fresh`는 캐시를 모두 지우므로 `-D`로 줬던 다른 옵션도 다시 적어야 합니다. `-U`는 그 이름만 지웁니다. 둘 다 `thermo 2.0.0`이 나옵니다.
 
-```text
-CMake Debug Log at CMakeLists.txt:7 (find_package):
-  find_package considered the following paths for FindDemo.cmake:
+## 필요한 버전을 적는다
 
-    /opt/homebrew/share/cmake/Modules/FindDemo.cmake
-
-  The file was found at
-
-    <src>/cmake/FindDemo.cmake
-```
-
-`-DPREFER_CONFIG=ON`으로 Config 모드를 먼저 타게 하면 출력이 훨씬 길어지고, 탐색 위치를 종류별로 나열합니다. 앞부분입니다(`...`는 생략, 경로는 줄임).
-
-```text
-  <PackageName>_ROOT CMake variable [CMAKE_FIND_USE_PACKAGE_ROOT_PATH].
-
-    none
-
-  CMAKE_PREFIX_PATH variable [CMAKE_FIND_USE_CMAKE_PATH].
-
-    <src>/prefix
-...
-  Standard system environment variables
-  [CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH].
-
-    /opt/homebrew
-    /usr/local
-...
-```
-
-대괄호 안의 이름은 그 범주를 끄는 변수입니다. 예를 들어 `CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF`를 주면 `PATH`에서 유도한 prefix를 건너뜁니다.
-
-자주 만나는 검색 경로 영향 변수:
-
-| 변수 | 의미 |
-|------|------|
-| `CMAKE_PREFIX_PATH` | CMake 변수는 세미콜론 구분 prefix 목록. `"/opt/myapp;/usr/local"` 형태 |
-| `<Package>_DIR` | Config 파일이 들어 있는 디렉터리 지정. 해당 패키지가 Config를 제공할 때 사용 |
-| `CMAKE_MODULE_PATH` | Module 모드에서 *사용자 Find 스크립트* 추가 경로 |
-| 환경변수 `<Package>_ROOT` | 패키지별 root prefix (3.12+) |
-
-가장 실용적인 두 패턴:
-
-```bash
-# vcpkg / Conan 같은 패키지 매니저 통합
-cmake -B build -DCMAKE_PREFIX_PATH=/path/to/vcpkg/installed/x64-linux
-
-# 직접 빌드한 라이브러리 사용
-cmake -B build -DZLIB_DIR=/opt/zlib-1.3/lib/cmake/zlib
-```
-
-### 선택적 의존성
-
-`REQUIRED` 없이 호출하면 선택적 의존성이 됩니다.
+위 문제가 조용히 지나간 진짜 이유는 앱이 **아무 버전이나 좋다**고 적었기 때문입니다. 버전을 적으면 캐시에 1.2.0이 남아 있어도 조건에 맞지 않아 다시 찾습니다.
 
 ```cmake
-find_package(ZLIB)  # 없어도 진행
-
-if(ZLIB_FOUND)
-    target_link_libraries(myapp PRIVATE ZLIB::ZLIB)
-    target_compile_definitions(myapp PRIVATE HAS_ZLIB)
-endif()
+find_package(thermo 2.0 REQUIRED)
 ```
 
-### 버전 지정
+숫자의 뜻은 직관과 조금 다릅니다. 두 버전을 1.2.0, 2.0.0 순서로 `CMAKE_PREFIX_PATH`에 넣고 요구 조건만 바꾼 결과입니다.
 
-```cmake
-# 1.70 이상
-find_package(Boost 1.70 REQUIRED)
+| 적은 조건 | 고른 버전 | 이유 |
+| --- | --- | --- |
+| (없음) | 1.2.0 | 목록의 앞에 있다. 최신을 고르지 않는다 |
+| `1.0` | 1.2.0 | 1.0 이상이고 메이저가 같다 |
+| `2.0` | 2.0.0 | 1.2.0은 건너뛴다 |
+| `3` | 오류 | 둘 다 낮다 |
+| `2.0 EXACT` | 오류 | `2.0`과 `2.0.0`을 다르게 본다 |
+| `1.0...<2` | 1.2.0 | 범위 안에 있다 |
+| `1.0...<3` | 오류 | 두 메이저에 걸친 범위를 받지 않는다 |
 
-# 정확히 4.0
-find_package(OpenCV 4.0 EXACT REQUIRED)
-
-# 범위
-find_package(fmt 10.0...<12.0 REQUIRED)  # CMake 3.19+
-```
-
-버전 범위는 3.19 릴리스 노트에 나옵니다. 범위 판단은 패키지의 버전 파일(`fmt-config-version.cmake`)이 합니다. Homebrew fmt 12.2.1이 설치된 이 환경에서 세 번째 줄은 이렇게 실패합니다.
+마지막 줄이 뜻밖입니다. 1.2.0도 2.0.0도 숫자로는 범위 안인데 둘 다 거절됩니다. 판정은 CMake가 아니라 **패키지가 설치한 버전 파일**이 하기 때문입니다. `thermo`는 `COMPATIBILITY SameMajorVersion`, 곧 "메이저가 같아야 호환"이라고 적었습니다. 같은 조건도 `AnyNewerVersion`을 적은 패키지에서는 통과할 수 있습니다. 오류 메시지는 무엇을 보고 왜 거절했는지 나열합니다.
 
 ```text
-CMake Error at CMakeLists.txt:3 (find_package):
-  Could not find a configuration file for package "fmt" that is compatible
-  with requested version range "10.0...<12.0".
+  Could not find a configuration file for package "thermo" that is compatible
+  with requested version range "1.0...<3".
 
   The following configuration files were considered but not accepted:
 
-    /opt/homebrew/lib/cmake/fmt/fmt-config.cmake, version: 12.2.1
+    .../opt/thermo-1.2.0/lib/cmake/thermo/thermo-config.cmake, version: 1.2.0
+      The version found is not compatible with the version requested.
+    .../opt/thermo-2.0.0/lib/cmake/thermo/thermo-config.cmake, version: 2.0.0
       The version found is not compatible with the version requested.
 ```
 
-### 컴포넌트 지정
+"못 찾았다"와 "찾았지만 버전이 안 맞는다"는 할 일이 다릅니다. `considered but not accepted`가 있으면 경로는 맞으니 버전을 봅니다.
 
-큰 라이브러리는 여러 컴포넌트로 나뉩니다.
+큰 라이브러리는 쓸 부분을 `COMPONENTS`로 고릅니다. `find_package(Qt6 REQUIRED COMPONENTS Widgets Gui)`처럼 적고, 타겟 이름도 `Qt6::Widgets`처럼 나뉩니다.
 
-```cmake
-# Boost의 filesystem과 system만 필요
-find_package(Boost 1.70 REQUIRED COMPONENTS filesystem system)
+## 경로도 버전도 맞는데 다른 것을 쓴다
 
-# Qt6의 특정 모듈만
-find_package(Qt6 REQUIRED COMPONENTS Widgets Gui Core)
+캐시를 지우고 2.0.0의 경로를 줬는데도 `thermo 0.9.0`이 나온다고 합시다. 이때는 그림의 맨 위 칸을 의심합니다. 예전에 누군가 이런 파일을 `app/cmake/`에 넣어 뒀을 수 있습니다.
+
+```cmake title="Findthermo.cmake"
+set(thermo_FOUND TRUE)
+add_library(thermo::thermo INTERFACE IMPORTED)
+target_include_directories(thermo::thermo INTERFACE
+    "${PROJECT_SOURCE_DIR}/../thermo/include")
+target_compile_definitions(thermo::thermo INTERFACE THERMO_VERSION="0.9.0")
 ```
 
----
+`find_package` 앞에 `list(APPEND CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")`가 있으면 이 파일이 먼저 잡혀 Module 모드에서 끝납니다. Config는 보지도 않습니다.
 
-## Imported 타겟 사용하기
-
-### 현대적인 방식 (권장)
-
-현대 패키지는 **imported 타겟**을 제공합니다. 타겟 이름은 보통 `<Package>::<Component>` 형식입니다.
-
-```cmake
-find_package(OpenSSL REQUIRED)
-target_link_libraries(myapp PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-
-find_package(Threads REQUIRED)
-target_link_libraries(myapp PRIVATE Threads::Threads)
-
-find_package(CURL REQUIRED)
-target_link_libraries(myapp PRIVATE CURL::libcurl)
-```
-
-Imported 타겟을 사용하면:
-
-- 인클루드 디렉터리가 자동으로 추가됩니다.
-- 링크 플래그가 자동으로 설정됩니다.
-- 의존성 전파가 올바르게 동작합니다.
-
-### 레거시 변수 방식
-
-imported 타겟이 생기기 전의 Find 모듈은 결과를 변수로만 돌려줬고, 지금 모듈도 호환을 위해 그 변수들을 함께 채웁니다. `FindJPEG`는 3.12부터 `JPEG::JPEG`를 제공하지만, 아래처럼 변수를 쓰는 옛 코드도 여전히 동작합니다.
-
-```cmake
-find_package(JPEG REQUIRED)
-
-# 레거시 방식
-target_include_directories(myapp PRIVATE ${JPEG_INCLUDE_DIRS})
-target_link_libraries(myapp PRIVATE ${JPEG_LIBRARIES})
-```
-
-[cmake-developer(7)](https://cmake.org/cmake/help/latest/manual/cmake-developer.7.html)이 Find 모듈의 표준 결과 변수로 정한 이름 중 자주 보는 것들입니다.
-
-| 변수 | 설명 |
-|------|------|
-| `<PKG>_FOUND` | 찾았는지 여부 |
-| `<PKG>_INCLUDE_DIRS` | 헤더 경로 |
-| `<PKG>_LIBRARIES` | 라이브러리 파일 |
-| `<PKG>_VERSION` | 버전 문자열 |
-| `<PKG>_DEFINITIONS` | 전처리기 정의 |
-
-**권장**: 가능하면 항상 imported 타겟(`Pkg::Component`)을 사용하세요.
-
----
-
-## 자주 쓰는 패키지
-
-### Threads (pthreads)
-
-```cmake
-find_package(Threads REQUIRED)
-target_link_libraries(myapp PRIVATE Threads::Threads)
-```
-
-### Boost
-
-Boost는 CMake 버전에 따라 경로가 갈립니다. 3.30에 들어온 정책 `CMP0167`이 NEW이면 CMake 내장 `FindBoost`를 쓰지 않고 Boost 1.70 이상이 설치하는 `BoostConfig.cmake`를 찾습니다. 이 시리즈처럼 최소 버전이 3.25면 정책이 미설정이라, 4.5.0에서 `find_package(Boost)`가 경고를 냅니다(이 Mac에는 Boost가 없어 찾지는 못했습니다).
+`--debug-find-pkg`는 CMake가 본 곳을 모두 찍습니다.
 
 ```text
-CMake Warning (policy) at CMakeLists.txt:3 (find_package):
-  Policy CMP0167 is not set: The FindBoost module is removed.  Run "cmake
-  --help-policy CMP0167" for policy details.  Use the cmake_policy command to
-  set the policy and suppress this warning.
-...
--- Could NOT find Boost (missing: Boost_INCLUDE_DIR)
+$ cmake --fresh -S app -B build --debug-find-pkg=thermo -DCMAKE_PREFIX_PATH="$PWD/opt/thermo-2.0.0"
+CMake Debug Log at CMakeLists.txt:5 (find_package):
+  find_package considered the following paths for Findthermo.cmake:
+
+    /opt/homebrew/share/cmake/Modules/Findthermo.cmake
+
+  The file was found at
+
+    .../app/cmake/Findthermo.cmake
 ```
 
-새 프로젝트라면 `find_package(Boost CONFIG ...)`로 Config 모드를 명시하면 정책과 무관하게 같은 동작을 얻습니다.
+캐시에 `thermo_DIR`가 아예 없는 것도 Module 모드로 찾았다는 단서입니다. 라이브러리가 Config 파일을 제공한다면 모드를 직접 적는 것이 가장 분명합니다.
 
 ```cmake
-find_package(Boost 1.70 REQUIRED COMPONENTS filesystem regex)
-target_link_libraries(myapp PRIVATE
-    Boost::filesystem
-    Boost::regex
-)
-
-# 헤더 전용 Boost 라이브러리
-find_package(Boost REQUIRED)
-target_link_libraries(myapp PRIVATE Boost::headers)
+find_package(thermo 2.0 CONFIG REQUIRED)
 ```
 
-### OpenSSL
+프로젝트를 고칠 수 없으면 `-DCMAKE_FIND_PACKAGE_PREFER_CONFIG=ON`으로 순서를 뒤집습니다. 이 상태로 다시 구성하자 `thermo 2.0.0`이 나왔습니다.
 
-```cmake
-find_package(OpenSSL REQUIRED)
-target_link_libraries(myapp PRIVATE OpenSSL::SSL OpenSSL::Crypto)
-```
+Module 파일이 없을 때 같은 옵션을 주면 Config 모드가 뒤진 곳이 순서대로 나옵니다. `PATH`에 있는 디렉터리의 윗단계도 들어 있어, 직접 설치한 적 없는 `/usr/local`이나 `/opt/homebrew`의 라이브러리가 잡히는 까닭을 볼 수 있습니다. 패키지 하나만 못 찾은 것으로 하고 싶으면 `-DCMAKE_DISABLE_FIND_PACKAGE_<이름>=ON`을 줍니다. `REQUIRED`로 찾는 패키지에는 쓸 수 없습니다.
 
-### CURL
+## 없어도 되는 의존성
 
-```cmake
-find_package(CURL REQUIRED)
-target_link_libraries(myapp PRIVATE CURL::libcurl)
-```
-
-### ZLIB
-
-```cmake
-find_package(ZLIB REQUIRED)
-target_link_libraries(myapp PRIVATE ZLIB::ZLIB)
-```
-
-### fmt
-
-```cmake
-find_package(fmt REQUIRED)
-target_link_libraries(myapp PRIVATE fmt::fmt)
-```
-
-### nlohmann_json
-
-```cmake
-find_package(nlohmann_json REQUIRED)
-target_link_libraries(myapp PRIVATE nlohmann_json::nlohmann_json)
-```
-
----
-
-## pkg-config
-
-Unix 시스템에서 많은 라이브러리가 pkg-config를 사용합니다. CMake의 `PkgConfig` 모듈로 이런 라이브러리를 찾을 수 있습니다.
-
-```cmake
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0)
-
-target_link_libraries(myapp PRIVATE PkgConfig::LIBUSB)
-```
-
-### pkg_check_modules 옵션
-
-```cmake
-# 버전 요구
-pkg_check_modules(FOO REQUIRED foo>=1.0)
-
-# 조용히 (오류 메시지 없이)
-pkg_check_modules(FOO QUIET foo)
-
-# Imported 타겟 생성 (권장)
-pkg_check_modules(FOO REQUIRED IMPORTED_TARGET foo)
-```
-
-`IMPORTED_TARGET`을 사용하면 `PkgConfig::<NAME>` 타겟이 생성되어 `target_link_libraries`로 바로 연결할 수 있습니다. `Version: 1.2.0`, `Cflags: -I${includedir} -DFOO_PC=1`을 적은 가짜 `foo.pc`를 `PKG_CONFIG_PATH`에 두고 4.5.0(Homebrew pkgconf 3.0.10의 `pkg-config`)에서 확인한 결과입니다.
+`REQUIRED`를 빼면 못 찾아도 계속합니다. 대신 찾았는지 확인하는 책임이 넘어옵니다. 확인 없이 타겟을 연결하면 구성의 마지막 단계에서 이렇게 멈춥니다.
 
 ```text
--- Checking for module 'foo>=1.0'
---   Found foo, version 1.2.0
--- FOO_VERSION=1.2.0
--- inc=/opt/foo/include
--- opts=-DFOO_PC=1
--- BAR_FOUND=[]
--- Checking for module 'foo>=2.0'
---   Package dependency requirement 'foo >= 2.0' could not be satisfied.
-Package 'foo' has version '1.2.0', required version is '>= 2.0'
-CMake Error at /opt/homebrew/share/cmake/Modules/FindPkgConfig.cmake:1243 (message):
-  The following required packages were not found:
+CMake Error at CMakeLists.txt:7 (target_link_libraries):
+  Target "station" links to:
 
-   - foo>=2.0
+    thermo::thermo
+
+  but the target was not found.  Possible reasons include:
+
+    * There is a typo in the target name.
+    * A find_package call is missing for an IMPORTED target.
+    * An ALIAS target is missing.
 ```
 
-`inc`·`opts`는 `PkgConfig::FOO`의 `INTERFACE_INCLUDE_DIRECTORIES`·`INTERFACE_COMPILE_OPTIONS`를 읽은 값입니다. `.pc`의 `-I`는 include 경로로, 나머지 플래그는 컴파일 옵션으로 나뉘어 들어갑니다. `QUIET`으로 찾은 없는 패키지 `bar`는 메시지 없이 `BAR_FOUND`가 빈 값이었습니다.
+`<이름>_FOUND`로 감싸고, 코드에는 매크로로 알립니다. `QUIET`은 못 찾았다는 경고를 끕니다.
 
----
+```cmake
+find_package(thermo 2.0 QUIET)
+if(thermo_FOUND)
+    target_link_libraries(station PRIVATE thermo::thermo)
+    target_compile_definitions(station PRIVATE HAS_THERMO)
+endif()
+```
 
-## FetchContent — 의존성을 *프로젝트 안에* 가져오기
+이 방식은 같은 소스가 컴퓨터마다 다른 프로그램이 된다는 뜻이기도 합니다. 배포할 빌드라면 [Ch 4](/blog/tools/build/cmake/chapter04-options)의 옵션으로 켜고 끄고, 켰을 때는 `REQUIRED`로 찾는 편이 안전합니다.
 
-### 왜 FetchContent인가
+## FetchContent — 소스를 가져와 함께 빌드한다
 
-지금까지 본 `find_package`는 *시스템에 이미 설치된* 라이브러리를 찾습니다. 사용자가 직접 `apt install`이나 `brew install`을 해야 한다는 뜻입니다. 사용자 환경에 따라 *있을 수도, 없을 수도, 버전이 다를 수도* 있어 불안정합니다.
-
-`FetchContent`는 구성 시점에 소스를 준비하고, CMake 프로젝트이면 그 타겟을 메인 빌드에 추가합니다. 컴파일은 그 뒤 빌드 단계에서 수행합니다. 원격 소스를 사용하려면 네트워크·Git 등의 도구가 필요하고, 의존성의 자체 시스템 요구사항까지 자동으로 해결하는 것은 아닙니다.
-
-이 모델의 장단점은 명확합니다.
-
-**장점**
-- *소스 버전 통일*. 모든 개발자와 CI가 같은 소스를 빌드합니다. 다만 그 소스가 내 toolchain에서 컴파일되는지는 별개입니다(아래 ExternalProject 절의 zlib 1.3이 그 예).
-- *디버깅 가능*. 의존 라이브러리도 내 빌드에 같이 들어가서 *그 안까지 스텝 인*이 됨.
-- *버전 지정*. 릴리스 tag를 선택할 수 있습니다. 재현성이 엄격히 필요하면 이동 가능한 tag 이름 대신 전체 commit hash를 고정하고, 아카이브는 URL_HASH로 내용을 검증합니다.
-
-**단점**
-- *빌드 시간 증가*. 내 코드뿐 아니라 의존성도 같이 컴파일.
-- *디스크 사용*. 각 프로젝트가 자기 사본을 만듬.
-- *시스템 라이브러리 활용 안 함*. 이미 깔린 zlib을 두고 자기 사본을 만들면 비효율.
-
-CMake 3.24는 `FetchContent_Declare`에 `FIND_PACKAGE_ARGS`를 추가해 이 둘을 섞는 길을 열었습니다. 시스템에 있으면 그걸 쓰고, 없으면 가져옵니다. 자세한 건 아래 "시스템 우선, FetchContent 폴백"에서 실행 결과와 함께 봅니다.
-
-### FetchContent vs ExternalProject — *언제 무엇을*
-
-CMake에는 외부 의존성을 다루는 *두 가지 도구*가 있습니다.
-
-| | `ExternalProject` | `FetchContent` |
-|---|---|---|
-| 등장 시기 | 3.0 이전부터 (3.0 릴리스 노트가 이미 개선 항목으로 언급) | CMake 3.11 (릴리스 노트의 "A new FetchContent module") |
-| 시점 | *빌드 시점*에 다운로드·빌드 | *구성 시점*에 소스 준비 |
-| 타겟 노출 | *아니오* — 자체 외부 빌드로 묶임 | *예* — 메인 빌드에 함께 흡수 |
-| `target_link_libraries` | 직접 불가, ExternalProject 출력 경로 수동 지정 | 일반 타겟처럼 즉시 링크 가능 |
-| 디버깅 | 별도 빌드로 *스텝 인 어려움* | 메인 빌드 일부라 자유롭게 가능 |
-| 적합한 자리 | 거대한 외부 도구 (CMake로 안 만든 것도 됨) | C++ 라이브러리 의존성 (대부분의 경우) |
-
-같은 구성에서 타겟을 연결해야 하면 FetchContent를 선택합니다. 별도 toolchain·캐시·설치 단계로 의존성을 격리해야 하면 ExternalProject를 검토합니다. ExternalProject도 CMake 프로젝트를 빌드할 수 있습니다. [FetchContent 개요](https://cmake.org/cmake/help/v4.4/module/FetchContent.html#overview)의 실행 시점 차이가 선택 기준입니다.
-
-### 기본 사용법
+지금까지는 누군가 라이브러리를 설치해 뒀다고 가정했습니다. FetchContent는 구성 단계에서 소스를 내려받아 내 프로젝트의 일부로 빌드합니다. 팀원과 CI가 같은 소스를 쓰게 되고, 라이브러리 안까지 디버거로 들어갈 수 있습니다. 대신 빌드 시간이 늘고 첫 구성에 네트워크가 필요합니다.
 
 ```cmake
 include(FetchContent)
-
-FetchContent_Declare(
-    fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG        11.0.2
-)
-
-FetchContent_MakeAvailable(fmt)
-
-target_link_libraries(myapp PRIVATE fmt::fmt)
-```
-
-`FetchContent_Declare`로 어디서 가져올지 선언하고, `FetchContent_MakeAvailable`로 실제로 가져옵니다.
-
-### 여러 의존성
-
-```cmake
-include(FetchContent)
-
-FetchContent_Declare(
-    fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG        11.0.2
-)
-
-FetchContent_Declare(
-    spdlog
-    GIT_REPOSITORY https://github.com/gabime/spdlog.git
-    GIT_TAG        v1.15.0
-)
 
 FetchContent_Declare(
     googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
     GIT_TAG        v1.15.2
 )
-
-# 한 번에 모두 가져오기
-FetchContent_MakeAvailable(fmt spdlog googletest)
-```
-
-### URL로 다운로드
-
-Git 대신 아카이브 파일을 다운로드할 수도 있습니다.
-
-```cmake
-FetchContent_Declare(
-    json
-    URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
-    URL_HASH "SHA256=${JSON_ARCHIVE_SHA256}"
-)
-
-FetchContent_MakeAvailable(json)
-```
-
-`JSON_ARCHIVE_SHA256`에는 릴리스 작성자가 공개한 값을 넣습니다. nlohmann/json v3.11.3의 GitHub 릴리스 설명은 `json.tar.xz`의 SHA-256을 `d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d`로 적고 있고, 직접 내려받은 파일의 `shasum -a 256` 결과도 같았습니다. 이 값을 `URL_HASH SHA256=...`에 넣고 4.5.0으로 구성하니 `-- Using the multi-header code from .../_deps/json-src/include/`가 찍혔고, `nlohmann_json::nlohmann_json`을 링크한 프로그램이 빌드·실행됐습니다. 구성이 끝난 시점에 `_deps/`에는 `json-src`·`json-build`·`json-subbuild`가 이미 있습니다. 다운로드가 구성 단계에서 일어났다는 뜻입니다.
-
-### 의존성 옵션 설정
-
-FetchContent로 가져오는 프로젝트의 옵션을 미리 설정할 수 있습니다.
-
-```cmake
-include(FetchContent)
-
-# googletest 옵션 설정 (FetchContent_MakeAvailable 전에!)
-# 두 옵션은 googletest v1.15.2 최상위 CMakeLists.txt의 option()이며 기본값은 ON
-set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-
-FetchContent_Declare(
-    googletest
-    GIT_REPOSITORY https://github.com/google/googletest.git
-    GIT_TAG        v1.15.2
-)
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)   # must come before MakeAvailable
 
 FetchContent_MakeAvailable(googletest)
 ```
 
----
+`FetchContent_Declare`는 어디서 가져올지 적기만 하고, `FetchContent_MakeAvailable`이 실제로 내려받아 `add_subdirectory()`처럼 포함합니다. 그래서 가져온 프로젝트의 옵션은 **그 앞에서** 정합니다. 뒤에 적으면 이미 구성이 끝나 이번 빌드에는 반영되지 않습니다.
+
+무엇을 고정할지도 정합니다. `GIT_TAG`에 브랜치 이름을 쓰면 내일 다른 코드가 됩니다. 태그는 보통 안전하지만 옮길 수 있으므로, 똑같이 재현해야 하면 커밋 해시 전체를 적습니다. 압축 파일은 `URL`과 `URL_HASH SHA256=…`을 함께 적어, 내용이 바뀌면 멈추게 합니다.
 
 ## 시스템 우선, FetchContent 폴백
 
-시스템에 라이브러리가 있으면 사용하고, 없으면 다운로드하는 패턴입니다.
+설치된 것이 있으면 쓰고 없을 때만 가져오려면 `FIND_PACKAGE_ARGS`를 더합니다(CMake 3.24부터). 이번에는 원격 저장소 대신 옆 디렉터리의 `thermo` 2.0.0 소스를 씁니다.
 
-### 수동 방식
+```cmake title="app-fetch/CMakeLists.txt"
+cmake_minimum_required(VERSION 3.25)
+project(station LANGUAGES CXX)
 
-```cmake
-find_package(fmt QUIET)
-
-if(NOT fmt_FOUND)
-    message(STATUS "fmt not found, fetching from GitHub...")
-    include(FetchContent)
-    FetchContent_Declare(
-        fmt
-        GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-        GIT_TAG        11.0.2
-    )
-    FetchContent_MakeAvailable(fmt)
-endif()
-
-target_link_libraries(myapp PRIVATE fmt::fmt)
-```
-
-### CMake 3.24+ 간편 문법
-
-`FIND_PACKAGE_ARGS`를 사용하면 자동으로 먼저 `find_package`를 시도합니다.
-
-```cmake
 include(FetchContent)
+FetchContent_Declare(thermo
+    SOURCE_DIR "${PROJECT_SOURCE_DIR}/../thermo"
+    FIND_PACKAGE_ARGS)
+FetchContent_MakeAvailable(thermo)
 
-FetchContent_Declare(
-    fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG        11.0.2
-    FIND_PACKAGE_ARGS  # 먼저 find_package(fmt) 시도
-)
-
-FetchContent_MakeAvailable(fmt)
-
-# 시스템에 있으면 시스템 것, 없으면 다운로드한 것 사용
-target_link_libraries(myapp PRIVATE fmt::fmt)
+add_executable(station ../app/main.cpp)
+target_link_libraries(station PRIVATE thermo::thermo)
 ```
 
-`FMT_VERSION`을 찍는 `main.cpp`로 4.5.0에서 세 가지를 돌렸습니다.
+`FIND_PACKAGE_ARGS` 뒤에는 `find_package`에 넘길 인자를 적습니다. 여기서도 버전을 빠뜨리면 같은 함정에 빠집니다. 빌드 디렉터리를 매번 새로 만들어 비교했습니다. 표의 첫 줄은 이렇게 돌립니다.
 
-| 구성 | 결과 |
-|------|------|
-| 그대로 (Homebrew fmt 12.2.1 설치됨) | `fmt_DIR=/opt/homebrew/lib/cmake/fmt`, 실행 결과 `fmt 120201`. `_deps/` 없음 |
-| `-DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON` | `-- {fmt} version: 11.0.2`, GitHub에서 받아 빌드, 실행 결과 `fmt 110002` |
-| `FIND_PACKAGE_ARGS 11.0.2 EXACT` | 12.2.1이 버전 조건에 맞지 않아 11.0.2를 내려받음 |
+```bash
+cmake -S app-fetch -B build-fetch -DCMAKE_PREFIX_PATH="$PWD/opt/thermo-1.2.0"
+cmake --build build-fetch && ./build-fetch/station
+```
 
-첫 줄이 이 패턴의 함정입니다. `GIT_TAG 11.0.2`로 고정했어도 `FIND_PACKAGE_ARGS`에 버전이 없으면 시스템에 있는 어떤 버전이든 먼저 채택합니다. 메이저 버전이 다른 라이브러리가 조용히 들어오는 것을 막으려면 `FIND_PACKAGE_ARGS`에 버전 조건을 적습니다.
+나머지 줄은 `FIND_PACKAGE_ARGS`의 버전과 `CMAKE_PREFIX_PATH`만 바꿉니다.
 
----
+| `FIND_PACKAGE_ARGS` | 설치된 버전 | 실제로 쓴 것 |
+| --- | --- | --- |
+| (인자 없음) | 1.2.0 | **1.2.0** |
+| (인자 없음) | 없음 | 소스의 2.0.0 |
+| `2.0` | 1.2.0 | 소스의 2.0.0 |
+| `2.0` | 2.0.0 | 설치된 2.0.0 |
 
-## ExternalProject
+첫 줄이 문제입니다. 소스는 2.0.0을 가리키는데 설치된 1.2.0이 말없이 들어옵니다. `GIT_TAG`로 버전을 고정했더라도 마찬가지입니다. **폴백을 쓸 때는 `FIND_PACKAGE_ARGS`에 버전을 꼭 적습니다.**
 
-`ExternalProject`는 빌드 시점(configure가 아닌)에 외부 프로젝트를 다운로드/빌드합니다.
+설치된 것을 무시하고 늘 소스를 쓰려면 `-DFETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER`로 구성합니다. 첫 줄과 같은 조건에서도 2.0.0이 나옵니다. 배포용 CI처럼 결과가 컴퓨터에 따라 달라지면 안 되는 곳에 어울립니다.
+
+## 다른 도구가 필요한 경우
+
+### pkg-config만 있는 라이브러리
+
+CMake 파일 없이 `.pc` 파일만 설치하는 라이브러리도 많습니다. `PkgConfig` 모듈이 그 내용을 imported 타겟으로 바꿔 줍니다.
+
+```cmake
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBUSB REQUIRED IMPORTED_TARGET libusb-1.0>=1.0.20)
+target_link_libraries(station PRIVATE PkgConfig::LIBUSB)
+```
+
+`IMPORTED_TARGET`을 적어야 `PkgConfig::LIBUSB`가 생깁니다. 못 찾으면 `pkg-config --modversion libusb-1.0`으로 `.pc` 파일이 보이는지부터 확인합니다. 기본 경로 밖에 설치했다면 `CMAKE_PREFIX_PATH`에 설치 루트를 주거나, 환경 변수 `PKG_CONFIG_PATH`에 `.pc`가 있는 디렉터리를 적습니다.
+
+### 빌드를 섞고 싶지 않을 때
+
+ExternalProject는 **빌드 단계**에서 별도 프로젝트를 내려받아 빌드하고 설치합니다. CMake를 쓰지 않는 라이브러리나, 툴체인을 다르게 써야 하는 프로젝트에 맞습니다. 구성하는 동안에는 결과물이 아직 없으므로 `find_package`로 찾을 수 없고, 라이브러리 경로와 빌드 순서를 직접 연결해야 합니다.
 
 ```cmake
 include(ExternalProject)
-
 ExternalProject_Add(
     external_zlib
     URL https://zlib.net/fossils/zlib-1.3.1.tar.gz
     URL_HASH SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
     PREFIX ${CMAKE_BINARY_DIR}/external
-    CMAKE_ARGS
-        -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/external/install
+    CMAKE_ARGS -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/external/install
 )
 ```
 
-### FetchContent vs ExternalProject
+구성만 끝낸 상태에서는 소스 디렉터리가 비어 있고, `cmake --build`를 돌려야 내려받기와 설치가 진행됩니다.
 
-| 특성 | FetchContent | ExternalProject |
-|------|-------------|-----------------|
-| 실행 시점 | Configure (cmake 실행) | Build (make 실행) |
-| 타겟 사용 | 즉시 가능 | 복잡함 (DEPENDS 필요) |
-| 빌드 통합 | 메인 프로젝트와 함께 | 별도 빌드 |
-| CMake가 아닌 프로젝트 | 어려움 | 쉬움 |
-| 일반적인 용도 | CMake 프로젝트 | 레거시/비-CMake |
+| | FetchContent | ExternalProject |
+| --- | --- | --- |
+| 내려받는 때 | 구성 단계 | 빌드 단계 |
+| 타겟을 바로 연결 | 된다 | 안 된다 |
+| CMake가 아닌 프로젝트 | 내려받기만 된다 | 빌드까지 된다 |
 
-해시는 `zlib.net/fossils/`와 GitHub `madler/zlib` 릴리스에서 각각 받은 `zlib-1.3.1.tar.gz`의 SHA-256이 같은 것을 확인한 값입니다. `zlib.net/zlib-1.3.tar.gz`는 지금 404이고, 옛 버전은 `fossils/` 아래로 옮겨져 있습니다.
+타겟을 바로 연결할 CMake 라이브러리면 FetchContent를 고릅니다. 어느 쪽이든 소스를 고정했다고 빌드까지 보장되지는 않습니다. zlib 1.3은 macOS 27.2 SDK에서 헤더의 `fdopen` 선언과 부딪혀 컴파일되지 않았고, 1.3.1로 올리자 빌드됐습니다.
 
-실행 시점 차이는 디렉터리로 보입니다. 4.5.0에서 구성만 끝낸 상태의 `external/src/external_zlib/`는 비어 있었고, `cmake --build`를 돌린 뒤에야 내려받기·빌드·설치가 진행되어 `external/install/lib/`에 `libz.a`·`libz.1.3.1.dylib`가 생겼습니다.
+## 자주 쓰는 패키지
 
-처음에는 zlib 1.3으로 시도했는데 macOS 27.2 SDK에서 `zutil.c` 컴파일이 `_stdio.h:322:7: error: expected identifier or '('`로 실패했습니다. 1.3의 `zutil.h`는 macOS에서 `#define fdopen(fd,mode) NULL`을 두는데, SDK `_stdio.h` 322행의 `FILE *fdopen(int, const char *)` 선언이 이 매크로로 치환되면서 구문 오류가 됩니다. 1.3.1의 `zutil.h`에는 이 매크로가 없고, 1.3.1로 바꾸자 빌드됐습니다. 외부 빌드는 이렇게 내 toolchain과의 호환성 문제를 빌드 단계에서야 드러냅니다.
+타겟 이름은 패키지마다 다르고 오타는 앞의 `target was not found`로 이어집니다. 자주 쓰는 것을 모았습니다.
 
-ExternalProject의 결과를 링크하려면 별도의 IMPORTED 타겟과 산출물·빌드 의존성도 직접 연결해야 합니다.
+| 패키지 | `find_package` | 연결할 타겟 | 모드 |
+| --- | --- | --- | --- |
+| pthread | `Threads` | `Threads::Threads` | Module |
+| OpenSSL | `OpenSSL` | `OpenSSL::SSL`, `OpenSSL::Crypto` | Module |
+| zlib | `ZLIB` | `ZLIB::ZLIB` | Module |
+| curl | `CURL` | `CURL::libcurl` | Module |
+| fmt | `fmt CONFIG` | `fmt::fmt` | Config |
+| nlohmann/json | `nlohmann_json CONFIG` | `nlohmann_json::nlohmann_json` | Config |
 
----
+옛 예제의 `${ZLIB_INCLUDE_DIRS}`와 `${ZLIB_LIBRARIES}`도 동작하지만, 헤더와 링크를 따로 챙겨야 하고 이름을 잘못 적으면 빈 문자열이 되어 조용히 넘어갑니다. 타겟이 있으면 타겟을 씁니다.
 
-## 패키지 탐색 경로
+### Boost
 
-### CMAKE_PREFIX_PATH
-
-여러 경로를 세미콜론으로 구분합니다.
-
-```bash
-cmake -B build -DCMAKE_PREFIX_PATH="/opt/mylibs;/home/user/libs"
-```
-
-```cmake
-list(APPEND CMAKE_PREFIX_PATH "/opt/mylibs")
-```
-
-### <Package>_ROOT
-
-특정 패키지의 설치 위치를 지정합니다.
-
-```bash
-cmake -B build -DBoost_ROOT=/opt/boost-1.80
-cmake -B build -DOpenSSL_ROOT=/opt/openssl
-```
-
-CMake 3.12부터 `<PackageName>_ROOT` 변수가 자동으로 탐색 경로에 포함됩니다.
-
-### 환경 변수
-
-환경 변수는 CMake 리스트 변수와 달리 호스트 OS의 경로 구분자를 사용합니다. 아래는 Unix 계열 셸의 콜론 구분 예이며, Windows 환경 변수는 세미콜론을 사용합니다. [CMAKE_PREFIX_PATH 환경 변수](https://cmake.org/cmake/help/v4.4/envvar/CMAKE_PREFIX_PATH.html)와 CMake 변수의 표현을 구분합니다.
-
-```bash
-export CMAKE_PREFIX_PATH="/opt/mylibs:$CMAKE_PREFIX_PATH"
-export Boost_ROOT="/opt/boost-1.80"
-cmake -B build
-```
-
----
-
-## 실전 예시 — 설치 패키지 없이 탐색 순서 확인하기
-
-외부 패키지 설치 상태를 추측하는 대신, 같은 이름의 Find 모듈과 Config 파일을 직접 만들어 어느 쪽이 선택되는지 확인합니다. 다음 다섯 파일은 이 절에서 만든 검증용 패키지입니다. 실제 배포 패키지의 구현 예제가 아닙니다.
-
-```cmake title="CMakeLists.txt"
-cmake_minimum_required(VERSION 3.25)
-project(FindCheck LANGUAGES CXX)
-option(PREFER_CONFIG "Search Config before Module" OFF)
-set(CMAKE_FIND_PACKAGE_PREFER_CONFIG "${PREFER_CONFIG}")
-list(PREPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-list(PREPEND CMAKE_PREFIX_PATH "${CMAKE_CURRENT_SOURCE_DIR}/prefix")
-find_package(Demo REQUIRED)
-include(FetchContent)
-FetchContent_Declare(Greeter
-    SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/greeter"
-)
-FetchContent_MakeAvailable(Greeter)
-add_executable(app main.cpp)
-target_link_libraries(app PRIVATE Demo::Demo Local::Greeter)
-```
-
-Find 모듈은 선택된 경로를 소비자 매크로로 전달합니다.
-
-```cmake title="cmake/FindDemo.cmake"
-add_library(Demo::Demo INTERFACE IMPORTED)
-set_property(TARGET Demo::Demo PROPERTY
-    INTERFACE_COMPILE_DEFINITIONS DEMO_SOURCE="module")
-set(Demo_FOUND TRUE)
-```
-
-Config 파일은 같은 타겟 이름에 다른 값을 설정합니다.
-
-```cmake title="prefix/lib/cmake/Demo/DemoConfig.cmake"
-add_library(Demo::Demo INTERFACE IMPORTED)
-set_property(TARGET Demo::Demo PROPERTY
-    INTERFACE_COMPILE_DEFINITIONS DEMO_SOURCE="config")
-```
-
-로컬 FetchContent 프로젝트는 추가 사용 요구사항을 제공합니다. 이 예제는 원격 다운로드를 수행하지 않습니다.
-
-```cmake title="vendor/greeter/CMakeLists.txt"
-cmake_minimum_required(VERSION 3.25)
-project(Greeter LANGUAGES NONE)
-add_library(greeter INTERFACE)
-add_library(Local::Greeter ALIAS greeter)
-target_compile_definitions(greeter INTERFACE LOCAL_AVAILABLE=1)
-```
-
-프로그램은 선택된 패키지와 로컬 의존성의 값을 출력합니다.
-
-```cpp title="main.cpp"
-#include <iostream>
-int main() {
-    std::cout << "source=" << DEMO_SOURCE << '\n';
-    std::cout << "local=" << LOCAL_AVAILABLE << '\n';
-}
-```
-
-Ninja가 있는 macOS·Linux 셸에서 빌드 디렉터리를 나누어 실행합니다.
-
-```bash
-cmake -S . -B build-module -G Ninja
-cmake --build build-module
-./build-module/app
-cmake -S . -B build-config -G Ninja -DPREFER_CONFIG=ON
-cmake --build build-config
-./build-config/app
-```
-
-4.5.0에서 기본 호출은 `source=module`, Config 우선 호출은 `source=config`를 출력했고 둘 다 `local=1`이었습니다. Config 우선 빌드의 캐시에만 `Demo_DIR:PATH=<src>/prefix/lib/cmake/Demo`가 남았습니다. `find_package(Demo CONFIG REQUIRED)`로 바꾸고 `prefix/`를 지우면 Find 모듈이 있어도 이렇게 실패합니다.
-
-```text
-CMake Error at CMakeLists.txt:7 (find_package):
-  Could not find a package configuration file provided by "Demo" with any of
-  the following names:
-
-    Demo.cps
-    demo.cps
-    DemoConfig.cmake
-    demo-config.cmake
-
-  Add the installation prefix of "Demo" to CMAKE_PREFIX_PATH or set
-  "Demo_DIR" to a directory containing one of the above files.  If "Demo"
-  provides a separate development package or SDK, be sure it has been
-  installed.
-```
-
-목록 맨 앞의 `.cps`는 CMake 4.3 릴리스 노트가 추가한 Common Package Specification 파일입니다. [find_package 문서](https://cmake.org/cmake/help/latest/command/find_package.html)는 CPS 파일과 `<Name>Config.cmake`가 함께 있을 때 CPS 쪽을 우선하는 경향으로 탐색한다고 적습니다. 같은 빌드 디렉터리를 재사용하면 캐시된 `Demo_DIR`가 탐색을 건너뛰게 하므로, 모드를 바꿀 때마다 새 빌드 디렉터리를 씁니다.
-
-## 흔한 실수
-
-### Imported 타겟 대신 변수 사용
+Boost는 모드를 꼭 적습니다. 예전에는 CMake가 `FindBoost`를 제공했지만, 3.30부터는 Boost 1.70 이상이 설치하는 `BoostConfig.cmake`를 쓰도록 바뀌는 중입니다. 최소 버전이 3.25인 프로젝트에서 `find_package(Boost)`라고만 적으면 `Policy CMP0167 is not set` 경고와 함께 옛 모듈을 씁니다. `CONFIG`를 적으면 버전과 관계없이 같은 것을 찾습니다.
 
 ```cmake
-# 회피: 레거시 방식
-find_package(ZLIB REQUIRED)
-target_include_directories(myapp PRIVATE ${ZLIB_INCLUDE_DIRS})
-target_link_libraries(myapp PRIVATE ${ZLIB_LIBRARIES})
-
-# Good: Imported 타겟
-find_package(ZLIB REQUIRED)
-target_link_libraries(myapp PRIVATE ZLIB::ZLIB)
+find_package(Boost 1.70 CONFIG REQUIRED COMPONENTS filesystem)
+target_link_libraries(station PRIVATE Boost::filesystem)   # headers only: Boost::headers
 ```
 
-### FetchContent 옵션 설정 순서
+## 증상에서 원인으로
 
-```cmake
-# 회피: 옵션 설정이 MakeAvailable 뒤에
-FetchContent_MakeAvailable(googletest)
-set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)  # 너무 늦음!
-
-# Good: MakeAvailable 전에 설정
-set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(googletest)
-```
-
-### REQUIRED 없이 _FOUND 체크 누락
-
-```cmake
-# 회피: 찾지 못해도 사용 시도
-find_package(ZLIB)
-target_link_libraries(myapp PRIVATE ZLIB::ZLIB)  # ZLIB 없으면 생성 단계에서 "target was not found" 오류
-
-# Good: REQUIRED 사용
-find_package(ZLIB REQUIRED)
-target_link_libraries(myapp PRIVATE ZLIB::ZLIB)
-
-# 또는: _FOUND 체크
-find_package(ZLIB)
-if(ZLIB_FOUND)
-    target_link_libraries(myapp PRIVATE ZLIB::ZLIB)
-endif()
-```
-
-### Git 태그 대신 브랜치 사용
-
-```cmake
-# 회피: 브랜치는 변할 수 있음
-FetchContent_Declare(fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG        master  # 위험! 내일 다른 코드
-)
-
-# Good: 고정된 태그나 커밋 해시
-FetchContent_Declare(fmt
-    GIT_REPOSITORY https://github.com/fmtlib/fmt.git
-    GIT_TAG        11.0.2  # 버전 태그
-)
-```
-
----
+| 증상 | 볼 것 | 고치기 |
+| --- | --- | --- |
+| `Could not find a package configuration file` | 설치 루트에 `<이름>Config.cmake`나 `<이름>-config.cmake`가 있는지 | 개발용 패키지 설치, `CMAKE_PREFIX_PATH` |
+| `considered but not accepted` | 메시지의 `version:` | 요구 버전을 고치거나 맞는 버전 설치 |
+| `CMAKE_PREFIX_PATH` not used 경고 | 캐시의 `<이름>_DIR` | `-U<이름>_DIR` 또는 `--fresh` |
+| 버전이 다르고 `<이름>_DIR`가 캐시에 없다 | `--debug-find-pkg=<이름>` | `CONFIG`를 적는다 |
+| `target was not found` | 타겟 이름, `REQUIRED` 여부 | 이름을 고치거나 `_FOUND`로 감싼다 |
+| 내 PC와 CI의 버전이 다르다 | `FIND_PACKAGE_ARGS`의 버전 | 버전을 적거나 `NEVER`로 고정 |
 
 ## 정리
 
-- `find_package`는 시스템에 설치된 라이브러리를 찾습니다.
-- **Imported 타겟**(`Pkg::Component`)을 사용하는 것이 권장됩니다.
-- `pkg_check_modules`로 pkg-config 라이브러리를 찾습니다.
-- **FetchContent**로 구성 시점에 소스를 다운로드합니다.
-- 시스템 우선, FetchContent 폴백 패턴을 활용하세요.
-- `CMAKE_PREFIX_PATH`, `<Pkg>_ROOT`로 탐색 경로를 지정합니다.
-- Git은 릴리스 tag 또는 전체 commit hash를 선택하고, 같은 이름의 tag가 이동할 수 있다는 점을 구분합니다.
+- `find_package`는 라이브러리를 설명하는 CMake 파일을 찾습니다. Module이 먼저, Config가 나중이고, 처음 맞는 곳에서 멈춥니다.
+- 무엇을 골랐는지는 `CMakeCache.txt`의 `<이름>_DIR`로 확인합니다. 이 값이 남아 있으면 새 경로를 줘도 다시 찾지 않습니다.
+- 필요한 버전을 `find_package`와 `FIND_PACKAGE_ARGS`에 적습니다. 적지 않으면 먼저 찾은 것이 최신인지 아닌지 아무도 알려 주지 않습니다.
+- 직접 만든 프로젝트에서는 `find_package(이름 버전 CONFIG REQUIRED)`를 기본 모양으로 삼고, 필요할 때 하나씩 뺍니다.
 
 ## 다음 장 예고
 
-[Ch 6](/blog/tools/build/cmake/chapter06-testing)에서는 테스트와 CTest를 다룹니다. `enable_testing()`, `add_test()`, 그리고 Google Test 연동을 살펴봅니다.
+GoogleTest는 이 장의 방법으로 가져오는 대표적인 라이브러리입니다. [Ch 6](/blog/tools/build/cmake/chapter06-testing)은 테스트를 CTest에 등록하고, 100% 통과라는 결과가 정말 무엇을 확인했는지 따집니다.
 
 ## 참고 자료
 
-- [CMake - find_package](https://cmake.org/cmake/help/v4.4/command/find_package.html)
-- [CMake - FetchContent](https://cmake.org/cmake/help/v4.4/module/FetchContent.html)
-- [cmake-packages(7)](https://cmake.org/cmake/help/v4.4/manual/cmake-packages.7.html)
+- [find_package(), CMake 4.4](https://cmake.org/cmake/help/v4.4/command/find_package.html) — 탐색 순서 전체와 버전 조건
+- [FetchContent, CMake 4.4](https://cmake.org/cmake/help/v4.4/module/FetchContent.html) — `FIND_PACKAGE_ARGS`와 탐색 모드 변수
+- [cmake-packages(7), CMake 4.4](https://cmake.org/cmake/help/v4.4/manual/cmake-packages.7.html) — Config 파일과 버전 파일의 규칙
 
 ## 관련 항목
 
-- [Ch 4: 옵션과 캐시 변수](/blog/tools/build/cmake/chapter04-options) — 탐색 경로와 동작을 옵션으로 제어하기
-- [Ch 6: 테스트와 CTest](/blog/tools/build/cmake/chapter06-testing) — 찾아온 테스트 프레임워크를 실제로 붙이기
-- [Ch 8: Modern CMake 모범 사례](/blog/tools/build/cmake/chapter08-best-practices) — 의존성 선언을 타겟 중심으로 정리하는 기준
+- [Ch 3: 타겟](/blog/tools/build/cmake/chapter03-targets) — imported 타겟의 헤더 경로와 매크로가 전달되는 방식
+- [Ch 7: 설치와 패키징](/blog/tools/build/cmake/chapter07-install) — 이 장의 `thermo-config.cmake`를 만드는 쪽
+- [Ch 8: Modern CMake 베스트 프랙티스](/blog/tools/build/cmake/chapter08-best-practices) — 폴백을 여러 라이브러리에 되풀이할 때

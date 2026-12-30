@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  head/.style={font=\sffamily\small\bfseries, text=inkc, align=center},
+  q/.style={abs, minimum width=46mm, minimum height=12mm, align=center},
+  g/.style={con, minimum width=46mm, minimum height=12mm, align=center}
+]
+\node[head] at (0,1.4) {QEMU 옵션};
+\node[head] at (8.2,1.4) {게스트에서 보이는 이름};
+\node[q] (w) at (0,0) {cxl-fmw\\[2pt]주소 구간 512 MB};
+\node[q] (b) at (0,-2.0) {pxb-cxl\\[2pt]host bridge};
+\node[q] (r) at (0,-4.0) {cxl-rp\\[2pt]root port};
+\node[q] (t) at (0,-6.0) {cxl-type3\\[2pt]메모리 카드 256 MB};
+\node[g] (gw) at (8.2,0) {root0, decoder0.0};
+\node[g] (gb) at (8.2,-2.0) {port1, decoder1.0};
+\node[g] (gt) at (8.2,-6.0) {0d:00.0, mem0\\[2pt]endpoint2, decoder2.0};
+\draw[arr] (w) -- (gw);
+\draw[arr] (b) -- (gb);
+\draw[arr] (t) -- (gt);
+\draw[draw=inkc] (b) -- (r) -- (t);
+\node[small] at (8.2,-4.0) {카드가 꽂히는 자리.\\[2pt]CXL 이름은 따로 없음};
+\end{tikzpicture}
+\end{document}

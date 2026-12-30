@@ -1,0 +1,43 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,patterns}
+\usepackage{kotex}
+
+\begin{document}
+\input{../../_design.tex}
+
+% x = byte offset inside sample(), 0x0 to 0x1a
+\begin{tikzpicture}[blog, x=0.5cm,
+    lab/.style={font=\sffamily\footnotesize, align=center},
+    bar/.style={line width=0.4pt}
+]
+
+% PC ruler
+\draw[-{Stealth[length=2.5mm]}, draw=nodebord] (0, 2.6) -- (27.4, 2.6);
+\node[lab, anchor=east] at (-0.6, 2.6) {PC};
+\foreach \x/\t in {0/0x0, 6/0x6, 11/0xb, 18/0x12, 25/0x19} {
+  \draw[draw=nodebord] (\x, 2.5) -- (\x, 2.7);
+  \node[font=\ttfamily\footnotesize, anchor=south] at (\x, 2.75) {\t};
+}
+\node[lab] at (8.5, 3.7) {call consume};
+
+% input
+\node[lab, anchor=east] at (-0.6, 1.4) {input};
+\draw[bar, draw=clibord, fill=clifill] (0, 0.95) rectangle (6, 1.85);
+\node[lab] at (3, 1.4) {\%rdi};
+\draw[bar, draw=absbord, fill=absfill] (6, 0.95) rectangle (25, 1.85);
+\node[lab] at (15.5, 1.4) {\%rbx};
+\draw[bar, draw=hibord, fill=hifill] (25, 0.95) rectangle (26, 1.85);
+\node[lab, anchor=west] at (26.3, 1.4) {진입값으로 계산};
+
+% tracked
+\node[lab, anchor=east] at (-0.6, -0.2) {tracked};
+\draw[bar, draw=nodebord, dashed] (0, -0.65) rectangle (6, 0.25);
+\node[lab] at (3, -0.2) {위치 없음};
+\draw[bar, draw=clibord, fill=clifill] (6, -0.65) rectangle (11, 0.25);
+\node[lab] at (8.5, -0.2) {\%rdi};
+\draw[bar, draw=nodebord, dashed] (11, -0.65) rectangle (26, 0.25);
+\node[lab] at (18.5, -0.2) {위치 없음: \texttt{<optimized out>}};
+
+\end{tikzpicture}
+\end{document}

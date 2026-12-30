@@ -1,0 +1,54 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  small/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  wire/.style={draw=inkc, line width=0.8pt},
+  res/.style={draw=inkc, fill=white, line width=0.8pt, minimum width=15mm, minimum height=5mm, inner sep=0pt}
+]
+% chip border
+\draw[draw=hibord, fill=hifill, rounded corners] (6.3,-3.1) rectangle (13.6,2.0);
+\node[small, anchor=north east] at (13.4,1.8) {MCU 안};
+% source
+\node[draw=inkc, circle, minimum size=9mm, fill=white, line width=0.8pt] (s) at (0,-1.3) {};
+\node[small] at (0,-1.3) {V};
+\node[small, anchor=east] at (-0.7,-1.3) {센서나\\[2pt]분압 회로};
+\draw[wire] (s.north) -- (0,0) -- (1.6,0);
+\node[res] (ra) at (2.35,0) {};
+\node[small] at (2.35,0.7) {R\_AIN};
+\draw[wire] (3.1,0) -- (7.0,0);
+% pin capacitor
+\draw[wire] (4.8,0) -- (4.8,-1.15);
+\draw[wire] (4.4,-1.15) -- (5.2,-1.15);
+\draw[wire] (4.4,-1.4) -- (5.2,-1.4);
+\draw[wire] (4.8,-1.4) -- (4.8,-2.5);
+\node[small, anchor=east] at (4.3,-1.3) {핀 쪽 용량};
+% pin
+\draw[draw=inkc, fill=white, line width=0.8pt] (6.3,0) circle (1.4mm);
+\node[small] at (6.0,0.6) {핀};
+% switch
+\draw[wire] (7.0,0) -- (7.9,0.5);
+\draw[wire] (8.0,0) -- (8.6,0);
+\fill[inkc] (7.0,0) circle (0.7mm);
+\fill[inkc] (8.0,0) circle (0.7mm);
+\node[small] at (7.6,1.0) {sampling\\[2pt]동안만 닫힘};
+\node[res] at (9.35,0) {};
+\node[small] at (9.35,0.7) {R\_ADC};
+\draw[wire] (10.1,0) -- (12.0,0);
+\draw[wire] (11.2,0) -- (11.2,-1.15);
+\draw[wire] (10.8,-1.15) -- (11.6,-1.15);
+\draw[wire] (10.8,-1.4) -- (11.6,-1.4);
+\draw[wire] (11.2,-1.4) -- (11.2,-2.5);
+\node[small, anchor=west] at (11.7,-1.3) {C\_ADC};
+\node[small, text=warnbord, anchor=east] at (10.7,-1.3) {앞 채널의\\[2pt]전압이 남음};
+\node[small, anchor=west] at (12.0,0) {비교기로};
+% ground
+\draw[wire] (0,-1.75) -- (0,-2.5) -- (11.2,-2.5);
+\node[small, anchor=north] at (4.8,-2.6) {GND};
+\end{tikzpicture}
+\end{document}
