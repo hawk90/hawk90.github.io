@@ -28,7 +28,7 @@
 \draw[-{Stealth[length=2mm]}, draw=impbord] (6, 3.5) -- (0, 3.5)
     node[midway, msg, text=impbord] {+ (ACK)};
 \draw[-{Stealth[length=2mm]}, draw=impbord] (6, 3) -- (0, 3)
-    node[midway, msg, text=impbord] {\$PacketSize=2000;...\#cs};
+    node[midway, msg, text=impbord] {\$PacketSize=...\#cs};
 \draw[-{Stealth[length=2mm]}] (0, 2.5) -- (6, 2.5)
     node[midway, msg] {+ (ACK)};
 
@@ -46,7 +46,7 @@
 
 % NoAck mode annotation
 \node[font=\sffamily\scriptsize, text=hibord, align=center] at (3, -2.0)
-    {QStartNoAckMode 협상 후엔\\ACK가 생략되어 왕복 50\% 절감};
+    {\texttt{QStartNoAckMode}에 합의하면\\[2pt]그 뒤로 양쪽 모두 \texttt{+}와 \texttt{-}를 보내지 않음};
 
 \end{tikzpicture}
 \end{document}

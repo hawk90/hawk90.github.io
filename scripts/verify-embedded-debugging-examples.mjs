@@ -93,6 +93,12 @@ function check(block, articlePath, markdown) {
     if (block.language === 'python') {
         const result = spawnSync('python3', ['-c', 'import sys; compile(sys.stdin.read(), "example", "exec")'], { encoding: 'utf8', input: block.source });
         assert.equal(result.status, 0, `${block.title}: ${result.stderr || result.error}`);
+        if (block.title === 'rle.py') {
+            const decoded = spawnSync('python3', ['-I', '-c', block.source], { encoding: 'utf8' });
+            assert.equal(decoded.status, 0, `rle.py: ${decoded.stderr || decoded.error}`);
+            assert(outputBlocks(markdown).includes(decoded.stdout.trimEnd()), 'rle.py: the output in the post differs from this run');
+            return { mode: 'python-execute', output: decoded.stdout.trimEnd() };
+        }
         return { mode: 'python-syntax', output: '' };
     }
     if (block.language === 'bash') {
