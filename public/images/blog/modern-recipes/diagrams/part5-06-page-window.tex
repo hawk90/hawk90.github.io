@@ -1,0 +1,39 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\small, text=inkc},
+  num/.style={draw=clibord, fill=clifill, line width=0.6pt, text=inkc, font=\ttfamily\small, inner sep=0pt, minimum width=2.6cm, minimum height=0.7cm},
+  win/.style={draw=impbord, dashed, line width=1pt}
+]
+% panel: 128 columns x 8 pages, 0.7 cm per page
+\draw[draw=absbord, fill=absfill, line width=0.8pt] (0,0) rectangle (7.2,-5.6);
+\foreach \p in {1,...,7} \draw[draw=absbord, line width=0.4pt] (0,-0.7*\p) -- (7.2,-0.7*\p);
+\foreach \p in {0,...,7} \node[lab, anchor=east] at (-0.15,-0.7*\p-0.35) {page \p};
+\node[lab, anchor=south west] at (0,0.05) {column 0};
+\node[lab, anchor=south east] at (7.2,0.05) {column 127};
+\draw[win] (0.35,-0.74) rectangle (3.85,-1.36);
+\draw[win] (0.35,-2.14) rectangle (3.85,-2.76);
+\draw[win] (0.35,-2.84) rectangle (3.85,-3.46);
+\node[num] (a) at (2.1,-1.05) {\ 9.98 V};
+\node[num] (b) at (2.1,-2.8) {\ 9.98 V};
+\node[lab, anchor=west] at (4.0,-1.05) {y = 8: 창 하나};
+\node[lab, anchor=west] at (4.0,-2.45) {y = 28: 창 둘};
+% one byte
+\foreach \i in {0,...,7} \draw[draw=hibord, fill=hifill, line width=0.6pt] (9.6,-0.6-0.5*\i) rectangle (10.3,-1.1-0.5*\i);
+\foreach \i in {0,...,7} \node[font=\ttfamily\small, text=inkc] at (9.95,-0.85-0.5*\i) {D\i};
+\node[lab, align=center] at (9.95,-0.1) {한 바이트};
+\node[lab, anchor=west] at (10.45,-0.85) {위};
+\node[lab, anchor=west] at (10.45,-4.35) {아래};
+\node[lab, align=center] at (9.95,-5.1) {세로 8픽셀};
+\draw[draw=hibord, line width=0.6pt] (7.0,-0.7) -- (9.6,-0.6);
+\draw[draw=hibord, line width=0.6pt] (7.0,-1.4) -- (9.6,-4.6);
+\draw[draw=hibord, fill=hifill, line width=0.6pt] (6.9,-0.7) rectangle (7.0,-1.4);
+\end{tikzpicture}
+\end{document}

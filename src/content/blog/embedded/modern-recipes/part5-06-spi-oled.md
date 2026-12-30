@@ -2,7 +2,7 @@
 title: "SPI OLED 제어 — SSD1306·Frame Buffer·Page 단위 갱신"
 slug: "embedded/modern-recipes/part5-06-spi-oled"
 date: 2026-04-14T09:54:00
-description: "128×64 OLED·framebuffer·page mode·partial update."
+description: "숫자 하나를 바꾸려고 1024바이트를 매번 보내지 않도록, SSD1306의 page 단위 창으로 바뀐 칸만 보냅니다. 부분 갱신이 못 고치는 화면, DMA로 바꿀 때, SH1106 모듈을 가려내는 방법까지 다룹니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 54
 tags: [recipes, peripheral, oled]
@@ -12,416 +12,521 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"128×64 화면은 1024 byte입니다. RAM에 다 그린 뒤 SPI로 한 번에 보냅니다."** SSD1306의 GDDRAM은 page 8개 × column 128개이고, byte 하나가 세로 8 pixel입니다.
+> **"화면을 메모리에 그리고, 지난번에 보낸 것과 다른 칸만 보냅니다."** 128×64 화면은 1024바이트이지만, 숫자 하나가 바뀔 때 다른 칸은 수십 바이트입니다.
 
 ## 어떤 상황에서 쓰나
 
-센서 값의 추세 그래프, 상태 아이콘, 몇 줄의 글자를 함께 보여야 해서 character LCD로는 모자란 곳에 SSD1306 controller를 쓴 128×64 OLED 모듈을 씁니다.
+[앞 편](/blog/embedded/modern-recipes/part5-05-character-lcd)의 전압계를 그래픽 화면으로 바꿉니다. SSD1306 컨트롤러가 달린 128×64 OLED(Organic Light Emitting Diode) 모듈에 `10.02 V`를 띄우고, 아래쪽에는 전압의 추세를 선으로 그립니다.
 
-이 글은 STM32F407의 SPI1으로 SSD1306을 4-wire SPI mode로 초기화하고, MCU RAM의 framebuffer에 점·선·글자를 그린 뒤 화면으로 보냅니다. controller 수치는 Solomon Systech SSD1306 datasheet Rev 1.5(Aug 2010)에서 가져왔습니다. 코드는 arm-none-eabi-gcc 16.2.0으로 `-Wall -Wextra` 경고 없이 빌드되고, host에서 SPI byte 흐름을 받아 GDDRAM을 흉내 내는 harness로 돌려 화면 내용이 framebuffer와 같은지 확인했습니다. OLED 모듈로 한 측정은 없습니다.
+처음 만든 코드는 값이 바뀔 때마다 화면 전체를 다시 보냈습니다. 잘 나오지만 한 번에 1.6 ms 가까이 CPU가 SPI에 묶입니다. 바뀐 것은 숫자 몇 자인데 나머지 화면까지 보내는 셈입니다. 바뀐 부분만 보내면 될까요? 되지만, 화면이 한번 망가졌을 때 스스로 낫지 않는 문제가 새로 생깁니다. 이 글은 STM32F407의 SPI1으로 두 방식을 만들고 언제 어느 쪽을 쓸지 정합니다.
 
 ## 핵심 개념
 
-### 4-wire SPI 신호
+### 배선과 SPI 속도
 
-SSD1306은 BS[2:0] 핀으로 interface를 고르므로, 같은 controller라도 모듈이 I2C로 배선돼 있으면 SPI 코드로는 움직이지 않습니다. 4-wire SPI에서 쓰는 신호는 다음과 같습니다.
+모듈의 인터페이스가 4-wire SPI인지 먼저 봅니다. SSD1306은 BS 핀으로 I2C와 SPI를 고르므로, I2C로 배선된 모듈은 이 코드로 움직이지 않습니다.
 
-| SSD1306 | STM32F407 | datasheet 설명 |
+| STM32F407 | SSD1306 | 하는 일 |
 |---|---|---|
-| SCLK (D0) | PA5 (SPI1_SCK) | "SDIN is shifted into an 8-bit shift register on every rising edge of SCLK in the order of D7, D6, ... D0." |
-| SDIN (D1) | PA7 (SPI1_MOSI) | 위와 같음 |
-| CS# | PA4 | chip select, active LOW |
-| D/C# | PA3 | "A LOW in D/C# indicates COMMAND read/write and HIGH in D/C# indicates DATA read/write." |
-| RES# | PA2 | LOW면 chip 초기화, 동작 중에는 HIGH |
+| PA5 (SPI1_SCK) | D0 (SCLK) | 클록. 올라가는 순간 데이터를 읽음 |
+| PA7 (SPI1_MOSI) | D1 (SDIN) | 데이터. 최상위 비트부터 |
+| PA4 | CS# | 0인 동안 선택됨 |
+| PA3 | D/C# | 0이면 명령, 1이면 화면 데이터 |
+| PA2 | RES# | 0이면 초기화 |
 
-rising edge에서 읽고 MSB부터이므로 STM32 SPI mode 0, MSB-first, 8-bit입니다. SPI·GPIO 초기화는 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver#화면과-센서-글이-쓰는-한-바이트-함수)의 `spi_init_master()`를 씁니다.
+SPI mode 0, 8비트입니다. 클록 한 주기는 100 ns 이상이어야 하므로 10 MHz가 상한입니다. SPI1의 입력 클록이 84 MHz일 때 `BR` = 2(8분주)는 10.5 MHz라 조금 넘습니다. 그래서 `BR` = 3(16분주)인 5.25 MHz를 씁니다.
 
-### SPI clock 상한
+D/C#는 바이트마다 여덟 번째 클록에서 읽힙니다. 마지막 비트가 나가기 전에 D/C#를 바꾸면 그 바이트의 뜻이 달라집니다. 코드에서 `BSY`가 0이 되기를 기다린 뒤 핀을 바꾸는 이유입니다.
 
-datasheet Table 13-4의 4-wire serial timing(VDD 1.65 ~ 3.3 V)에서 clock cycle time tcycle이 최소 100 ns이므로 SCLK는 10 MHz 이하입니다. PCLK2 = 84 MHz에서 `BR` = 2는 10.5 MHz라 이 상한을 넘고, `BR` = 3이 5.25 MHz입니다. 이 글은 `BR` = 3을 씁니다.
+### 바이트 하나가 세로 8픽셀입니다
 
-| `BR` | SCLK | 1024 byte 전송 시간 |
-|---|---|---|
-| 2 | 10.5 MHz | 상한 초과 |
-| 3 | 5.25 MHz | 8192 bit / 5.25 MHz = 1560 µs |
+컨트롤러 안에는 화면 내용을 담는 GDDRAM(Graphic Display Data RAM)이 있습니다. 화면을 위에서부터 8줄씩 잘라 page라고 부르고, 바이트 하나가 page 안의 세로 8픽셀을 담습니다.
 
-### GDDRAM layout
+![SSD1306의 화면을 8개 page로 나눈 그림. y가 8인 숫자는 page 1 하나에 들어가 창 하나로 보낸다. y가 28인 숫자는 page 3과 4에 걸쳐 창 두 개가 필요하다. 오른쪽은 바이트 하나를 확대한 것으로 D0가 맨 위, D7이 맨 아래 픽셀이다](/images/blog/modern-recipes/diagrams/part5-06-page-window.svg)
 
-datasheet 8.7절에 따르면 GDDRAM은 "128 x 64 bits and the RAM is divided into eight pages, from PAGE0 to PAGE7"이고, byte 하나를 쓰면 현재 column의 세로 8 row가 채워집니다. "Data bit D0 is written into the top row, while data bit D7 is written into bottom row"입니다(row·column remap이 없을 때).
+픽셀 (x, y)는 page `y / 8`, column `x`인 바이트의 비트 `y % 8`입니다. 픽셀 하나만 바꾸려 해도 바이트 전체를 보내야 하고, 4-wire SPI에서는 GDDRAM을 읽을 수 없습니다. 그래서 MCU가 화면의 사본을 들고 있다가 고쳐서 보냅니다. 이 사본이 framebuffer입니다.
 
-| Page | row |
-|---|---|
-| 0 | 0–7 |
-| 1 | 8–15 |
-| … | … |
-| 7 | 56–63 |
+8픽셀 높이의 글자를 page 경계에 걸치면 두 page를 보내야 합니다. **글자의 y를 8의 배수로 맞추면 보낼 양이 반으로 줄어듭니다.**
 
-8 page × 128 column × 1 byte = 1024 byte입니다. pixel (x, y)는 `fb[(y / 8) * 128 + x]`의 bit `y % 8`입니다. 아래 init의 `0xC8`(COM 역순 scan)과 `0xA1`(column 역순)은 패널 배선에 맞춰 고르는 값이라, 모듈에 따라 상하·좌우가 뒤집혀 보이면 `C0h`·`A0h`로 바꿉니다.
+### 창을 정하면 그 안만 채워집니다
 
-### Memory addressing mode
+`21h`는 column의 시작과 끝, `22h`는 page의 시작과 끝을 정합니다. horizontal addressing mode에서 데이터를 보내면 이 창의 왼쪽 위부터 채우고, 오른쪽 끝에 닿으면 다음 page로 내려갑니다. 창의 끝에 닿으면 처음으로 돌아갑니다.
 
-`20h`의 A[1:0]로 고릅니다.
+창은 다시 정할 때까지 남아 있습니다. 숫자만 갱신한 다음 창을 다시 잡지 않고 1024바이트를 보내면, 그 작은 창 안을 여러 번 덮어쓰게 됩니다. 두 명령은 쓰기 위치도 창의 시작으로 옮기므로 보낼 때마다 둘 다 씁니다.
 
-| A[1:0] | mode | 쓰기 후 이동 (datasheet 10.1.3) |
-|---|---|---|
-| 00b | Horizontal | column +1, column 끝에서 column start로 돌아가고 page +1 |
-| 01b | Vertical | page +1, page 끝에서 page start로 돌아가고 column +1 |
-| 10b | Page (reset 값) | column +1, page는 그대로 |
+| 보내는 것 | 명령 + 데이터 | 5.25 MHz에서 |
+|---|---:|---:|
+| 화면 전체 | 6 + 1024바이트 | 1569.5 µs |
+| `10.02`에서 ` 9.98`로, y = 8 | 6 + 28바이트 | 51.8 µs |
+| 같은 숫자, y = 28 | 12 + 54바이트 | 100.6 µs |
 
-horizontal mode에서 column 0–127, page 0–7 범위를 잡으면 1024 byte를 한 번에 이어서 보낼 수 있습니다.
+시간은 SPI 클록 수로 계산한 값입니다. 바이트 사이에 CPU가 쓰는 시간이 더해지므로 실제로는 더 깁니다.
 
-### 전원 순서와 charge pump
+### 전원 회로에 따라 켜는 순서가 다릅니다
 
-datasheet 8.9.2절의 "Power ON sequence with Charge Pump Application"은 VDD → VBAT 순서로 켜고, RES#를 3 µs 이상 LOW로 둔 뒤 HIGH로 올리고, "8Dh 14h for enabling charge pump" → "AFh for display ON"을 보내면 "SEG/COM will be ON after 100ms"라고 합니다. charge pump는 VBAT(3.3 ~ 4.2 V)에서 패널 구동 전압 VCC(7.5 V)를 만듭니다. 패널 VCC를 외부에서 넣는 모듈이라면 8.9.1절의 다른 순서를 따르므로, 모듈 회로가 어느 쪽인지 먼저 봅니다.
+패널을 켜는 데는 로직보다 높은 전압 VCC가 필요합니다. 모듈은 둘 중 하나입니다.
 
-### Init sequence
+- **charge pump형**: SSD1306이 3.3~4.2 V의 VBAT에서 7.5 V를 만듭니다. `8Dh 14h`로 켜기를 허락하고 `AFh`로 화면을 켜면 펌프도 함께 켜집니다.
+- **외부 VCC형**: 모듈이나 보드가 VCC를 따로 넣습니다. `8Dh 10h`로 펌프를 끄고, RES#를 올린 뒤 VCC를 켜서 안정된 다음 `AFh`를 보냅니다.
 
-```c
-const uint8_t ssd1306_init[] = {
-    0xAE,                   // display OFF
-    0xD5, 0x80,             // clock: divide ratio 1, FOSC setting 1000b (reset values)
-    0xA8, 0x3F,             // multiplex ratio 64
-    0xD3, 0x00,             // display offset 0
-    0x40,                   // display start line 0
-    0x8D, 0x14,             // enable charge pump
-    0x20, 0x00,             // horizontal addressing mode
-    0xA1,                   // segment remap: column 127 -> SEG0
-    0xC8,                   // COM scan: COM[N-1] -> COM0
-    0xDA, 0x12,             // COM pins: alternative, no left/right remap (reset value)
-    0x81, 0xCF,             // contrast 0xCF (reset 0x7F)
-    0xD9, 0xF1,             // pre-charge: phase 1 = 1 DCLK, phase 2 = 15 DCLK
-    0xDB, 0x20,             // VCOMH ~0.77 x VCC (reset value)
-    0xA4,                   // output follows RAM content
-    0xA6,                   // normal display
-    0xAF,                   // display ON
-};
-```
+이 글은 charge pump형을 가정합니다. RES#는 3 µs 이상 0으로 두었다가 올립니다. `AFh`를 보내고 실제로 빛이 나오기까지는 100 ms가 걸립니다.
 
-각 값은 datasheet 9장 command table의 정의와 RESET 값으로 주석을 달았습니다. reset 값이 아닌 contrast `0xCF`와 pre-charge `0xF1`은 128×64 모듈 사양서 UG-2864HSWEG01의 charge pump 초기화 예와 같은 값입니다. `DBh`는 table에 00h·20h·30h 세 값만 있어 20h(reset)를 썼습니다.
-
-frame rate는 datasheet 8.3절의 FFRM = FOSC / (D × K × MUX)입니다. K = phase 1 + phase 2 + BANK0 pulse width(50)이므로 위 설정에서 K = 1 + 15 + 50 = 66입니다. FOSC typ 370 kHz(Table 13-1, VDD 2.8 V)로 계산하면 370000 / (1 × 66 × 64) ≈ 87.6 Hz이고, FOSC 범위 333 ~ 407 kHz에 따라 78.8 ~ 96.4 Hz입니다.
+RES#를 내렸을 때 초기화되는 항목에 GDDRAM의 내용은 없습니다. 켜자마자 `AFh`를 보내면 전에 남은 그림이나 잡음이 보일 수 있으므로, 화면을 한 번 다 보낸 뒤 켭니다.
 
 ## 코드 예제
 
-`gpio_init()`은 [4-03](/blog/embedded/modern-recipes/part4-03-gpio-driver), `delay_ms()`는 [4-06](/blog/embedded/modern-recipes/part4-06-systick-timer), `spi_init_master()`·`spi_xfer8()`은 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver)의 것입니다.
-
-### 1. Low-level send
+MCU에 딸린 부분을 `oled_port.c`로 떼어 두면 나머지는 PC에서도 그대로 돌릴 수 있습니다.
 
 ```c
-// CS=PA4, DC=PA3, RES=PA2 + SPI1 (PA5 SCK, PA7 MOSI)
-static void oled_send_cmd(uint8_t cmd) {
-    GPIOA->BSRR = (1u << (3+16));   // DC=0 (command)
-    GPIOA->BSRR = (1u << (4+16));   // CS=0
-    spi_xfer8(cmd);
-    while (SPI1->SR & SPI_SR_BSY);
-    GPIOA->BSRR = (1u << 4);        // CS=1
-}
+/* oled.h */
+#ifndef OLED_H
+#define OLED_H
+#include <stddef.h>
+#include <stdint.h>
 
-static void oled_send_data(const uint8_t *data, uint16_t n) {
-    GPIOA->BSRR = (1u << 3);        // DC=1 (data)
-    GPIOA->BSRR = (1u << (4+16));   // CS=0
-    for (uint16_t i = 0; i < n; i++) spi_xfer8(data[i]);
-    while (SPI1->SR & SPI_SR_BSY);
-    GPIOA->BSRR = (1u << 4);        // CS=1
-}
+#define OLED_W     128
+#define OLED_ROWS  64
+#define OLED_PAGES (OLED_ROWS / 8)
+
+/* oled_port.c: the part that depends on the MCU */
+void oled_bus_init(void);                                    /* pins, SPI, RES# pulse */
+void oled_bus_write(int data, const uint8_t *p, size_t n);   /* 0 = command, 1 = GDDRAM */
+void oled_bus_write_dma(const uint8_t *p, size_t n);         /* GDDRAM data, returns at once */
+extern volatile int oled_dma_failed;                         /* 1: send the whole frame again */
+void delay_ms(uint32_t ms);                                  /* 4-06 */
+
+/* oled.c */
+void   oled_init(void);
+void   oled_clear(void);          /* fb only, nothing is sent */
+void   oled_pixel(int x, int y, int on);
+void   oled_line(int x0, int y0, int x1, int y1);
+void   oled_text(int x, int y, const char *s);
+size_t oled_flush(void);          /* changed bytes only; returns how many it sent */
+void   oled_flush_all(void);
+void   oled_flush_all_dma(void);
+#endif
 ```
 
-### 2. Init
+### 1. SPI로 보내기
+
+`oled_bus_write()`가 D/C#를 정하고 CS#를 내린 다음 보냅니다. `gpio_init()`은 [4-03](/blog/embedded/modern-recipes/part4-03-gpio-driver), `spi_init_master()`와 `spi_xfer8()`은 [4-08](/blog/embedded/modern-recipes/part4-08-spi-driver#화면과-센서-글이-쓰는-한-바이트-함수), `delay_ms()`는 [4-06](/blog/embedded/modern-recipes/part4-06-systick-timer)의 함수입니다. 아래쪽의 DMA 함수는 3번에서 설명합니다.
 
 ```c
-void oled_init(void) {
-    spi_init_master(3);             // 84 MHz / 16 = 5.25 MHz (tcycle >= 100 ns)
-    gpio_init(GPIOA, 2, &(gpio_config_t){.mode=GPIO_MODE_OUTPUT});  // RES#
-    gpio_init(GPIOA, 3, &(gpio_config_t){.mode=GPIO_MODE_OUTPUT});  // D/C#
+/* oled_port.c: SPI1 on PA5 (SCK) and PA7 (MOSI), CS# = PA4, D/C# = PA3, RES# = PA2 */
+#include "gpio.h"
+#include "oled.h"
 
-    // Hardware reset: RES# low >= 3 us
-    GPIOA->BSRR = (1u << (2+16));
-    delay_ms(1);
-    GPIOA->BSRR = (1u << 2);
-    delay_ms(1);
+void    spi_init_master(uint32_t br);      /* 4-08 */
+uint8_t spi_xfer8(uint8_t b);              /* 4-08 */
 
-    for (size_t i = 0; i < sizeof(ssd1306_init); i++) {
-        oled_send_cmd(ssd1306_init[i]);
-    }
-    delay_ms(100);                  // SEG/COM on after 100 ms (tAF)
-}
-```
+static volatile int dma_busy;
+volatile int oled_dma_failed;
 
-`spi_init_master()`가 CS(PA4)를 출력으로 만들고 HIGH로 둡니다.
+static void pin(uint32_t n, int high) { GPIOA->BSRR = high ? 1u << n : 1u << (n + 16); }
 
-### 3. Framebuffer + flush
-
-```c
-#define OLED_W 128
-#define OLED_H 64
-
-static uint8_t fb[OLED_W * OLED_H / 8];   // 1024 bytes
-
-void oled_clear(void) {
-    memset(fb, 0, sizeof(fb));
+static void begin(int data) {
+    while (dma_busy) { }                   /* CS# and D/C# belong to the DMA until then */
+    pin(3, data);
+    pin(4, 0);
 }
 
-void oled_pixel(int16_t x, int16_t y, int on) {
-    if (x < 0 || x >= OLED_W || y < 0 || y >= OLED_H) return;
-    uint16_t idx = (uint16_t)((y / 8) * OLED_W + x);
-    uint8_t  bit = (uint8_t)(1u << (y % 8));
-    if (on) fb[idx] |= bit;
-    else    fb[idx] &= (uint8_t)~bit;
+static void end(void) {
+    while (SPI1->SR & SPI_SR_BSY) { }      /* D/C# and CS# must hold until the last bit */
+    pin(4, 1);
 }
 
-void oled_flush(void) {
-    oled_send_cmd(0x21); oled_send_cmd(0); oled_send_cmd(127);   // column 0..127
-    oled_send_cmd(0x22); oled_send_cmd(0); oled_send_cmd(7);     // page 0..7
-    oled_send_data(fb, sizeof(fb));
-}
-```
-
-모든 그리기는 `fb`만 바꾸고, 마지막에 `oled_flush()` 한 번으로 화면에 옮깁니다. `21h`·`22h`로 범위를 매번 다시 잡으므로, 직전 전송이 중간에 끊겨 주소 pointer가 어긋나 있어도 첫 byte는 (column 0, page 0)에 들어갑니다.
-
-### 4. Line draw (Bresenham)
-
-```c
-void oled_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1) {
-    int16_t dx = (int16_t)abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-    int16_t dy = (int16_t)-abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-    int16_t err = dx + dy;
-
-    while (1) {
-        oled_pixel(x0, y0, 1);
-        if (x0 == x1 && y0 == y1) break;
-        int16_t e2 = err * 2;
-        if (e2 >= dy) { err += dy; x0 += sx; }
-        if (e2 <= dx) { err += dx; y0 += sy; }
-    }
-}
-```
-
-### 5. Text — 5×7 bitmap font
-
-글꼴 표는 글자마다 column 5개, 각 byte의 bit 0이 맨 위 row인 형식입니다. 아래 `font5x7.h`는 host 실행에 쓴 'H'와 'I' 두 글자만 채운 예시이고, 나머지 글자는 같은 형식으로 채웁니다.
-
-```c
-/* font5x7.h */
-static const uint8_t font5x7[95][5] = {
-    ['H' - 32] = {0x7F, 0x08, 0x08, 0x08, 0x7F},
-    ['I' - 32] = {0x00, 0x41, 0x7F, 0x41, 0x00},
-};
-```
-
-```c
-#include "font5x7.h"   // 95 characters x 5 bytes
-
-void oled_char(int16_t x, int16_t y, char c) {
-    if (c < 32 || c > 126) c = '?';
-    const uint8_t *glyph = font5x7[c - 32];
-    for (int col = 0; col < 5; col++) {
-        uint8_t byte = glyph[col];
-        for (int row = 0; row < 7; row++) {
-            if (byte & (1 << row))
-                oled_pixel(x + col, y + row, 1);
-        }
-    }
+void oled_bus_write(int data, const uint8_t *p, size_t n) {
+    begin(data);
+    while (n--) (void)spi_xfer8(*p++);
+    end();
 }
 
-void oled_text(int16_t x, int16_t y, const char *s) {
-    while (*s) {
-        oled_char(x, y, *s++);
-        x += 6;                     // 5 columns + 1 blank
-    }
-}
-```
+void oled_bus_init(void) {
+    while (dma_busy) { }                   /* oled_init() may be called again later */
+    spi_init_master(3);                    /* 84 MHz / 16 = 5.25 MHz; also PA4 high */
+    pin(2, 1);
+    gpio_init(GPIOA, 2, &(gpio_config_t){ .mode = GPIO_MODE_OUTPUT });
+    gpio_init(GPIOA, 3, &(gpio_config_t){ .mode = GPIO_MODE_OUTPUT });
+    delay_ms(2);                           /* supplies are stable */
+    pin(2, 0);
+    delay_ms(2);                           /* RES# low >= 3 us */
+    pin(2, 1);
+    delay_ms(2);
 
-### 6. DMA flush
-
-5.25 MHz에서 1024 byte의 SCLK 시간만 1560 µs이고, byte마다 RXNE를 기다리는 polling `oled_send_data()`는 그보다 오래 CPU를 잡습니다. DMA로 보내면 그 시간 동안 CPU가 다른 일을 합니다.
-
-```c
-volatile int oled_dma_busy;
-
-void oled_dma_init(void) {
-    // SPI1_TX = DMA2 Stream3 channel 3
-    RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;
-    DMA2_Stream3->CR  = 0;
-    while (DMA2_Stream3->CR & DMA_SxCR_EN);
-    DMA2_Stream3->PAR = (uint32_t)&SPI1->DR;
-    DMA2_Stream3->CR  = (3u << DMA_SxCR_CHSEL_Pos)
-                      | DMA_SxCR_DIR_0          // memory -> peripheral
-                      | DMA_SxCR_MINC
-                      | DMA_SxCR_TCIE;
+    RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;    /* SPI1_TX: DMA2 stream 3, channel 3 */
+    (void)RCC->AHB1ENR;
     NVIC_EnableIRQ(DMA2_Stream3_IRQn);
 }
 
-void oled_flush_dma(void) {
-    oled_send_cmd(0x21); oled_send_cmd(0); oled_send_cmd(127);
-    oled_send_cmd(0x22); oled_send_cmd(0); oled_send_cmd(7);
-
-    oled_dma_busy = 1;
-    GPIOA->BSRR = (1u << 3);              // DC=1
-    GPIOA->BSRR = (1u << (4+16));         // CS=0
-
-    DMA2->LIFCR = 0x3Fu << 22;            // clear stream 3 flags
-    DMA2_Stream3->M0AR = (uint32_t)fb;
-    DMA2_Stream3->NDTR = sizeof(fb);
+void oled_bus_write_dma(const uint8_t *p, size_t n) {
+    begin(1);
+    dma_busy = 1;
+    DMA2->LIFCR = DMA_LIFCR_CTCIF3 | DMA_LIFCR_CHTIF3 | DMA_LIFCR_CTEIF3
+                | DMA_LIFCR_CDMEIF3 | DMA_LIFCR_CFEIF3;
+    DMA2_Stream3->PAR  = (uint32_t)&SPI1->DR;
+    DMA2_Stream3->M0AR = (uint32_t)p;
+    DMA2_Stream3->NDTR = n;
+    DMA2_Stream3->FCR  = 0;                /* direct mode */
+    DMA2_Stream3->CR   = (3u << DMA_SxCR_CHSEL_Pos) | DMA_SxCR_DIR_0
+                       | DMA_SxCR_MINC | DMA_SxCR_TCIE | DMA_SxCR_TEIE;
     DMA2_Stream3->CR  |= DMA_SxCR_EN;
     SPI1->CR2 |= SPI_CR2_TXDMAEN;
 }
 
 void DMA2_Stream3_IRQHandler(void) {
-    DMA2->LIFCR = DMA_LIFCR_CTCIF3;
+    if (DMA2->LISR & DMA_LISR_TEIF3) oled_dma_failed = 1;
+    DMA2->LIFCR = DMA_LIFCR_CTCIF3 | DMA_LIFCR_CTEIF3;
     SPI1->CR2 &= ~SPI_CR2_TXDMAEN;
-    while (!(SPI1->SR & SPI_SR_TXE));
-    while (SPI1->SR & SPI_SR_BSY);        // last byte leaves the shifter
-    (void)SPI1->DR;                       // clear OVR: RX was never read
+    while (!(SPI1->SR & SPI_SR_TXE)) { }   /* up to two bytes are still on the way */
+    while (SPI1->SR & SPI_SR_BSY) { }
+    (void)SPI1->DR;                        /* nobody read RX: clear RXNE and OVR */
     (void)SPI1->SR;
-    GPIOA->BSRR = (1u << 4);              // CS=1
-    oled_dma_busy = 0;
+    pin(4, 1);
+    dma_busy = 0;
 }
 ```
 
-stream·channel 번호는 ST STM32F412ZG-Nucleo 예제를 따랐고, F407의 RM0090 Rev 22(st.com이 응답하지 않아 [stm32.dirba.io](https://stm32.dirba.io/rm0090-stm32f405-415-407-417-427-437-429-439/)의 본문 판으로 확인) Table 44(DMA2 request mapping)도 SPI1_TX를 channel 3의 stream 3·5로 둡니다. 완료 처리 순서는 HAL v1.8.3 `SPI_DMATransmitCplt()`를 따랐습니다. HAL도 `TXDMAEN`을 끄고 `SPI_EndRxTxTransaction()`으로 BSY를 기다린 뒤, "Clear overrun flag in 2 Lines communication mode because received data is not read" 주석과 함께 OVR을 지웁니다. `oled_dma_busy`가 1인 동안 `fb`를 고치면 전송 중인 화면이 섞이므로, 다음 그리기는 0이 된 뒤 시작합니다.
+### 2. 그리기와 부분 갱신
+
+배열이 두 개입니다. `fb`는 보여 주고 싶은 화면이고 `sent`는 이미 보낸 화면입니다. `oled_flush()`는 page마다 두 배열이 다른 첫 칸과 마지막 칸을 찾아 그 사이만 보냅니다. 그리는 쪽은 무엇이 바뀌었는지 기록할 필요가 없습니다. 숫자를 지우고 똑같이 다시 그려도 보낼 것은 0바이트입니다. 대가는 RAM 1 KB입니다.
+
+```c
+/* oled.c: framebuffer and SSD1306 commands, no MCU registers */
+#include <stdlib.h>
+#include <string.h>
+#include "oled.h"
+#include "font5x7.h"
+
+static uint8_t fb[OLED_PAGES][OLED_W];      /* what we want on the panel */
+static uint8_t sent[OLED_PAGES][OLED_W];    /* what we have sent to it */
+
+static const uint8_t init_cmds[] = {
+    0xAE,          /* display off */
+    0xD5, 0x80,    /* divide ratio 1, FOSC setting 1000b (reset values) */
+    0xA8, 0x3F,    /* 64 rows */
+    0xD3, 0x00,    /* display offset 0 */
+    0x40,          /* start line 0 */
+    0x8D, 0x14,    /* charge pump on, together with display on */
+    0x20, 0x00,    /* horizontal addressing mode */
+    0xA1,          /* column 127 -> SEG0 */
+    0xC8,          /* scan COM63 -> COM0 */
+    0xDA, 0x12,    /* alternative COM pins, no left/right remap (reset value) */
+    0x81, 0xCF,    /* contrast (reset 0x7F) */
+    0xD9, 0xF1,    /* pre-charge: phase 1 = 1 DCLK, phase 2 = 15 DCLK */
+    0xDB, 0x20,    /* VCOMH about 0.77 x VCC (reset value) */
+    0xA4,          /* show the RAM */
+    0xA6,          /* 1 = lit */
+};
+
+/* The next data bytes fill this rectangle, left to right, then the next page. */
+static void window(int x0, int x1, int p0, int p1) {
+    const uint8_t cmd[6] = { 0x21, (uint8_t)x0, (uint8_t)x1,
+                             0x22, (uint8_t)p0, (uint8_t)p1 };
+    oled_bus_write(0, cmd, sizeof cmd);
+}
+
+void oled_flush_all(void) {
+    window(0, OLED_W - 1, 0, OLED_PAGES - 1);
+    memcpy(sent, fb, sizeof sent);
+    oled_bus_write(1, sent[0], sizeof sent);
+}
+
+void oled_flush_all_dma(void) {
+    window(0, OLED_W - 1, 0, OLED_PAGES - 1);         /* waits for a running DMA */
+    memcpy(sent, fb, sizeof sent);                    /* fb is free to draw on again */
+    oled_bus_write_dma(sent[0], sizeof sent);
+}
+
+size_t oled_flush(void) {
+    size_t total = 0;
+    for (int p = 0; p < OLED_PAGES; p++) {
+        int lo = 0, hi = OLED_W - 1;
+        while (lo < OLED_W && fb[p][lo] == sent[p][lo]) lo++;
+        if (lo == OLED_W) continue;                   /* nothing new on this page */
+        while (fb[p][hi] == sent[p][hi]) hi--;
+        size_t n = (size_t)(hi - lo + 1);
+        window(lo, hi, p, p);
+        memcpy(&sent[p][lo], &fb[p][lo], n);
+        oled_bus_write(1, &sent[p][lo], n);
+        total += n;
+    }
+    return total;
+}
+
+void oled_init(void) {
+    static const uint8_t display_on = 0xAF;
+    oled_bus_init();
+    oled_bus_write(0, init_cmds, sizeof init_cmds);
+    oled_flush_all();                                 /* RAM first, then light */
+    oled_bus_write(0, &display_on, 1);
+    delay_ms(101);                                    /* SEG/COM on after 100 ms */
+}
+
+void oled_pixel(int x, int y, int on) {
+    if (x < 0 || x >= OLED_W || y < 0 || y >= OLED_ROWS) return;
+    uint8_t bit = (uint8_t)(1u << (y % 8));
+    if (on) fb[y / 8][x] |= bit;
+    else    fb[y / 8][x] &= (uint8_t)~bit;
+}
+
+void oled_clear(void) { memset(fb, 0, sizeof fb); }
+
+void oled_line(int x0, int y0, int x1, int y1) {      /* Bresenham */
+    int dx =  abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        oled_pixel(x0, y0, 1);
+        if (x0 == x1 && y0 == y1) return;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+static void draw_char(int x, int y, char c) {         /* a full 6 x 8 cell */
+    static const uint8_t box[5] = { 0x7F, 0x41, 0x41, 0x41, 0x7F };
+    static const uint8_t none[5];
+    const uint8_t *g = (c >= 32 && c <= 126) ? font5x7[c - 32] : box;
+    if (c != ' ' && memcmp(g, none, 5) == 0) g = box; /* not in the table yet */
+    for (int col = 0; col < 6; col++)
+        for (int row = 0; row < 8; row++)
+            oled_pixel(x + col, y + row, col < 5 && (g[col] >> row & 1));
+}
+
+void oled_text(int x, int y, const char *s) {
+    for (; *s; s++, x += 6) draw_char(x, y, *s);
+}
+```
+
+초기화 표에서 모듈에 따라 바뀌는 값은 네 가지입니다. `0xA1`과 `0xC8`은 패널을 어느 방향으로 붙였는지에 달린 값이라, 좌우나 상하가 뒤집혀 보이면 `0xA0`, `0xC0`으로 바꿉니다. contrast `0xCF`와 pre-charge `0xF1`은 UG-2864HSWEG01 패널의 사양서가 charge pump용으로 적은 값입니다. 다른 패널이면 그 패널의 문서를 따릅니다. 이 설정의 화면 주사율은 약 88 Hz로 계산됩니다. 그보다 자주 보내도 눈에 보이는 화면은 늘지 않습니다.
+
+글자는 켤 점만 찍지 않고 6×8 칸 전체를 씁니다. 켤 점만 찍으면 `8` 위에 `1`을 그렸을 때 `8`이 비쳐 보입니다. 글꼴은 이 예제에 쓰는 글자만 채웠고, 표에 없는 글자는 네모로 나옵니다. 빈칸으로 두면 글꼴이 빠진 것인지 화면이 안 나오는 것인지 알 수 없기 때문입니다. 한글도 같은 방법으로 넣습니다. 16×16 글자 하나가 page 두 개에 걸친 32바이트입니다.
+
+추세선은 `oled_line()`으로 그립니다. 이 함수는 점을 켜기만 하므로, 그래프가 움직이면 `oled_clear()`로 먼저 지우고 숫자와 선을 다시 그린 뒤 한 번 보냅니다. 지우는 곳은 `fb`뿐이라 그리는 도중의 빈 화면은 패널에 나가지 않습니다. 두 점 사이에서 정수 덧셈만으로 직선에 가장 가까운 픽셀을 고르는 Bresenham 방식입니다. `err`가 직선에서 벗어난 정도이고, 그 값에 따라 x와 y 가운데 어느 쪽으로 한 칸 갈지 정합니다.
+
+```c
+/* font5x7.h: 5 columns per character, bit 0 is the top row */
+#include <stdint.h>
+static const uint8_t font5x7[95][5] = {
+    ['.' - 32] = {0x00, 0x60, 0x60, 0x00, 0x00}, ['-' - 32] = {0x08, 0x08, 0x08, 0x08, 0x08},
+    ['0' - 32] = {0x3E, 0x51, 0x49, 0x45, 0x3E}, ['1' - 32] = {0x00, 0x42, 0x7F, 0x40, 0x00},
+    ['2' - 32] = {0x42, 0x61, 0x51, 0x49, 0x46}, ['3' - 32] = {0x21, 0x41, 0x45, 0x4B, 0x31},
+    ['4' - 32] = {0x18, 0x14, 0x12, 0x7F, 0x10}, ['5' - 32] = {0x27, 0x45, 0x45, 0x45, 0x39},
+    ['6' - 32] = {0x3C, 0x4A, 0x49, 0x49, 0x30}, ['7' - 32] = {0x01, 0x71, 0x09, 0x05, 0x03},
+    ['8' - 32] = {0x36, 0x49, 0x49, 0x49, 0x36}, ['9' - 32] = {0x06, 0x49, 0x49, 0x29, 0x1E},
+    ['V' - 32] = {0x1F, 0x20, 0x40, 0x20, 0x1F},
+};
+```
+
+값을 보여 주는 쪽은 자릿수를 고정합니다. `9.98`로 짧아졌을 때 앞자리를 빈칸으로 덮어야 `10`의 1이 남지 않습니다.
+
+```c
+#include <stdio.h>
+#include "oled.h"
+
+void show_voltage(unsigned mv) {                 /* 0 .. 99990 mV */
+    char s[16];
+    snprintf(s, sizeof s, "%2u.%02u V", mv / 1000, mv % 1000 / 10);
+    oled_text(0, 8, s);
+    oled_flush();
+}
+```
+
+### 3. 화면 전체를 자주 바꾼다면 DMA
+
+추세 그래프를 한 칸씩 옆으로 밀면 거의 모든 칸이 바뀝니다. 이때는 부분 갱신이 도움이 되지 않습니다. page마다 창을 잡느라 최악의 경우 48 + 1024바이트로 오히려 늘어납니다. 이런 화면은 `oled_flush_all_dma()`로 보냅니다. 전송하는 1.6 ms 동안 CPU는 다른 일을 합니다.
+
+DMA가 읽는 곳은 `fb`가 아니라 방금 복사한 `sent`입니다. 함수가 돌아온 바로 뒤에 `fb`에 다음 화면을 그려도 보내는 중인 화면과 섞이지 않습니다. 다음 전송은 `begin()`이 앞의 DMA가 끝날 때까지 기다립니다.
+
+DMA가 끝났다는 인터럽트는 마지막 바이트를 SPI에 **넘겼다**는 뜻입니다. 그때 SPI 안에는 아직 최대 2바이트, 약 3 µs분이 남아 있습니다. 그래서 `TXE`와 `BSY`를 본 뒤 CS#를 올립니다. 받은 쪽은 아무도 읽지 않아 overrun 표시가 서 있으므로 `DR`과 `SR`을 읽어 지웁니다. 지우지 않으면 다음 `spi_xfer8()`이 옛 수신값을 자기 것으로 읽습니다.
+
+두 배열은 일반 SRAM에 둡니다. 링커 스크립트로 0x10000000의 CCM RAM에 옮기면 CPU로 그리는 것은 되지만 DMA가 읽지 못합니다. 이때 `oled_dma_failed`가 1이 됩니다. DMA 자체의 설정은 [4-10](/blog/embedded/modern-recipes/part4-10-dma-basics)에서 다룹니다.
 
 ## 측정 / 동작 확인
 
-### host에서 화면 내용 확인
+### PC에서 보낸 양과 화면 비교
 
-init 표와 1~5절 코드를 host에서 돌렸습니다. harness는 `BSRR` 쓰기로 D/C#·CS# 상태를 기록하고, `spi_xfer8()`이 받은 byte를 SSD1306 쪽에서 해석합니다. command면 `20h`·`21h`·`22h`를 처리하고, data면 horizontal mode 규칙대로 GDDRAM에 쓰고 pointer를 옮깁니다. 끝나면 GDDRAM이 `fb`와 같은지 비교하고 왼쪽 위 32 × 16 pixel을 찍습니다.
+OLED 모듈 없이도 창과 page 계산은 확인할 수 있습니다. 명령을 해석해 GDDRAM을 채우는 작은 모형을 만들고 `oled.c`를 그대로 연결했습니다. 줄마다 보낸 바이트 수와, 모형의 GDDRAM이 `fb`와 같은지를 찍습니다.
+
+<details>
+<summary><code>oled_host.c</code>와 빌드 방법</summary>
 
 ```c
-/* oled_host.c */
-#include <stdint.h>
+/* oled_host.c: run oled.c against a small SSD1306 model */
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
+#include "oled.c"
 
-typedef struct { uint32_t odr; } port_t;
-static port_t PA;
-#define GPIOA (&PA)
-static struct { uint32_t SR; } spi1;
-#define SPI1 (&spi1)
-#define SPI_SR_BSY 0x80u
-#define BSRR_WRITE(p, v) do { (p)->odr &= ~((v) >> 16); (p)->odr |= (v) & 0xFFFF; } while (0)
+static uint8_t ram[8][128];                   /* the panel's GDDRAM */
+static int mode, col, page, c0, c1, p0, p1, on;
+static int cur, need, got, arg[2];
+static size_t bytes;                          /* commands and data on the wire */
 
-static uint8_t ram[8][128];
-static int mode = 2, col, page, c0, c1 = 127, p0, p1 = 7;
-static int cur, nargs, got, args[2], ncmd, ndata;
-
-static int arg_count(uint8_t c) {            /* datasheet command table */
-    switch (c) {
-    case 0x21: case 0x22: return 2;
-    case 0x20: case 0x81: case 0x8D: case 0xA8: case 0xD3:
-    case 0xD5: case 0xD9: case 0xDA: case 0xDB: return 1;
-    default: return 0;
-    }
+static void panel_reset(void) {               /* RES#: registers only, RAM is not cleared */
+    mode = 2; col = page = c0 = p0 = on = need = 0; c1 = 127; p1 = 7;
 }
 
-uint8_t spi_xfer8(uint8_t b) {
-    if (PA.odr & (1u << 3)) {                  /* D/C# = 1: GDDRAM data */
-        ram[page][col] = b; ndata++;
-        if (mode == 0 && ++col > c1) { col = c0; if (++page > p1) page = p0; }
-        return 0;
+static void command(uint8_t b) {
+    if (need) {
+        arg[got++] = b;
+        if (got < need) return;
+        if (cur == 0x20) mode = arg[0] & 3;
+        if (cur == 0x21) { c0 = col = arg[0]; c1 = arg[1]; }
+        if (cur == 0x22) { p0 = page = arg[0]; p1 = arg[1]; }
+        need = 0;
+        return;
     }
-    ncmd++;
-    if (nargs) {                               /* argument byte */
-        args[got++] = b;
-        if (got < nargs) return 0;
-        if (cur == 0x20) mode = args[0] & 3;
-        if (cur == 0x21) { c0 = col = args[0]; c1 = args[1]; }
-        if (cur == 0x22) { p0 = page = args[0]; p1 = args[1]; }
-        nargs = 0;
-        return 0;
-    }
-    cur = b; got = 0; nargs = arg_count(b);
-    return 0;
+    cur = b; got = 0;
+    if (b == 0x21 || b == 0x22) need = 2;
+    else if (b == 0x20 || b == 0x81 || b == 0x8D || b == 0xA8 || (b >= 0xD3 && b <= 0xDB)) need = 1;
+    else if (b == 0xAE || b == 0xAF) on = b & 1;
 }
-static void delay_ms(uint32_t ms) { (void)ms; }
-static void spi_init_master(uint32_t div) { (void)div; }
-#define gpio_init(...) ((void)0)
 
-#include "oled_post.inc"   /* init table + blocks 1-5 (font5x7.h included by
-                              block 5), "X->BSRR = v;" -> BSRR_WRITE(X, v); */
+void oled_bus_write(int data, const uint8_t *p, size_t n) {
+    bytes += n;
+    for (; n; n--, p++) {
+        if (!data) { command(*p); continue; }
+        ram[page][col] = *p;
+        if (mode != 0) { col = col == c1 ? c0 : col + 1; continue; }
+        if (col++ == c1) { col = c0; page = page == p1 ? p0 : page + 1; }
+    }
+}
+void oled_bus_init(void) { memset(ram, 0xA5, sizeof ram); panel_reset(); }
+void oled_bus_write_dma(const uint8_t *p, size_t n) { oled_bus_write(1, p, n); }
+void delay_ms(uint32_t ms) { (void)ms; }
+
+static void report(const char *what) {
+    printf("%-26s %5zu bytes %7.1f us   panel == fb: %s\n", what, bytes, bytes * 8 / 5.25,
+           !on ? "OFF" : memcmp(ram, fb, sizeof fb) ? "NO" : "yes");
+    bytes = 0;
+}
 
 int main(void) {
-    oled_init();
-    oled_clear();
-    oled_line(0, 0, 31, 15);
-    oled_text(2, 8, "HI");
-    oled_flush();
-    printf("mode=%d cmd bytes=%d data bytes=%d gddram==fb: %s\n",
-           mode, ncmd, ndata, memcmp(ram, fb, sizeof fb) ? "NO" : "yes");
-    for (int y = 0; y < 16; y++) {
-        for (int x = 0; x < 32; x++)
-            putchar(ram[y / 8][x] >> (y % 8) & 1 ? '#' : '.');
-        putchar('\n');
-    }
+    oled_init();                      report("init + full screen");
+    oled_text(0, 8, "10.02 V");  oled_flush();   report("first text, y = 8");
+    oled_text(0, 8, " 9.98 V");  oled_flush();   report("10.02 -> 9.98");
+    oled_text(0, 8, " 9.98 V");  oled_flush();   report("same value again");
+    for (int y = 0; y < 16; y++, putchar('\n'))
+        for (int x = 0; x < 42; x++) putchar(ram[y / 8][x] >> (y % 8) & 1 ? '#' : '.');
+
+    oled_text(0, 28, "10.02 V"); oled_flush();   bytes = 0;
+    oled_text(0, 28, " 9.98 V"); oled_flush();   report("10.02 -> 9.98, y = 28");
+    oled_line(0, 63, 127, 40);   oled_flush();   report("line across the screen");
+
+    memset(ram, 0xA5, sizeof ram);               /* glitch: the panel lost its content */
+    oled_text(0, 8, " 9.97 V");  oled_flush();   report("glitch, then oled_flush");
+    oled_flush_all();                            report("then oled_flush_all");
+    panel_reset();                               /* glitch: the panel lost its settings */
+    oled_flush_all();                            report("reset, oled_flush_all");
+    oled_init();                                 report("then oled_init");
     return 0;
 }
 ```
 
+`oled.h`, `oled.c`, `font5x7.h`와 같은 폴더에 두고 빌드합니다.
+
 ```bash
-clang -O2 -Wall -o oled_host oled_host.c && ./oled_host
+clang -O2 -Wall -Wextra -o oled_host oled_host.c
+./oled_host
 ```
+
+</details>
 
 ```text
-mode=0 cmd bytes=31 data bytes=1024 gddram==fb: yes
-##..............................
-..##............................
-....##..........................
-......##........................
-........##......................
-..........##....................
-............##..................
-..............##................
-..#...#..###....##..............
-..#...#...#.......##............
-..#...#...#.........##..........
-..#####...#...........##........
-..#...#...#.............##......
-..#...#...#...............##....
-..#...#..###................##..
-..............................##
+init + full screen          1055 bytes  1607.6 us   panel == fb: yes
+first text, y = 8             46 bytes    70.1 us   panel == fb: yes
+10.02 -> 9.98                 34 bytes    51.8 us   panel == fb: yes
+same value again               0 bytes     0.0 us   panel == fb: yes
+..........................................
+..........................................
+..........................................
+..........................................
+..........................................
+..........................................
+..........................................
+..........................................
+.......###.........###...###........#...#.
+......#...#.......#...#.#...#.......#...#.
+......#...#.......#...#.#...#.......#...#.
+.......####........####..###........#...#.
+..........#...........#.#...#.......#...#.
+.........#...##......#..#...#........#.#..
+.......##....##....##....###..........#...
+..........................................
+10.02 -> 9.98, y = 28         66 bytes   100.6 us   panel == fb: yes
+line across the screen       146 bytes   222.5 us   panel == fb: yes
+glitch, then oled_flush       11 bytes    16.8 us   panel == fb: NO
+then oled_flush_all         1030 bytes  1569.5 us   panel == fb: yes
+reset, oled_flush_all       1030 bytes  1569.5 us   panel == fb: OFF
+then oled_init              1055 bytes  1607.6 us   panel == fb: yes
 ```
 
-GDDRAM이 `fb`와 byte 단위로 같고, 선은 (0, 0)에서 (31, 15)까지, "HI"는 x = 2와 8에서 시작하는 5 column 글자로 찍혔습니다. command byte 수는 init 표 25 byte와 flush의 6 byte를 합한 31입니다.
+숫자를 바꾼 셋째 줄은 전체의 약 30분의 1만 보냈고, 값이 같으면 아무것도 보내지 않았습니다. 화면을 가로지르는 선은 page 세 개에 걸쳐 146바이트입니다.
 
-### 보드에서
+아래 네 줄이 부분 갱신의 약점입니다. 잡음으로 패널의 내용이 망가졌다고 해 봅니다. UG-2864HSWEG01 사양서도 이때 화면을 리셋하라고 적습니다. `oled_flush()`는 자기가 보낸 기록과 비교할 뿐이라 바뀐 5칸만 보내고, 망가진 곳은 그대로 남습니다. 전체를 보내면 낫습니다. 패널이 리셋돼 설정까지 잃었다면 전체를 보내도 화면은 꺼져 있고(`OFF`), 초기화를 다시 해야 돌아옵니다.
 
-화면이 켜지지 않으면 모듈의 전원 회로가 charge pump(VBAT)형인지 외부 VCC형인지부터 봅니다. charge pump형인데 `8Dh 14h`가 빠지면 패널 구동 전압이 생기지 않습니다. 그다음 scope로 CS#·D/C#·SCLK를 보면, flush 한 번에 CS# low 구간이 command 6개와 data 1개, data 구간이 SCLK 8192 clock입니다.
+SPI로는 패널의 상태를 읽을 수 없으니 코드가 이 고장을 알아챌 방법이 없습니다. 그래서 **부분 갱신을 쓰는 제품은 주기적으로 `oled_init()`까지 다시 부르거나, 사용자가 화면을 되살릴 길을 둡니다.** `oled_init()`은 `AFh` 뒤에 약 0.1초 동안 화면이 꺼지므로 화면을 바꾸는 때처럼 눈에 덜 띄는 순간에 넣습니다.
+
+이 실행은 `oled_port.c`를 거치지 않습니다. `oled_port.c`는 Arm GNU 14.2.Rel1로 `-Wall -Wextra` 경고 없이 컴파일되는 것까지 확인했고, 핀의 움직임과 DMA는 보드에서 봐야 합니다.
+
+### 보드에서 볼 것
+
+화면이 이상하면 모양으로 원인을 좁힙니다.
+
+| 증상 | 먼저 볼 것 |
+|---|---|
+| 아무것도 안 보임, CS#·SCLK는 움직임 | 모듈이 charge pump형인지. 맞으면 `8Dh 14h`, 아니면 VCC 전압. 그다음 RES#가 1로 돌아왔는지 |
+| 아무것도 안 보임, SCLK가 멈춰 있음 | SPI1 클록과 PA5의 대체 기능 |
+| 좌우나 상하가 뒤집힘 | `0xA1`/`0xA0`, `0xC8`/`0xC0` |
+| 줄의 순서가 뒤섞임 | `DAh`의 값. 줄 수가 다른 패널의 초기화를 가져왔을 때 |
+| 8줄 높이의 띠 일부만 채워지고 나머지는 잡음, 숫자를 바꿔도 그대로 | SH1106 모듈. 아래 함정 |
+| 일부만 옛 그림이나 잡음, 새로 쓰는 곳은 정상 | 패널의 내용이 망가짐. `oled_flush_all()`로 나으면 이 경우 |
+| 숫자는 맞는데 앞자리에 옛 글자가 남음 | 자릿수를 고정하지 않은 형식 |
+
+로직 분석기가 있으면 전체 갱신 한 번을 잡습니다. CS#가 0인 구간이 둘이어야 합니다. D/C#가 0인 구간에서 클록 48개, 1인 구간에서 8192개입니다. 수가 맞는데 화면이 틀리면 배선이 아니라 초기화 값을 봅니다.
 
 ## 자주 보는 함정
 
-> ⚠️ SPI clock이 10 MHz를 넘음
+> ⚠️ SH1106 모듈에 이 코드를 씀
 
-SCLK 주기가 tcycle 최소 100 ns보다 짧으면 datasheet가 보증하는 범위 밖입니다. PCLK2 84 MHz에서 /8은 10.5 MHz라 /16을 씁니다.
+겉모습과 핀이 비슷한 모듈 가운데 SH1106을 쓴 것이 있습니다. SH1106의 화면 메모리는 가로가 132칸이고, 데이터를 이어 보내도 다음 page로 내려가지 않습니다. column 131에서 멈춥니다. 1024바이트를 이어 보내도 많아야 한 page만 채워집니다. `oled_flush()`처럼 page마다 창을 잡는 것도 SH1106의 명령표에 `21h`·`22h`가 없어 통하지 않습니다. 뒤따르는 인자까지 명령으로 읽힐 수 있어, `7Fh`가 화면의 시작 줄을 63으로 바꾸는 식으로 다른 설정도 흐트러집니다. page는 `B0h`+번호, column은 `00h`+하위 4비트와 `10h`+상위 4비트로 정합니다. `window()`와 전체 전송을 이 세 명령을 쓰는 page별 전송으로 바꾸고, 패널이 132칸 가운데 몇 번째부터 이어졌는지를 모듈 문서에서 찾아 더합니다.
 
-> ⚠️ D/C# 전환 시점
+> ⚠️ 인터럽트에서 `oled_flush()`를 부름
 
-D/C#는 byte의 마지막 bit(D0)를 받을 때 읽히므로("D/C# is sampled on every eighth clock"), 다음 byte를 위해 D/C#를 바꾸기 전에 BSY가 0이 될 때까지 기다립니다. 위 `oled_send_cmd()`·`oled_send_data()`는 CS#를 올리기 전에 BSY를 확인합니다.
+`begin()`은 DMA가 끝날 때까지 기다립니다. DMA의 인터럽트보다 우선순위가 같거나 높은 인터럽트 안에서 부르면 끝났다는 인터럽트가 실행되지 못해 영원히 멈춥니다. 그리기와 전송은 메인 루프나 태스크 하나에서만 합니다.
 
-> ⚠️ flush 전에 주소 범위를 다시 잡지 않음
+> ⚠️ `oled_dma_failed`를 보지 않음
 
-horizontal mode라도 `21h`·`22h` 범위를 다시 잡지 않으면, 이전 전송이 남긴 pointer 위치부터 써집니다.
+DMA가 실패해도 `sent`에는 보낸 것으로 적혀 있습니다. 이 표시가 1이면 0으로 지우고 `oled_flush_all()`을 부릅니다. 바로 `oled_flush()`를 부르면 다른 칸이 없다고 판단해 아무것도 보내지 않습니다.
 
-> ⚠️ DMA 전송 중 framebuffer 수정
+> ⚠️ 같은 SPI에 다른 장치를 붙임
 
-`oled_dma_busy`가 0이 되기 전에 `fb`를 바꾸면 그 일부만 화면에 들어갑니다. 바뀐 것이 없으면 flush를 건너뛰는 dirty flag를 두면 SPI 전송 자체가 줄어듭니다.
-
-> ⚠️ 글자 줄 간격
-
-7 row 글자를 8 pixel 간격으로 놓으면 줄 사이에 한 row가 비고, 한 줄이 page 하나에 들어갑니다. y를 8의 배수로 두면 한 글자가 두 page에 걸치지 않습니다.
+`BR` = 3과 mode 0은 이 화면에 맞춘 값이고, DMA가 도는 동안에는 SPI1을 화면이 차지합니다. 다른 드라이버는 `dma_busy`를 모르므로 그 사이에 SPI1을 건드리면 두 전송이 섞입니다. 버스를 나눠 쓰려면 전송 전체를 감싸는 잠금이 필요합니다.
 
 ## 정리
 
-- GDDRAM은 **8 page × 128 column × 1 byte = 1024 byte**이고, D0가 위쪽 row입니다.
-- SCLK는 **tcycle 100 ns 때문에 10 MHz 이하**입니다. 84 MHz PCLK2에서 /16(5.25 MHz)을 쓰면 1024 byte에 1560 µs가 걸립니다.
-- charge pump 모듈은 **RES# low 3 µs 이상 → `8Dh 14h` → `AFh`** 순서로 켜고, 100 ms 뒤 화면이 나옵니다.
-- horizontal mode + `21h`·`22h` 범위로 **framebuffer를 한 번에 전송**합니다.
-- DMA flush는 **TXDMAEN 해제 → BSY 대기 → OVR 정리 → CS# high** 순서로 끝냅니다.
+| 화면이 바뀌는 모습 | 쓸 것 |
+|---|---|
+| 숫자와 아이콘 몇 개 | `oled_flush()`. y를 8의 배수로 맞춤 |
+| 스크롤이나 애니메이션처럼 거의 전부 | `oled_flush_all_dma()` |
+| 전체가 가끔 바뀌고 1.6 ms를 써도 됨 | `oled_flush_all()`. `sent`와 DMA 없이도 됨 |
 
-다음 편은 **TFT display**입니다. parallel RGB, LTDC, framebuffer, double buffering을 다룹니다.
+- 부분 갱신은 "패널이 내가 보낸 것을 그대로 갖고 있다"는 가정 위에 있습니다. 가정이 깨졌을 때 전체 전송과 초기화로 돌아갈 길을 함께 둡니다.
+- 창은 남는 상태입니다. 보낼 때마다 `21h`와 `22h`를 다시 보냅니다.
+- 화면이 이상하면 배선보다 증상의 모양을 먼저 봅니다. 컨트롤러가 SSD1306이 맞는지도 확인합니다.
+
+다음 편은 [5-07: TFT 디스플레이](/blog/embedded/modern-recipes/part5-07-tft-display)입니다. 색이 들어가 한 화면이 153,600바이트가 되면 MCU가 사본을 들고 있기 어렵습니다. 이때 화면 메모리를 어디에 둘지부터 정합니다.
+
+## 참고 자료
+
+- [Solomon Systech SSD1306 데이터시트](https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf)(Rev 1.1, 2008년 4월) — 8.1.3절은 4-wire SPI, 8.7절은 GDDRAM, 8.9절은 전원 순서, 10.1.3~10.1.5절은 창, Table 13-4는 SPI 타이밍. 파일 끝의 Application Note(Rev 0.4)는 charge pump
+- [UG-2864HSWEG01 사양서](https://cdn-shop.adafruit.com/datasheets/UG-2864HSWEG01.pdf)(SAS1-9046-B) — 4.4절은 charge pump와 외부 VCC의 초기화 값
+- [Sino Wealth SH1106 데이터시트](https://ssd1306.readthedocs.io/en/1.5.0/_downloads/SH1106.pdf)(V2.2) — Display Data RAM과 명령 1·2·12
+- [ST RM0090](https://www.st.com/resource/en/reference_manual/dm00031020.pdf)(Rev 23) — DMA2 요청 표의 SPI1_TX, CCM RAM과 버스 연결
+- [ST HAL v1.8.3 `stm32f4xx_hal_spi.c`](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.3/Src/stm32f4xx_hal_spi.c) — DMA 전송을 마치는 순서
 
 ## 관련 항목
 
-- [4-08: SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver)
-- [4-10: DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics)
-- [5-05: Character LCD](/blog/embedded/modern-recipes/part5-05-character-lcd)
-- [5-07: TFT 디스플레이](/blog/embedded/modern-recipes/part5-07-tft-display)
+- [4-08: SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver) — 멈추지 않는 대기와 CS 경계
+- [4-10: DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics) — 전송 중인 버퍼를 고쳤을 때 생기는 일
+- [10-10: 통신 프로토콜 분석](/blog/embedded/modern-recipes/part10-10-protocol-analyzer) — SPI 파형을 바이트로 풀어 보기
