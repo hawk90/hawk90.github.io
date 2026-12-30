@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  t/.style={cls, align=center, font=\footnotesize, text width=25mm, minimum height=11mm, draw=absbord, fill=absfill},
+  l/.style={cls, align=center, font=\small, minimum height=11mm, minimum width=128mm},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt}
+]
+\node[t] (f) at (-1.2, 0) {lspci -F};
+\node[t] (a) at (2.2, 0) {aer\_dev\_*};
+\node[t] (i) at (5.2, 0) {aer\_inject};
+\node[t] (s) at (8.2, 0) {lspci, setpci};
+\node[t] (p) at (11.2, 0) {pcimem};
+\node[t] (w) at (14.6, 0) {analyzer};
+\node[t, draw=edgec, fill=white] (file) at (-1.2, -2.2) {저장된 파일};
+\node[l, draw=conbord, fill=confill] (k) at (6.7, -2.2) {};
+\node[font=\small, text=black] at (3.7, -2.2) {커널};
+\node[l, draw=okbord, fill=okfill] (d) at (6.7, -4.4) {장치의 레지스터};
+\node[l, draw=edgec, fill=white] (x) at (6.7, -6.6) {link 위의 신호와 패킷};
+\draw[arr] (f) -- (file);
+\draw[arr] (a.south) -- (2.2, -1.65);
+\draw[arr] (i.south) -- (5.2, -1.65);
+\draw[arr] (s.south) -- (8.2, -3.85);
+\draw[arr] (p.south) -- (11.2, -3.85);
+\draw[arr] (w.south) |- (x.east);
+\end{tikzpicture}
+\end{document}
