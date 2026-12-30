@@ -8,48 +8,26 @@
 
 \begin{tikzpicture}[blog,
     file/.style={rectangle, rounded corners=2pt, draw=nodebord,
-                 line width=0.4pt, inner sep=4pt, align=center,
-                 font=\sffamily\footnotesize, fill=nodefill,
-                 minimum width=2.8cm, minimum height=0.9cm},
-    bin/.style={file, fill=confill, draw=conbord},
+                 line width=0.4pt, inner sep=5pt, align=center,
+                 font=\sffamily\footnotesize, text width=3.0cm,
+                 minimum height=1.3cm},
+    prod/.style={file, fill=absfill, draw=absbord},
     dbg/.style={file, fill=impfill, draw=impbord},
-    core/.style={file, fill=absfill, draw=absbord},
-    svc/.style={file, fill=clifill, draw=clibord, minimum height=0.7cm},
-    idfont/.style={font=\sffamily\scriptsize\ttfamily, text=hibord}
+    lab/.style={font=\sffamily\scriptsize, align=center}
 ]
+\node[file, fill=nodefill, text width=2.3cm] (build) at (0, 0) {빌드 결과\\[2pt](\texttt{-g})\\[2pt]\texttt{b4ec55...}};
+\node[prod] (bin)  at (5.4, 1.7)  {배포한 실행 파일\\[2pt]\texttt{b4ec55...}};
+\node[prod] (core) at (10.8, 1.7) {core\\[2pt]\texttt{b4ec55...}};
+\node[dbg]  (arch) at (5.4, -1.7) {디버그 정보 보관소\\[2pt]\texttt{b4ec55...}};
+\node[dbg]  (srv)  at (10.8, -1.7) {debuginfod\\[2pt]build-id로 색인};
+\node[file, fill=confill, draw=conbord, text width=2.6cm] (gdb) at (16.4, 1.7) {GDB\\[2pt]자동 보고서};
 
-% Build time
-\node[font=\sffamily\bfseries\small] at (-4, 4) {Build time};
-\node[bin] (binary) at (-4, 3.0) {myapp (stripped)\\\scriptsize Build-ID = 8d3a91...};
-\node[dbg] (debug)  at (-4, 1.7) {myapp.debug\\\scriptsize Build-ID = 8d3a91...};
-\draw[-{Stealth[length=2mm]}, dashed, draw=hibord]
-    (binary.east) to[bend left=15]
-    node[right, idfont] {same ID}
-    (debug.east);
-
-% Runtime crash
-\node[font=\sffamily\bfseries\small] at (3, 4) {Runtime crash};
-\node[core] (corefile) at (3, 3.0) {core file\\\scriptsize embeds Build-ID 8d3a91...};
-
-% debuginfod server
-\node[font=\sffamily\bfseries\small] at (3, 0.5) {Distribution};
-\node[svc] (debuginfod) at (3, -0.3)
-    {debuginfod server};
-\node[svc, below=0.2cm of debuginfod] (cache) {client cache};
-\node[svc, below=0.2cm of cache]      (dist)  {/usr/lib/debug/.build-id/8d/3a91...};
-
-% GDB analysis
-\node[bin, right=2.5cm of debuginfod] (gdb) {gdb exe core};
-\draw[-{Stealth[length=2mm]}, draw=absbord]
-    (corefile.south) to[bend left=10] (gdb.north);
-\draw[-{Stealth[length=2mm]}, draw=clibord]
-    (debuginfod.east) -- node[above, font=\sffamily\scriptsize] {auto download} (gdb.west);
-
-% Build-id flow
-\draw[-{Stealth[length=1.8mm]}, draw=hibord, dashed]
-    (debug.south) to[bend right=20]
-    node[left, idfont, near start] {indexed by}
-    (dist.west);
-
+\draw[uses] (build) -- node[lab, above left] {strip} (bin.west);
+\draw[uses] (build) -- node[lab, below left] {그대로 보관} (arch.west);
+\draw[uses] (bin) -- node[lab, above] {크래시} (core);
+\draw[uses] (core) -- (gdb);
+\draw[uses] (arch) -- (srv);
+\draw[uses] (gdb.220) -- node[lab, above left] {\texttt{b4ec55...} 있나?} (srv.north east);
+\draw[uses] (srv.east) -- node[lab, below right] {디버그 정보} (gdb.south);
 \end{tikzpicture}
 \end{document}
