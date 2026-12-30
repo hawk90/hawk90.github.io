@@ -125,7 +125,7 @@ $ ls -l output/build/uboot-2026.01/{MLO,spl/u-boot-spl.bin,u-boot.bin,u-boot.img
 
 ## 부팅 명령을 파일로 넣기
 
-U-Boot가 커널을 어떻게 띄울지는 `bootcmd`가 정하고, 보드에 따라 SD 카드의 `boot.scr`, `uEnv.txt`, `extlinux/extlinux.conf`를 읽습니다. Ch 10의 이미지는 `uEnv.txt`를 씁니다. `boot.scr`는 Buildroot가 만들어 줄 수 있습니다.
+U-Boot가 커널을 어떻게 띄울지는 `bootcmd`가 정하고, 보드에 따라 SD 카드의 `boot.scr`, `uEnv.txt`, `extlinux/extlinux.conf`를 읽습니다. Ch 10의 이미지는 `extlinux/extlinux.conf`를 씁니다. 그 보드의 U-Boot 2026.01은 `uEnv.txt`를 읽지 않습니다. `boot.scr`는 Buildroot가 만들어 줄 수 있습니다.
 
 ```text
 BR2_PACKAGE_HOST_UBOOT_TOOLS=y
@@ -133,7 +133,7 @@ BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS_BOOT_SCRIPT_SOURCE="$(BR2_EXTERNAL_ACME_PATH)/board/acme/bbb/boot.cmd"
 ```
 
-`boot.cmd`에는 U-Boot 명령을 그대로 적습니다. Ch 10에서 쓴 파일입니다.
+`boot.cmd`에는 U-Boot 명령을 그대로 적습니다. Ch 10의 `extlinux.conf`와 같은 일을 하는 예입니다.
 
 ```text
 setenv bootargs "console=ttyS0,115200n8 root=/dev/mmcblk0p2 ro rootfstype=squashfs rootwait"
@@ -144,7 +144,7 @@ bootz ${loadaddr} - ${fdtaddr}
 
 마지막 명령은 커널 형식에 맞춥니다. `bootz`는 32비트 Arm의 `zImage`, `booti`는 arm64의 `Image`, `bootm`은 uImage와 FIT용입니다. Buildroot는 이 파일을 `mkimage -T script`로 감싸 `output/images/boot.scr`에 둡니다. 원본 경로를 비워 두면 `Please define a source file for U-Boot boot script` 오류로 멈춥니다.
 
-만든 파일이 SD 카드에 저절로 들어가지는 않습니다. Ch 10의 `genimage.cfg`에는 `boot.scr`가 없으므로 `boot.vfat`의 `files` 목록에 `"boot.scr"`를 더합니다. 보드의 `bootcmd`가 이 파일을 찾는지도 U-Boot에서 `printenv bootcmd`로 확인합니다.
+만든 파일이 SD 카드에 저절로 들어가지는 않습니다. Ch 10의 `genimage.cfg`에는 `boot.scr`가 없으므로 `boot.vfat`의 `files` 목록에 `"boot.scr"`를 더합니다. 이 보드는 `extlinux.conf`를 먼저 찾으므로 `boot.scr`로 부팅하려면 목록에서 `"extlinux"`를 뺍니다. 다른 보드라면 `printenv bootcmd`로 무엇을 찾는지 확인합니다.
 
 만들어진 파일의 종류와 크기는 `mkimage -l`로 확인합니다.
 

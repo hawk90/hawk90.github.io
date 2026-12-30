@@ -363,7 +363,7 @@ cp "${BOARD_DIR}/uEnv.txt" "${BINARIES_DIR}/uEnv.txt"
 install -m 0644 -D "${BOARD_DIR}/extlinux.conf" "${BINARIES_DIR}/extlinux/extlinux.conf"
 ```
 
-이 구성으로 만든 `sdcard.img`를 실제로 빌드해 파티션을 확인하는 흐름은 [Ch 10](/blog/embedded/buildroot/chapter10-real-board)에서 다룹니다.
+이 구성으로 만든 `sdcard.img`를 굽기 전에, 부팅에 필요한 파일이 빠졌는지 검사하는 방법은 [Ch 10](/blog/embedded/buildroot/chapter10-real-board)에서 다룹니다.
 
 ## 세 hook을 모두 사용하는 보드 트리
 
