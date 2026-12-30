@@ -135,7 +135,7 @@ for (fn_ptr = &__rt_init_rti_board_end; fn_ptr < &__rt_init_rti_end; fn_ptr ++)
 
 둘은 사라진 범위로 구별합니다. `KEEP`이 없으면 shell과 mount를 포함해 **등록한 함수가 모두** 사라지고, 라이브러리 문제라면 **그 안의 모듈만** 사라집니다. 다른 모듈은 도는데 내 것만 없다면 두 번째입니다.
 
-두 번째는 센서 코드를 별도 라이브러리로 나눌 때 만납니다. `--whole-archive`로 감싸 링크하니 두 항목이 다시 나타났습니다. section과 `KEEP`의 기본은 [Embedded C++ 1-07](/blog/embedded/embedded-cpp/part1-07-linker-scripts)에서 다룹니다.
+두 번째는 센서 코드를 별도 라이브러리로 나눌 때 만납니다. `--whole-archive`로 감싸 링크하니 두 항목이 다시 나타났습니다. section과 `KEEP`의 기본은 [Modern Recipes 3-04](/blog/embedded/modern-recipes/part3-04-linker-script-basics)에서 다룹니다.
 
 ## 언제 불리는가
 
@@ -398,4 +398,4 @@ scheduler는 [2-01](/blog/embedded/rtos/practical-internals/part2-01-ready-list)
 - [5-01: FreeRTOS 소스 분석](/blog/embedded/rtos/practical-internals/part5-01-freertos-source) — `main()`에서 직접 시작하는 커널
 - [5-02: Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source) — driver를 devicetree로 만드는 다른 방식
 - [5-05: RTOS 선택 가이드](/blog/embedded/rtos/practical-internals/part5-05-selection-guide) — 라이선스와 필요한 기능으로 고르는 순서
-- [Embedded C++ 1-07: 링커 스크립트](/blog/embedded/embedded-cpp/part1-07-linker-scripts) — section 배치와 `KEEP`
+- [Modern Recipes 3-04: 링커 스크립트 기초](/blog/embedded/modern-recipes/part3-04-linker-script-basics) — section 배치와 `KEEP`
