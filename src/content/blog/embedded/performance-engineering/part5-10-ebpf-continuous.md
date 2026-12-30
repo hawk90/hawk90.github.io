@@ -2,7 +2,7 @@
 title: "연속 프로파일링 — Parca·Pixie·Pyroscope·Tetragon"
 slug: "embedded/performance-engineering/part5-10-ebpf-continuous"
 date: 2026-04-27T09:09:00
-description: "eBPF 기반 continuous profiling. Parca, Pixie, Pyroscope, Cilium Tetragon으로 24/7 분석."
+description: "어젯밤 3시에 잠깐 느려진 보드를 아침에 조사합니다. 19 Hz로 늘 켜 둔 프로파일에서 무엇이 보이고 무엇이 안 보이는지 계산하고, perf만으로 기록을 남기는 법과 Parca·Pyroscope·Pixie를 고르는 기준, 내보내기 전에 볼 것을 다룹니다."
 series: "Embedded Performance Engineering"
 seriesOrder: 49
 tags: [profiling, ebpf, parca, pixie, pyroscope, tetragon, continuous-profiling]
@@ -11,202 +11,276 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Continuous profiling은 낮은 주기(Parca agent는 CPU당 19 Hz)로 프로파일을 계속 모아 두었다가, 문제가 난 시간대를 나중에 꺼내 보는 방식입니다."** 그만큼 프로파일에 무엇이 실려 나가는지도 먼저 알아야 합니다. `perf --call-graph dwarf`는 스택 메모리를 통째로 복사해 비밀 문자열까지 파일에 남겼습니다.
+> **연속 프로파일링은 느린 주기로 늘 기록해 두고, 문제가 난 시간대를 나중에 평소와 비교하는 방법입니다.** 몇 초 넘게 이어진 CPU 사용은 찾지만, 한 번 튄 수십 ms나 기다리느라 늦은 시간은 못 찾습니다.
 
-## 어떤 문제를 푸는가
+## 아침에 도착한 "새벽 3시에 느렸다"
 
-`perf record`는 일회성 측정입니다. 30초 capture로는 어제 새벽 3시의 latency spike를 잡을 수 없고, production에서 난 문제를 재현하려고 같은 부하를 다시 만드는 일도 어렵습니다. 블랙박스 비유로 말하면, 사고가 나고 나서 카메라를 켜는 것이 아니라 항상 켜 두고 오래된 영상은 덮어쓰는 쪽입니다.
+현장의 로봇이 새벽 3시쯤 10분 동안 느렸다고 합니다. 지금은 멀쩡합니다. [5-01](/blog/embedded/performance-engineering/part5-01-perf-basics)의 `perf record`를 지금 돌려도 정상인 모습만 나옵니다. 재현하려면 무엇이 문제였는지 알아야 하는데, 그것을 모릅니다.
 
-Prometheus가 metric을 항상 모으듯 profile도 항상 모으자는 것이 continuous profiling입니다. 이것이 실용적이 된 것은 eBPF 덕분입니다. 샘플 시점에 eBPF 프로그램이 커널 안에서 user·kernel stack을 뽑으므로, 뒤에서 볼 perf의 DWARF 방식처럼 샘플마다 사용자 스택 메모리를 복사해 내보낼 필요가 없습니다. 이 글은 Parca, Pyroscope, Pixie, Tetragon을 각 프로젝트 문서로 정리하고, 같은 주기로 perf를 돌려 데이터 양과 안에 든 정보를 직접 확인합니다.
+늘 기록하고 있었다면 이야기가 다릅니다. 그런데 자세히 기록하면 그 때문에 느려지고 저장 공간도 찹니다. 그래서 **아주 드물게** 봅니다. 이 분야의 도구인 Parca의 agent는 CPU마다 1초에 19번만 지금 무엇을 실행하는지 봅니다. 1초에 19번으로 무엇을 알 수 있는지부터 계산합니다.
 
-> **실행 환경** Debian 13 arm64 QEMU guest(kernel 6.12.116, perf 6.12.117, 8 vCPU, host Apple M2 Pro). Parca agent v0.51.5와 server v0.30.0의 arm64 바이너리를 내려받아 checksum까지 확인했지만, 이 작업 환경에서 내려받은 바이너리 실행이 허용되지 않아 돌리지 않았습니다. Pyroscope·Pixie·Tetragon도 실행하지 않았습니다. 이 도구들에 대한 설명은 모두 본문에 링크한 공식 문서에서 확인했습니다.
+## 1초에 19번으로 보이는 것
 
-## Continuous Profiling이란
+지어낸 장치를 두고 세기만 하는 모델입니다. 코드는 [글 끝](#모델의-코드)에 있습니다.
 
-| 항목 | 일회성 profiling | Continuous profiling |
-|------|------------------|----------------------|
-| 수집 방식 | `perf record`로 지정 구간 수집 | agent가 낮은 주기로 계속 수집 |
-| 저장 위치 | local file | 중앙 server(시간축 + label) |
-| 재현 | 문제 시점을 다시 만들어야 함 | 과거 시점을 조회 |
-| 범위 | 한 instance | fleet 전체를 label로 집계·비교 |
-| 결과물 | flamegraph 1장 | 시간 구간 선택 + 구간 간 비교 |
+```text
+$ python3 sampling.py
+a task that runs 1 ms out of every 10 ms, one minute
+ 100 Hz: 100%    0%    0%    0%
+  20 Hz: 100%    0%    0%    0%
+  19 Hz:  11%   11%   11%   11%
 
-핵심은 주기입니다. [Parca agent design 문서](https://www.parca.dev/docs/parca-agent-design)는 agent가 eBPF 프로그램을 `PERF_COUNT_SW_CPU_CLOCK` perf event에 붙여 *논리 CPU마다 초당 19번* stack을 뽑는다고 적습니다. 19라는 숫자도 이유가 있습니다. 문서는 100 Hz(10 ms 간격)가 사용자 코드에서 흔히 쓰는 주기라 주기적인 작업과 겹치면 그 작업이 100% CPU를 쓰는 것처럼 보일 수 있고, 소수인 19는 이런 충돌을 피한다고 설명합니다. 20에 가까워 계산도 쉽습니다. 4-CPU 머신이면 초당 약 80 샘플입니다.
+how many samples does a stall leave at 19 Hz
+    10 ms: 0-1 samples, none at all in  81%
+    50 ms: 0-1 samples, none at all in   5%
+   200 ms: 3-4 samples, none at all in   0%
+  1000 ms: 19-19 samples, none at all in   0%
+ 10000 ms: 190-190 samples, none at all in   0%
 
-같은 주기의 데이터가 얼마나 되는지 perf로 재 봤습니다. 8개 vCPU를 `stress-ng --cpu 8`로 채운 상태에서 30초 동안 system-wide로 기록했습니다.
-
-```bash
-perf record -q -F 19 -a -g -o fleet.data -- sleep 30
+old firmware uses 5% of a CPU here, new one 6%: how often is new clearly higher
+   1 devices,   1 min:      57 and      68 samples,  17%
+   1 devices,  10 min:     570 and     684 samples,  88%
+   1 devices,  60 min:    3420 and    4104 samples, 100%
+ 100 devices,  10 min:   57000 and   68400 samples, 100%
 ```
 
-샘플은 정확히 4,560개(19 × 8 × 30)였고, `perf.data`의 data 영역은 857,376 byte, 샘플 하나에 약 188 byte였습니다(fp callchain 포함, MMAP·COMM 같은 부가 이벤트 포함). 이 비율이면 8-CPU 장치 하나가 하루에 원시 perf 형식으로 약 2.47 GB를 만듭니다. Parca agent는 이렇게 샘플을 그대로 쌓지 않고 같은 stack을 세어 pprof로 묶어 보내므로(아래 절), 실제 전송량은 이보다 작아야 정상입니다. 이 값은 집계하지 않았을 때의 상한선입니다.
+### 왜 하필 19인가
 
-## Parca — eBPF agent와 server
+첫 표는 10 ms마다 1 ms씩 일하는 태스크입니다. CPU를 10% 씁니다. 네 칸은 프로파일러를 켠 순간만 다릅니다.
 
-[Parca](https://github.com/parca-dev/parca)는 server, [Parca agent](https://github.com/parca-dev/parca-agent)는 각 노드에서 도는 수집기입니다. Agent README(v0.51.5)와 design 문서에서 확인한 내용은 다음과 같습니다.
+100 Hz로 보면 태스크와 박자가 맞아떨어집니다. 켠 순간에 따라 늘 일하는 때만 보거나 늘 쉬는 때만 보므로 100% 아니면 0%입니다. 20 Hz도 태스크의 다섯 주기마다 한 번이라 똑같습니다. 19 Hz는 볼 때마다 조금씩 어긋나서 11%가 나옵니다. [Parca의 설계 문서](https://www.parca.dev/docs/parca-agent-design)도 같은 이유로 100이 아니라 소수인 19를 골랐다고 적습니다. 주기 태스크가 많은 임베디드에서는 더 중요합니다. **태스크가 1초에 도는 횟수와 1 말고는 공약수가 없는 값**을 씁니다. 10 ms 주기는 1초에 100번이고, 100과 19의 공약수는 1뿐입니다. 이때 한 주기 안의 19군데를 돌아가며 봅니다. 한 번 일하는 시간이 주기의 1/19(약 5%)보다 짧으면 두 시계가 정확히 맞을 때는 그래도 늘 놓치거나 더 많이 셀 수 있습니다.
 
-- **요구 사항**: Linux 커널 5.3 이상과 BTF. 이 글의 Debian 6.12 커널은 `CONFIG_DEBUG_INFO_BTF=y`이고 `/sys/kernel/btf/vmlinux`가 있습니다.
-- **권한**: root 또는 `CAP_SYS_ADMIN`이 필요합니다([security 문서](https://www.parca.dev/docs/parca-agent-security)).
-- **수집**: user·kernel stack을 모두 뽑고, 원시 데이터로 pprof 형식 profile을 만듭니다. pprof의 sample은 "stack trace와 그 stack이 관측된 횟수"입니다.
-- **심볼 처리**: 커널 stack은 agent가 `/proc/kallsyms`로 즉시 심볼화합니다. 애플리케이션은 debug symbol을 server에 올리고 server가 읽을 때 심볼화하므로, 장치에 심볼 해석 부담이 없습니다.
-- **빌드 방식**: BPF CO-RE로 BPF 프로그램을 미리 컴파일해 바이너리에 넣었고, 실행 중 Clang/LLVM이 필요 없습니다. security 문서는 바이너리가 정적 링크라고 적지만, v0.51.5의 `parca-agent_0.51.5_Linux_aarch64`를 `file`과 `readelf -d`로 보니 interpreter가 `/lib/ld-linux-aarch64.so.1`이고 `libc.so.6`을 NEEDED로 갖는 동적 바이너리였습니다. 같은 릴리스에 `parca-agent-static_0.51.5_Linux_aarch64`가 따로 있으므로, glibc가 없는 rootfs(예: musl)에는 static 쪽을 씁니다. server `parca` v0.30.0은 정적 링크였습니다.
+### 짧게 한 번 튄 것은 안 보인다
 
-임베디드 장치에 올릴 때는 크기가 먼저 걸립니다. 내려받은 arm64 바이너리는 agent(`parca-agent_0.51.5_Linux_aarch64`)가 107,282,464 byte, server(`parca`, v0.30.0)가 260,881,520 byte였습니다. 둘 다 릴리스의 `checksums.txt`와 SHA-256이 맞았습니다. 수십 MB 단위의 rootfs를 쓰는 보드라면 agent 하나가 rootfs보다 클 수 있다는 뜻입니다. Server README는 기본 HTTP 주소를 `:7070`으로 적고, 그 주소에서 web UI를 띄웁니다.
+둘째 표는 CPU 하나를 통째로 잡아먹은 시간입니다. 10 ms 튄 것은 열에 여덟은 흔적조차 없습니다. 200 ms도 표본 3~4개뿐이라 10분을 합치면 묻힙니다. 10초쯤 되어야 190개로 뚜렷해집니다.
 
-## Frame Pointer 복원과 sFrame
+다만 **되풀이되면 보입니다.** 10 ms짜리라도 1초에 다섯 번씩 온다면 CPU의 5%이고, 10분이면 표본이 약 570개입니다. 한 번 튀는 지연을 잡으려면 [ftrace의 latency tracer](/blog/embedded/performance-engineering/part5-03-ftrace#최악의-한-번을-잡는-latency-tracer)처럼 넘은 순간에 멈추는 도구를 씁니다.
 
-Continuous profiler가 쓸모 있으려면 stack을 끝까지 복원해야 합니다. 방법은 세 가지입니다. frame pointer 체인을 따라가거나, `.eh_frame`의 DWARF CFI를 해석하거나, 더 단순한 SFrame 형식을 씁니다.
+### 작은 차이는 오래, 여러 대로
 
-[SFrame 명세](https://sourceware.org/binutils/docs/sframe-spec.html)는 SFrame을 `.sframe` 섹션(segment type `PT_GNU_SFRAME`)에 담는 stack trace 정보로 정의하고, 지원 ABI를 AMD64, AAPCS64, s390x로 적습니다. 이 링크의 명세는 "Version 3"을 설명하는 초안이고(문서 머리에 DRAFT 표시, `SFRAME_VERSION_3`는 "under development"), 아래에서 binutils가 실제로 만든 것은 Version 2입니다. Debian 13의 GNU assembler 2.44로 직접 만들어 봤습니다.
+셋째 표는 CPU의 5%를 쓰던 함수가 새 펌웨어에서 6%가 된 경우입니다. 표본의 개수는 우연히도 흔들립니다. 570개라면 대략 ±48개(제곱근의 두 배)입니다. 그래서 한 대를 1분만 보면 열에 두 번도 못 알아보고, 10분이면 88%, 한 시간이면 거의 늘 알아봅니다. 100대를 10분씩 보면 더 확실합니다. 같은 장치가 여러 대라면 한 대를 자세히 보는 것보다 모두 조금씩 보는 편이 낫습니다.
 
-```bash
-gcc -O2 -Wa,--gsframe -c app.c -o app_sf.o
-readelf --sframe app_sf.o
+### 기다린 시간은 아예 없다
+
+이 방식은 CPU에서 **실행 중인 것**만 봅니다. 로봇이 lock이나 플래시를 기다리느라 늦었다면 그 시간에는 표본이 없습니다. CPU 사용량이 평소와 같거나 줄었는데 느렸다면 이쪽을 의심하고, [5-05의 off-CPU 분석](/blog/embedded/performance-engineering/part5-05-flamegraph#off-cpu-flamegraph)으로 넘어갑니다.
+
+## 느렸던 때와 평소를 비교합니다
+
+프로파일 하나만 보면 `decode`가 가장 크다는 것밖에 모릅니다. 카메라를 쓰는 로봇이라면 늘 그렇습니다. 알고 싶은 것은 **평소와 달라진 것**입니다.
+
+![보드 안에 10분마다 파일이 하나씩 쌓인다. 평소인 02:50 파일과 느렸던 03:00 파일을 꺼내 같은 함수끼리 빼면 deflate만 CPU 0.92개만큼 늘고 나머지는 그대로다](/images/blog/perf-eng/diagrams/part5-10-two-windows.svg)
+
+두 구간을 folded 형식([5-05](/blog/embedded/performance-engineering/part5-05-flamegraph#collapsed-format-이해))으로 바꿉니다. 한 줄이 호출 경로 하나이고, 여기서는 끝의 숫자가 표본 수입니다. 아래는 CPU가 4개인 로봇의 10분을 지어낸 것입니다.
+
+```text title="usual.txt"
+robot;control_loop;solve 5472
+robot;camera;decode 12540
+robot;network;send 2280
+logd;main;flush 570
+logd;main;compress;deflate 342
+```
+
+```text title="slow.txt"
+robot;control_loop;solve 5410
+robot;camera;decode 12602
+robot;network;send 2231
+logd;main;flush 588
+logd;main;compress;deflate 10830
+```
+
+```python title="diffprof.py"
+"""diffprof.py [--hz 19] [--seconds 600] before.txt after.txt    files in folded format"""
+import argparse
+from collections import Counter
+
+p = argparse.ArgumentParser()
+p.add_argument("--hz", type=float, default=19)
+p.add_argument("--seconds", type=float, default=600, help="length of each window")
+p.add_argument("before")
+p.add_argument("after")
+a = p.parse_args()
+
+def load(path):
+    total, names = 0, Counter()
+    for line in open(path):
+        if not line.strip(): continue
+        stack, count = line.rsplit(None, 1)
+        total += int(count)
+        for name in set(stack.split(";")): names[name] += int(count)    # once per stack
+    if not total: raise SystemExit(f"{path}: no samples, was the profiler running?")
+    return total, names
+
+(total_a, before), (total_b, after) = load(a.before), load(a.after)
+one_cpu = a.hz * a.seconds                          # samples of one CPU that is always busy
+print(f"{'':14}{'CPUs before':>12}{'after':>8}{'change':>9}    {'share before':>12}{'after':>7}")
+print(f"{'all':14}{total_a / one_cpu:12.2f}{total_b / one_cpu:8.2f}{(total_b - total_a) / one_cpu:+9.2f}")
+for name in sorted(before | after, key=lambda n: (-abs(after[n] - before[n]), n)):
+    change = after[name] - before[name]
+    clear = abs(change) > 2 * (after[name] + before[name]) ** 0.5
+    print(f"{name:14}{before[name] / one_cpu:12.2f}{after[name] / one_cpu:8.2f}{change / one_cpu:+9.2f}"
+          f"{'  * ' if clear else '    '}{before[name] / total_a:12.0%}{after[name] / total_b:7.0%}")
 ```
 
 ```text
-Contents of the SFrame section .sframe:
-  Header :
-
-    Version: SFRAME_VERSION_2
-    Flags: NONE
-    Num FDEs: 5
-    Num FREs: 14
-
-  Function Index :
-
-    func idx [0]: pc = 0x0, size = 132 bytes
-    STARTPC         CFA       FP        RA
-    0000000000000000  sp+0      u         u
-    0000000000000004  sp+32     c-32      c-24
-    0000000000000080  sp+0      u         u
+$ python3 diffprof.py usual.txt slow.txt
+               CPUs before   after   change    share before  after
+all                   1.86    2.78    +0.92
+logd                  0.08    1.00    +0.92  *           4%    36%
+main                  0.08    1.00    +0.92  *           4%    36%
+compress              0.03    0.95    +0.92  *           2%    34%
+deflate               0.03    0.95    +0.92  *           2%    34%
+camera                1.10    1.11    +0.01             59%    40%
+control_loop          0.48    0.47    -0.01             26%    17%
+decode                1.10    1.11    +0.01             59%    40%
+solve                 0.48    0.47    -0.01             26%    17%
+network               0.20    0.20    -0.00             11%     7%
+robot                 1.78    1.78    -0.00             96%    64%
+send                  0.20    0.20    -0.00             11%     7%
+flush                 0.05    0.05    +0.00              3%     2%
 ```
 
-함수마다 "이 PC 구간에서는 CFA가 sp+32이고, FP와 RA는 CFA-32와 CFA-24에 있다" 같은 표 몇 줄이 전부입니다. 명세는 이 형식의 존재 이유를 "a simple, fast and low-overhead mechanism to generate stack traces"라고 적습니다. 다만 만들 수 있다는 것과 쓰이고 있다는 것은 다릅니다. 같은 guest의 `/lib/aarch64-linux-gnu/libc.so.6`에는 `.sframe` 섹션이 없었습니다. 그리고 Linux v6.12의 arm64 `perf_callchain_user()`는 `arch_stack_walk_user()`를 부르고, 이 함수는 `regs->regs[29]`(x29)에서 시작해 frame record만 따라갑니다(`arch/arm64/kernel/stacktrace.c`). 따라가면서 `ptrauth_strip_user_insn_pac()`로 반환 주소의 PAC bit를 지웁니다. v6.12 트리의 `kernel/`·`arch/`·`tools/perf/`에서 `.sframe`을 읽는 코드는 찾지 못했습니다.
+`CPUs`는 표본 수를 CPU 하나가 쉬지 않을 때의 표본 수(19 × 600 = 11,400)로 나눈 값입니다. 0.95면 CPU 하나를 거의 다 썼다는 뜻입니다. `*`는 우연한 흔들림보다 큰 변화입니다.
 
-Pyroscope 쪽은 다른 길을 택했습니다. [Pyroscope 클라이언트 설정 문서](https://grafana.com/docs/pyroscope/latest/configure-client/)는 eBPF profiler가 C/C++·Go·Rust·Zig를 지원하며 "Frame pointers are not required"이고 `.eh_frame` 데이터로 unwinding한다고 적습니다.
+답은 `logd`의 압축입니다. 새벽 3시에 로그를 모아 압축하느라 CPU 하나를 다 썼습니다. 여기서 `share`만 봤다면 헷갈렸을 것입니다. `decode`는 59%에서 40%로 줄었지만 **일은 그대로입니다.** 압축이 늘어 전체가 커졌을 뿐입니다. 비율은 남이 늘거나 줄어도 바뀝니다. 그래서 비율이 아니라 CPU 양으로 비교합니다. 시간 구간의 길이가 다르거나 중간에 프로파일러가 죽어 있었다면 이 계산도 틀리므로 길이를 확인합니다.
 
-## Pixie — Kubernetes Auto-Instrumentation
+여기까지가 프로파일이 알려 주는 것입니다. CPU가 4개이고 합계가 2.78개이니 남는 CPU가 있었습니다. 압축이 제어 루프를 **왜** 늦췄는지는 따로 봐야 합니다. 같은 CPU에 놓였는지, 플래시 쓰기를 함께 기다렸는지, 메모리 대역폭을 나눠 썼는지가 후보입니다. 무엇을 재현할지 알았으니 압축을 손으로 켜고 [`perf sched`](/blog/embedded/performance-engineering/part5-02-perf-advanced#perf-sched--스케줄러-분석)로 이어 갑니다.
 
-[Pixie](https://docs.px.dev/about-pixie/what-is-pixie/)는 Kubernetes용 observability 플랫폼으로, CPU profile 외에 요청·서비스 단위 telemetry를 자동으로 모으고 PxL로 질의합니다. [요구 사항 문서](https://docs.px.dev/installing-pixie/requirements/)에서 확인한 조건은 다음과 같습니다.
+`*`에도 우연이 섞입니다. 함수가 수백 개면 그중 몇 개는 아무 일 없이도 표시됩니다. 크기가 작은 `*`는 다음 날 같은 시각과도 비교해 봅니다. 새벽 3시의 평소는 낮이 아니라 **어제 새벽 3시**이기도 합니다.
 
-- Kubernetes v1.21 이상, Linux 커널 v4.14 이상.
-- 노드마다 데이터를 모으는 PEM이 DaemonSet으로 뜨고, 기본 메모리 한도는 PEM당 2Gi, 권장 최솟값은 1Gi입니다. 문서는 노드 전체 메모리의 25% 이하를 쓰라고 권합니다.
-- BPF 프로그램을 설치하려고 `vizier-pem-*` pod가 privileged 권한을 씁니다.
-- CPU 항목은 본문에 "Pixie requires an x86-64 architecture"라고 쓰여 있는데, 바로 아래 지원 표에는 x86-64와 ARM이 모두 "Supported"로 나옵니다. 같은 페이지 안에서 어긋나 있으므로 ARM 노드에 올리기 전에 해당 릴리스에서 직접 확인해야 합니다.
+## perf만으로 기록을 남기기
 
-PEM당 1~2Gi라는 조건만으로도 메모리가 수백 MB인 임베디드 장치에는 맞지 않습니다. Pixie는 장치를 묶는 Kubernetes 클러스터, 예컨대 edge 서버에 맞는 도구입니다.
-
-## Pyroscope — 시계열 Flamegraph
-
-[Grafana Pyroscope](https://grafana.com/docs/pyroscope/latest/introduction/)는 문서 표현으로 "multi-tenant continuous profiling aggregation system"이고, Mimir·Loki·Tempo와 같은 구조로 metric·log·trace와 함께 Grafana에서 봅니다. 수집 경로는 세 가지입니다([클라이언트 설정 문서](https://grafana.com/docs/pyroscope/latest/configure-client/)).
-
-1. **Grafana Alloy로 auto-instrumentation** — 코드 수정 없이 수집합니다. eBPF profiler는 CPU profile을 모으고, Java·.NET·Python·Ruby·PHP·Node.js·Perl은 언어별로 켜고 끕니다.
-2. **SDK instrumentation** — 애플리케이션에 SDK를 넣으면 SDK가 주기적으로 server에 push합니다. 특정 구간만 프로파일하거나 보내는 간격을 바꿀 수 있습니다.
-3. **SDK → Alloy → server** — SDK가 로컬 Alloy의 `pyroscope.receive_http`로 보내고, 인증·라우팅·label 추가는 Alloy가 맡습니다.
-
-같은 문서는 Grafana Agent가 2025-11-01에 EOL이 됐고 새 설치는 Alloy를 쓰라고 안내합니다. 구간 비교를 할 때는 base와 target의 profile type(CPU, 메모리 등)과 label을 맞춰야 의미가 있습니다. eBPF profiler가 모으는 것은 CPU profile이므로, I/O나 lock을 기다린 off-CPU 시간은 그 비교에 나오지 않습니다.
-
-## Cilium Tetragon — Security + Observability
-
-Tetragon은 같은 eBPF 위에 있지만 목적이 다릅니다. CPU 샘플링이 아니라 특정 커널·사용자 함수에 hook을 걸어 보안 이벤트를 관측하고 정책을 강제합니다. [Tetragon hook points 문서](https://tetragon.io/docs/concepts/tracing-policy/hooks/)는 hook 종류를 kprobe, fentry/fexit, tracepoint, raw tracepoint, uprobe, USDT, LSM BPF로 나눕니다.
-
-같은 문서에서 눈여겨볼 경고가 둘 있습니다. 첫째, kprobe는 커널 함수에 직접 붙으므로 커널 버전에 강하게 묶여 다른 커널로 옮기면 동작하지 않을 수 있습니다. 둘째, system call에 hook을 걸면 인자가 사용자 메모리 포인터일 때 TOCTOU 경쟁이 생깁니다. hook이 검사한 뒤 커널이 그 데이터를 쓰기 전에 사용자 공간이 내용을 바꿀 수 있기 때문입니다. 문서는 데이터가 커널로 복사된 뒤에 도는 LSM `security_` hook에 거는 것이 이 문제를 피한다고 설명합니다. 그러니 "syscall kprobe에서 프로세스를 죽였다"는 것을 "그 syscall을 안전하게 막았다"와 같다고 보면 안 됩니다.
-
-## 임베디드 Fleet 활용
-
-자율주행 ECU, 의료 기기, 산업 로봇처럼 같은 장치가 수백~수만 대 돌면, 한 펌웨어 버전의 성능 회귀를 fleet 전체에 퍼지기 전에 잡아야 합니다.
-
-![Fleet Continuous Profiling — Parca 예시](/images/blog/perf-eng/diagrams/part5-10-fleet-profiling.svg)
-
-위 문서와 측정을 장치 쪽 조건으로 바꾸면 다음과 같습니다.
-
-| 조건 | 확인한 값 | 출처 |
-|---|---|---|
-| 커널 | 5.3 이상 + BTF | Parca agent README |
-| 권한 | root 또는 `CAP_SYS_ADMIN` | Parca security 문서 |
-| agent 바이너리 | arm64 동적 링크(glibc 필요) 107,282,464 byte, static 판 107,629,127 byte | v0.51.5 릴리스 파일 |
-| 샘플 주기 | 논리 CPU당 19 Hz | Parca design 문서 |
-| 집계 없는 원시 데이터 | 샘플당 약 188 byte, 8 CPU면 하루 약 2.47 GB | 이 글의 perf 측정 |
-
-데이터 양을 줄이는 방법은 장치 쪽 집계(pprof는 같은 stack을 횟수로 묶습니다), 일부 장치만 켜기, 그리고 label을 펌웨어 버전·하드웨어 리비전 정도로 묶어 cardinality를 낮추는 것입니다. Pyroscope 문서도 label 기반 비교를 핵심 기능으로 듭니다.
-
-## Privacy와 보안 고려
-
-[Linux perf security 문서](https://docs.kernel.org/admin-guide/perf-security.html)(v6.12 `Documentation/admin-guide/perf-security.rst`)는 perf_events가 모으는 데이터를 네 범주로 나눕니다. 시스템 구성(CPU 모델, 메모리 양, 커널·perf 버전, perf 명령줄), 모듈 경로·load 주소·프로세스와 스레드 이름·PID, 소프트웨어·하드웨어 counter 값, 그리고 실행 레지스터 값과 *프로세스의 user·kernel 메모리 주소와 데이터*입니다. 문서는 네 번째 범주가 민감한 프로세스 데이터를 담을 수 있다고 경고합니다.
-
-첫 번째 범주(시스템 구성)는 위 19 Hz 기록의 header에 그대로 보입니다(`perf report --header-only` 일부). 두 번째 범주(모듈 경로, 프로세스 이름, PID)는 header가 아니라 데이터 영역의 MMAP·COMM 레코드에 들어 있고, 같은 기록에 MMAP 44개와 COMM 142개가 있었습니다(`perf report --stats`).
-
-```text
-# hostname : localhost
-# os release : 6.12.116+deb13-arm64
-# perf version : 6.12.117
-# arch : aarch64
-# nrcpus online : 8
-# total memory : 8120848 kB
-# cmdline : /usr/bin/perf record -q -F 19 -a -g -o fleet.data -- sleep 30
-```
-
-네 번째 범주는 unwinding 방식에 따라 달라집니다. 스택에 `"TOKEN-7f3a9c2e"`라는 문자열을 둔 채 오래 도는 프로그램을 만들고 두 방식으로 기록했습니다.
+서버가 없는 보드라면 perf가 파일을 돌려 쓰게 합니다. Linux 6.12의 `perf-record` 문서에 있는 옵션이고, 이 글에서 실행하지는 않았습니다.
 
 ```bash
-perf record -e cpu-clock -F 99 --call-graph fp    -o fp.data    ./secret
-perf record -e cpu-clock -F 99 --call-graph dwarf -o dwarf.data ./secret
-grep -a -c TOKEN-7f3a9c2e fp.data dwarf.data
+mkdir -p /run/prof && cd /run/prof
+perf record -F 19 -a -g -e cpu-clock:I --switch-output=10m --switch-max-files=6 -o perf.data
 ```
 
-| 방식 | 파일 크기 | 문자열 일치 줄 수 |
-|---|---|---|
-| `--call-graph fp` | 28,336 byte | 0 |
-| `--call-graph dwarf` | 333,960 byte | 36 |
-
-`dwarf.data`의 event 설정은 `sample_type = ...|REGS_USER|STACK_USER|...`, `sample_stack_user = 8192`였습니다. DWARF 방식은 나중에 사용자 공간에서 unwinding하려고 샘플마다 사용자 스택 8 KB를 복사해 넣고, 그 안에 지역 변수가 그대로 들어갑니다. Parca design 문서가 설명하는 전송 형식은 pprof이고, 그 구성 요소는 sample(stack trace와 관측 횟수), location, mapping, function, string입니다. 스택 메모리 내용은 이 목록에 없습니다. 그래도 함수 이름, 바이너리 경로(mapping), label은 남습니다.
-
-그래서 다음을 지킵니다.
-
-- 장치에서 `perf record --call-graph dwarf` 파일을 밖으로 보내지 않습니다. 보내야 한다면 fp 방식이나 eBPF agent의 stack-only 형식으로 바꿉니다.
-- header의 hostname·cmdline처럼 장치 식별 정보가 실린다는 전제로 접근 권한과 보존 기간을 정합니다.
-- 전송 구간은 TLS와 인증을 씁니다.
-- 일반 사용자에게 perf를 열어 줄 때는 `perf_event_paranoid` 값을 정합니다. 문서 기준으로 0 이상이면 raw tracepoint와 ftrace function tracepoint를 제외하고, 1 이상이면 system-wide 모니터링을 막아 프로세스 단위로 좁힙니다. Debian 13 guest의 기본값은 3이었습니다.
-
-## 자주 보는 함정과 안티패턴
-
-> ⚠️ Frame pointer 없는 binary에 continuous profiler 적용
-
-Linux v6.12의 arm64 커널 unwinder는 x29 frame record만 따라가므로, frame record가 없는 구간에서는 체인이 끊깁니다. Pyroscope eBPF profiler처럼 `.eh_frame`을 읽는 agent를 쓰거나, 대상 바이너리를 frame pointer를 남기도록 빌드합니다. SFrame은 binutils 2.44로 만들 수 있지만 이 guest의 libc에는 없었고 v6.12 커널도 읽지 않습니다.
-
-> ⚠️ Profile 저장소 용량 폭증
-
-원시 샘플을 그대로 쌓으면 위 측정처럼 8-CPU 장치 하나가 하루 약 2.47 GB입니다. 장치 수를 곱하면 금방 감당이 안 됩니다. 같은 stack을 횟수로 묶는 pprof 집계를 쓰고, label 조합을 줄이고, 전체 장치가 아니라 대표 장치 일부만 켭니다.
-
-> ⚠️ Profile에 포함되는 값을 확인하지 않고 외부 전송
+10분마다 이름에 시각이 붙은 새 파일로 넘어가고 여섯 개, 곧 한 시간치만 남깁니다. `-a`로 모든 CPU를 보므로 root로 실행합니다. `cpu-clock`은 하드웨어 카운터가 없는 보드나 가상 머신에서도 되는 이벤트이고, `:I`는 CPU가 쉴 때는 기록하지 말라는 뜻입니다. 문제가 난 뒤에는 파일이 지워지기 전에 옮기고, 같은 컴퓨터에서 folded 형식으로 바꿉니다. `stackcollapse-perf.pl`은 [5-05](/blog/embedded/performance-engineering/part5-05-flamegraph)에서 쓴 FlameGraph 저장소의 스크립트입니다.
 
 ```bash
-perf report --header-only -i perf.data
-grep -a -c '<찾을 문자열>' perf.data
+perf script -i perf.data.<timestamp> | ./stackcollapse-perf.pl |
+    awk -v p=52631578 '{ $NF = int($NF / p + 0.5) } 1' > slow.txt      # ns -> samples
 ```
 
-header에는 hostname과 명령줄이 들어가고, DWARF 방식 파일에는 사용자 스택 8 KB가 샘플마다 들어갑니다. 보내기 전에 어떤 방식으로 기록했는지(`sample_type`에 `STACK_USER`가 있는지)부터 봅니다.
+가운데 `awk`가 필요합니다. `cpu-clock`으로 기록하면 `stackcollapse-perf.pl`이 적는 숫자는 표본 수가 아니라 나노초의 합입니다([5-05](/blog/embedded/performance-engineering/part5-05-flamegraph#collapsed-format-이해)). 19 Hz에서는 표본 하나가 1,000,000,000 ÷ 19 = 52,631,578 ns이므로, 이 값으로 나눠 표본 수로 되돌립니다. 주기를 바꿨다면 `p`도 바꿉니다. `diffprof.py`의 `all`이 보드의 CPU 수보다 크게 나오면 단위를 바꾸지 않은 것입니다.
 
-> ⚠️ Per-process tagging 누락
+저장 공간은 이렇게 계산합니다. 이 시리즈가 쓰는 Debian 13 가상 머신([5-01](/blog/embedded/performance-engineering/part5-01-perf-basics))에서 vCPU 8개를 가득 채우고 `perf record -F 19 -a -g`로 30초를 기록하니 표본이 4,560개(19 × 8 × 30), 데이터가 857,376바이트였습니다. 표본 하나에 약 188바이트입니다. 바쁜 CPU가 4개라면 **한 시간에 51 MB, 하루에 1.23 GB**입니다(계산값, 1 MB를 100만 바이트로 셈). 호출이 깊으면 더 커집니다.
 
-여러 서비스나 펌웨어 버전이 같은 label로 섞이면 회귀가 어느 쪽에서 났는지 가를 수 없습니다. 서비스 이름, 펌웨어 버전, 하드웨어 리비전을 label로 정해 두고, 장치 고유 ID처럼 값이 장치 수만큼 늘어나는 label은 피합니다.
+- **플래시에 계속 쓰지 않습니다.** 하루 1 GB씩 쓰면 수명을 깎습니다. 위의 `/run`처럼 RAM에 있는 파일 시스템에 둡니다.
+- **아침에 알게 된다면 한 시간치로는 모자랍니다.** 새벽 3시의 파일은 이미 지워졌습니다. 파일이 새로 바뀔 때마다 앞의 것을 folded로 바꿔 플래시에 남깁니다. 같은 호출 경로가 숫자 하나로 합쳐지므로 훨씬 작습니다. 바꾸는 일도 CPU를 쓰니 우선순위를 낮춥니다.
+- **쉬는 CPU도 깨웁니다.** `:I`는 기록만 하지 않을 뿐입니다. 6.12의 커널은 쉬는지를 타이머가 울린 뒤에 확인합니다. 배터리로 도는 장치라면 켜기 전과 후의 전류를 잽니다.
+- **펌웨어 파일을 함께 보관합니다.** 이 방식은 실행 파일을 구별하는 build ID를 따로 모으지 않습니다. 업데이트한 뒤에 옛 기록을 풀면 함수 이름이 틀릴 수 있습니다. 심볼이 든 빌드 결과를 버전별로 남깁니다.
+- **부담을 직접 잽니다.** 켜고 끈 상태를 [1-06](/blog/embedded/performance-engineering/part1-06-benchmark)의 방법으로 비교합니다.
+
+## 여러 대라면 어떤 도구를 쓸까
+
+장치가 수십 대를 넘으면 파일을 옮기는 일이 문제가 됩니다. 이때 쓰는 도구들은 eBPF([5-04](/blog/embedded/performance-engineering/part5-04-ebpf))로 커널 안에서 호출 경로를 세고, 센 결과만 서버로 보냅니다. 서버는 시간과 label(펌웨어 버전처럼 프로파일에 붙이는 이름표)로 골라 비교하는 화면을 줍니다. 아래는 각 프로젝트의 문서와 배포 파일에서 확인한 것이고, 실행해 보지는 않았습니다.
+
+| 도구 | 하는 일 | 장치에 필요한 것 | 맞는 곳 |
+|---|---|---|---|
+| [Parca](https://www.parca.dev/docs/parca-agent-design) | CPU 프로파일을 19 Hz로 모음 | Linux 5.3 이상과 BTF, root. agent v0.51.5의 arm64 파일이 107 MB | 저장 공간이 넉넉한 Linux 장치 |
+| [Pyroscope](https://grafana.com/docs/pyroscope/latest/configure-client/) | 수집기 Alloy나 언어별 SDK가 보냄. Grafana에서 봄 | Alloy의 eBPF 수집기, 또는 코드에 SDK | 이미 Grafana를 쓰는 곳 |
+| [Pixie](https://docs.px.dev/installing-pixie/requirements/) | Kubernetes의 요청과 CPU 프로파일을 함께 모음 | Kubernetes, 노드마다 메모리 1~2 GB. 문서 본문은 x86-64를 요구하므로 ARM 노드라면 배포 파일부터 확인 | 장치가 아니라 장치를 묶는 서버 |
+| [Tetragon](https://tetragon.io/docs/concepts/tracing-policy/hooks/) | 정해 둔 커널 함수가 불릴 때 보안 이벤트를 남김 | Linux, 정책 파일 | 성능이 아니라 보안. 프로파일러가 아님 |
+
+BTF(BPF Type Format)는 커널 자료구조의 모양을 적어 둔 정보입니다. 미리 컴파일한 eBPF 프로그램이 커널마다 다른 위치를 찾는 데 씁니다. 보드에 `/sys/kernel/btf/vmlinux`가 없으면 커널을 `CONFIG_DEBUG_INFO_BTF=y`로 다시 빌드해야 합니다. 보드 회사가 준 커널에서 자주 확인해야 하는 곳입니다. libc가 glibc가 아니라면 파일도 확인합니다. Parca agent의 기본 파일은 glibc를 찾는 동적 링크이고, `parca-agent-static`이 따로 있습니다.
+
+Tetragon을 함께 적은 것은 같은 eBPF 도구로 묶여 소개되기 때문입니다. 시스템 콜에 정책을 걸 때는 검사한 뒤에 프로그램이 인자를 바꿔치기할 수 있다고 문서가 경고합니다. 막는 용도라면 LSM(Linux Security Modules) hook에 겁니다. 인자가 커널로 복사된 뒤에 검사하므로 바꿔치기할 틈이 없습니다.
+
+label은 펌웨어 버전과 하드웨어 리비전처럼 **비교할 단위**로 정합니다. 둘이 섞이면 새 펌웨어가 느려졌는지 가릴 수 없습니다. 반대로 장치 번호나 요청 번호처럼 값이 끝없이 늘어나는 것을 label로 쓰면 서버가 묶을 것이 없어집니다.
+
+### 호출 경로가 끊기지 않는가
+
+어느 도구든 "누가 불렀나"를 따라갈 수 있어야 합니다. 두 방법이 있습니다.
+
+- **frame pointer를 따라간다.** perf의 `-g`가 이 방식입니다. arm64 커널은 x29에서 시작해 저장된 값을 따라갑니다. 이 값을 남기지 않는 함수에서 끊깁니다. `-fno-omit-frame-pointer`로 빌드합니다.
+- **`.eh_frame`의 표를 읽는다.** Pyroscope의 eBPF 수집기가 이 방식이라 frame pointer가 필요 없습니다. 대신 실행 파일에서 이 섹션을 지우면 안 됩니다.
+
+표를 더 단순하게 만든 SFrame이라는 형식도 있습니다. Debian 13의 binutils 2.44로 만들 수는 있었지만, 그 배포판의 libc에는 들어 있지 않았고 Linux 6.12에도 읽는 코드가 없었습니다. 지금 이것에 기대어 계획을 세우지는 않습니다.
+
+확인은 간단합니다. 프로파일에서 `main`까지 이어지지 않는 표본이 얼마나 되는지 봅니다. 그 비율이 높으면 앞의 비교에서 부모 함수의 값을 믿을 수 없습니다.
+
+## 내보내기 전에 무엇이 들었는지 봅니다
+
+현장 장치의 프로파일은 회사 밖을 지나 서버로 갑니다. perf 파일에는 표본만 있는 것이 아닙니다. 가상 머신에서 만든 파일의 앞부분에는 호스트 이름, 커널 버전, 메모리 크기, 실행한 명령줄이 그대로 있었습니다. 프로세스 이름과 파일 경로도 들어갑니다.
+
+`--call-graph dwarf`로 기록했다면 훨씬 심각합니다. 이 방식은 나중에 경로를 풀려고 **표본마다 스택 메모리를 8 KB씩 복사합니다.** 지역 변수에 둔 비밀번호나 키도 함께 갑니다. 스택에 `TOKEN-7f3a9c2e`라는 글자를 둔 프로그램을 두 방식으로 기록해 봤습니다. 그 프로그램은 싣지 않았으니 크기는 예로만 봅니다.
+
+| 방식 | 파일 크기 | 글자가 나온 줄 |
+|---|---:|---:|
+| `--call-graph fp` (`-g`) | 28,336바이트 | 0 |
+| `--call-graph dwarf` | 333,960바이트 | 36 |
+
+내 장치에서는 이렇게 확인합니다. 시험용으로 넣은 값을 실제 프로그램이 쓰게 하고, 기록한 파일에서 찾습니다.
+
+```bash
+perf report --header-only -i perf.data              # host name, command line, ...
+perf evlist -v -i perf.data | grep -c STACK_USER    # not 0: stack memory is inside
+grep -a -c 'TEST-SECRET-1234' perf.data
+```
+
+마지막 명령이 0이라고 안전이 증명되지는 않습니다. 그 순간의 스택에 없었거나 압축된 파일일 수 있습니다. 둘째 명령까지 함께 보고, 현장 장치에서는 `dwarf`를 쓰지 않습니다. 둘 다 0이어도 함수 이름과 파일 경로는 나가므로 전송은 암호화하고, 누가 볼 수 있고 언제 지울지 정합니다.
+
+## 모델의 코드
+
+```python title="sampling.py"
+"""What a slow profiler sees. The device is invented, the counting is not."""
+import random
+
+random.seed(1)
+
+print("a task that runs 1 ms out of every 10 ms, one minute")
+for hz in 100, 20, 19:
+    seen = []
+    for start in (0.0, 2.5, 5.0, 9.5):                          # when the profiler was started, ms
+        hits = sum((start + k * 1000 / hz) % 10 < 1 for k in range(60 * hz))
+        seen.append(hits / (60 * hz))
+    print(f"{hz:4} Hz: " + "  ".join(f"{s:4.0%}" for s in seen))
+
+def samples(cpu, seconds, hz=19):
+    """Samples of a function that keeps this many CPUs busy."""
+    return sum(random.random() < cpu for _ in range(round(hz * seconds)))
+
+print("\nhow many samples does a stall leave at 19 Hz")
+for ms in 10, 50, 200, 1000, 10_000:
+    found = [samples(1.0, ms / 1000) if ms >= 1000 else
+             sum(1 for k in range(20) if 0 <= k * 1000 / 19 - phase < ms)
+             for phase in [random.uniform(0, 1000 / 19) for _ in range(10_000)]]
+    print(f"{ms:6} ms: {min(found)}-{max(found)} samples, none at all in {sum(f == 0 for f in found) / len(found):4.0%}")
+
+print("\nold firmware uses 5% of a CPU here, new one 6%: how often is new clearly higher")
+for devices, minutes in (1, 1), (1, 10), (1, 60), (100, 10):
+    clear = 0
+    for _ in range(300):
+        n = 19 * 60 * minutes * devices
+        old, new = (random.gauss(n * p, (n * p * (1 - p)) ** 0.5) for p in (0.05, 0.06))
+        clear += new - old > 2 * (new + old) ** 0.5
+    print(f"{devices:4} devices, {minutes:3} min: {n * 0.05:7.0f} and {n * 0.06:7.0f} samples, {clear / 300:4.0%}")
+```
 
 ## 정리
 
-- Continuous profiling은 낮은 주기로 계속 모아 과거 시점을 조회합니다. Parca agent는 논리 CPU당 19 Hz(소수라 주기적 작업과 겹치지 않음)로 샘플링합니다.
-- 같은 주기의 원시 perf 데이터는 샘플당 약 188 byte였고, 8 CPU면 하루 약 2.47 GB입니다. pprof 집계가 이것을 줄입니다.
-- Parca agent는 커널 5.3+·BTF·root가 필요하고, arm64 바이너리는 약 107 MB입니다.
-- Pixie는 PEM당 1~2Gi 메모리가 필요해 장치보다 edge 클러스터에 맞습니다.
-- Pyroscope eBPF profiler는 `.eh_frame`으로 unwinding해 frame pointer가 필요 없고, Alloy·SDK·SDK+Alloy 세 경로로 수집합니다.
-- Tetragon은 보안용 hook 도구이며, syscall hook은 TOCTOU 때문에 LSM hook보다 약합니다.
-- `perf --call-graph dwarf`는 샘플마다 사용자 스택 8 KB를 복사해 지역 변수까지 파일에 남깁니다.
-
-이 장에서 Part 5의 프로파일링 도구를 마칩니다. 다음 Part 6에서는 지금까지의 측정 절차를 실제 성능 사례에 적용합니다.
+- 늘 켜 두는 프로파일은 드물게 봅니다. 주기는 내 태스크의 주기와 나누어떨어지지 않게 고릅니다.
+- 몇 초 넘게 이어지거나 자주 되풀이되는 CPU 사용을 찾습니다. 한 번 튄 지연과 기다린 시간은 다른 도구로 찾습니다.
+- 느렸던 때를 평소와 비교하고, 비율이 아니라 CPU 양으로 봅니다.
+- 한두 대라면 perf가 파일을 돌려 쓰게 하는 것으로 시작합니다. 여러 대라면 커널의 BTF와 저장 공간부터 확인하고 도구를 고릅니다.
+- 내보내기 전에 파일을 열어 봅니다. `dwarf` 방식은 스택 메모리까지 담습니다.
 
 ## 관련 항목
 
-- [5-04: eBPF/bpftrace](/blog/embedded/performance-engineering/part5-04-ebpf)
-- [5-09: Tracy·Hotspot·uftrace](/blog/embedded/performance-engineering/part5-09-tracy-hotspot)
-- [5-01: perf 기초](/blog/embedded/performance-engineering/part5-01-perf-basics)
-- [Practical RTOS Internals 2-11: Tracing·Observability](/blog/embedded/rtos/practical-internals/part2-11-tracing-observability)
+- [5-02: perf 고급](/blog/embedded/performance-engineering/part5-02-perf-advanced) — 스케줄러가 누구를 언제 실행했는지 보기
+- [5-04: eBPF와 bpftrace](/blog/embedded/performance-engineering/part5-04-ebpf) — 커널 안에서 세는 프로그램의 구조와 제한
+- [5-05: Flamegraph](/blog/embedded/performance-engineering/part5-05-flamegraph) — 두 구간의 차이를 그림으로 보기
+
+## 참고 자료
+
+- Linux 6.12: [`perf-record.txt`](https://github.com/torvalds/linux/blob/v6.12/tools/perf/Documentation/perf-record.txt), [`perf-security.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/perf-security.rst), `kernel/events/core.c`의 `perf_swevent_hrtimer()`, `arch/arm64/kernel/stacktrace.c`
+- [Parca agent v0.51.5 README](https://github.com/parca-dev/parca-agent/blob/v0.51.5/README.md)와 [설계 문서](https://www.parca.dev/docs/parca-agent-design)
+- [Pyroscope: 수집 방법 고르기](https://grafana.com/docs/pyroscope/latest/configure-client/)
+- [Pixie: 요구 사항](https://docs.px.dev/installing-pixie/requirements/)
+- [Tetragon: Hook points](https://tetragon.io/docs/concepts/tracing-policy/hooks/)
+
+## 다음 글
+
+[6-01: ISR 지연 사례](/blog/embedded/performance-engineering/part6-01-case-isr-latency) — 인터럽트가 늦게 처리된 원인을 순서대로 좁혀 갑니다. 다음 Part 6부터는 지금까지의 도구를 사례에 씁니다.
