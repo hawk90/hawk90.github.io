@@ -146,7 +146,7 @@ trigger 1, wait 1000
 trigger 4, wait 1000
     4 bytes at 40
 trigger 4, wait 23
-    2 bytes at 23 2 bytes at 47 1 bytes at 70 0 bytes at 93
+    2 bytes at 23 2 bytes at 46 1 bytes at 69 0 bytes at 92
 trigger 4, wait 1000, someone notifies the reader at 5
     0 bytes at 5 4 bytes at 40
 batching, trigger 4, wait 1000

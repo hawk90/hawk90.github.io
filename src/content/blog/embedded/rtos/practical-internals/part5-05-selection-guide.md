@@ -65,7 +65,7 @@ nrf52840-dongle
 xiao-nrf52840
 ```
 
-문서나 블로그에서 본 보드 이름을 그대로 믿지 않고 쓰려는 태그에서 찾습니다. [5-02](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source)에서 찾은 `nucleo_f407g`는 있을 법한 이름이지만 Zephyr에 없는 보드였습니다. 같은 칩이라도 보드 정의가 있어야 바로 빌드됩니다. 없으면 [5-04](/blog/embedded/rtos/practical-internals/part5-04-porting)의 포팅 작업이 일정에 들어갑니다.
+문서나 블로그에서 본 보드 이름을 그대로 믿지 않고 쓰려는 태그에서 찾습니다. `nucleo_f407g`는 있을 법한 이름이지만 Zephyr v3.7.0에 없는 보드였습니다. 같은 칩이라도 보드 정의가 있어야 바로 빌드됩니다. 없으면 [5-04](/blog/embedded/rtos/practical-internals/part5-04-porting)의 포팅 작업이 일정에 들어갑니다.
 
 심박 센서에는 BLE가 필요한데, FreeRTOS와 ThreadX의 커널 저장소에는 BLE가 없습니다. 칩 공급자의 SDK나 다른 BLE 스택을 골라 직접 붙이고 업데이트도 따로 따라가야 합니다. 붙여서 만들 수 있으므로 탈락은 아닙니다. 다만 Zephyr와 NuttX의 저장소에는 nRF52840 DK에서 BLE까지 빌드하는 샘플이나 구성이 이미 있습니다. 그래서 이 둘을 먼저 보고, FreeRTOS와 ThreadX는 둘 다 맞지 않을 때 돌아올 예비 후보로 둡니다.
 
@@ -784,6 +784,6 @@ ninja -C out/ble
 
 - [1-01: 왜 RTOS인가](/blog/embedded/rtos/practical-internals/part1-01-why-rtos) — RTOS가 필요한지부터 정하는 기준
 - [5-01: FreeRTOS 소스 분석](/blog/embedded/rtos/practical-internals/part5-01-freertos-source) — 가장 작은 image에 들어간 커널의 구조
-- [5-02: Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source) — 보드 정의와 Kconfig가 image를 만드는 과정
+- [5-02: Zephyr 커널 분석](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source) — devicetree에 적은 센서가 드라이버로 이어지는 과정
 - [5-04: RTOS 포팅 가이드](/blog/embedded/rtos/practical-internals/part5-04-porting) — 보드 지원이 없을 때 직접 할 일
 - [5-07: PREEMPT_RT Linux](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux) — 후보에 Linux까지 넣어야 할 때
