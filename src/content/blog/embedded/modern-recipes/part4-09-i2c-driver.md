@@ -2,7 +2,7 @@
 title: "I2C 드라이버 구현 — STM32F405/407 Master·Repeated START·Clock Stretching·Bus Recovery"
 slug: "embedded/modern-recipes/part4-09-i2c-driver"
 date: 2026-04-13T09:43:00
-description: "NACK·clock stretching·SDA 고착에서 멈추지 않는 STM32F405/407 polling I2C master. 1·2·N byte 수신 순서, repeated START read, 모든 대기의 timeout, clock마다 STOP을 시도하는 bus recovery."
+description: "센서 선이 빠지면 메인 루프까지 멈추는 I2C 코드를 고칩니다. 어떤 고장에서도 돌아와 이유를 알려 주는 STM32F405/407 드라이버를 만들고, 마지막 바이트의 ACK와 STOP 순서, 오류마다 다시 시도할지 복구할지 정하는 기준을 다룹니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 43
 tags: [recipes, bare-metal, i2c]
@@ -12,351 +12,382 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"I2C master 드라이버는 이벤트 flag를 순서대로 기다리는 state machine이고, 모든 기다림에는 timeout이 붙습니다."** START → 주소 → DATA → STOP의 각 단계에서 SR1 flag를 확인하고, 수신 마지막 byte의 NACK·STOP은 ST HAL과 같은 순서로 겁니다.
+> **"I2C 드라이버의 일은 값을 읽는 것이 아니라 반드시 돌아오는 것입니다."** 모든 기다림에 끝을 두고, 돌아온 이유에 따라 다시 할지 버스를 복구할지 정합니다.
 
 ## 어떤 상황에서 쓰나
 
-이 글은 STM32F405/407의 I2C1을 single-master 버스의 polling master로 구동하는 코드를 다룹니다. register·bit 이름은 cmsis-device-f4 v2.6.9의 `stm32f407xx.h`, 각 단계의 순서는 [ST HAL v1.8.5](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.5/Src/stm32f4xx_hal_i2c.c)의 `HAL_I2C_Init()`·`HAL_I2C_Master_Transmit()`·`HAL_I2C_Master_Receive()` 구현과 맞춰 봤습니다. 아래 설명은 HAL 코드, DS8626 Rev 4, I2C 규격 UM10204로 확인한 것만 적습니다. 읽기 함수는 *register 주소 write → repeated START → read*를 한 transaction으로 처리합니다. 버스의 전기적 구조·프레임·풀업 계산은 [1-06: I2C 하드웨어](/blog/embedded/modern-recipes/part1-06-i2c-hardware)에 있습니다.
+STM32F407 보드가 온습도 센서 BME280의 값을 읽어 화면에 보여 줍니다. 책상에서는 며칠을 돌려도 문제가 없었습니다. 현장에서는 센서 케이블이 한 번 빠지자 화면도 버튼도 모두 멈췄습니다. 케이블을 다시 꽂아도 그대로이고 전원을 껐다 켜야 돌아옵니다.
 
-interrupt·DMA 구동과 multi-master 버스는 다루지 않습니다. 아래 `wait_sr1`은 SR1의 ARLO(bit 9, arbitration lost)와 BERR(bit 8, bus error)를 보지 않으므로, multi-master 버스나 잡음이 많은 버스에서는 이 둘의 검사를 더해야 합니다. STM32H7의 I2C는 CCR·TRISE 대신 TIMINGR로 timing을 잡는 다른 register 세트라([stm32h7xx_ll_i2c.h, v1.9.0](https://github.com/STMicroelectronics/stm32h7xx-hal-driver/blob/v1.9.0/Inc/stm32h7xx_ll_i2c.h)) 아래 코드를 그대로 쓸 수 없습니다.
-
-## 핵심 개념
-
-### SR1 이벤트와 소프트웨어 동작
-
-아래 코드가 기다리는 flag와 그때 할 일입니다. bit 위치는 `stm32f407xx.h`의 `I2C_SR1_*_Pos`입니다.
-
-| 단계 | 기다릴 flag | 소프트웨어 동작 |
-|------|------------|-----------|
-| START 생성 뒤 | SB (SR1 bit 0) | SR1 read 후 DR에 주소 write |
-| 주소 전송 뒤 | ADDR (SR1 bit 1) | SR1 read 후 SR2 read로 clear |
-| 데이터 송신 중 | TxE (SR1 bit 7) | DR에 다음 byte write |
-| 마지막 송신 뒤 | BTF (SR1 bit 2) | CR1의 STOP set |
-| 데이터 수신 중 | RxNE (SR1 bit 6) | DR read |
-
-HAL은 transaction마다 `SET_BIT(hi2c->Instance->CR1, I2C_CR1_STOP)`으로 STOP을 직접 겁니다. 아래 코드도 같습니다.
-
-NACK는 AF(SR1 bit 10)로 보입니다. HAL의 대기 함수(`I2C_WaitOnTXEFlagUntilTimeout()`, `I2C_WaitOnBTFFlagUntilTimeout()`)는 기다리는 flag 말고도 AF를 매번 확인해 에러로 빠져나오고, 호출한 `HAL_I2C_Master_Transmit()`은 `HAL_I2C_ERROR_AF`면 STOP을 겁니다. flag 하나만 기다리는 루프는 NACK에서 끝나지 않으므로, 아래 `wait_sr1`도 AF와 timeout을 함께 봅니다.
-
-### Clock stretching과 timeout
-
-UM10204 Rev. 7.0의 표는 clock stretching을 "a feature of some targets"라고 설명합니다. target이 SCL을 low로 잡고 있는 동안에는 다음 flag가 늦게 서고, target이 SCL을 끝내 놓지 않으면 flag는 서지 않습니다. 그래서 이 드라이버의 모든 대기에는 `I2C_TIMEOUT_MS`가 붙습니다. HAL의 blocking 대기 함수(`I2C_WaitOn…FlagUntilTimeout()`)도 모두 `Timeout`과 `Tickstart`를 받습니다.
-
-### Clock 설정
-
-HAL v1.8.5 `stm32f4xx_hal_i2c.h`의 매크로가 계산식을 그대로 보여 줍니다. `I2C_SPEED_STANDARD()`는 계수 2, `I2C_SPEED_FAST()`는 DUTY에 따라 계수 3 또는 25로 `I2C_CCR_CALCULATION(PCLK, SPEED, COEFF) = ((PCLK - 1) / (SPEED × COEFF)) + 1`을 쓰고, `I2C_RISE_TIME()`은 100 kHz 이하에서 `FREQRANGE + 1`, 그 위에서 `FREQRANGE × 300 / 1000 + 1`입니다(`FREQRANGE` = PCLK1 / 1 MHz). 1000 ns와 300 ns는 [I2C-bus 규격 UM10204 Rev. 7.0](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) Table 11의 SDA·SCL 최대 rise time(Standard-mode 1000 ns, Fast-mode 300 ns)입니다.
-
-```text
-Sm, 100 kHz:         CCR = ceil(PCLK1 / (2  x 100 kHz))
-Fm, 400 kHz, DUTY=0: CCR = ceil(PCLK1 / (3  x 400 kHz))
-Fm, 400 kHz, DUTY=1: CCR = ceil(PCLK1 / (25 x 400 kHz))
-
-Sm: TRISE = PCLK1[MHz] + 1
-Fm: TRISE = floor(PCLK1[MHz] x 300 / 1000) + 1
-```
-
-이 글의 기준은 [4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)의 `clock_init_168mhz()`가 만드는 SYSCLK 168 MHz, PCLK1 = 168 MHz / 4 = 42 MHz입니다. 42 MHz는 STM32F405/407의 fPCLK1 최대값입니다(DS8626 Rev 4 Table 14 "General operating conditions"). Fm, DUTY=0이면 CCR = (42,000,000 − 1) / 1,200,000 + 1 = 35, TRISE = 42 × 300 / 1000 + 1 = 13이고, 식으로 계산한 SCL은 42 MHz / (3 × 35) = 400 kHz입니다. 이 값은 식의 목표값이고, 실제 SCL 주파수는 이 글에서 재지 않았으므로 보드에서 logic analyzer로 확인합니다. DS8626 Rev 4는 다른 값을 줍니다. Table 53 주 2는 fPCLK1이 "a multiple of 10 MHz to reach the 400 kHz maximum I2C fast mode clock"이어야 한다고 적고, Table 54(fPCLK1 = 42 MHz, VDD = 3.3 V, Rp = 4.7 kΩ)는 400 kHz에 `I2C_CCR = 0x8019`(FS = 1, DUTY = 0, CCR = 25)를 제시합니다. 식으로는 42 MHz / (3 × 25) = 560 kHz이지만, 그 표는 외부 부품을 포함한 "achieved speed" 기준이고 tolerance를 ±2 %로 적습니다. 아래 코드는 HAL 식의 35를 그대로 씁니다. 두 값 중 어느 쪽이 실제로 400 kHz에 가까운지는 보드에서 SCL을 재서 정합니다.
-
-## 코드 예제
-
-helper는 시리즈 앞 편의 것을 씁니다. `gpio_init`·`gpio_config_t`는 [4-03: GPIO 드라이버](/blog/embedded/modern-recipes/part4-03-gpio-driver), `millis`와 `delay_us_dwt(uint32_t us, uint32_t cpu_hz)`는 [4-06: SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer)에 있습니다. `delay_us_dwt`를 쓰기 전에 [Bare-metal 프로파일링](/blog/embedded/performance-engineering/part5-07-baremetal-profiling)의 "DWT Cycle Counter — 구현 확인" 절에 있는 `dwt_init()`을 한 번 불러 둡니다. register·bit 이름은 [cmsis-device-f4 v2.6.9](https://github.com/STMicroelectronics/cmsis-device-f4/blob/v2.6.9/Include/stm32f407xx.h)의 정의입니다.
-
-### 1. I2C init
-
-PB8·PB9는 AF4에서 I2C1_SCL·I2C1_SDA입니다(ST open_pin_data의 STM32F407 GPIO 표, `GPIO_AF4_I2C1`). 풀업 저항값은 1-06의 [풀업 저항 계산](/blog/embedded/modern-recipes/part1-06-i2c-hardware#4-풀업-저항-계산) 절을 따릅니다.
+원인은 이런 코드입니다.
 
 ```c
-void i2c_init_fm(void) {
-    RCC->APB1ENR |= RCC_APB1ENR_I2C1EN;
-    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
-
-    // PB8 SCL, PB9 SDA: AF4, open-drain, external pull-ups
-    gpio_init(GPIOB, 8, &(gpio_config_t){.mode=GPIO_MODE_AF, .otype=GPIO_OTYPE_OD,
-                                          .speed=GPIO_SPEED_MED, .af=4});
-    gpio_init(GPIOB, 9, &(gpio_config_t){.mode=GPIO_MODE_AF, .otype=GPIO_OTYPE_OD,
-                                          .speed=GPIO_SPEED_MED, .af=4});
-
-    I2C1->CR1 = I2C_CR1_SWRST;
-    I2C1->CR1 = 0;
-
-    I2C1->OAR1  = 1u << 14;        // reserved bit: software must keep it at 1
-    I2C1->CR2   = 42u;             // FREQ = PCLK1 in MHz
-    I2C1->CCR   = I2C_CCR_FS | 35; // Fm, DUTY=0
-    I2C1->TRISE = 13;
-    I2C1->CR1   = I2C_CR1_PE;      // CCR/TRISE written while PE=0
-}
+I2C1->DR = 0x76 << 1;
+while (!(I2C1->SR1 & I2C_SR1_ADDR)) { }     /* waits for an answer that never comes */
 ```
 
-순서는 HAL v1.8.5 `HAL_I2C_Init()`과 같습니다. HAL은 `__HAL_I2C_DISABLE()`로 PE를 끄고, SWRST를 set했다가 지운 뒤, CR2의 FREQ, TRISE, CCR, OAR1을 쓰고 마지막에 `__HAL_I2C_ENABLE()`로 PE를 켭니다.
+`ADDR`은 센서가 대답했을 때만 1이 됩니다. 센서가 없으면 대신 `AF`라는 다른 비트가 1이 되는데, 이 루프는 그것을 보지 않습니다. 센서 하나의 고장이 제품 전체의 고장이 됩니다.
 
-### 2. 공통 단계와 Write (master TX)
+이 글은 I2C1을 쓰는 드라이버를 만듭니다. 목표는 세 가지입니다.
 
-```c
+- 센서가 없거나, 선이 눌려 있거나, 전송 도중에 끊겨도 정해진 시간 안에 돌아옵니다.
+- 왜 실패했는지를 값으로 알려 줍니다.
+- 한 바이트든 여러 바이트든 마지막에 버스를 깨끗하게 놓습니다.
+
+신호의 모양, 풀업 저항, 선이 눌리는 이유는 [1-06](/blog/embedded/modern-recipes/part1-06-i2c-hardware)에서 다뤘습니다. 이 글은 controller가 하나인 버스에서 기다리면서 읽는 방식(polling)입니다. 레지스터의 동작은 레퍼런스 매뉴얼 RM0090 Rev 23의 27장을 따랐습니다.
+
+## 핵심 개념: 하드웨어가 한 걸음 가고 기다립니다
+
+F4의 I2C 주변장치는 전송을 끝까지 알아서 하지 않습니다. 한 단계를 마치면 상태 레지스터 `SR1`의 비트를 1로 만들고, 소프트웨어가 다음 일을 시킬 때까지 SCL을 low로 잡고 기다립니다.
+
+![I2C 전송. START, 주소와 ACK, 데이터와 ACK, STOP 순서로 이어진다](/images/blog/modern-recipes/diagrams/part4-09-i2c-transaction.svg)
+
+| 단계 | 1이 되는 비트 | 할 일 |
+|---|---|---|
+| START를 냄 | `SB` | `DR`에 주소를 씀 |
+| 주소에 ACK가 옴 | `ADDR` | `SR1`을 읽고 `SR2`를 읽음. 이때 다음 바이트가 시작됨 |
+| 보낼 자리가 빔 | `TXE` | `DR`에 다음 바이트를 씀 |
+| 받은 바이트가 있음 | `RXNE` | `DR`을 읽음 |
+| 두 자리가 모두 참(수신) 또는 모두 빔(송신) | `BTF` | 급하지 않음. SCL이 멈춰 있음 |
+| ACK가 오지 않음 | `AF` | STOP을 내고 그만둠 |
+| 다른 쪽이 선을 움직임 | `ARLO` | 그만둠. 선은 이미 놓였음 |
+
+받는 자리가 두 개라는 점이 중요합니다. `DR`과 그 뒤의 시프트 레지스터입니다. `RXNE`는 하나가 찼다는 뜻이고 **그 사이에도 다음 바이트는 들어오고 있습니다.** `BTF`는 둘 다 차서 더 들어올 수 없다는 뜻입니다. 시간에 쫓기지 않고 다음 일을 정할 수 있는 순간은 `BTF`입니다.
+
+SCL을 센서가 잡고 있을 수도 있습니다. 데이터를 준비할 시간을 버는 것으로 clock stretching이라고 합니다. 정상 동작이지만, 센서가 죽은 채로 잡고 있어도 겉보기는 똑같습니다. 둘을 가르는 것은 시간뿐이라 **모든 기다림에 제한 시간**을 둡니다.
+
+## 돌아오는 이유를 먼저 정합니다
+
+함수보다 반환값을 먼저 정합니다. 부르는 쪽이 할 일이 다르면 값도 달라야 합니다.
+
+```c title="i2c.h"
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    I2C_OK = 0,
+    I2C_TIMEOUT = -1,       /* a flag never came: SCL held low, or no clock */
+    I2C_NACK = -2,          /* nobody answered, or the target refused a byte */
+    I2C_BUSY = -3,          /* the bus was not free before START */
+    I2C_SDA_LOW = -4,       /* recovery: SDA still low after 9 clocks */
+    I2C_SCL_LOW = -5,       /* recovery: SCL does not rise */
+    I2C_BUS_ERROR = -6,     /* arbitration lost: something else drove SDA */
+};
+
+void i2c_init_fm(void);     /* I2C1 at 400 kHz, PB8 SCL, PB9 SDA */
+int  i2c_write(uint8_t addr7, const uint8_t *data, size_t n);
+int  i2c_read(uint8_t addr7, uint8_t *buf, size_t n);
+int  i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *buf, size_t n);
+int  i2c_bus_recover(void);
+```
+
+`addr7`은 데이터시트에 적힌 7비트 주소입니다. 읽기·쓰기 비트를 붙이려고 왼쪽으로 한 칸 미는 일은 드라이버가 합니다. ST의 HAL은 반대로 이미 민 값을 받으므로, 코드를 옮길 때 두 번 밀거나 한 번도 밀지 않는 실수가 자주 납니다.
+
+## 초기화와 쓰기
+
+핀은 open-drain으로 두고 보드의 외부 풀업을 씁니다. `gpio.h`는 [4-03](/blog/embedded/modern-recipes/part4-03-gpio-driver)의 것이고 `millis()`는 [4-06](/blog/embedded/modern-recipes/part4-06-systick-timer)의 것입니다. 클록은 [4-04](/blog/embedded/modern-recipes/part4-04-clock-setup)의 168 MHz 설정이라 I2C가 받는 PCLK1은 42 MHz입니다.
+
+여기서 볼 것은 `wait_sr1()`입니다. 이 드라이버에서 기다리는 곳은 이 함수와 `wait_idle()` 둘뿐이고, 둘 다 끝이 있습니다.
+
+```c title="i2c.c (1/3)"
+#include "stm32f4xx.h"
+#include "gpio.h"                                   /* 4-03 */
+#include "i2c.h"
+
+uint32_t millis(void);                              /* 4-06 */
 #define I2C_TIMEOUT_MS 50
 
-// 0: flag set, -1: timeout, -2: NACK (AF)
-static int wait_sr1(uint32_t mask) {
-    uint32_t start = millis();
-    while ((I2C1->SR1 & mask) == 0) {
-        if (I2C1->SR1 & I2C_SR1_AF) return -2;
-        if (millis() - start > I2C_TIMEOUT_MS) return -1;
-    }
-    return 0;
+void i2c_init_fm(void)
+{
+    RCC->APB1ENR |= RCC_APB1ENR_I2C1EN;
+    RCC->AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
+    (void)RCC->AHB1ENR;
+
+    const gpio_config_t pin = { .mode = GPIO_MODE_AF, .otype = GPIO_OTYPE_OD,
+                                .speed = GPIO_SPEED_MED, .af = 4 };
+    gpio_init(GPIOB, 8, &pin);                      /* external pull-ups on both */
+    gpio_init(GPIOB, 9, &pin);
+
+    I2C1->CR1   = I2C_CR1_SWRST;                    /* also clears a stuck BUSY */
+    I2C1->CR1   = 0;
+    I2C1->OAR1  = 1u << 14;                         /* RM0090: keep this bit at 1 */
+    I2C1->CR2   = 42;                               /* PCLK1 in MHz */
+    I2C1->CCR   = I2C_CCR_FS | 35;                  /* 42 MHz / (3 x 35) = 400 kHz */
+    I2C1->TRISE = 13;                               /* 42 x 0.3 us + 1 */
+    I2C1->CR1   = I2C_CR1_PE;
 }
 
-// -3: bus still busy before START (BUSY never cleared)
-static int wait_idle(void) {
+/* Every wait in this driver ends here: flag, error or time. */
+static int wait_sr1(uint32_t flag)
+{
     uint32_t start = millis();
-    while (I2C1->SR2 & I2C_SR2_BUSY) {
-        if (millis() - start > I2C_TIMEOUT_MS) return -3;
+    for (;;) {
+        uint32_t sr1 = I2C1->SR1;
+        if (sr1 & I2C_SR1_ARLO) return I2C_BUS_ERROR;
+        if (sr1 & I2C_SR1_AF) return I2C_NACK;
+        if (sr1 & flag) return I2C_OK;
+        if (millis() - start > I2C_TIMEOUT_MS) return I2C_TIMEOUT;
     }
-    return 0;
 }
 
-static int i2c_abort(int err) {
-    I2C1->CR1 |= I2C_CR1_STOP;
-    I2C1->SR1 = ~I2C_SR1_AF;     // same as __HAL_I2C_CLEAR_FLAG(): SR1 = ~flag
+/* Wait until the last STOP is on the wire. CR1 must not be written before that. */
+static int wait_idle(void)
+{
+    uint32_t start = millis();
+    while ((I2C1->CR1 & I2C_CR1_STOP) || (I2C1->SR2 & I2C_SR2_BUSY))
+        if (millis() - start > I2C_TIMEOUT_MS) return I2C_BUSY;
+    I2C1->CR1 &= ~I2C_CR1_POS;                      /* left over from a 2-byte read */
+    I2C1->SR1 = 0;                                  /* old AF, ARLO, BERR */
+    return I2C_OK;
+}
+
+static int fail(int err)                            /* leave the bus, keep the reason */
+{
+    if (err != I2C_BUS_ERROR && !(I2C1->CR1 & I2C_CR1_STOP)) I2C1->CR1 |= I2C_CR1_STOP;
     return err;
 }
 
-// START (or repeated START) + address byte; returns with ADDR set, not yet cleared
-static int i2c_start(uint8_t sla) {
-    int e;
+/* START or repeated START, then the address. ADDR is set on success, not cleared. */
+static int start(uint8_t addr7, uint32_t read)
+{
     I2C1->CR1 |= I2C_CR1_START;
-    if ((e = wait_sr1(I2C_SR1_SB))) return e;      // START sent
-    I2C1->DR = sla;
-    return wait_sr1(I2C_SR1_ADDR);                 // address sent
+    int e = wait_sr1(I2C_SR1_SB);
+    if (e) return e;
+    I2C1->DR = (uint32_t)addr7 << 1 | read;
+    return wait_sr1(I2C_SR1_ADDR);
 }
 
-int i2c_write(uint8_t addr7, const uint8_t *data, size_t n) {
-    int e;
-    if ((e = wait_idle())) return e;
-    if ((e = i2c_start((uint8_t)(addr7 << 1)))) return i2c_abort(e);
-    (void)I2C1->SR1; (void)I2C1->SR2;                           // clear ADDR
+static void clear_addr(void) { (void)I2C1->SR1; (void)I2C1->SR2; }
 
+static int send(const uint8_t *data, size_t n)      /* returns with SCL held low */
+{
     for (size_t i = 0; i < n; i++) {
-        if ((e = wait_sr1(I2C_SR1_TXE))) return i2c_abort(e);   // DR empty
+        int e = wait_sr1(I2C_SR1_TXE);
+        if (e) return e;
         I2C1->DR = data[i];
     }
-    if (n > 0 && (e = wait_sr1(I2C_SR1_BTF))) return i2c_abort(e);  // last byte out
+    return n ? wait_sr1(I2C_SR1_BTF) : I2C_OK;      /* the last byte and its ACK */
+}
 
+int i2c_write(uint8_t addr7, const uint8_t *data, size_t n)
+{
+    int e = wait_idle();
+    if (e) return e;
+    if ((e = start(addr7, 0))) return fail(e);
+    clear_addr();
+    if ((e = send(data, n))) return fail(e);
     I2C1->CR1 |= I2C_CR1_STOP;
-    return 0;
+    return I2C_OK;
 }
 ```
 
-START 전에는 SR2의 BUSY(bit 1)가 풀리기를 기다립니다. HAL의 `HAL_I2C_Master_Transmit()`도 첫 단계에서 "Wait until BUSY flag is reset"을 `I2C_TIMEOUT_BUSY_FLAG`까지 기다리고, 넘기면 `HAL_BUSY`를 돌려줍니다. UM10204 3.1.4는 버스가 "considered to be busy after the START condition"이고 STOP 뒤에야 다시 free라고 정의하므로, 앞 transaction이 STOP 없이 끝났으면 아래 코드는 START를 걸기 전에 -3으로 돌아옵니다.
+- **오류를 원하는 비트보다 먼저 봅니다.** 원하는 비트만 보면 처음의 멈추는 코드와 같아집니다.
+- **STOP은 요청이지 완료가 아닙니다.** `CR1`의 `STOP`에 1을 쓰면 실제 STOP은 조금 뒤에 나가고 비트는 그때 지워집니다. 매뉴얼은 그 전에 `CR1`에 쓰지 말라고 합니다. STOP이 한 번 더 나갈 수 있기 때문입니다. 그래서 다음 전송을 시작할 때 `wait_idle()`이 먼저 기다리고, `CR1`을 고치는 일은 그 뒤에 합니다.
+- **실패해도 STOP을 냅니다.** 그냥 돌아가면 버스가 계속 사용 중으로 남아 다음 전송이 모두 실패합니다. `ARLO`만 예외입니다. 주변장치가 이미 선을 놓고 물러났으므로 STOP을 요청하지 않습니다.
 
-`n == 0`이면 BTF를 기다리지 않고 주소만 보낸 뒤 STOP을 겁니다. 보낸 데이터 byte가 없으니 "마지막 byte가 나갔다"는 BTF를 기다릴 대상도 없습니다. [ST HAL v1.8.5](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.5/Src/stm32f4xx_hal_i2c.c)의 `HAL_I2C_Master_Transmit()`도 Size = 0이면 ADDR을 지운 뒤 데이터 루프를 건너뛰고 STOP을 겁니다.
+`CCR`은 SCL의 속도입니다. 이 설정에서 SCL은 low가 `CCR`의 두 배, high가 한 배이므로 한 주기가 PCLK1의 3 × 35 = 105클록, 42 MHz에서 2.5 µs입니다. 계산은 400 kHz이지만 실제 속도는 풀업의 상승 시간에 따라 달라지므로 파형으로 확인합니다.
 
-`i2c_abort`는 AF를 `I2C1->SR1 = ~I2C_SR1_AF`로 지웁니다. HAL의 `__HAL_I2C_CLEAR_FLAG()`도 `((__HANDLE__)->Instance->SR1 = ~((__FLAG__) & I2C_FLAG_MASK))`로, 지울 bit만 0이고 나머지는 1인 값을 통째로 씁니다.
-
-### 3. Read (repeated START)
-
-수신 마지막 byte에는 NACK를 보내고 STOP을 걸어야 합니다. HAL v1.8.5 `HAL_I2C_Master_Receive()`는 byte 수에 따라 순서를 나눕니다.
-
-- **1 byte**: ACK를 끄고("Disable Acknowledge"), ADDR을 지운 뒤 STOP을 set하고, RxNE를 기다려 읽습니다.
-- **2 byte**: ACK를 끄고 POS를 켠 뒤 ADDR을 지우고, BTF를 기다려 STOP을 set한 다음 두 byte를 읽습니다.
-- **3 byte 이상**: ACK를 켠 채 ADDR을 지우고 RxNE로 읽다가, 남은 byte가 3개가 되면 BTF를 기다려 ACK를 끄고 하나를 읽고, 다시 BTF를 기다려 STOP을 set한 뒤 마지막 두 byte를 읽습니다.
-
-아래 `i2c_rx`는 이 세 갈래를 그대로 옮겼습니다.
+센서나 풀업 때문에 standard mode로 낮추려면 이렇게 바꿉니다. 100 kHz가 아니라 88 kHz인 것은 errata 때문입니다. ES0182의 2.10.4절은 88~100 kHz이면서 상승 시간이 300 ns를 넘거나 센서가 clock stretching을 하면 repeated START의 준비 시간이 규격에 조금 못 미칠 수 있다고 적고, 88 kHz로 낮추거나 fast mode를 쓰라고 합니다.
 
 ```c
-// (repeated) START + SLA+R, receive n >= 1 bytes, STOP
-static int i2c_rx(uint8_t addr7, uint8_t *buf, size_t n) {
+I2C1->CCR   = 239;      /* standard mode: 42 MHz / (2 x 88 kHz), no FS bit */
+I2C1->TRISE = 43;       /* 42 x 1.0 us + 1 */
+```
+
+두 레지스터는 `PE`가 0일 때 씁니다. 다른 PCLK1에서는 `CR2`까지 셋을 모두 다시 계산합니다.
+
+## 읽기: 마지막 바이트가 어렵습니다
+
+센서의 값을 읽을 때는 레지스터 번호를 쓰고, STOP 없이 다시 START를 내고(repeated START), 데이터를 받습니다. 중간에 STOP을 내도 되는 센서가 많지만, 그 틈에 다른 태스크가 버스를 쓰면 엉뚱한 레지스터를 읽게 됩니다.
+
+받는 쪽은 바이트마다 ACK를 보냅니다. **마지막 바이트에는 ACK를 보내지 않습니다(NACK).** ACK를 받은 센서는 다음 바이트의 첫 비트를 SDA에 올리는데, 그 비트가 0이면 SDA가 low로 남아 STOP을 만들 수 없습니다. 그래서 마지막 바이트가 끝나기 **전에** ACK를 꺼야 하고, 필요 없는 바이트가 시작되기 전에 STOP을 요청해야 합니다. 바이트 수에 따라 그 순간이 다릅니다.
+
+![수신 바이트 수에 따른 순서. 1바이트는 주소 뒤에 ACK를 끄고 ADDR을 지우고 STOP. 2바이트는 POS를 켜고 두 바이트가 찬 뒤 STOP. 3바이트 이상은 마지막 바이트 전에 ACK를 끄고 다 받은 뒤 STOP](/images/blog/modern-recipes/diagrams/part4-09-last-bytes.svg)
+
+화살표는 모두 SCL이 멈춰 있는 자리입니다. 거기서 하면 소프트웨어가 늦어도 안전합니다.
+
+- **3바이트 이상**: 세 개가 남았을 때 `RXNE`가 아니라 `BTF`를 기다립니다. 두 바이트가 자리를 채워 마지막 바이트는 아직 시작되지 않았습니다. 여기서 ACK를 끄고 하나를 읽어 자리를 비우면 마지막 바이트가 NACK와 함께 들어옵니다.
+- **2바이트**: 주소 다음에 바로 두 바이트가 들어와 끼어들 자리가 없습니다. `POS` 비트를 켜면 ACK 설정이 지금 바이트가 아니라 **다음** 바이트에 적용됩니다. 첫째는 ACK, 둘째는 NACK가 됩니다.
+- **1바이트**: `ADDR`을 지우는 순간 그 바이트가 시작되므로, 미리 ACK를 끄고 지운 직후 STOP을 요청합니다. 여기만 시간에 쫓깁니다. 그 사이에 긴 인터럽트가 끼면 한 바이트가 더 들어오므로 두 줄 동안 인터럽트를 막습니다.
+
+```c title="i2c.c (2/3)"
+static int receive(uint8_t addr7, uint8_t *buf, size_t n)
+{
     int e;
-    if ((e = i2c_start((uint8_t)((addr7 << 1) | 1)))) return i2c_abort(e);
+    if (n > 1) I2C1->CR1 |= I2C_CR1_ACK;
+    if ((e = start(addr7, 1))) return fail(e);
 
     if (n == 1) {
-        I2C1->CR1 &= ~I2C_CR1_ACK;            // before ADDR clear
-        (void)I2C1->SR1; (void)I2C1->SR2;     // clear ADDR (SR1 then SR2 read)
-        I2C1->CR1 |= I2C_CR1_STOP;            // after ADDR clear
-        if ((e = wait_sr1(I2C_SR1_RXNE))) return e;   // STOP already requested
-        buf[0] = I2C1->DR;
-    } else if (n == 2) {
-        I2C1->CR1 &= ~I2C_CR1_ACK;
-        I2C1->CR1 |= I2C_CR1_POS;
-        (void)I2C1->SR1; (void)I2C1->SR2;
-        if ((e = wait_sr1(I2C_SR1_BTF))) {
-            I2C1->CR1 &= ~I2C_CR1_POS;        // do not leak POS into the next transfer
-            return i2c_abort(e);
-        }
-        I2C1->CR1 |= I2C_CR1_STOP;
-        buf[0] = I2C1->DR;
-        buf[1] = I2C1->DR;
-        I2C1->CR1 &= ~I2C_CR1_POS;
+        I2C1->CR1 &= ~I2C_CR1_ACK;                  /* before ADDR is cleared */
+        uint32_t masked = __get_PRIMASK();
+        __disable_irq();
+        clear_addr();                               /* the byte starts here */
+        I2C1->CR1 |= I2C_CR1_STOP;                  /* must land during that byte */
+        __set_PRIMASK(masked);
+        if ((e = wait_sr1(I2C_SR1_RXNE))) return fail(e);
+        buf[0] = (uint8_t)I2C1->DR;
+        return I2C_OK;
+    }
+    if (n == 2) {
+        I2C1->CR1 = (I2C1->CR1 & ~I2C_CR1_ACK) | I2C_CR1_POS;   /* NACK the second */
+        clear_addr();
     } else {
-        I2C1->CR1 |= I2C_CR1_ACK;
-        (void)I2C1->SR1; (void)I2C1->SR2;
-        size_t i = 0;
-        for (; i < n - 3; i++) {              // bytes 1 .. N-3
-            if ((e = wait_sr1(I2C_SR1_RXNE))) return i2c_abort(e);
-            buf[i] = I2C1->DR;
+        clear_addr();
+        for (; n > 3; n--) {
+            if ((e = wait_sr1(I2C_SR1_RXNE))) return fail(e);
+            *buf++ = (uint8_t)I2C1->DR;
         }
-        if ((e = wait_sr1(I2C_SR1_BTF))) return i2c_abort(e);  // BTF
-        I2C1->CR1 &= ~I2C_CR1_ACK;
-        buf[i++] = I2C1->DR;                                    // N-2
-        if ((e = wait_sr1(I2C_SR1_BTF))) return i2c_abort(e);  // BTF: then STOP
-        I2C1->CR1 |= I2C_CR1_STOP;
-        buf[i++] = I2C1->DR;                                    // N-1
-        buf[i]   = I2C1->DR;                                    // N
+        if ((e = wait_sr1(I2C_SR1_BTF))) return fail(e);        /* two bytes in, clock stopped */
+        I2C1->CR1 &= ~I2C_CR1_ACK;                              /* NACK the last one */
+        *buf++ = (uint8_t)I2C1->DR;                             /* lets the last one in */
     }
-    return 0;
+    if ((e = wait_sr1(I2C_SR1_BTF))) return fail(e);            /* all in, clock stopped */
+    I2C1->CR1 |= I2C_CR1_STOP;
+    *buf++ = (uint8_t)I2C1->DR;
+    *buf   = (uint8_t)I2C1->DR;
+    return I2C_OK;
 }
 
-int i2c_read(uint8_t addr7, uint8_t *buf, size_t n) {
-    int e;
-    if (n == 0) return 0;
-    if ((e = wait_idle())) return e;
-    return i2c_rx(addr7, buf, n);
+int i2c_read(uint8_t addr7, uint8_t *buf, size_t n)
+{
+    if (n == 0) return I2C_OK;
+    int e = wait_idle();
+    return e ? e : receive(addr7, buf, n);
 }
 
-int i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *buf, size_t n) {
-    int e;
-    if (n == 0) return 0;
-    if ((e = wait_idle())) return e;
-
-    // Phase 1: write register address, no STOP
-    if ((e = i2c_start((uint8_t)(addr7 << 1)))) return i2c_abort(e);
-    (void)I2C1->SR1; (void)I2C1->SR2;
-    if ((e = wait_sr1(I2C_SR1_TXE))) return i2c_abort(e);
-    I2C1->DR = reg;
-    if ((e = wait_sr1(I2C_SR1_BTF))) return i2c_abort(e);
-
-    // Phase 2: repeated START + read
-    return i2c_rx(addr7, buf, n);
+int i2c_read_reg(uint8_t addr7, uint8_t reg, uint8_t *buf, size_t n)
+{
+    if (n == 0) return I2C_OK;
+    int e = wait_idle();
+    if (e) return e;
+    if ((e = start(addr7, 0))) return fail(e);
+    clear_addr();
+    if ((e = send(&reg, 1))) return fail(e);
+    return receive(addr7, buf, n);                  /* repeated START: no STOP between */
 }
 ```
 
-1-byte 분기는 HAL v1.8.5 `HAL_I2C_Master_Receive()`의 Size = 1 분기(ACK clear → ADDR clear → STOP)와 같은 순서이고, HAL처럼 그 사이에 interrupt를 막지 않습니다. ADDR을 지우면 clock이 다시 나가므로, 그 직후 긴 interrupt가 끼면 STOP 요청이 늦어집니다. 그런 interrupt가 있는 firmware라면 ADDR clear와 STOP 두 줄 동안만 PRIMASK를 저장하고 interrupt를 막았다가 되돌립니다. 이 분기의 RxNE timeout은 STOP을 이미 요청한 뒤라 `i2c_abort`를 거치지 않습니다.
+## 버스를 되살립니다
 
-2-byte 분기 끝에서 POS를 다시 끕니다. HAL LL `stm32f4xx_ll_i2c.h`의 설명대로 POS가 켜져 있으면 "the ACK bit controls the (N)ACK of the next byte received"이고, 꺼져 있어야 "the current byte"를 제어하므로, 다음 transaction의 1·3+ byte 순서가 기대하는 상태로 되돌립니다. `i2c_read`는 register 주소 없이 바로 읽는 장치(명령 write 뒤 결과를 읽는 센서 등)에 씁니다. 두 read 함수는 읽을 byte가 없으면 버스를 건드리지 않고 0을 돌려줍니다.
+센서가 0을 내보내던 중에 MCU만 리셋되면, 센서는 SDA를 low로 잡은 채 다음 클록을 기다립니다. I2C 주변장치를 다시 초기화해도 센서의 상태는 바뀌지 않습니다. SCL을 손으로 흔들어 센서가 그 바이트를 끝내게 해야 합니다.
 
-### 4. Bus recovery — target이 SDA를 low로 잡고 있으면
+클록을 몇 번, 어떤 순서로 내야 하는지와 그 이유는 [1-06의 복구 코드](/blog/embedded/modern-recipes/part1-06-i2c-hardware#버스를-되살리는-코드)에서 만들고 시험했습니다. 여기서는 그 파일 `i2c_recover.h`, `i2c_recover.c`와 `stm32-i2c1.c`를 프로젝트에 넣고 핀을 넘겨줍니다. 이 코드가 쓰는 `delay_us_dwt()`를 위해 부팅할 때 `dwt_init()`을 한 번 부릅니다(4-06).
 
-UM10204 3.1.16 "Bus clear"는 SDA가 low로 묶이면 controller가 clock pulse 9개를 보내야 한다고(should) 적고, 그 안에 풀리지 않으면 HW reset이나 전원 재투입을 쓰라고 합니다. SCL이 low로 묶인 경우에는 HW reset 입력으로 버스를 reset하는 것을 우선 절차로 두고, reset 입력이 없으면 전원 재투입을 권합니다.
+```c title="i2c.c (3/3)"
+#include "i2c_recover.h"                            /* 1-06, with stm32-i2c1.c */
+extern const struct i2c_pins i2c1_pins;
 
-`delay_us_dwt`의 두 번째 인자는 CPU 클럭이므로, 4-04의 `clock_init_168mhz()`가 만드는 SYSCLK를 `CPU_HZ`로 둡니다.
+int i2c_bus_recover(void)
+{
+    I2C1->CR1 &= ~I2C_CR1_PE;                       /* let go of both lines */
+    GPIOB->BSRR = 1u << 8 | 1u << 9;                /* ODR = 1 before output mode */
+    const gpio_config_t pin = { .mode = GPIO_MODE_OUTPUT, .otype = GPIO_OTYPE_OD };
+    gpio_init(GPIOB, 8, &pin);
+    gpio_init(GPIOB, 9, &pin);
 
-```c
-#define CPU_HZ 168000000u   // SYSCLK after clock_init_168mhz() (4-04)
-
-// SCL high, then wait for the line to actually rise (a stuck SCL never does)
-static int scl_release(void) {
-    GPIOB->BSRR = (1u << 8);
-    uint32_t start = millis();
-    while (!(GPIOB->IDR & (1u << 8))) {
-        if (millis() - start > I2C_TIMEOUT_MS) return -5;
+    switch (i2c_recover(&i2c1_pins)) {
+    case I2C_SCL_STUCK: return I2C_SCL_LOW;
+    case I2C_SDA_STUCK: return I2C_SDA_LOW;
+    default: i2c_init_fm(); return I2C_OK;
     }
-    delay_us_dwt(5, CPU_HZ);
-    return 0;
-}
-
-// 0: bus free, -4: SDA still low after 9 clocks, -5: SCL stuck low
-int i2c_bus_recover(void) {
-    // ODR = 1 first: both pins stay released when they become open-drain outputs
-    GPIOB->BSRR = (1u << 8) | (1u << 9);
-    gpio_init(GPIOB, 8, &(gpio_config_t){.mode=GPIO_MODE_OUTPUT, .otype=GPIO_OTYPE_OD});
-    gpio_init(GPIOB, 9, &(gpio_config_t){.mode=GPIO_MODE_OUTPUT, .otype=GPIO_OTYPE_OD});
-    if (scl_release()) return -5;
-
-    // clock only while SDA is low: an extra clock could complete a half-sent byte
-    for (int i = 0; i < 9 && !(GPIOB->IDR & (1u << 9)); i++) {
-        GPIOB->BSRR = (1u << (8 + 16)); delay_us_dwt(5, CPU_HZ);   // SCL low
-        GPIOB->BSRR = (1u << (9 + 16)); delay_us_dwt(5, CPU_HZ);   // SDA low (SCL low: no START)
-        if (scl_release()) {                                        // SCL high
-            GPIOB->BSRR = (1u << 9);
-            return -5;
-        }
-        GPIOB->BSRR = (1u << 9);        delay_us_dwt(5, CPU_HZ);   // SDA high: STOP, if the target let go
-    }
-    if (!(GPIOB->IDR & (1u << 9))) return -4;
-
-    i2c_init_fm();      // back to AF4, SWRST, reprogram timing
-    return 0;
 }
 ```
 
-핀을 GPIO 출력으로 바꾸기 전에 BSRR로 ODR8·ODR9를 1로 써 두는 이유는, 출력으로 바뀌는 순간 핀이 ODR 값을 내보내기 때문입니다. 이 동작은 F407 reference manual 대신 QEMU의 STM32L475 GPIO 모델([4-03](/blog/embedded/modern-recipes/part4-03-gpio-driver)에서 쓴 `b-l475e-iot01a`)로 확인했습니다. PB9를 같은 순서로 바꿔 보면 이렇게 됩니다.
+순서를 지킬 곳은 둘입니다. 주변장치를 먼저 꺼야 같은 선을 둘이 움직이지 않습니다. 핀을 출력으로 바꾸기 전에 `BSRR`로 1을 써 두어야 합니다. 출력 레지스터의 초기값은 0이라, 먼저 바꾸면 MCU가 스스로 SDA를 눌러 복구가 항상 실패합니다.
 
-```c
-/* od_test.c */
-/* QEMU b-l475e-iot01a: what IDR reads when PB9 turns into an open-drain output with ODR = 0 vs 1 */
-#include "stm32l475xx.h"
-static volatile uint32_t r[4];
-int main(void) {
-    RCC->AHB2ENR |= RCC_AHB2ENR_GPIOBEN; (void)RCC->AHB2ENR;
-    GPIOB->PUPDR = (GPIOB->PUPDR & ~(3u << 18)) | (1u << 18);   /* PB9 pull-up (stands in for the bus pull-up) */
-    GPIOB->MODER &= ~(3u << 18);                                /* input */
-    r[0] = (GPIOB->IDR >> 9) & 1;
-    GPIOB->OTYPER |= (1u << 9);                                 /* open-drain */
-    r[1] = (GPIOB->ODR >> 9) & 1;                               /* ODR left at its reset value */
-    GPIOB->MODER = (GPIOB->MODER & ~(3u << 18)) | (1u << 18);   /* -> output: drives ODR */
-    r[2] = (GPIOB->IDR >> 9) & 1;
-    GPIOB->BSRR = (1u << 9);                                    /* ODR = 1: release */
-    r[3] = (GPIOB->IDR >> 9) & 1;
-    for (;;) { }
+## 다시 할까, 복구할까
+
+반환값을 받아 할 일을 정합니다. 무조건 다시 하는 것은 해결이 아닙니다. 없는 센서를 계속 부르면 메인 루프의 시간만 씁니다.
+
+```c title="i2c_policy.c"
+#include "i2c.h"
+
+/* One retry, and only when a retry can help. */
+int i2c_read_reg_safe(uint8_t addr7, uint8_t reg, uint8_t *buf, size_t n)
+{
+    int e = i2c_read_reg(addr7, reg, buf, n);
+    if (e == I2C_OK || e == I2C_NACK) return e;     /* the bus is fine */
+    int r = i2c_bus_recover();
+    if (r) return r;                                /* wiring or a dead chip */
+    return i2c_read_reg(addr7, reg, buf, n);
 }
 ```
 
-```bash
-arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -ffreestanding -nostdlib -O2 -Wall -DSTM32L475xx \
-    -Icmsis-device-l4/Include -ICMSIS_6/CMSIS/Core/Include -T l475.ld -o od.elf startup.c od_test.c
-qemu-system-arm -M b-l475e-iot01a -nographic -kernel od.elf -monitor stdio -serial null
-(qemu) xp /4wx 0x20000000          # r[0..3]; nm: 20000000 b r
+| 반환값 | 뜻 | 할 일 |
+|---|---|---|
+| `I2C_NACK` | 버스는 정상이고 대답할 장치가 없음 | 복구하지 않음. 이번 값을 버리고 다음 주기에 다시 |
+| `I2C_TIMEOUT` | SCL이 멈춤 | 복구하고 한 번 더 |
+| `I2C_BUSY` | 지난 전송이 끝나지 않았거나 SDA가 눌림 | 복구하고 한 번 더 |
+| `I2C_BUS_ERROR` | 드라이버가 1을 냈는데 선이 0 | 복구하고 한 번 더. 반복되면 배선과 잡음 |
+| `I2C_SDA_LOW`, `I2C_SCL_LOW` | 복구로도 풀리지 않음 | 센서의 리셋 핀이나 전원을 끊었다 켬. 없으면 고장으로 표시 |
+
+선이 한 번 막혔을 때 돌아오기까지의 시간도 어림할 수 있습니다. 기다림 하나가 50 ms이므로 복구하고 다시 해도 막히면 100 ms를 조금 넘습니다. 화면이 멈춘 것처럼 보이지 않게 하려면 제한 시간을 줄입니다. 400 kHz에서 한 바이트는 약 23 µs이므로, 센서의 데이터시트에 적힌 가장 긴 clock stretching보다 몇 배만 길면 됩니다. 센서 읽기가 세 번 연달아 실패하면 읽는 주기를 늘려 다른 일에 시간을 돌려줍니다.
+
+메인 루프는 실패해도 다음 일로 넘어갑니다. `uint8_t id; int e = i2c_read_reg_safe(0x76, 0xD0, &id, 1);`처럼 부르고, `e`가 0이 아니면 화면의 값 자리에 `--`와 오류 번호를 표시한 뒤 버튼 처리로 갑니다. 센서가 빠져도 화면과 버튼은 계속 움직입니다.
+
+이 함수들을 `millis()`가 멈추는 곳에서 부르면 제한 시간이 듣지 않습니다. SysTick보다 우선순위가 높거나 같은 인터럽트 핸들러 안, 인터럽트를 막은 구간이 그렇습니다. 읽기는 메인 루프나 태스크에서 합니다.
+
+## 동작을 확인합니다
+
+보드에 올리면 센서보다 먼저 버스를 봅니다. 데이터 없이 주소만 보내면 대답하는 장치를 알 수 있습니다.
+
+```c title="scan"
+for (uint8_t a = 0x08; a <= 0x77; a++)
+    if (i2c_write(a, NULL, 0) == I2C_OK) printf("0x%02x\n", a);
 ```
+
+- BME280의 주소(0x76 또는 0x77)가 나오면 배선과 풀업이 맞습니다. 다음으로 ID 레지스터 `0xD0`을 읽어 `0x60`인지 봅니다.
+- 아무것도 나오지 않는데 금방 끝나면 모두 NACK입니다. 센서의 전원, 주소 핀, SDA와 SCL이 바뀌었는지 봅니다.
+- 주소 하나마다 50 ms씩 걸리면 모두 시간 초과나 `I2C_BUSY`입니다. 멀티미터로 두 선이 전원 전압에 있는지 확인합니다. low라면 풀업이 없거나 어딘가 붙은 것입니다.
+
+그다음 일부러 고장을 냅니다. 읽는 중에 센서의 SDA 선을 뽑고, SCL을 GND에 잠깐 댑니다. 화면이 계속 움직이고 반환값이 위 표와 같으며, 되돌렸을 때 값이 다시 나오면 됩니다. 데이터를 받는 도중에 뽑힌 그 한 번은 오류 없이 `0xFF`가 나올 수 있고, 다음 읽기부터 `I2C_NACK`입니다. 센서에 CRC가 있으면 확인합니다.
+
+### 레지스터 모델로 확인한 것
+
+보드 없이 순서가 맞는지 보려고, RM0090의 설명대로 비트를 바꾸는 간단한 모델을 만들어 컴파일한 드라이버를 명령어 에뮬레이터(Unicorn)에서 실행했습니다. 1~8바이트와 40바이트 읽기, 0~7바이트 쓰기를 두 번씩, 소프트웨어가 버스보다 빠를 때와 여덟 바이트 늦을 때까지 바꿔 가며 돌렸습니다. 모두 맞는 값이 나왔고, 마지막 바이트에만 NACK가 있었으며 STOP은 한 번이었습니다. 버스에 나간 순서를 적으면 이렇습니다. 소문자 `a`는 ACK, `n`은 NACK입니다.
 
 ```text
-20000000: 0x00000001 0x00000000 0x00000000 0x00000001
+read 3 bytes      S Ad0a D20a Sr Ad1a R20a R21a R22n P      -> 0
+no such address   S Ad0n P                                  -> -2
+SCL held low      S Ad0a D20a Sr Ad1a R20a                  -> -1
 ```
 
-`r[0]`부터 차례로 pull-up 입력의 IDR, ODR의 reset 값, ODR을 둔 채 open-drain 출력으로 바꾼 직후의 IDR, BSRR로 ODR을 1로 쓴 뒤의 IDR입니다.
+순서를 일부러 틀리면 모델에서 이렇게 됐습니다.
 
-pull-up만 걸린 입력에서 1로 읽히던 선이, ODR을 건드리지 않은 채 open-drain 출력으로 바꾸자 0이 됐습니다. reset 값 그대로인 ODR = 0이 선을 끌어내린 것입니다. I2C 버스에서 이 일이 SDA에 일어나면 MCU가 SDA를 스스로 붙잡고, recovery 루프는 SDA high를 끝내 보지 못해 -4로 끝납니다. 출력 상태에서 IDR로 선을 읽을 수 있다는 것도 같은 실행에서 확인됩니다. QEMU는 logic level만 모델링하므로 이 확인은 순서에 대한 것이고, 전기적 특성은 보드에서 봅니다.
+| 바꾼 것 | 결과 |
+|---|---|
+| 세 개 남았을 때 `BTF` 대신 `RXNE`를 기다림 | 3바이트 읽기의 마지막이 `0xFF`. NACK가 한 바이트 일찍 나감 |
+| 2바이트에서 `POS`를 켜지 않음 | 첫 바이트에 NACK, 둘째는 `0xFF` |
+| 1바이트에서 인터럽트를 막지 않고 늦음 | 값은 맞지만 버스에 한 바이트가 더 나감 |
 
-루프 안의 STOP 순서는 UM10204 3.1.4의 정의에서 나옵니다. SCL이 high인 동안 SDA가 high에서 low로 바뀌면 START, low에서 high로 바뀌면 STOP입니다. 그래서 SDA는 SCL이 low일 때 내려 START를 만들지 않고, SCL을 올린 뒤에 SDA를 올려 STOP을 냅니다. target이 아직 SDA를 잡고 있으면 SDA가 올라오지 않으므로 다음 clock으로 갑니다. STOP을 clock마다 시도하고 그때마다 SDA를 다시 읽는 이유는 [1-06](/blog/embedded/modern-recipes/part1-06-i2c-hardware#클록-아홉-개만-보내면-안-되는-이유)에서 실험으로 봅니다. 9개를 다 보낸 뒤 STOP을 한 번만 내면, 쓰기 도중에 끊긴 target에 `0xFF`를 쓰거나 SDA가 아직 low인데 성공으로 끝날 수 있습니다. 처음부터 SDA가 high이면 clock 없이 끝내는 이유도 그 절에 있습니다.
-
-`scl_release()`는 SCL을 놓은 뒤 IDR로 선이 실제로 올라왔는지 확인합니다. target이 SCL을 붙잡고 있으면 -5로 끝나고, 이때는 위 Bus clear 절차대로 HW reset이나 전원 재투입을 합니다. 5 µs low와 "올라온 뒤 5 µs" high는 UM10204 Table 11 Standard-mode의 tLOW 최소 4.7 µs, tHIGH 최소 4.0 µs, tSU;STO 최소 4.0 µs를 만족합니다. `i2c_init_fm()`은 HAL `HAL_I2C_Init()`처럼 SWRST로 peripheral을 다시 초기화하고 AF4로 핀을 되돌립니다. 이 함수는 버스가 풀린 경우(반환값 0)에만 부릅니다.
-
-## 측정 / 동작 확인
-
-로직 애널라이저로 SCL·SDA를 함께 잡으면 반환값마다 다음 파형이 보여야 합니다.
-
-![I2C transaction — START, address+ACK, data+ACK, STOP](/images/blog/modern-recipes/diagrams/part4-09-i2c-transaction.svg)
-
-| 반환값 | 기대 파형 | 다음 조치 |
-| --- | --- | --- |
-| 0 | 위 그림처럼 START, byte마다 9번째 clock의 ACK(SDA low), STOP. read는 마지막 byte만 NACK(SDA high) | — |
-| -2 | 주소나 데이터 byte 뒤 9번째 clock에서 SDA high(NACK) | 7-bit 주소(shift 전 값)와 target 전원 확인 |
-| -1 | transaction 도중 SCL이 low에 머묾 | `i2c_bus_recover()`를 부르고 그 반환값대로 |
-| -3 | 앞 transaction이 STOP 없이 끝나 버스가 busy로 남음 | `i2c_bus_recover()`를 부르고 그 반환값대로 |
-
-`i2c_bus_recover()`의 반환값은 다음과 같습니다.
-
-| 반환값 | 기대 파형 | 다음 조치 |
-| --- | --- | --- |
-| 0 | SDA가 low였다면 풀린 clock에서 STOP(SCL high에서 SDA low → high). 처음부터 high였다면 clock 없음 | transaction 재시도 |
-| -4 | SCL clock 9개 뒤에도 SDA low | HW reset 또는 전원 재투입(UM10204 3.1.16) |
-| -5 | SCL을 놓은 뒤에도 low에 머묾 | HW reset 또는 전원 재투입(UM10204 3.1.16) |
+셋 다 오류 없이 0을 돌려줍니다. **마지막 바이트만 `0xFF`라면 센서가 아니라 이 순서를 의심합니다.** 모델은 매뉴얼의 설명을 옮긴 것이라 실제 칩과 다를 수 있습니다. 신호의 시간과 전압은 보드에서 로직 애널라이저로 확인해야 하고, 이 드라이버를 보드에서 실행하지는 않았습니다.
 
 ## 자주 보는 함정
 
-> ⚠️ 7-bit 주소를 shift하지 않고 넘김
-
-datasheet의 7-bit 주소(예: `0x76`)는 주소 byte의 bit 7:1에 들어가고, bit 0이 R/W입니다(UM10204 3.1.10). 위 코드는 `addr7 << 1`로 이 byte를 만듭니다. HAL은 반대로 shift된 값을 받습니다. `HAL_I2C_Master_Transmit()`의 `DevAddress` 설명이 "The device 7 bits address value in datasheet must be shifted to the left before calling the interface"입니다. HAL과 이 드라이버를 섞어 쓰다 shift를 두 번 하거나 한 번도 안 하면 다른 주소로 나가므로, 그 주소에 장치가 없으면 -2(NACK)가 돌아옵니다.
+- **디버거로 한 줄씩 넘기면 결과가 달라집니다.** 디버거의 레지스터 창이 `SR1`과 `SR2`를 읽으면 `ADDR`이 지워집니다. I2C 창을 닫고, 멈추는 자리는 전송이 끝난 뒤로 잡습니다.
+- **두 태스크가 함께 부릅니다.** 이 드라이버에는 잠금이 없습니다. RTOS에서는 `i2c_read_reg_safe()` 전체를 mutex 하나로 감쌉니다. 읽기와 복구가 따로 잠기면 남의 전송 도중에 핀을 바꾸게 됩니다.
+- **MCU가 리셋된 직후에만 실패합니다.** 센서는 리셋되지 않았으므로 전송 도중의 상태로 남아 있습니다. 부팅할 때 `i2c_init_fm()` 대신 `i2c_bus_recover()`를 한 번 부르면 초기화까지 함께 합니다. 이때 GPIOB의 클록을 먼저 켭니다.
+- **다른 STM32에 그대로 옮깁니다.** F7, H7, L4 등의 I2C는 `CCR` 대신 `TIMINGR`을 쓰고 바이트 수를 하드웨어가 셉니다. 반환값과 복구의 원칙은 같지만 이 레지스터 코드는 쓸 수 없습니다.
 
 ## 정리
 
-- 모든 flag 대기에 AF 검사와 timeout을 붙이고, START 전에는 BUSY가 풀리기를 기다립니다.
-- 수신은 byte 수에 따라 HAL `HAL_I2C_Master_Receive()`와 같은 세 순서를 따르고, 2·3+ byte의 마지막 부분은 BTF를 기다린 뒤 ACK·STOP을 겁니다.
-- CCR·TRISE는 HAL 매크로와 같은 식으로 PCLK1에서 계산하고(42 MHz Fm: CCR 35, TRISE 13), 실제 SCL은 보드에서 잽니다.
-- recovery는 ODR을 먼저 1로 쓰고, clock마다 SCL이 올라왔는지 확인하고 STOP을 시도하며, 풀리지 않으면 HW reset·전원 재투입으로 넘어갑니다.
+- 기다리는 곳을 한두 함수로 모으고, 오류 비트와 제한 시간을 함께 봅니다.
+- 마지막 바이트의 ACK와 STOP은 SCL이 멈춰 있는 `BTF`에서 정합니다. 1바이트와 2바이트는 따로 처리합니다.
+- NACK면 버스는 정상이므로 다음 주기에 다시 합니다. 시간 초과와 BUSY면 복구하고 한 번만 다시 합니다.
+- 복구도 실패하면 소프트웨어로 풀 수 없습니다. 센서의 전원을 끊을 수 있게 보드를 설계해 둡니다.
 
-다음 편은 **DMA 기초**입니다. 버퍼가 언제 DMA의 것이고 언제 CPU의 것인지를 UART 수신으로 살펴봅니다.
+다음 편은 [4-10: DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics)입니다. 여기서는 바이트마다 CPU가 기다렸습니다. 하드웨어가 메모리로 옮기게 하고, 그 버퍼를 언제 CPU가 써도 되는지 정합니다.
+
+## 참고 자료
+
+- [STM32F405/407 레퍼런스 매뉴얼](https://www.st.com/resource/en/reference_manual/dm00031020.pdf) RM0090 Rev 23 — 27.3.3절(controller mode의 순서와 1·2·N바이트 수신), 27.3.4절(오류), 27.6.1절(`CR1`의 `POS`와 STOP 주의), 27.6.8절(`CCR`)
+- [I2C-bus specification UM10204 Rev. 7.0](https://www.nxp.com/docs/en/user-guide/UM10204.pdf) — 3.1.16절(버스 복구)
+- STM32F405/407 errata ES0182 Rev 19 — 2.10.4절(standard mode의 repeated START)
+- [ST HAL v1.8.5 `stm32f4xx_hal_i2c.c`](https://github.com/STMicroelectronics/stm32f4xx-hal-driver/blob/v1.8.5/Src/stm32f4xx_hal_i2c.c) — `HAL_I2C_Master_Receive()`가 같은 세 갈래를 처리하는 코드
 
 ## 관련 항목
 
-- [1-06: I2C 하드웨어](/blog/embedded/modern-recipes/part1-06-i2c-hardware)
-- [4-08: SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver)
-- [4-10: DMA 기초](/blog/embedded/modern-recipes/part4-10-dma-basics)
-- [5-08: 환경 센서](/blog/embedded/modern-recipes/part5-08-environmental-sensors)
+- [1-06: I2C 하드웨어](/blog/embedded/modern-recipes/part1-06-i2c-hardware) — 값이 가끔 틀릴 때 보는 풀업과 상승 시간, 복구 순서의 실험
+- [5-08: 환경 센서](/blog/embedded/modern-recipes/part5-08-environmental-sensors) — 이 드라이버로 SHT30을 읽는 코드와, BME280의 측정값을 온습도로 바꾸는 계산. BME280은 SPI로 읽으므로 I2C로 달았다면 레지스터를 읽고 쓰는 두 함수를 이 글의 것으로 바꿉니다
+- [4-08: SPI 드라이버](/blog/embedded/modern-recipes/part4-08-spi-driver) — 더 빠르게 읽어야 하거나 선이 짧을 때의 다른 선택
+- [4-12: 워치독](/blog/embedded/modern-recipes/part4-12-watchdog) — 드라이버가 막지 못한 멈춤을 마지막에 잡는 장치
