@@ -1,0 +1,31 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm,
+  s/.style={cls, align=center, font=\small, text width=62mm, minimum height=13mm},
+  n/.style={font=\footnotesize, text=black, anchor=west, align=left, text width=62mm},
+  h/.style={font=\small, text=black, align=center},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=edgec, line width=0.7pt}
+]
+\node[h] at (0, 1.2) {첫 부팅에서 하는 일};
+\node[h] at (7.6, 1.2) {그 뒤로 할 수 없는 일과 주의할 점};
+\node[s, draw=okbord, fill=okfill] (a) at (0, 0) {1. bootloader와 app의 서명 확인};
+\node[s, draw=conbord, fill=confill] (b) at (0, -2) {2. 공개키 digest를 굽고\\빈 자리를 폐기};
+\node[s, draw=conbord, fill=confill] (c) at (0, -4) {3. JTAG과 다운로드 모드 제한};
+\node[s, draw=conbord, fill=confill] (d) at (0, -6) {4. flash 암호화 키를 만들어 굽기};
+\node[s, draw=absbord, fill=absfill] (e) at (0, -8) {5. bootloader, app을 암호화};
+\node[s, draw=conbord, fill=confill] (f) at (0, -10) {6. 암호화를 켜고 다시 시작};
+\foreach \u/\v in {a/b, b/c, c/d, d/e, e/f} \draw[arr] (\u) -- (\v);
+\node[n] at (4.2, 0) {없음. 서명이 맞지 않으면\\굽지 않고 멈춤};
+\node[n] at (4.2, -2) {새 서명 키 등록};
+\node[n] at (4.2, -4) {espefuse로 읽거나 굽기};
+\node[n] at (4.2, -6) {다른 키를 읽기 보호해서 굽기};
+\node[n] at (4.2, -8) {전원이 끊기면 부팅되지 않음.\\평문을 다시 써야 함};
+\node[n] at (4.2, -10) {USB나 UART로 평문 펌웨어 쓰기};
+\end{tikzpicture}
+\end{document}

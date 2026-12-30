@@ -2,7 +2,7 @@
 title: "ESP32-C3 보안 분석 — Secure Boot·Flash Encryption·eFuse"
 slug: "embedded/riscv/esp32-c3-mastering/chapter11-security"
 date: 2026-05-20T09:11:00
-description: "ESP32-C3의 eFuse 블록 구성, RSA-PSS Secure Boot V2 서명, XTS-AES-128 Flash Encryption, anti-rollback, HMAC을 TRM과 ESP-IDF v5.4.2 문서로 정리하고, 서명 빌드와 QEMU의 flash encryption 첫 부팅을 직접 돌려 봅니다."
+description: "ESP32-C3 제품에 Secure Boot와 Flash Encryption을 켜기 전에 확인할 것을 정리합니다. 첫 부팅에서 무엇이 되돌릴 수 없게 바뀌는지, 예비 키와 NVS와 OTA를 왜 먼저 준비해야 하는지 봅니다. 가상 eFuse와 QEMU로 연습합니다."
 series: "ESP32-C3 Mastering"
 seriesOrder: 11
 tags: [security, secure-boot, flash-encryption, efuse, esp32-c3]
@@ -12,109 +12,178 @@ topics: ["embedded", "embedded/riscv"]
 
 ## 한 줄 요약
 
-> **Secure Boot는 "누가 만든 펌웨어인가"를, Flash Encryption은 "flash를 떼어 읽어도 알아볼 수 있는가"를 지킵니다.** 둘 다 eFuse에 키와 설정을 굽기 때문에, 한 번 켜면 되돌릴 수 없는 단계가 섞여 있습니다.
+> **Secure Boot와 Flash Encryption은 첫 부팅 한 번에 켜지고, 되돌릴 수 없습니다.** 그래서 켜는 방법보다 켜기 전에 준비할 것이 더 많습니다. 예비 서명 키, NVS용 partition, 동작하는 OTA 세 가지가 없으면 나중에 넣을 수 없거나 장치를 회수해야 합니다.
 
-비유하면 Secure Boot는 봉인된 편지의 도장 확인이고, Flash Encryption은 편지 내용을 암호로 쓰는 일입니다. 도장이 맞아도 내용은 누구나 읽을 수 있고, 암호로 써도 누가 썼는지는 보장하지 않습니다. 이 장은 [ESP32-C3 TRM v1.4](https://www.espressif.com/sites/default/files/documentation/esp32-c3_technical_reference_manual_en.pdf) 4장(eFuse)과 [ESP-IDF v5.4.2 Secure Boot V2](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/secure-boot-v2.html)·[Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/flash-encryption.html) 문서를 기준으로 합니다.
+## 어떤 문제를 푸는가
 
-실제 칩의 eFuse는 굽지 않았습니다. 실행 결과는 세 곳에서 나왔습니다. 서명은 호스트의 `idf.py build`와 `espsecure.py`, eFuse 비트 해석은 `espefuse.py --virt`(가상 eFuse 파일), flash encryption과 HMAC은 Espressif QEMU(`esp_develop_9.0.0_20240606`)의 가상 eFuse입니다. QEMU의 eFuse는 `build/qemu_efuse.bin` 파일이라, 실제 칩과 달리 지우고 다시 시험할 수 있습니다.
+Wi-Fi 온도 센서를 100대 만들어 팔려고 합니다. 지금 상태의 센서는 케이스를 열고 USB만 꽂으면 flash 전체를 읽을 수 있습니다. 그 안에는 고객의 Wi-Fi 비밀번호와 우리 서버의 접속 정보가 있습니다. 읽는 것뿐 아니라 다른 펌웨어를 써넣을 수도 있습니다.
 
-## eFuse — 일회성 비트의 보관소
+막는 기능은 셋입니다. 하나가 다른 것을 대신하지 않습니다.
 
-eFuse는 0에서 1로만 바꿀 수 있는 OTP 비트입니다. 볼펜으로 칸을 칠하는 시험지처럼, 한 번 칠한 칸은 지울 수 없습니다. TRM v1.4 4.3절은 C3의 eFuse를 "11 blocks (BLOCK0 ~ BLOCK10)"으로 나누고, Table 4.3-3에 BLOCK1~10의 용도를 적습니다.
+| 공격 | 막는 기능 | 혼자서는 못 막는 것 |
+|------|------|------|
+| 직접 만든 펌웨어를 써넣음 | Secure Boot | flash를 읽는 것 |
+| flash를 읽어 비밀번호를 꺼냄 | Flash Encryption | 펌웨어를 누가 만들었는지 확인 |
+| 취약점이 있는 옛 정식 펌웨어를 설치 | anti-rollback | 앞의 둘 |
 
-| 블록 | TRM 파라미터 이름 | 크기 | 용도 (Table 4.3-3) |
-|------|------|------|------|
-| BLOCK0 | (설정 비트 모음) | — | 보안·boot 설정 (Table 4.3-1) |
-| BLOCK1 | `EFUSE_MAC` 등 | — | MAC 주소, SPI pad 설정, system data |
-| BLOCK2 | `EFUSE_SYS_DATA_PART1` | 256 bit | System data |
-| BLOCK3 | `EFUSE_USR_DATA` | 256 bit | User data |
-| BLOCK4~9 | `EFUSE_KEY0_DATA`~`EFUSE_KEY5_DATA` | 256 bit씩 | KEY0~KEY5 또는 user data |
-| BLOCK10 | `EFUSE_SYS_DATA_PART2` | 256 bit | System data |
+셋 다 칩 안의 eFuse라는 비트에 설정을 남깁니다. eFuse는 0에서 1로만 바뀌고 지울 수 없습니다. 이 작업을 **굽는다**고 합니다. 설정을 하나 빼먹은 채 100대를 구우면 100대를 고칠 수 없습니다. 이 장은 굽기 전날 확인할 것을 다룹니다.
 
-같은 절에 따르면 BLOCK1~BLOCK10은 RS(44, 32) 부호로 최대 6 byte까지 오류를 자동 정정하고, 읽기 보호는 BLOCK4~BLOCK10에만 걸 수 있습니다. key block 여섯 개에는 각각 용도(`KEY_PURPOSE_n`)를 따로 지정합니다.
+기준은 ESP-IDF v5.4.2의 [Secure Boot V2](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/secure-boot-v2.html), [Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/flash-encryption.html) 문서와 bootloader 소스입니다. 실제 칩의 eFuse는 굽지 않았습니다. 아래 결과는 `espefuse.py`의 가상 eFuse와 Espressif QEMU에서 얻은 것입니다.
 
-`espefuse.py --chip esp32c3 --virt summary`로 가상 칩의 출고 상태를 보면 보안 관련 항목은 모두 0입니다.
+## 첫 부팅에서 일어나는 일
 
-```text
-DIS_DOWNLOAD_MANUAL_ENCRYPT (BLOCK0)               Set this bit to disable flash encryption when in d = False R/W (0b0)
-...
-SPI_BOOT_CRYPT_CNT (BLOCK0)                        Enables flash encryption when 1 or 3 bits are set  = Disable R/W (0b000)
-...
-SECURE_BOOT_KEY_REVOKE0 (BLOCK0)                   Revoke 1st secure boot key                         = False R/W (0b0)
-...
-KEY_PURPOSE_0 (BLOCK0)                             Purpose of Key0                                    = USER R/W (0x0)
-...
-SECURE_BOOT_EN (BLOCK0)                            Set this bit to enable secure boot                 = False R/W (0b0)
-...
-SECURE_VERSION (BLOCK0)                            Secure version (used by ESP-IDF anti-rollback feat = 0 R/W (0x0000)
-```
+menuconfig에서 두 기능을 켜면 굽는 일은 bootloader가 합니다. 새 bootloader와 app을 써넣고 전원을 켠 첫 부팅에서 다음 순서로 진행합니다. 사용자에게 묻지 않습니다.
 
-실제 제품의 상태를 기록할 때는 같은 명령을 `--virt` 없이 보드에 실행한 결과를, 사용한 espefuse 버전(여기서는 v4.14.0)과 함께 남깁니다.
+![첫 부팅의 여섯 단계. 서명 확인, 공개키 digest를 굽고 빈 자리 폐기, JTAG과 다운로드 모드 제한, flash 암호화 키 굽기, bootloader와 app 암호화, 암호화를 켜고 다시 시작. 오른쪽은 각 단계 뒤에 할 수 없는 일](/images/blog/esp32-c3/diagrams/ch11-first-boot.svg)
 
-## Secure Boot V2 — RSA-PSS image 검증
+위 그림은 두 기능을 함께 켜고 Flash Encryption을 Release 모드로 한 경우입니다. 1단계에서 bootloader와 app의 서명이 서로 맞지 않으면 아무것도 굽지 않고 멈춥니다. 2단계부터는 되돌릴 수 없습니다. 5단계 도중에 전원이 끊기면 flash가 반만 암호화되어 부팅되지 않으므로, 이때는 암호화하지 않은 bootloader(두 번 서명한 파일), partition table, app을 모두 다시 써넣습니다. `idf.py flash`는 bootloader를 쓰지 않으므로 따로 씁니다. Secure Boot는 이미 켜져 있어 `esptool.py`가 0x8000 아래에 쓰는 것을 거절할 수 있습니다. 그때는 파일의 서명을 다시 확인하고 `--force`를 붙입니다. 로그에 `Resetting with flash encryption enabled...`가 나오기 전에는 전원을 끊지 않습니다. 양산 라인에서는 이 시간 동안 전원을 끊지 않게 합니다.
 
-Secure Boot는 서명이 맞지 않는 펌웨어를 부팅 단계에서 거부합니다. Secure Boot V2 문서는 C3 항목에 "available for ESP32-C3 from chip revision v0.3 (ECO3) onwards"라고 적고, C3의 서명 방식(`IDF_TARGET_SBV2_SCHEME`)을 RSA-PSS로 정합니다. `soc_caps.h`도 `SOC_SECURE_BOOT_V2_RSA 1`, `SOC_EFUSE_SECURE_BOOT_KEY_DIGESTS 3`을 선언합니다.
+각 기능이 부팅할 때 하는 일은 단순합니다. Secure Boot V2는 칩의 ROM이 bootloader의 서명을 확인하고, bootloader가 app의 서명을 확인합니다. eFuse에는 공개키가 아니라 공개키의 digest(SHA-256으로 줄인 32바이트 값)가 들어갑니다. Flash Encryption은 flash에 암호문만 두고, CPU가 읽을 때 하드웨어가 풀어 줍니다. 키는 eFuse에 있고 소프트웨어가 읽지 못하게 잠깁니다.
 
-문서의 boot 절차를 보면 검증은 두 단계로 이뤄집니다. ROM이 2nd-stage bootloader의 signature block과 image를 검증하고, bootloader가 application image를 검증합니다. 어느 단계든 실패하면 boot가 멈춥니다. 다만 application 단계에서 실패하면 bootloader가 다른 OTA 슬롯의 image를 검증해 봅니다. 문서 표현으로는 "If the verification fails but another application image is found, the bootloader will then try to verify that other image"입니다.
+## 켜기 전에 준비할 것 넷
 
-signature block의 형식도 문서에 있습니다. block은 4 KB 경계에서 시작해 flash sector 하나를 차지하고, image의 SHA-256 hash, RSA-3072 공개키, RSA-PSS 서명(SHA256, MGF1, salt 32 byte)을 담아 1216 byte까지 0으로 채웁니다. 공개키는 최대 세 개까지 칩에 등록할 수 있고, eFuse에는 키 자체가 아니라 공개키의 digest가 저장됩니다.
+### 1. 예비 서명 키를 지금 등록합니다
 
-### 서명 빌드를 직접 돌려 보기
+서명 키를 잃어버리거나 유출하면 새 키로 바꿔야 합니다. 그런데 새 키는 나중에 등록할 수 없습니다. 자리는 셋이고, 위 2단계에서 bootloader가 쓰지 않은 자리를 모두 폐기하기 때문입니다. 키 하나로 켠 장치는 그 키를 잃는 순간 펌웨어를 영영 바꿀 수 없습니다.
 
-RSA-3072 서명 키를 만들고 Secure Boot V2를 켜서 Ch 1의 hello 예제를 빌드했습니다. Secure Boot를 켜면 bootloader가 커지므로 partition table offset을 0xC000으로 옮겼습니다.
+그래서 처음부터 bootloader를 두 키로 서명합니다. bootloader에 붙은 서명마다 digest가 하나씩 등록됩니다. 빌드는 키 하나로만 서명하므로 두 번째는 직접 붙입니다.
 
 ```bash
-espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
+head -c 40000 /dev/urandom > boot.bin
+espsecure.py generate_signing_key --version 2 --scheme rsa3072 key0.pem
+espsecure.py generate_signing_key --version 2 --scheme rsa3072 key1.pem
+espsecure.py sign_data --version 2 --keyfile key0.pem --output boot-1.bin boot.bin
+espsecure.py sign_data --version 2 --keyfile key1.pem --append_signatures --output boot-2.bin boot-1.bin
+espsecure.py signature_info_v2 boot-2.bin
 ```
 
-```ini
-CONFIG_SECURE_BOOT=y
-CONFIG_SECURE_BOOT_V2_ENABLED=y
-CONFIG_SECURE_BOOT_SIGNING_KEY="secure_boot_signing_key.pem"
-CONFIG_PARTITION_TABLE_OFFSET=0xC000
-```
-
-빌드 출력에서 서명 관련 줄만 모았습니다.
-
-```text
-...
-Secure boot enabled, so bootloader not flashed automatically.
-...
-Bootloader binary size 0x9050 bytes. 0x2fb0 bytes (25%) free.
-...
-Padding data contents by 4016 bytes so signature sector aligns at sector boundary
-1 signing key(s) found.
-Signed 40960 bytes of data from .../build/bootloader/bootloader-unsigned.bin. Signature sector now has 1 signature blocks.
-...
-Bootloader binary size 0xb000 bytes. 0x1000 bytes (8%) free.
-...
-Signed 196608 bytes of data from .../build/c3_hello-unsigned.bin. Signature sector now has 1 signature blocks.
-...
-c3_hello.bin binary size 0x31000 bytes. Smallest app partition is 0x100000 bytes. 0xcf000 bytes (81%) free.
-```
-
-bootloader는 36944 byte(0x9050)를 4016 byte 채워 40960 byte로 맞춘 뒤 4096 byte signature sector를 붙여 45056 byte(0xb000)가 됐습니다. app도 196608 byte에서 200704 byte(0x31000)로 4096 byte 늘었습니다. `Secure boot enabled, so bootloader not flashed automatically.`는 `idf.py flash`가 bootloader를 쓰지 않는다는 뜻이라, bootloader는 문서의 절차대로 따로 기록해야 합니다.
-
-`espsecure.py`로 서명을 검증하고 공개키 digest를 뽑았습니다.
+연습용 파일 `boot.bin`으로 실행한 마지막 명령의 결과입니다. 실제로는 빌드가 만든 `build/bootloader/bootloader.bin`에 이미 첫 서명이 있으므로, 두 번째 `sign_data`부터 합니다.
 
 ```text
 Signature block 0 is valid (RSA).
-Signature block 0 verification successful using the supplied key (RSA).
-Signature block 1 invalid. Skipping.
-Signature block 2 invalid. Skipping.
-...
-Public key digest for block 0: 6a 72 3b f1 ac 4a 92 bd 83 be b2 da c6 32 64 07 30 3e ad 93 25 ce bf 98 6c 91 0d 2d 87 5d 6f 7b
+Public key digest for block 0: b7 a3 a5 5c 92 b8 5e 29 e8 07 68 25 23 bd be 37 1e d8 9c 64 d8 f7 6a 00 78 55 29 43 3b 98 3e 04
+Signature block 1 is valid (RSA).
+Public key digest for block 1: 51 1d 92 f4 c8 0d 1a 9d c7 ad 3a da 84 a8 59 c5 14 e8 d1 25 86 74 ff c1 4a 19 bc 01 06 a9 7d 4a
+Signature block 2 absent/invalid. Skipping checking next blocks.
 ```
 
-signature sector에는 block 세 개 자리가 있고 지금은 0번만 채워졌습니다. 이 32 byte digest가 eFuse key block에 구워지는 값입니다. 서명 키를 잃으면 이 digest에 맞는 새 image를 만들 수 없으므로, 등록하지 않은 예비 키를 함께 준비해 두고 `SECURE_BOOT_KEY_REVOKE0~2`로 폐기하는 절차를 미리 정해 둡니다.
+**block 1이 보이지 않는 bootloader를 양산에 쓰면 안 됩니다.** 검사한 파일과 보드에 쓰는 파일이 같은지도 봅니다. Secure Boot를 켜면 `idf.py flash`는 bootloader를 쓰지 않고, `idf.py bootloader-flash`는 서명이 하나뿐인 `build/bootloader/bootloader.bin`을 씁니다. 그 파일로 첫 부팅을 하면 예비 키의 자리가 폐기됩니다. 두 번 서명한 파일은 직접 씁니다. 연습용 `boot-2.bin`과 섞이지 않게 이름을 다르게 만들고 다시 검사합니다.
 
-## Flash Encryption — XTS-AES-128
+```bash
+espsecure.py sign_data --version 2 --keyfile key1.pem --append_signatures --output bootloader-2sig.bin build/bootloader/bootloader.bin
+espsecure.py signature_info_v2 bootloader-2sig.bin
+```
 
-flash 칩을 떼어 내 읽으면 펌웨어가 그대로 보입니다. Flash Encryption은 flash에 암호문을 쓰고, CPU가 cache로 읽을 때는 소프트웨어가 따로 손대지 않아도 하드웨어가 복호화합니다. v5.4.2 C3 `soc_caps.h`는 `SOC_FLASH_ENCRYPTION_XTS_AES_128 1`을 선언하고, 문서의 C3 절은 bootloader가 RNG로 "256 bit key"를 만들어 `BLOCK_KEYN`에 쓴다고 설명합니다. XTS-AES-128은 128-bit key 두 개, 합쳐 256 bit를 씁니다.
+> ⚠️ 아래 명령은 실제 보드에 씁니다. 유효한 partition table과 app이 이미 flash에 있으면, 쓰기가 끝나고 칩이 다시 시작할 때 묻지 않고 eFuse를 굽기 시작합니다. 준비 2~4를 마치고 끝의 양산 전 순서에서 5번에 왔을 때만 실행합니다.
 
-### QEMU에서 본 첫 부팅
+```bash
+esptool.py --chip esp32c3 write_flash 0x0 bootloader-2sig.bin
+```
 
-`CONFIG_SECURE_FLASH_ENC_ENABLED=y`(기본 Development mode)로 hello 예제를 빌드하고, 빈 eFuse의 QEMU에서 처음 부팅한 로그입니다.
+다시 빌드했다면 두 번째 서명도 다시 붙입니다.
+
+app은 평소에 `key0` 하나로만 서명하고, `key1`은 다른 장소에 오프라인으로 보관합니다. `key0`이 유출되면 `key1`로 서명한 app을 OTA로 보냅니다. 새 app이 정상으로 뜨면 `esp_ota_mark_app_valid_cancel_rollback()`을 부르고, 그다음 `esp_ota_revoke_secure_boot_public_key()`로 0번 키를 폐기합니다. `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`을 켠 빌드에서는 순서를 바꾸면 폐기 함수가 `ESP_FAIL`을 돌려줍니다. 끈 빌드에는 이 보호가 없습니다. 폐기한 뒤에는 `key0`으로만 서명한 옛 app이 부팅되지 않습니다. 폐기도 되돌릴 수 없으니 새 app이 확실히 동작하는지 먼저 확인합니다.
+
+### 2. 다른 비밀 키는 먼저 굽습니다
+
+C3에는 키를 넣는 칸이 여섯 개(`BLOCK_KEY0`~`BLOCK_KEY5`) 있습니다. 예비 서명 키까지 두 칸, flash 암호화에 한 칸을 쓰면 셋이 남습니다. 서버 인증용 HMAC(Hash-based Message Authentication Code) 키처럼 소프트웨어가 읽으면 안 되는 키를 여기에 둡니다. 이때 **`BLOCK_KEY5`부터 거꾸로** 채웁니다. 칩의 결함 때문에 flash 암호화 키는 `BLOCK_KEY5`에 넣을 수 없고, bootloader는 `BLOCK_KEY0`부터 빈 칸을 찾아 씁니다. 앞에서부터 세 칸을 채우면 Secure Boot는 구워졌는데 flash 암호화 키를 넣을 자리가 없는 장치가 됩니다.
+
+이런 키는 Secure Boot보다 **먼저** 구워야 합니다. Secure Boot를 켜면 읽기 보호를 새로 거는 기능이 잠깁니다. 공격자가 서명 키의 digest를 읽기 보호해서 장치를 못 쓰게 만드는 것을 막기 위해서입니다. 가상 eFuse에서 순서를 거꾸로 해 봤습니다.
+
+```bash
+espsecure.py generate_flash_encryption_key fe.bin
+practice() { espefuse.py --chip esp32c3 --virt --path-efuse-file practice.bin "$@"; }
+practice burn_key_digest BLOCK_KEY0 key0.pem SECURE_BOOT_DIGEST0 BLOCK_KEY1 key1.pem SECURE_BOOT_DIGEST1
+practice write_protect_efuse RD_DIS
+practice burn_key BLOCK_KEY2 fe.bin XTS_AES_128_KEY
+```
+
+`--virt`는 칩에 연결하지 않고 파일에만 굽습니다. 연습할 때 이 옵션을 빼면 연결된 실제 보드에 구워집니다. 명령마다 `BURN`을 입력하라고 묻는데, 실제 보드에서도 똑같이 물으므로 입력하기 전에 `--virt`가 있는지 봅니다. `RD_DIS`의 쓰기를 막는 `write_protect_efuse`가 Secure Boot가 하는 일입니다. 그 뒤의 마지막 명령은 실패합니다.
+
+```text
+	Disabling read to key block
+
+A fatal error occurred: This efuse cannot be read-disabled due the to RD_DIS field is already write-disabled
+```
+
+두 기능을 bootloader에서 함께 켜면 bootloader가 이 순서를 맞춥니다. Secure Boot만 먼저 켜고 Flash Encryption은 다음 버전에서 켜는 계획은 여기서 막힙니다. 함께 켭니다.
+
+### 3. NVS의 비밀번호까지 암호화되게 합니다
+
+Wi-Fi 비밀번호는 app이 아니라 NVS(Non-Volatile Storage) 영역에 있습니다. Flash Encryption은 app과 bootloader를 암호화하지만 NVS는 직접 암호화하지 않습니다. 따로 NVS 암호화가 필요하고, Flash Encryption을 켜면 기본으로 함께 켜집니다. 문제는 그 키를 담을 partition입니다. 기본 partition table로 QEMU에서 켜 보면 app이 시작하지 못합니다.
+
+```text
+I (854) nvs_sec_provider: NVS Encryption - Registering Flash encryption-based scheme...
+E (856) nvs_sec_provider: partition with subtype "nvs_keys" not found
+E (857) cpu_start: init function 0x42009ea8 has failed (0xffffffff), aborting
+```
+
+partition table에 다음 줄을 넣습니다. ESP-IDF의 `partitions_two_ota_encr_nvs.csv`를 시작점으로 써도 됩니다. partition 대신 eFuse의 HMAC 키로 NVS를 암호화하는 방식(`CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC`)도 있습니다. 그 키도 Secure Boot보다 먼저 굽습니다. 가상 eFuse에서는 앞에서 `RD_DIS`를 잠근 `practice.bin`을 지우고 다음처럼 연습합니다.
+
+```bash
+rm practice.bin
+head -c 32 /dev/urandom > hmac.bin
+practice burn_key BLOCK_KEY5 hmac.bin HMAC_UP
+practice summary
+```
+
+```text title="partitions.csv"
+nvs_key,  data, nvs_keys,,        0x1000, encrypted
+```
+
+OTA는 보통 app만 바꾸므로 partition table은 출하 전에 확정해야 합니다. 서명하면 bootloader도 커집니다. hello 예제의 bootloader는 서명 구역까지 0xB000이었고, partition table의 기본 위치인 0x8000을 넘습니다. 그래서 위치를 0xC000으로 옮깁니다. 두 기능을 함께 켜는 설정은 다음과 같습니다.
+
+> ⚠️ 이 설정으로 만든 bootloader를 실제 보드에 쓰고 전원을 켜면 묻지 않고 eFuse를 굽습니다. `CONFIG_SECURE_FLASH_ENC_ENABLED`를 빼고 Secure Boot만 구우면 그 보드에서는 나중에 Flash Encryption을 켤 수 없습니다.
+
+```ini title="sdkconfig.defaults"
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="key0.pem"
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0xC000
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+```
+
+마지막 줄은 새 app이 실패했을 때 이전 app으로 돌아가게 하는 설정입니다. bootloader가 읽는 설정이라 출하한 뒤에는 app OTA로 넣을 수 없습니다. 이 설정을 켜면 OTA로 받은 app은 정상임을 확인한 뒤 `esp_ota_mark_app_valid_cancel_rollback()`을 불러야 합니다. 옛 펌웨어를 막는 anti-rollback을 쓸지도 지금 정합니다.
+
+제품용 빌드에서는 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT` 대신 `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y`를 씁니다. 이 조합은 v5.4.2의 Kconfig를 읽고 정한 것이고 빌드해 보지는 않았습니다. 버릴 보드에 쓰기 전에 QEMU에서 먼저 부팅합니다.
+
+### 4. OTA가 되는지 먼저 확인합니다
+
+Release 모드로 구운 뒤에는 USB나 UART로 새 펌웨어를 넣을 수 없습니다. 써넣을 수는 있어도 암호화되지 않은 펌웨어라 부팅되지 않습니다. 남는 길은 OTA뿐입니다. OTA는 app이 받아 암호화하면서 씁니다. OTA 코드에 버그가 있는 채로 구우면 고칠 방법이 없습니다.
+
+그래서 굽기 전에 다음을 시험합니다.
+
+- 서명한 새 app을 OTA로 받아 부팅되는지
+- 한 바이트를 바꾼 app을 거부하는지. 서명 없는 app을 거부하는지는 Secure Boot를 켠 보드에서만 확인할 수 있으므로 아래 순서의 6번에서 봅니다
+- 새 app이 Wi-Fi에 연결하지 못한 채 다시 시작하면 이전 app으로 돌아가는지
+
+세 번째에는 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`이 필요하고, 새 app은 정상임을 확인한 뒤에 `esp_ota_mark_app_valid_cancel_rollback()`을 부릅니다. app OTA는 **bootloader를 바꾸지 않으므로**, bootloader가 읽는 이런 설정은 첫 출하 때 켜져 있어야 합니다. 옛 버전 설치를 막는 anti-rollback도 마찬가지입니다.
+
+## 옛 펌웨어를 막는 anti-rollback
+
+작년에 배포한 펌웨어에서 취약점을 찾아 고쳤습니다. 작년 펌웨어에도 우리 서명이 있으므로 Secure Boot는 통과시킵니다. `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`을 켜면 bootloader가 app의 `secure_version`을 eFuse의 값과 비교해 낮은 것을 거부합니다.
+
+공장에서 처음 쓴 app의 버전은 첫 부팅에서 bootloader가 바로 굽습니다. 그 뒤 OTA로 받은 app의 버전은 `esp_ota_mark_app_valid_cancel_rollback()`을 부를 때 올라갑니다. 새 app이 정상인지 확인한 뒤에 불러야 합니다. 먼저 부르면 문제가 생겨도 옛 버전으로 돌아갈 수 없습니다.
+
+두 가지 제약이 있습니다. C3에서는 16번까지만 올릴 수 있으니 모든 배포가 아니라 취약점을 고친 배포에서만 올립니다. partition table에 `factory`나 `test` app 구역이 있으면 쓸 수 없습니다. 앞의 `partitions_two_ota_encr_nvs.csv`에는 `factory`가 있으므로 그 줄을 지웁니다.
+
+## Development 모드로 연습합니다
+
+Flash Encryption에는 두 모드가 있습니다.
+
+| | Development | Release |
+|------|------|------|
+| USB나 UART로 새 펌웨어 | `idf.py encrypted-flash`로 가능 | 불가 |
+| 암호화를 다시 끄기 | 한 번 가능 | 불가 |
+| 쓰는 곳 | 개발용 보드 | 판매할 제품 |
+
+Development 모드는 안전하지 않습니다. 케이스를 연 사람도 같은 방법으로 펌웨어를 써넣을 수 있기 때문입니다. 동작을 익힐 때만 씁니다. 이 모드도 JTAG을 막는 eFuse를 굽습니다. 디버거를 계속 쓸 보드에는 켜지 않습니다.
+
+실물 보드보다 먼저 QEMU를 씁니다. 설치와 `idf.py qemu` 실행은 [Ch 1](/blog/embedded/riscv/esp32-c3-mastering/chapter01-overview#qemu에서-실행한-부팅-로그)에 있습니다. QEMU의 eFuse는 `build/qemu_efuse.bin` 파일이라 지우고 다시 할 수 있습니다. hello 예제를 Development 모드로 처음 부팅한 로그입니다.
 
 ```text
 I (51) boot: Loaded app from partition at offset 0x20000
@@ -136,9 +205,7 @@ I (708) flash_encrypt: Flash encryption completed
 I (709) boot: Resetting with flash encryption enabled...
 ```
 
-문서의 C3 절차와 순서가 같습니다. bootloader가 key를 만들어 KEY0에 쓰고(purpose 4는 XTS_AES_128_KEY), bootloader·partition table·app을 제자리에서 암호화한 뒤 `SPI_BOOT_CRYPT_CNT`의 첫 비트를 세우고 재시작합니다. Development mode라 문서 6단계대로 UART bootloader 암호화는 막지 않고(`Not disabling UART bootloader encryption`) JTAG과 download cache는 끕니다. 재시작 뒤 bootloader는 `flash encryption is enabled (1 plaintext flashes left)`를 찍고, app은 `Flash encryption mode is DEVELOPMENT (not secure)` 경고를 냅니다.
-
-QEMU의 flash 이미지를 직접 덤프하면 평문이 사라진 것이 보입니다.
+앞 그림의 4, 5, 6단계가 차례로 보입니다. `purpose 4`는 flash 암호화 키라는 뜻입니다. `Not disabling UART bootloader encryption`이 Development 모드라는 표시이고, Release에서는 `Disable UART bootloader encryption...`이 나옵니다. 부팅 앞뒤의 flash 내용은 이렇게 바뀝니다.
 
 ```text
 plaintext app (c3_hello.bin) first 16 bytes:
@@ -147,94 +214,43 @@ qemu_flash.bin @0x20000 after first boot:
 00020000: 863b 0776 9a1e 8d73 8142 488d 96e9 2516  .;.v...s.BH...%.
 ```
 
-평문 app image는 magic byte 0xE9로 시작하지만, 같은 위치의 flash 내용은 알아볼 수 없는 값이 됐습니다. 호스트에서 미리 암호화하는 `espsecure.py encrypt_flash_data`는 `--address`("Address offset in flash where file will be flashed")를 필수 인자로 받습니다. 암호문이 기록될 flash 주소에 묶여 있으므로, 한 offset용으로 만든 암호문을 다른 offset에 쓰면 올바르게 복호화되지 않습니다.
+암호문은 쓰인 주소에 따라 달라집니다. 0x20000용으로 암호화한 파일을 다른 주소에 쓰면 부팅되지 않습니다.
 
-### 같이 켜지는 NVS 암호화
+### 암호화 횟수를 세는 비트
 
-이 QEMU 실행은 재시작 뒤 app 초기화에서 멈췄습니다.
+켜졌는지는 eFuse의 `SPI_BOOT_CRYPT_CNT` 세 비트로 압니다. 숫자가 아니라 **1인 비트의 개수**가 홀수면 켜진 것입니다. 가상 eFuse에 굽고 `espefuse.py summary`로 읽은 결과입니다.
 
-```text
-I (854) nvs_sec_provider: NVS Encryption - Registering Flash encryption-based scheme...
-E (856) nvs_sec_provider: partition with subtype "nvs_keys" not found
-E (857) cpu_start: init function 0x42009ea8 has failed (0xffffffff), aborting
-```
+| 값 | 1의 개수 | 상태 |
+|------|------|------|
+| `0b000` | 0 | 꺼짐 |
+| `0b001` | 1 | 켜짐. Development의 첫 부팅 |
+| `0b011` | 2 | 꺼짐. 평문을 다시 쓸 수 있음 |
+| `0b111` | 3 | 켜짐. 더 바꿀 수 없음. Release의 첫 부팅 |
 
-v5.4.2 `nvs_flash/Kconfig`의 `CONFIG_NVS_ENCRYPTION`이 "default y if SECURE_FLASH_ENC_ENABLED"이기 때문입니다. 생성된 `sdkconfig`에도 `CONFIG_NVS_ENCRYPTION=y`와 `CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y`가 들어갔고, 이 방식은 NVS key를 `nvs_keys` subtype partition에 둬야 하는데 기본 single-app partition table에는 그 partition이 없습니다. flash encryption을 켤 때는 partition table에 `nvs_keys` partition을 추가하거나, NVS 암호화 방식을 HMAC 기반으로 바꿀지 함께 정해야 합니다.
+Development에서 한 번 끄고 다시 켜면 세 비트를 다 씁니다. 그 뒤로는 끌 수 없습니다.
 
-### SPI_BOOT_CRYPT_CNT는 set-bit 개수
+## 굽고 난 뒤 확인하기
 
-TRM v1.4의 `EFUSE_SPI_BOOT_CRYPT_CNT` 설명은 "Odd count of bits with a value of 1: Enabled. Even count of bits with a value of 1: Disabled"입니다. 숫자가 홀수인지가 아니라 1인 비트의 개수가 홀수인지를 봅니다. 가상 eFuse 파일에 1, 3, 7을 차례로 굽고 summary를 읽은 결과입니다.
+두 기능을 Release로 켜면 다운로드 모드도 Secure Download 모드로 바뀌는 것이 기본값입니다. 이 뒤로는 `espefuse.py`를 쓸 수 없습니다. 굽기 전의 `espefuse.py summary` 결과는 미리 저장해 두고, 구운 뒤의 확인은 app이 합니다. ESP-IDF에 검사 함수가 있습니다.
 
-```text
-== burn SPI_BOOT_CRYPT_CNT -> 1
-...
-SPI_BOOT_CRYPT_CNT (BLOCK0)                        Enables flash encryption when 1 or 3 bits are set  = Enable R/W (0b001)
-...
-== burn SPI_BOOT_CRYPT_CNT -> 3
-...
-SPI_BOOT_CRYPT_CNT (BLOCK0)                        Enables flash encryption when 1 or 3 bits are set  = Disable R/W (0b011)
-...
-== burn SPI_BOOT_CRYPT_CNT -> 7
-...
-SPI_BOOT_CRYPT_CNT (BLOCK0)                        Enables flash encryption when 1 or 3 bits are set  = Enable R/W (0b111)
-...
-```
-
-3비트 카운터라 켜기·끄기·켜기 세 번이면 끝입니다. 위 QEMU 로그의 `1 plaintext flashes left`도 0b001에서 비트 하나를 더 세워 끄고 평문을 다시 쓸 수 있는 기회가 한 번 남았다는 뜻입니다.
-
-아래 helper는 이 규칙을 그대로 코드로 옮겼습니다. eFuse를 읽거나 쓰지 않고 입력 숫자만 해석합니다.
-
-```c title="c3-security-counters.c"
+```c title="c3-release-check.c"
 #include <stdbool.h>
-#include <stdint.h>
+#include "esp_flash_encrypt.h"
+#include "esp_secure_boot.h"
 
-typedef struct {
-    bool flash_encryption_enabled;
-    unsigned secure_version;
-} c3_security_counters_t;
-
-bool c3_decode_security_counters(unsigned crypt_count, uint16_t version_bits,
-                                 unsigned version_field_bits,
-                                 c3_security_counters_t *out) {
-    if (!out || crypt_count > 7 || version_field_bits == 0 || version_field_bits > 16)
-        return false;
-    unsigned count = 0, version = 0;
-    for (unsigned i = 0; i < 3; ++i) count += (crypt_count >> i) & 1u;
-    for (unsigned i = 0; i < version_field_bits; ++i) version += (version_bits >> i) & 1u;
-    out->flash_encryption_enabled = (count & 1u) != 0;
-    out->secure_version = version;
-    return true;
+/* Call from the factory test. Both checks run, so the log shows every gap. */
+bool c3_is_locked(void) {
+    bool flash = esp_flash_encryption_cfg_verify_release_mode();
+    bool boot = esp_secure_boot_cfg_verify_release_mode();
+    return flash && boot;
 }
 ```
 
-QEMU에서 0~7을 넣어 본 결과입니다.
+`false`면 빠진 eFuse를 로그에 하나씩 적습니다. 예를 들어 `Not disabled UART bootloader encryption`은 Development 모드로 구웠다는 뜻입니다. 이 장치는 출하하지 않습니다. 빠진 설정은 app에서 `esp_flash_encryption_set_release_mode()`로 채울 수도 있지만, 이것도 되돌릴 수 없으니 왜 빠졌는지부터 찾습니다.
 
-```text
-crypt_cnt=0 -> enabled=0 (secure_version from 0x0007 = 3)
-crypt_cnt=1 -> enabled=1 (secure_version from 0x0007 = 3)
-crypt_cnt=2 -> enabled=1 (secure_version from 0x0007 = 3)
-crypt_cnt=3 -> enabled=0 (secure_version from 0x0007 = 3)
-crypt_cnt=4 -> enabled=1 (secure_version from 0x0007 = 3)
-crypt_cnt=5 -> enabled=0 (secure_version from 0x0007 = 3)
-crypt_cnt=6 -> enabled=0 (secure_version from 0x0007 = 3)
-crypt_cnt=7 -> enabled=1 (secure_version from 0x0007 = 3)
-```
+## 장치마다 다른 비밀: HMAC
 
-### Development와 Release
-
-문서의 C3 절차에서 두 모드의 차이는 6~7단계입니다. Development mode는 UART bootloader로 암호화된 image를 다시 쓸 수 있고 `SPI_BOOT_CRYPT_CNT`를 write-protect하지 않으며, 기본으로 `DIS_DOWNLOAD_ICACHE`, `DIS_PAD_JTAG`, `DIS_USB_JTAG`, `DIS_LEGACY_SPI_BOOT`를 세웁니다. Release mode는 여기에 `DIS_DOWNLOAD_MANUAL_ENCRYPT`를 더하고 `SPI_BOOT_CRYPT_CNT`를 write-protect합니다. 문서는 Release mode에서 "New plaintext images can ONLY be downloaded using the over-the-air (OTA) scheme"이라고 적습니다. 그래서 Release로 굽기 전에 OTA 경로가 실제로 동작하는지 먼저 시험해야 합니다.
-
-## Anti-rollback — 구버전 펌웨어 방지
-
-옛 펌웨어도 서명은 여전히 유효하므로, Secure Boot만으로는 알려진 취약점이 있는 구버전 설치를 막지 못합니다. anti-rollback은 app header의 `secure_version`을 eFuse의 최소 허용 값과 비교해 그보다 낮은 image를 거부합니다.
-
-C3의 v5.4.2 `esp_efuse_table.csv`는 `SECURE_VERSION`을 BLOCK0의 16 bit 필드로 정의합니다. `CONFIG_BOOTLOADER_APP_SEC_VER_SIZE_EFUSE_FIELD`는 ESP32(1~32)와 C2(1~4)가 아닌 target에서 범위 1~16, 기본 16입니다. eFuse는 지울 수 없으므로 version은 2진수가 아니라 1인 비트의 개수로 셉니다. 위 helper에서 `0x0007`(비트 3개)이 version 3이 된 것이 그 예이고, 16 bit 필드로는 version 0~16까지 17단계를 쓸 수 있습니다. 제품 수명 동안 보안 업데이트가 16번을 넘을 수 있다면 이 한도가 설계 제약이 됩니다.
-
-## HMAC와 Digital Signature peripheral
-
-HMAC peripheral은 eFuse key block에 있는 비밀 key로 HMAC-SHA256을 계산하고, key 자체는 소프트웨어가 읽지 못하게 합니다. v5.4.2 `esp_hmac.h`에 따르면 `esp_hmac_calculate()`는 HMAC peripheral을 upstream mode로 씁니다("Uses the HMAC peripheral in "upstream" mode"). 따라서 key block의 purpose가 "HMAC upstream purpose value"여야 하고, 출력 buffer는 32 byte입니다. downstream purpose의 key는 Digital Signature peripheral 같은 하드웨어 내부 경로 전용이라 이 API에는 넘기지 않습니다.
-
-다음 wrapper는 이미 구워 둔 key를 지정해 HMAC을 계산합니다.
+서버가 진짜 우리 장치인지 확인하려면 장치마다 다른 비밀이 필요합니다. 비밀을 flash에 두는 대신 eFuse의 키 칸에 넣고 읽기 보호하면, app도 키를 읽지 못하고 계산만 시킬 수 있습니다.
 
 ```c title="c3-hmac.c"
 #include <stddef.h>
@@ -249,41 +265,48 @@ esp_err_t c3_hmac(hmac_key_id_t key, const void *message, size_t length,
 }
 ```
 
-QEMU의 가상 eFuse에 0x00~0x1F 32 byte를 `HMAC_UP` 용도로 구운 뒤(`idf.py qemu efuse-burn-key BLOCK_KEY0 hmac_key.bin HMAC_UP`) `"hello c3"`의 HMAC을 계산하고, 같은 key로 호스트 Python `hmac` 모듈이 낸 값과 비교했습니다.
+키의 용도는 `HMAC_UP`이어야 합니다. QEMU의 가상 eFuse에 0x00~0x1F를 넣고 `"hello c3"`을 계산한 값은 컴퓨터의 Python `hmac` 결과와 같았습니다.
 
 ```text
-KEY0 purpose=8 (HMAC_UP=8)
 c3_hmac -> ESP_OK: 13c290e5d64c743569f03cc356e0838e8661160c5e8d1efaa05055b49282dc4c
-c3_hmac(HMAC_KEY_MAX) -> ESP_ERR_INVALID_ARG
 host HMAC-SHA256: 13c290e5d64c743569f03cc356e0838e8661160c5e8d1efaa05055b49282dc4c
 ```
 
-두 값이 같습니다. QEMU의 HMAC 모델에서 얻은 결과라 실제 칩의 동작까지 증명하지는 않습니다. 다만 key purpose 지정과 API 호출 순서가 맞다는 것은 보여 줍니다. 실제 장치에서는 key를 장치마다 다르게 만들고, 구운 뒤 그 block을 읽기 보호합니다.
+RSA 키가 든 인증서로 서버에 접속한다면 같은 방식으로 개인 키를 감추는 Digital Signature 장치를 씁니다. 방법은 [Digital Signature 문서](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/api-reference/peripherals/ds.html)에 있습니다.
 
-Digital Signature(DS) peripheral은 암호화된 RSA private key 자료를 받아 하드웨어 안에서 서명만 하는 장치입니다. v5.4.2 DS 문서에 따르면 private key 자료는 AES로 암호화해 flash에 두고, 그 AES key는 eFuse key block을 입력으로 HMAC이 하드웨어 안에서 유도합니다. 그래서 문서 표현대로 "neither the decryption key for the RSA parameters nor the input key for the HMAC key derivation function can be seen by the software"입니다.
+## 양산 전 순서
 
-## Development → Release 전환 전에 남길 기록
+아래로 내려갈수록 되돌리기 어렵습니다. 한 줄이 통과해야 다음으로 갑니다.
 
-eFuse를 굽는 순간 되돌릴 수 없으므로, 전환 전에 같은 기기·build·key를 가리키는 기록을 모아 둡니다.
+| 순서 | 할 일 | 통과 기준 |
+|------|------|------|
+| 1 | 칩 revision 확인 | v0.3 이상. 그 아래는 Secure Boot V2가 없음 |
+| 2 | QEMU에서 제품의 partition table로 부팅 | `nvs_keys` 오류가 없고 app이 시작함 |
+| 3 | bootloader 서명 확인 | **보드에 쓸 파일**의 `signature_info_v2`에 키가 둘 이상 |
+| 4 | 보안을 켜지 않은 보드에서 OTA와 되돌리기 | 새 app으로 바뀌고, 실패하면 돌아옴 |
+| 5 | **버려도 되는 보드** 한 대에 쓸 비밀 키(HMAC 등)를 먼저 굽고, 이어서 Release로 굽기 | 키의 용도와 읽기 보호를 `espefuse.py summary`로 확인한 뒤 진행. 구운 뒤 `c3_is_locked()`가 `true` |
+| 6 | 그 보드에서 OTA, 서명 없는 app 거부 | 둘 다 통과. 실패하면 양산하지 않음 |
+| 7 | `key1`로 서명한 app을 OTA로 | 부팅됨. 예비 키가 정말 등록됐다는 증거 |
+| 8 | 양산 | 한 대씩 5단계와 같은 순서로 굽고 확인 |
 
-| 영역 | 남길 기록 |
-|---|---|
-| 대상 | part number와 chip revision(Secure Boot V2는 v0.3 이상), 전환 전 `espefuse.py summary` |
-| Image | ESP-IDF 버전, `sdkconfig`, toolchain, 서명된 bootloader·app의 hash |
-| Key | 서명 키 보관 위치와 예비 키, 공개키 digest, revoke 계획 |
-| Encryption | key를 장치에서 생성하는지 호스트에서 주입하는지, `nvs_keys` partition 유무 |
-| Update | OTA로 새 image를 받고, 서명 안 된·손상된·구버전 image를 거부하는 시험 결과 |
-| Recovery | 전원 차단, 부분 provisioning, self-test 실패 때의 동작 |
+7번을 건너뛰는 일이 많습니다. 예비 키는 필요한 날에야 처음 써 보게 되는데, 그때 등록되지 않은 것을 알면 늦습니다.
+
+막혔을 때는 다음을 봅니다.
+
+| 증상 | 원인 | 되돌릴 수 있나 |
+|------|------|------|
+| `No application key digest matches the bootloader key digest.` | app과 bootloader를 다른 키로 서명함 | 예. 굽기 전에 멈춤 |
+| `partition with subtype "nvs_keys" not found` | partition table에 키 구역이 없음 | Development면 table을 고쳐 `idf.py encrypted-flash`로 다시 씀. Release면 불가. app이 시작하지 못해 OTA도 받지 못함 |
+| `invalid header: 0x...`가 반복됨 | 암호화가 켜진 장치에 평문을 씀 | Development면 `idf.py encrypted-flash`. Release면 불가 |
+| `Flash encryption mode is DEVELOPMENT (not secure)` | 개발용 설정으로 빌드함 | 출하 전이면 Release로 바꿈 |
 
 ## 정리
 
-- C3 eFuse는 BLOCK0~BLOCK10의 11개 블록이고, key block 6개(BLOCK4~9)는 256 bit씩이며 읽기 보호를 걸 수 있습니다.
-- Secure Boot V2는 C3 v0.3 이상에서 RSA-3072 RSA-PSS이고, 공개키 digest를 최대 3개 등록합니다.
-- 서명 빌드는 bootloader와 app 끝에 4 KB signature sector를 붙였고, `espsecure.py`가 서명과 digest를 확인했습니다.
-- Flash Encryption은 XTS-AES-128이고, QEMU 첫 부팅에서 bootloader가 key 생성, 제자리 암호화, CRYPT_CNT 설정, 재시작을 차례로 했습니다.
-- flash encryption을 켜면 NVS 암호화가 기본으로 함께 켜져 `nvs_keys` partition이 필요합니다.
-- `SPI_BOOT_CRYPT_CNT`와 `SECURE_VERSION`은 1인 비트 개수로 해석합니다. SECURE_VERSION은 16 bit라 version 16까지입니다.
-- HMAC은 upstream purpose key로만 `esp_hmac_calculate()`를 쓸 수 있고, QEMU 결과가 호스트 HMAC과 일치했습니다.
+- Secure Boot는 누가 만든 펌웨어인지를, Flash Encryption은 읽어도 알 수 없음을, anti-rollback은 옛 버전이 아님을 지킵니다.
+- 굽는 일은 첫 부팅에서 bootloader가 합니다. 쓰지 않은 서명 키 자리는 이때 폐기됩니다.
+- 예비 서명 키, `nvs_keys` partition, 되돌리기 설정은 첫 출하 전에 들어가야 합니다. HMAC 같은 비밀 키는 Secure Boot보다 먼저 굽습니다.
+- Release로 구운 장치를 고치는 길은 OTA뿐입니다. OTA를 먼저 시험합니다.
+- 가상 eFuse, QEMU, 버려도 되는 보드 한 대 순으로 연습하고 양산합니다.
 
 ## 다음 편
 
@@ -291,10 +314,8 @@ eFuse를 굽는 순간 되돌릴 수 없으므로, 전환 전에 같은 기기·
 
 ## 관련 항목
 
-- [Ch 9: ESP-IDF — 빌드 시스템과 컴포넌트 구조](/blog/embedded/riscv/esp32-c3-mastering/chapter09-esp-idf-build) — 서명되는 binary들의 출처
-- [Ch 10: FreeRTOS on ESP32-C3](/blog/embedded/riscv/esp32-c3-mastering/chapter10-freertos)
-- [Ch 12: 전력 관리 — Modem·Light·Deep Sleep와 Wake 소스](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)
-- [Embedded Security 시리즈](/blog/embedded/embedded-security/chapter01-threat-model) — Secure Boot 일반 원리
-- [원문 — ESP-IDF Secure Boot V2](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/secure-boot-v2.html)
-- [원문 — ESP-IDF Flash Encryption](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/flash-encryption.html)
-- [원문 — espefuse.py reference](https://docs.espressif.com/projects/esptool/en/release-v4/esp32c3/espefuse/index.html)
+- [Ch 3: 메모리 맵과 플래시](/blog/embedded/riscv/esp32-c3-mastering/chapter03-memory-flash) — partition table과 NVS가 flash의 어디에 있는지
+- [Ch 7: WiFi 4 스택](/blog/embedded/riscv/esp32-c3-mastering/chapter07-wifi-stack) — 지키려는 Wi-Fi 비밀번호가 저장되는 과정
+- [Embedded Security: 위협 모델](/blog/embedded/embedded-security/chapter01-threat-model) — 어떤 공격까지 막을지 정하는 법
+- [Security Features Enablement Workflows](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/security/security-features-enablement-workflows.html) — 첫 부팅에 맡기지 않고 컴퓨터에서 하나씩 굽는 공식 절차
+- [ESP32-C3 TRM v1.4](https://www.espressif.com/sites/default/files/documentation/esp32-c3_technical_reference_manual_en.pdf) — 4장, eFuse 칸과 비트의 전체 목록

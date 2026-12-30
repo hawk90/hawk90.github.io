@@ -9,7 +9,7 @@ const source=process.env.ESP_IDF_ARTICLE_SOURCE||'/private/tmp/esp-idf-article-v
 const kernel=process.env.FREERTOS_KERNEL_DIR||'/private/tmp/FreeRTOS-Kernel-11.2.0';
 const work=mkdtempSync(join(tmpdir(),'c3-system-'));
 const base='src/content/blog/embedded/riscv/esp32-c3-mastering/';
-const report={timestamp:new Date().toISOString(),checks:[],limits:['Pinned IDF source/template contracts and actual extracted read-only eFuse arithmetic with fake reads only. Actual API headers with explicit fake HMAC/sleep calls; no physical key, crypto peripheral, fuse read/write, provisioning, image boot or sleep executed.','Queue example runs actual vanilla FreeRTOS11.2 POSIX scheduler with include-layout shims; this is not ESP-IDF/C3 runtime, byte-stack-unit, ISR or watchdog testing. No full ESP-IDF target configure/compile/flash, external component resolution, timing, power or battery measurement.']};
+const report={timestamp:new Date().toISOString(),checks:[],limits:['Pinned IDF source/template contracts and actual API headers with explicit fake HMAC/sleep/release-check calls; no physical key, crypto peripheral, fuse read/write, provisioning, image boot or sleep executed.','Queue example runs actual vanilla FreeRTOS11.2 POSIX scheduler with include-layout shims; this is not ESP-IDF/C3 runtime, byte-stack-unit, ISR or watchdog testing. No full ESP-IDF target configure/compile/flash, external component resolution, timing, power or battery measurement.']};
 function run(cmd,args,opts={}){const r=spawnSync(cmd,args,{encoding:'utf8',timeout:60000,...opts});if(r.error)throw r.error;assert.equal(r.status,0,r.stderr||r.stdout);return r.stdout;}
 function fence(ch,title){const text=readFileSync(base+ch,'utf8');const m=[...text.matchAll(/^```[\w+]+ title="([^"]+)"\n([\s\S]*?)^```\s*$/gm)].find(m=>m[1]===title);assert.ok(m,title);writeFileSync(join(work,title),m[2]);return m[2];}
 try{
@@ -32,36 +32,31 @@ print('actual upstream project creator and template comparison PASS')
  run('python3',[join(work,'create.py'),source,work]);
  const tools=JSON.parse(readFileSync(join(source,'tools/tools.json')));assert.equal(tools.tools.find(t=>t.name==='riscv32-esp-elf').versions.find(v=>v.status==='recommended').name,'esp-14.2.0_20241119');
  report.checks.push({name:'actual pinned create_project/template and compiler manifest',status:'PASS',scope:'template creation; no full target configure/build'});
- fence('chapter11-security.md','c3-security-counters.c');fence('chapter11-security.md','c3-hmac.c');fence('chapter12-power-management.md','c3-sleep.c');
- const efuse=readFileSync(join(source,'components/efuse/src/esp_efuse_fields.c'),'utf8');const readVersion=efuse.match(/^uint32_t esp_efuse_read_secure_version\(void\)\n\{[\s\S]*?^\}/m);assert.ok(readVersion);
+ fence('chapter11-security.md','c3-release-check.c');fence('chapter11-security.md','c3-hmac.c');fence('chapter12-power-management.md','c3-sleep.c');
  writeFileSync(join(work,'sdkconfig.h'),'#define CONFIG_IDF_TARGET_ESP32C3 1\n');
  writeFileSync(join(work,'test.c'),String.raw`#include <assert.h>
 #include <string.h>
 #include <limits.h>
-#include "c3-security-counters.c"
+#include "c3-release-check.c"
 #include "c3-hmac.c"
 #include "c3-sleep.c"
-static unsigned fixture_width;static uint16_t fixture_bits;
-#define MIN(a,b) ((a)<(b)?(a):(b))
-#define APP_SEC_VER_SIZE_EFUSE_FIELD fixture_width
-#define ESP_EFUSE_SECURE_VERSION ((const void*)1)
-static size_t esp_efuse_get_field_size(const void*p){assert(p);return 16;}
-static void esp_efuse_read_field_blob(const void*p,void*out,size_t n){assert(p&&n<=16);*(uint32_t*)out=fixture_bits;}
-`+readVersion[0]+String.raw`
+static bool flash_ok,boot_ok;static int checks;
+bool esp_flash_encryption_cfg_verify_release_mode(void){checks++;return flash_ok;}
+bool esp_secure_boot_cfg_verify_release_mode(void){checks++;return boot_ok;}
 static int hmac_calls,timer_calls,gpio_calls,pin_level;
 static esp_err_t hmac_error,timer_error,gpio_error;
 esp_err_t esp_hmac_calculate(hmac_key_id_t key,const void*message,size_t n,uint8_t*out){assert(key==HMAC_KEY0&&message&&n==3&&out);hmac_calls++;if(!hmac_error)memset(out,0x5a,32);return hmac_error;}
 esp_err_t esp_sleep_enable_timer_wakeup(uint64_t us){assert(us==60000000);timer_calls++;return timer_error;}
 esp_err_t esp_deep_sleep_enable_gpio_wakeup(uint64_t mask,esp_deepsleep_gpio_wake_up_mode_t mode){assert(mask==(UINT64_C(1)<<4)&&mode==(pin_level?ESP_GPIO_WAKEUP_GPIO_LOW:ESP_GPIO_WAKEUP_GPIO_HIGH));gpio_calls++;return gpio_error;}
-int main(void){c3_security_counters_t out;for(unsigned raw=0;raw<8;raw++){assert(c3_decode_security_counters(raw,0,16,&out));assert(out.flash_encryption_enabled==((__builtin_popcount(raw)&1)!=0));}for(fixture_width=1;fixture_width<=16;fixture_width++)for(unsigned bits=0;bits<=65535;bits++){fixture_bits=(uint16_t)bits;assert(c3_decode_security_counters(1,fixture_bits,fixture_width,&out));assert(out.secure_version==esp_efuse_read_secure_version());}assert(!c3_decode_security_counters(8,0,16,&out));assert(!c3_decode_security_counters(0,0,0,&out));assert(!c3_decode_security_counters(0,0,17,&out));assert(!c3_decode_security_counters(0,0,16,0));
+int main(void){for(int n=0;n<4;n++){flash_ok=n&1;boot_ok=n&2;checks=0;assert(c3_is_locked()==(n==3)&&checks==2);}
 uint8_t digest[32];assert(c3_hmac(HMAC_KEY0,"abc",3,digest)==ESP_OK&&digest[0]==0x5a);hmac_error=ESP_FAIL;assert(c3_hmac(HMAC_KEY0,"abc",3,digest)==ESP_FAIL);int before=hmac_calls;assert(c3_hmac((hmac_key_id_t)-1,"abc",3,digest)==ESP_ERR_INVALID_ARG);assert(c3_hmac(HMAC_KEY_MAX,"abc",3,digest)==ESP_ERR_INVALID_ARG);assert(c3_hmac(HMAC_KEY0,0,3,digest)==ESP_ERR_INVALID_ARG);assert(c3_hmac(HMAC_KEY0,"abc",4097,digest)==ESP_ERR_INVALID_ARG);assert(c3_hmac(HMAC_KEY0,"abc",3,0)==ESP_ERR_INVALID_ARG&&hmac_calls==before);
 assert(c3_prepare_deep_wake(4,pin_level,60000000)==ESP_OK&&gpio_calls==1);pin_level=1;assert(c3_prepare_deep_wake(4,pin_level,60000000)==ESP_OK);gpio_calls=1;timer_error=ESP_FAIL;assert(c3_prepare_deep_wake(4,pin_level,60000000)==ESP_FAIL&&gpio_calls==1);timer_error=0;gpio_error=ESP_ERR_INVALID_ARG;assert(c3_prepare_deep_wake(4,pin_level,60000000)==gpio_error&&gpio_calls==2);before=timer_calls;assert(c3_prepare_deep_wake(9,0,60000000)==ESP_ERR_INVALID_ARG);assert(c3_prepare_deep_wake(64,0,60000000)==ESP_ERR_INVALID_ARG);assert(c3_prepare_deep_wake(4,pin_level,0)==ESP_ERR_INVALID_ARG);assert(c3_prepare_deep_wake(4,pin_level,86400000001ULL)==ESP_ERR_INVALID_ARG&&timer_calls==before);}
 `);
- const inc=[work,...['esp_common/include','esp_hw_support/include','hal/include','hal/esp32c3/include','soc/esp32c3/include','esp_rom/include','esp_rom/esp32c3/include','esp_driver_gpio/include'].map(p=>join(source,'components',p))].flatMap(p=>['-I',p]);
+ const inc=[work,...['esp_common/include','esp_hw_support/include','bootloader_support/include','bootloader_support/bootloader_flash/include','esp_app_format/include','efuse/include','efuse/esp32c3/include','spi_flash/include','esp_system/include','esp_common/include','esp_partition/include','heap/include','hal/include','hal/esp32c3/include','soc/esp32c3/include','hal/platform_port/include','soc/include','soc/esp32c3/register','riscv/include','log/include','esp_rom/include','esp_rom/esp32c3/include','esp_rom/esp32c3/include/esp32c3','esp_driver_gpio/include'].map(p=>join(source,'components',p))].flatMap(p=>['-I',p]);
  run('clang',['-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',...inc,join(work,'test.c'),'-o',join(work,'test')]);run(join(work,'test'),[]);
  const table=readFileSync(join(source,'components/efuse/esp32c3/esp_efuse_table.csv'),'utf8');assert.match(table,/^SECURE_VERSION,\s+EFUSE_BLK0,\s+142,\s+16,/m);
  const port=readFileSync(join(source,'components/freertos/FreeRTOS-Kernel/portable/riscv/include/freertos/portmacro.h'),'utf8');assert.match(port,/#define portSTACK_TYPE\s+uint8_t/);assert.match(port,/typedef portSTACK_TYPE\s+StackType_t/);
- report.checks.push({name:'actual read_secure_version source with fake field reads vs decoder, actual HMAC/sleep headers with fake backends',status:'PASS',cases:'all8crypt states; all65536version bitsets x widths1..16; invalidwidth/count/null; HMACbounds/error; GPIOmask/timer partialfailure/request bounds ASan/UBSan. Source C3SECURE_VERSION16 and StackType_t uint8 confirmed.'});
+ report.checks.push({name:'release check, HMAC and sleep wrappers against actual headers with fake backends',status:'PASS',cases:'release check true only when both checks pass and both always run; HMACbounds/error; GPIOmask/timer partialfailure/request bounds ASan/UBSan. Source C3SECURE_VERSION16 and StackType_t uint8 confirmed.'});
  fence('chapter12-power-management.md','c3-power-budget.mjs');const {powerBudget}=await import(pathToFileURL(join(work,'c3-power-budget.mjs')));
  const input={capacityMah:2000,periodSeconds:1800,activeSeconds:3,activeMilliamp:80,sleepMilliamp:0.005};const a=powerBudget(input),b=powerBudget({...input,periodSeconds:300});assert.ok(Math.abs(a.chargeMas-248.985)<1e-10);assert.ok(Math.abs(a.days-602.44593047774)<1e-9);assert.ok(Math.abs(b.days-103.52609892954)<1e-9);
  for(const delta of [{capacityMah:0},{periodSeconds:0},{activeSeconds:-1},{activeSeconds:1801},{activeMilliamp:-1},{sleepMilliamp:NaN},{capacityMah:Infinity},{activeMilliamp:Number.MAX_VALUE},{activeMilliamp:0,sleepMilliamp:0}])assert.throws(()=>powerBudget({...input,...delta}),RangeError);
