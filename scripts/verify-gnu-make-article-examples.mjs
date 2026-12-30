@@ -21,7 +21,8 @@ function write(path, value) {
 }
 const blocks = [...source.matchAll(/^```[\w+]+ title="([^"]+)"\n([\s\S]*?)^```/gm)];
 assert.ok(blocks.length > 0);
-assert.equal(new Set(blocks.map((block) => block[1])).size, blocks.length);
+// Chapter 5 prints its Makefile twice: the first one misses files, the last one is the answer.
+assert.equal(new Set(blocks.map((block) => block[1])).size, blocks.length - (chapter === '05' ? 1 : 0));
 for (const [, name, value] of blocks) write(name, value);
 function run(command, args, { fail } = {}) {
   const result = spawnSync(command, args, { cwd: work, encoding: 'utf8', env });
@@ -112,13 +113,45 @@ if (chapter === '04') {
   assert.ok(!existsSync(join(work, 'input.out')));
 }
 if (chapter === '05') {
-  for (const path of ['src/root.c', 'src/one/child.c', 'src/one/two/deep.c']) write(path, '');
-  const output = mk();
-  assert.match(output, /wildcard=\[src\/one\/child.c\]/);
-  assert.match(output, /find=\[src\/one\/child.c src\/one\/two\/deep.c src\/root.c\]/);
-  assert.match(output, /Hello, World!\nWelcome to Make./);
-  write('broken.mk', 'define greeting\nHello, World!\nWelcome to Make.\nendef\nall:\n\t@echo "$(greeting)"\n');
-  mk(['-f', 'broken.mk'], { fail: /unexpected EOF|Unterminated quoted string|unterminated quoted string/ });
+  const [wildcard, answer] = blocks.filter((block) => block[1] === 'Makefile').map((block) => block[2]);
+  const sensor = (name) => `#include "sensor.h"\nSENSOR(${name})\n`;
+  const app = () => run(join(work, 'build/app'), []).trim();
+  // Nested file: the wildcard version stays silent about it, src/**/*.c drops everything else.
+  write('Makefile', wildcard);
+  mk();
+  assert.equal(app(), '1 sensors: temp');
+  write('src/i2c/humid.c', sensor('humid'));
+  assert.match(mk(), /up to date/);
+  assert.equal(app(), '1 sensors: temp');
+  write('Makefile', wildcard.replace('src/*.c', 'src/**/*.c'));
+  mk([], { fail: /sensor_register/ });
+  run('rm', ['-r', 'build']);
+  // The answer: one build in a clean folder finds everything, and a removed file is relinked away.
+  write('Makefile', answer);
+  write('adc.txt', 'adc0\n');
+  write('src/i2c/humid_test.c', `${sensor('test')}int main(void) { return 0; }\n`);
+  mk();
+  assert.equal(app(), '3 sensors: adc0 humid temp');
+  assert.equal(mk().trim(), '');
+  run('mv', ['src/temp.c', 'temp.saved']);
+  assert.match(mk(), /-o build\/app/);
+  assert.equal(app(), '2 sensors: adc0 humid');
+  run('mv', ['temp.saved', 'src/temp.c']);
+  mk();
+  assert.equal(app(), '3 sensors: adc0 humid temp');
+  run('mkdir', ['elsewhere']);
+  mk(['-C', 'elsewhere', '-f', '../Makefile'], { fail: /no \.c files under src\// });
+  // call and eval
+  for (const path of ['i2c_core.c', 'i2c_dma.c', 'spi_core.c']) write(path, `int ${path.slice(0, -2)};\n`);
+  mk(['-f', 'bus.mk', 'all']);
+  assert.ok(existsSync(join(work, 'build/libi2c.a')) && existsSync(join(work, 'build/libspi.a')));
+  // module.mk: SRCS must be simply expanded before the includes
+  write('mods/bar/module.mk', readFileSync(join(work, 'mods/foo/module.mk'), 'utf8').replace('foo.c', 'bar.c'));
+  const include = 'include mods/foo/module.mk mods/bar/module.mk\nall:;@echo $(SRCS)\n';
+  write('recursive.mk', include);
+  write('simple.mk', `SRCS :=\n${include}`);
+  assert.equal(mk(['-f', 'recursive.mk', 'all']).trim(), 'mods/bar/foo.c mods/bar/bar.c');
+  assert.equal(mk(['-f', 'simple.mk', 'all']).trim(), 'mods/foo/foo.c mods/bar/bar.c');
 }
 if (chapter === '06') {
   const conditions = mk(['-f', 'conditions.mk', 'DEBUG=1']);
