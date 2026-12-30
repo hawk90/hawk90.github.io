@@ -94,7 +94,7 @@ try {
   for (const [chapter, needles] of [
     ['01', ['버그 네 개를 돌려 봅니다', '소켓으로 다른 프로그램과 잇기도 합니다', 'FPGA와 실제 칩은 문서로만 비교했습니다']],
     ['02', ['`words[0]`이 최하위 32 bit', 'little-endian byte 계약', 'len < 0 || len > 32', 'thread는 simulation clock을 한 tick도 진행시키지 않습니다']],
-    ['03', ['--top-module top', 'cycle < 100', 'wave.fst', 'top->eventsPending()', 'top->nextTimeSlot()']],
+    ['03', ['top->eventsPending()', 'top->nextTimeSlot()', '## Waveform — VCD vs FST', '+verilator+rand+reset+2']],
     ['04', ['Clock(dut.clk, 10, unit="ns")', 'cocotb_tools.runner', 'except BaseException:', 'with_timeout(bus.read(addr), 10, "us")', 'bus_type=[LibraryBus, FastBus], wait_config=[False, True]']],
     ['05', ['delay += sc_core::sc_time(10, sc_core::SC_NS)', '같은 시간을 두 번 셌습니다', 'value |= CFG_BUSY', 'AT 방식과 virtual platform에서의 리눅스 부팅은 실행하지 않았습니다']],
     ['06', ['dut.bready  = aw_done && w_done', 'BVALID dropped before BREADY', 'BVALID before both AW and W', 'AWVALID or AWADDR changed before AWREADY', '&& !(awvalid && wvalid && !ready && !bvalid)', 'assign addr    = write ? awaddr : araddr']],
@@ -114,6 +114,49 @@ try {
   result = run(path.join(tmp, 'dpi-check'), [], { cwd: tmp });
   expect(result.status === 0, `DPI byte helper check failed:\n${result.output}`);
   record('02', result.output.trim());
+
+  // Chapter 3: build the timer kit and check that each variant ends as printed.
+  const vl = docs[2];
+  const timer = path.join(tmp, 'timer');
+  fs.mkdirSync(timer);
+  for (const name of ['timer.sv', 'timer_drv.c', 'timer_drv.h', 'main.cpp', 'build.sh', 'irq_watch.sv', 'tdelay.sv', 'tmain.cpp', 'counter.sv', 'bench.cpp']) {
+    fs.writeFileSync(path.join(timer, name), block(vl, name));
+  }
+  result = run('clang', ['-std=c11', '-Wall', '-Wextra', '-Werror', '-fsyntax-only', 'timer_drv.c'], { cwd: timer });
+  expect(result.status === 0, `chapter 03 driver does not compile:\n${result.output}`);
+  if (spawnSync('verilator', ['--version']).status === 0) {
+    const sed = vl.match(/^sed '.*' timer\.sv > noreset\.sv$/m)?.[0];
+    expect(sed && run('sh', ['-c', sed], { cwd: timer }).status === 0, 'chapter 03 sed command failed');
+    expect(!fs.readFileSync(path.join(timer, 'noreset.sv'), 'utf8').includes('count <= 0; done <= 0;'), 'chapter 03 noreset.sv still resets done');
+    const watched = 'irq seen at t=85\npolls=5 irq=1';
+    const failed = 'irq seen at t=5\n[15] %Error: irq_watch.sv:12: Assertion failed in TOP.timer.watch.reset_clears_irq: irq is high after reset';
+    const ones = '+verilator+rand+reset+1';
+    for (const [dir, args, runs] of [
+      ['good', ['timer.sv'], [[['+wave'], 'polls=5 irq=1']]],
+      ['noeval', ['timer.sv', '-CFLAGS', '-DBUG_NO_EVAL'], [[[], 'polls=0 irq=0']]],
+      ['watch', ['timer.sv', 'irq_watch.sv'], [[[], watched], [[ones], `irq seen at t=5\n${watched}`]]],
+      ['noreset', ['noreset.sv', 'irq_watch.sv'], [[[], watched], [[ones], failed]]],
+    ]) {
+      result = run('sh', ['build.sh', dir, ...args], { cwd: timer, timeout: 300000 });
+      expect(result.status === 0, `chapter 03 build ${dir} failed:\n${result.output}`);
+      for (const [flags, text] of runs) {
+        result = run(path.join(timer, dir, 'Vtimer'), flags, { cwd: timer });
+        expect((result.status === 0) === (text !== failed && dir !== 'noeval') && result.output.trim().startsWith(text), `chapter 03 ${dir} ${flags}:\n${result.output}`);
+        expect(vl.includes(text), `chapter 03 does not print: ${text}`);
+      }
+    }
+    expect(fs.readFileSync(path.join(timer, 'wave.vcd'), 'utf8').includes('#25\nb101 #\nb101 $\n1%\nb101 *\n'), 'chapter 03 wave.vcd differs from the printed lines');
+    result = run('verilator', ['--cc', '--exe', '--build', 'tdelay.sv', 'tmain.cpp'], { cwd: timer });
+    expect(result.status !== 0 && result.output.includes('NEEDTIMINGOPT'), 'chapter 03 delays must need --timing');
+    result = run('verilator', ['--cc', '--exe', '--build', '--timing', 'tdelay.sv', 'tmain.cpp'], { cwd: timer, timeout: 300000 });
+    expect(result.status === 0, `chapter 03 --timing build failed:\n${result.output}`);
+    result = run(path.join(timer, 'obj_dir/Vtdelay'), [], { cwd: timer });
+    expect(result.output.includes('evals=21'), `chapter 03 tdelay:\n${result.output}`);
+    simulatorLimits[2] = 'NOT RUN: the speed table and the FST build';
+    record('03', 'Verilator build: the timer, its two bugs, the DPI watcher and the --timing loop end as printed');
+  } else {
+    record('03', 'NOT RUN: Verilator is not installed; only the driver was compiled');
+  }
 
   // Chapter 4 runs chapter 6's driver on chapter 5's block. The host part checks
   // that shim.c carries values and errors between C and Python.
