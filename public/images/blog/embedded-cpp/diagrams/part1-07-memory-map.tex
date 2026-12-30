@@ -1,56 +1,43 @@
 \documentclass[border=10pt,tikz]{standalone}
-\usepackage{fontspec}
-\setmainfont{Apple SD Gothic Neo}
-\setsansfont{Apple SD Gothic Neo}
 \usepackage{tikz}
-\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage{kotex}
+
+% 출처: 본문 scale.h, main.cpp를 memory.ld로 링크한 new.elf (Arm GNU Toolchain 14.2.Rel1, objdump -tC / -h)
+
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  reg/.style={rectangle, draw=nodebord, line width=0.4pt, minimum width=42mm, inner sep=4pt, align=left, font=\sffamily\small},
-  flashr/.style={reg, fill=confill, draw=conbord},
-  ramr/.style={reg, fill=impfill, draw=impbord},
-  ccmr/.style={reg, fill=prpfill, draw=prpbord},
-  addr/.style={font=\sffamily\footnotesize\ttfamily, text=mutec, anchor=west}
+  h/.style={font=\sffamily\bfseries\small, text=inkc},
+  a/.style={font=\ttfamily\footnotesize, text=mutec, anchor=east},
+  c/.style={rectangle, line width=0.5pt, minimum width=36mm, minimum height=9mm, font=\sffamily\small, align=center},
+  f/.style={c, draw=absbord, fill=absfill},
+  r/.style={c, draw=impbord, fill=impfill},
+  bad/.style={c, draw=warnbord, fill=warnfill},
+  go/.style={-{Stealth[length=2.4mm]}, draw=edgec, line width=0.9pt},
+  n/.style={font=\sffamily\footnotesize, text=inkc, align=center}
 ]
+\node[h] at (2,1.0) {플래시};
+\node[f] (vt)  at (2,0)    {Scale의 vtable};
+\node[f] (ref) at (2,-1.3) {ref\_scale};
+\node[f] (img) at (2,-2.6) {.data의 초깃값};
+\node[a] at (0.05,0)    {0x08000108};
+\node[a] at (0.05,-1.3) {0x08000114};
+\node[a] at (0.05,-2.6) {0x08000120};
 
-% Flash column
-\node[font=\sffamily\bfseries\small, text=conbord] at (0, 8.2) {FLASH 1MB};
-\node[flashr, minimum height=9mm] (vec) at (0, 7.2) {.isr\_vector};
-\node[flashr, minimum height=18mm, below=0pt of vec] (text) {.text + .rodata};
-\node[flashr, minimum height=7mm, below=0pt of text] (init) {.init\_array};
-\node[flashr, minimum height=6mm, below=0pt of init] (datalma) {.data (LMA)};
+\node[h] at (11.5,1.0) {SRAM};
+\node[r] (trim) at (11.5,0) {trim\_scale};
+\node[r] (dac) at (11.5,-2.6) {dac\_scale};
+\node[a, anchor=west] at (13.45,0)    {0x2000001c};
+\node[a, anchor=west] at (13.45,-2.6) {0x20000004};
+\draw[go] (img.east) -- node[n, above] {startup이 복사} (dac.west);
+\draw[go] (6.9,0) -- node[n, above, pos=0.42] {생성자가 채움} (trim.west);
+\node[n] at (5.7,0) {.init\_array};
 
-\node[addr] at (2.5, 7.6) {0x0800\_0000};
-\node[addr] at (2.5, 6.2) {0x0800\_01CC};
-\node[addr] at (2.5, 4.6) {0x0800\_4B40};
-\node[addr] at (2.5, 3.8) {0x0800\_4B60};
-
-% RAM column
-\node[font=\sffamily\bfseries\small, text=impbord] at (7, 8.2) {RAM 128KB};
-\node[ramr, minimum height=8mm] (datav) at (7, 7.2) {.data (VMA)};
-\node[ramr, minimum height=12mm, below=0pt of datav] (bss) {.bss};
-\node[ramr, minimum height=9mm, below=0pt of bss, fill=clifill, draw=clibord] (heap) {heap $\uparrow$};
-\node[ramr, minimum height=10mm, below=0pt of heap, fill=hifill, draw=hibord] (stack) {stack $\downarrow$};
-
-\node[addr] at (9.5, 7.4) {0x2000\_0000};
-\node[addr] at (9.5, 6.4) {0x2000\_0400};
-\node[addr] at (9.5, 4.7) {0x2000\_2400};
-\node[addr] at (9.5, 3.3) {0x2002\_0000};
-
-% CCM column
-\node[font=\sffamily\bfseries\small, text=prpbord] at (13.5, 8.2) {CCM RAM 64KB};
-\node[ccmr, minimum height=10mm] (ccm) at (13.5, 7) {.ccmram \\ (DMA 불가, 빠름)};
-\node[ccmr, minimum height=12mm, below=0pt of ccm, fill=neutfill, draw=neutbord, text=mutec] (free) {(미사용)};
-
-\node[addr] at (16, 7) {0x1000\_0000};
-\node[addr] at (16, 5.5) {0x1001\_0000};
-
-% LMA -> VMA copy arrow
-\draw[focus, ->] (datalma.east) to[bend right=20] node[font=\sffamily\footnotesize, text=focusc, midway, above] {Reset\_Handler copy} (datav.west);
-
-% Title
-\node[font=\sffamily\bfseries\normalsize, text=inkc] at (7, 9.2) {STM32F4 메모리 레이아웃 (예시)};
-
+\node[h] at (11.5,-3.9) {CCM};
+\node[bad] (adc) at (11.5,-4.9) {adc\_scale};
+\node[a, anchor=west] at (13.45,-4.9) {0x10000000};
+\node[n, text=warnbord, anchor=east] (none) at (6.9,-4.9) {플래시에 초깃값도,\\[2pt]채워 줄 생성자도 없음};
+\draw[go, draw=warnbord, dashed] (none.east) -- (adc.west);
 \end{tikzpicture}
 \end{document}

@@ -108,7 +108,17 @@ run(cxx,['--target=arm-none-eabi','-mcpu=cortex-m4','-mthumb','-std=c++17','-Wal
 console.log('PASS article UART Cortex-M4 object compilation (no MMIO execution)');
 // Real ARM final linking: article linker script, placement source and dynamic initializer.
 put('memory.ld',block('part1-07-linker-scripts.md','ENTRY(Reset_Handler)'));
-put('placement.cpp',block('part1-07-linker-scripts.md','Sensor sensor;'));
+put('placement.cpp',`extern "C" {
+__attribute__((section(".dma"), used, aligned(4))) unsigned char dma_buffer[4096];
+__attribute__((section(".ccmram"), used, aligned(8))) unsigned char cpu_scratch[4096];
+}
+struct Sensor {
+    virtual int read();
+};
+int Sensor::read() { return 42; }
+Sensor sensor;
+extern "C" int read_sensor() { return sensor.read(); }
+`);
 put('dynamic-init.cpp',block('part1-06-startup-code.md','BootValue first, second;'));
 put('startup.cpp',`extern "C" {extern unsigned char dma_buffer[],cpu_scratch[];extern unsigned _estack;int read_sensor();void Reset_Handler();}
 volatile int boot=42;int read_boot_value(){return boot;}extern "C" void early_init(){boot=101;}extern "C" void late_init(){boot=10000;}
