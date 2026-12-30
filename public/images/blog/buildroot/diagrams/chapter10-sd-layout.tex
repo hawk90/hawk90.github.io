@@ -6,51 +6,30 @@
 \usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
 \begin{document}
 \input{../../_design.tex}
-\begin{tikzpicture}[blog]
+\begin{tikzpicture}[blog,
+  top/.style={font=\sffamily\small, text=mutec},
+  file/.style={cls, minimum height=8mm, inner sep=5pt, font=\ttfamily\small}
+]
+\draw[draw=clibord, line width=0.6pt, fill=clifill] (0, 0)    rectangle (2.6, 1.6);
+\draw[draw=impbord, line width=0.6pt, fill=impfill] (2.7, 0)  rectangle (10.9, 1.6);
+\draw[draw=prpbord, line width=0.6pt, fill=prpfill] (11, 0)   rectangle (15.4, 1.6);
 
-\node[font=\sffamily\bfseries\small, anchor=south] at (8, 8.4) {sdcard.img — BeagleBone Black SD 카드 layout};
+\node[font=\sffamily\bfseries] at (1.3, 1.05) {boot};
+\node[font=\sffamily\small]    at (1.3, 0.5)  {FAT, 16 MB};
+\node[font=\sffamily\bfseries] at (6.8, 1.05) {rootfs};
+\node[font=\sffamily\small]    at (6.8, 0.5)  {squashfs(읽기 전용), 128 MB};
+\node[font=\sffamily\bfseries] at (13.2, 1.05) {data};
+\node[font=\sffamily\small]    at (13.2, 0.5) {빈 ext4, 64 MB};
 
-% Outer image bar
-\draw[draw=nodebord, line width=0.5pt, fill=neutfill] (0, 5.6) rectangle (16, 7.2);
+\node[top] at (1.3, 2.0)  {1번};
+\node[top] at (6.8, 2.0)  {2번};
+\node[top] at (13.2, 2.0) {3번};
 
-% Boot (vfat) partition
-\draw[draw=clibord, line width=0.5pt, fill=clifill] (0.1, 5.7) rectangle (1.6, 7.1);
-\node[font=\sffamily\bfseries\small, text=inkc] at (0.85, 6.4) {boot};
-\node[font=\sffamily\scriptsize, text=mutec] at (0.85, 5.3) {16 MB};
-\node[font=\sffamily\scriptsize, text=mutec] at (0.85, 4.95) {vfat};
-
-% Rootfs (squashfs)
-\draw[draw=impbord, line width=0.5pt, fill=impfill] (1.7, 5.7) rectangle (9.6, 7.1);
-\node[font=\sffamily\bfseries\small, text=inkc] at (5.65, 6.4) {rootfs (read-only)};
-\node[font=\sffamily\scriptsize, text=mutec] at (5.65, 5.3) {256 MB};
-\node[font=\sffamily\scriptsize, text=mutec] at (5.65, 4.95) {squashfs (zstd)};
-
-% Data (ext4)
-\draw[draw=prpbord, line width=0.5pt, fill=prpfill] (9.7, 5.7) rectangle (15.9, 7.1);
-\node[font=\sffamily\bfseries\small, text=inkc] at (12.8, 6.4) {data};
-\node[font=\sffamily\scriptsize, text=mutec] at (12.8, 5.3) {128 MB};
-\node[font=\sffamily\scriptsize, text=mutec] at (12.8, 4.95) {ext4 (rw)};
-
-% Partition type labels above
-\node[font=\sffamily\scriptsize, text=mutec, anchor=south] at (0.85, 7.3) {p1, type 0x0C};
-\node[font=\sffamily\scriptsize, text=mutec, anchor=south] at (5.65, 7.3) {p2, type 0x83};
-\node[font=\sffamily\scriptsize, text=mutec, anchor=south] at (12.8, 7.3) {p3, type 0x83};
-
-% Boot partition contents
-\node[font=\sffamily\footnotesize\bfseries, text=inkc, anchor=north west] at (0, 3.6) {boot.vfat 내용:};
-\node[draw=clibord, fill=clifill, rounded corners=2pt, font=\sffamily\scriptsize\ttfamily, inner sep=2pt, anchor=north west] at (0, 3) {MLO};
-\node[draw=clibord, fill=clifill, rounded corners=2pt, font=\sffamily\scriptsize\ttfamily, inner sep=2pt, anchor=north west] at (1.4, 3) {u-boot.img};
-\node[draw=clibord, fill=clifill, rounded corners=2pt, font=\sffamily\scriptsize\ttfamily, inner sep=2pt, anchor=north west] at (3.8, 3) {zImage};
-\node[draw=clibord, fill=clifill, rounded corners=2pt, font=\sffamily\scriptsize\ttfamily, inner sep=2pt, anchor=north west] at (5.6, 3) {am335x-boneblack.dtb};
-\node[draw=clibord, fill=clifill, rounded corners=2pt, font=\sffamily\scriptsize\ttfamily, inner sep=2pt, anchor=north west] at (10.4, 3) {uEnv.txt};
-
-% Rootfs contents
-\node[font=\sffamily\footnotesize\bfseries, text=inkc, anchor=north west] at (0, 1.8) {rootfs.squashfs 내용 (예):};
-\node[font=\sffamily\scriptsize\ttfamily, text=mutec, anchor=north west] at (0, 1.0)
-  {/usr/sbin/led-blink,\, /usr/bin/htop,\, /etc/hostname=acme-bbb,\, /etc/init.d/S99led-blink};
-
-% Boot flow caption (text only)
-\node[font=\sffamily\scriptsize, text=mutec, anchor=south] at (8, 8.0) {부팅 흐름: BootROM → MLO → u-boot.img → zImage};
-
+\node[file, anchor=north west, draw=clibord] (a) at (0, -1.1) {MLO};
+\node[file, anchor=west, draw=clibord] (b) at ([xshift=3mm]a.east) {u-boot.img};
+\node[file, anchor=west, draw=clibord] (c) at ([xshift=3mm]b.east) {zImage};
+\node[file, anchor=west, draw=clibord] (d) at ([xshift=3mm]c.east) {am335x-boneblack.dtb};
+\node[file, anchor=west, draw=clibord] (e) at ([xshift=3mm]d.east) {extlinux/};
+\draw[line width=0.5pt, dashed, draw=clibord] (0.2, 0) -- (0.2, -1.1);
 \end{tikzpicture}
 \end{document}

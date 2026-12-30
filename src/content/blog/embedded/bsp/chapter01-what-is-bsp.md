@@ -254,5 +254,5 @@ JTAG 디버거, 로직 애널라이저, 오실로스코프가 있으면 첫 글�
 - [Ch 6: U-Boot 보드 포팅](/blog/embedded/bsp/chapter06-u-boot-porting) — EVK의 파일을 복사해 `acme/cam`을 실제로 빌드하는 과정
 - [Ch 10: 첫 부팅](/blog/embedded/bsp/chapter10-first-boot) — 단계마다 처음 찍는 줄과, 그 줄이 증명하는 것
 - [Bootloader Ch 4: Arm 임베디드 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages) — SPL이 BL31과 U-Boot를 읽어 올리는 과정을 이미지 안에서 확인
-- [Buildroot Ch 10: BeagleBone Black 시스템 처음부터 끝까지](/blog/embedded/buildroot/chapter10-real-board) — BL31이 없는 32비트 보드를 설정 파일 하나로 빌드한 기록
+- [Buildroot Ch 10: BeagleBone Black 시스템 처음부터 끝까지](/blog/embedded/buildroot/chapter10-real-board) — BL31이 없는 32비트 보드에서 단계마다 어떤 파일을 찾는지와, 굽기 전 검사
 - [원문: Linux and the Devicetree](https://www.kernel.org/doc/html/v6.12/devicetree/usage-model.html) — 커널이 보드 정보를 코드에서 떼어 낸 이유

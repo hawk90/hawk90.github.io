@@ -851,7 +851,7 @@ python3 ddrcheck.py evk-6gb.toml slow.c
 
 ## 다음 편
 
-DRAM이 준비되면 U-Boot 본체를 올릴 수 있습니다. [Ch 6](/blog/embedded/bsp/chapter06-u-boot-porting)에서는 핀, 클록, DDR 설정을 새 보드 폴더에 모으고 첫 프롬프트까지 가는 과정을 다룹니다.
+DRAM이 준비되면 U-Boot 본체를 올릴 수 있습니다. [Ch 6](/blog/embedded/bsp/chapter06-u-boot-porting)에서는 평가 보드의 파일을 복사해 새 보드를 만들고, 빌드가 통과한 이미지에 옛 보드의 값이 남았는지 검사한 뒤 첫 프롬프트까지 확인합니다.
 
 ## 근거 자료
 

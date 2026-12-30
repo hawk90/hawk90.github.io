@@ -2,7 +2,7 @@
 title: "Buildroot 디렉터리 구조 분해 — board·configs·dl·output"
 slug: "embedded/buildroot/chapter02-directory-structure"
 date: 2026-05-19T09:02:00
-description: "Buildroot 트리 — package, board, configs, fs, output, dl 디렉터리의 역할."
+description: "Buildroot에서 고친 파일이 다음 빌드에 사라지지 않으려면 어디를 고쳐야 하는지, 디스크가 찼을 때 무엇을 지워도 되는지 디렉터리별로 정리합니다. output/target만 지우면 왜 복구되지 않는지도 확인합니다."
 series: "Buildroot Practical"
 seriesOrder: 2
 tags: [embedded, buildroot, directory]
@@ -12,112 +12,58 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"Buildroot 트리는 6개의 핵심 디렉터리로 거의 모든 것을 설명할 수 있습니다."** — `package/`, `board/`, `configs/`, `fs/`, `output/`, `dl/`의 역할만 알면 빌드 어디서 무엇이 일어나는지 추적할 수 있습니다.
+> **Buildroot의 디렉터리는 사람이 고치는 곳, 받아 두는 곳, 빌드가 만드는 곳으로 나뉩니다.** 빌드가 만드는 `output/`을 고치면 그 변경은 언젠가 사라집니다.
 
-## 왜 디렉터리부터 보는가
+보드에 로그인할 때마다 쓸 `alias` 하나를 `output/target/etc/profile`에 더했습니다. `make`를 다시 실행하고 부팅하니 잘 됩니다. 그런데 며칠 뒤 `make clean all`을 했더니 `alias`가 없어졌고, 같은 저장소를 받은 동료의 이미지에는 처음부터 없었습니다.
 
-Buildroot를 처음 받으면 최상위에 파일과 디렉터리가 스무 개 넘게 있습니다. 그중 실무에서 거의 매일 들여다보는 곳은 6개로 좁혀집니다. 큰 공장에 처음 출근했을 때 창고·작업대·출하장 위치부터 익히는 것과 같습니다. 이 6개의 역할을 먼저 머릿속에 그려 두면 다음 장의 Kconfig 메뉴 구조나 패키지 작성 규약이 자연스럽게 연결됩니다.
+**처음에는 되던 변경이 왜 사라졌을까요? 그리고 어디를 고쳤어야 할까요?** 이 질문에 답하면 Buildroot의 디렉터리 구조가 거의 다 보입니다. 이어서 같은 기준으로, 디스크가 찼을 때 무엇을 지워도 되는지도 정합니다.
 
-이 장의 목록은 모두 **Buildroot 2026.02.3** 태그를 clone한 트리와, 그 트리에서 `qemu_aarch64_virt_defconfig`를 실제로 빌드한 결과(Ch 1의 Debian 13 arm64 VM)에서 뽑았습니다.
+목록과 개수는 **Buildroot 2026.02.3** 소스에서, `output/`과 `dl/`의 크기는 [Ch 1](/blog/embedded/buildroot/chapter01-problem)에서 `qemu_aarch64_virt_defconfig`를 빌드한 결과에서 가져왔습니다.
 
-clone 직후 루트에서 `ls`를 찍으면 다음과 같습니다.
+## 세 종류로 나누기
 
-```text
-$ ls -1
-arch
-board
-boot
-CHANGES
-Config.in
-Config.in.legacy
-configs
-COPYING
-DEVELOPERS
-docs
-fs
-linux
-Makefile
-Makefile.legacy
-package
-README
-SECURITY.md
-support
-system
-toolchain
-utils
-```
+받은 직후의 트리에는 디렉터리가 열두 개 있고(`.github` 같은 숨은 것 제외), `output/`과 `dl/`은 빌드를 시작한 뒤에 생깁니다.
 
-크기로는 `package/`가 50 MB로 가장 크고, `support/` 5.1 MB, `board/` 5.0 MB, `docs/` 2.8 MB, `configs/` 1.2 MB 순입니다(`du -sh`). 각 디렉터리의 역할은 다음과 같습니다.
+| 종류 | 디렉터리 | 고치면 |
+|---|---|---|
+| 사람이 고치는 곳 | `configs/`, `board/`, `package/`, `fs/`, `boot/`, `linux/` 등 | git에 남고 다음 빌드에도 쓰임 |
+| 받아 두는 곳 | `dl/` | 고치지 않음. 지우면 다시 받음 |
+| 빌드가 만드는 곳 | `output/` | 다시 빌드하면 사라질 수 있음 |
 
-| 디렉터리 | 역할 |
-|---|---|
-| `Config.in` | 최상위 Kconfig 진입점 |
-| `Makefile` | make 명령의 본체 |
-| `package/` | 패키지 정의 (`Config.in` + `.mk` 쌍), 디렉터리 2,941개 |
-| `board/` | 보드별 파일 (defconfig가 참조하는 자료) |
-| `configs/` | defconfig 카탈로그, 308개 |
-| `fs/` | rootfs 이미지 생성기, 16종 |
-| `output/` | 빌드 산물 (Buildroot의 `.gitignore`가 `/output*`을 제외) |
-| `dl/` | 다운로드 캐시 (`.gitignore`가 `/dl`을 제외) |
-| `linux/` | Linux 커널 빌드 인프라 |
-| `boot/` | U-Boot, GRUB2, syslinux 등 부트로더 21종 |
-| `toolchain/` | toolchain 빌드/임포트 |
-| `arch/` | architecture별 Kconfig |
-| `system/` | skeleton rootfs, device table |
-| `support/` | 빌드 보조 스크립트, kconfig 소스 |
-| `docs/` | 매뉴얼 소스 |
-| `utils/` | `check-package` 같은 maintainer 도구 |
+`.gitignore`가 `/output*`과 `/dl`을 제외하므로, 뒤의 두 곳은 커밋되지 않습니다. 동료의 PC에 변경이 없었던 이유입니다.
 
-## package/ — 패키지의 본거지
+한 번의 빌드에서 데이터는 위에서 아래로 흐릅니다.
 
-`package/`는 Buildroot의 *중심*입니다. 한 패키지는 한 서브디렉터리에 들어 있고, 두 파일의 쌍으로 정의됩니다. busybox 디렉터리를 보면 그 쌍 말고도 몇 종류의 파일이 더 있습니다.
+![defconfig가 .config가 되고, dl에 받은 소스가 output/build에서 빌드되어 output/target에 모인 뒤 output/images의 이미지가 된다](/images/blog/buildroot/diagrams/chapter02-build-flow.svg)
 
-```text
-$ ls package/busybox/
-0001-networking-libiproute-use-linux-if_packet.h-instead-.patch
-0002-Makefile.flags-strip-non-l-arguments-returned-by-pkg.patch
-...
-0014-wget-dont-allow-control-characters-or-spaces-in-the-URL.patch
-busybox-minimal.config
-busybox.config
-busybox.hash
-busybox.mk
-Config.in
-inittab
-mdev.conf
-S01syslogd
-S02klogd
-S02sysctl
-S10mdev
-S15watchdog
-S41ifplugd
-S50crond
-S50telnet
-S90httpd
-telnetd.service
-udhcpc.script
-```
+처음의 `etc/profile`은 `output/target/`에서 고쳤습니다. 그 아래 단계인 이미지에는 반영됐지만, 위에서 다시 흘러 내려오면 원래 파일로 돌아갑니다. 매뉴얼의 [대상 파일시스템 고치기](https://buildroot.org/downloads/manual/manual.html#rootfs-custom) 절도 이 방법을 "only useful for quick tests"라고 적습니다.
 
-핵심은 다음 두 가지입니다.
+시험조차 되지 않는 파일도 있습니다. `etc/hostname`과 로그인 문구 `etc/issue`는 `make`를 할 때마다 설정값으로 다시 씁니다. 이런 값은 menuconfig의 System configuration 메뉴에서 바꿉니다.
 
-- **`Config.in`** — Kconfig로 노출할 옵션을 정의합니다. menuconfig에서 보이는 체크박스와 선택 항목이 모두 여기서 옵니다.
-- **`<name>.mk`** — 패키지를 *어떻게 빌드할지* 기술합니다. version, source URL, 의존성, configure/build/install 명령 hook이 들어갑니다.
+## 사람이 고치는 곳
 
-같은 디렉터리의 나머지 파일은 다음 역할을 합니다.
+### package/ — 프로그램을 어떻게 만드나
+
+패키지 하나가 디렉터리 하나입니다. 2026.02.3에는 2,941개가 있습니다. busybox를 보면 어떤 파일이 들어가는지 알 수 있습니다.
 
 | 파일 | 역할 | busybox의 예 |
 |---|---|---|
-| `NNNN-*.patch` | source에 적용할 패치 (알파벳 순) | `0001-…`부터 `0014-…`까지 14개 |
-| `<name>.hash` | tarball과 license 파일의 hash | `busybox.hash` |
-| `S<NN><name>` | `/etc/init.d`에 설치할 SysV init 스크립트 | `S01syslogd`, `S50crond` |
-| `<name>.service` | systemd unit | `telnetd.service` |
-| `<name>.config` | 자체 Kconfig 패키지의 기본 설정 | `busybox.config`, `busybox-minimal.config` |
+| `Config.in` | menuconfig에 보일 옵션 | `Config.in` |
+| `<name>.mk` | 버전, 소스 주소, 의존성, 빌드·설치 방법 | `busybox.mk` |
+| `NNNN-*.patch` | 소스에 순서대로 적용할 패치 | 14개 |
+| `<name>.hash` | 받은 파일이 맞는지 확인할 hash | `busybox.hash` |
+| `S<NN><name>` | 부팅할 때 실행할 init 스크립트 | `S01syslogd`, `S50crond` |
+| `<name>.service` | systemd용 서비스 파일 | `telnetd.service` |
 
-2026.02.3의 `package/` 아래 디렉터리는 2,941개, `.mk` 파일은 3,307개입니다. `.mk`가 더 많은 이유는 `package/pkg-generic.mk` 같은 infra 파일과, 한 디렉터리에 여러 `.mk`를 두는 패키지가 있기 때문입니다. 두 파일의 규약은 Ch 5에서 상세히 다룹니다.
+앞의 두 파일이 짝을 이룹니다. 둘이 어떻게 이어지는지는 [Ch 5](/blog/embedded/buildroot/chapter05-package-system)에서 봅니다.
 
-## board/ — 보드별 자산
+### configs/와 board/ — 어떤 보드용으로 만드나
 
-`board/`는 defconfig가 *참조하는* 보드별 자료를 모읍니다. 보드 디렉터리는 vendor 이름 아래 한 단계 더 들어가기도 합니다. BeagleBone의 자료는 `board/beaglebone/`이 아니라 `board/beagleboard/beaglebone/`에 있습니다.
+`configs/`에는 보드마다 시작점이 되는 defconfig가 있습니다. 308개이고 그중 46개가 QEMU용이라, 보드 없이도 여러 CPU 아키텍처를 빌드해 볼 수 있습니다. defconfig에는 기본값과 다른 옵션만 적습니다. `qemu_aarch64_virt_defconfig`는 18줄뿐이지만 `make`가 이를 펼치면 수천 줄의 `.config`가 됩니다.
+
+`.config`도 고칠 수는 있지만 `.gitignore`가 제외하는 파일입니다. menuconfig로 바꾼 것은 `make savedefconfig`로 defconfig에 옮겨야 남습니다([Ch 3](/blog/embedded/buildroot/chapter03-kconfig)).
+
+`board/`에는 defconfig의 옵션만으로 적을 수 없는 파일이 있습니다. BeagleBone의 자료는 만든 회사 이름 아래에 있습니다.
 
 ```text
 $ ls board/beagleboard/beaglebone/
@@ -131,152 +77,109 @@ rootfs_overlay
 uEnv.txt
 ```
 
-| 파일 | 역할 |
+`genimage.cfg`는 SD 카드의 파티션 배치이고, `post-build.sh`는 이미지를 만들기 직전에 실행되는 스크립트입니다. `readme.txt`에는 그 보드의 빌드 명령과 결과 파일, SD 카드에 쓰는 방법이 있으니 처음 쓰는 보드라면 먼저 읽습니다. 이 디렉터리에 파일을 넣는 것만으로는 아무 일도 없습니다. **defconfig가 경로를 적어야 쓰입니다.**
+
+```text
+BR2_ROOTFS_POST_BUILD_SCRIPT="board/beagleboard/beaglebone/post-build.sh"
+BR2_ROOTFS_POST_SCRIPT_ARGS="-c board/beagleboard/beaglebone/genimage.cfg"
+```
+
+### 처음 문제의 답: overlay에 둡니다
+
+사라진 `alias`도 `board/`에 두면 됩니다. overlay 폴더를 만들고, 그 안에 이미지와 같은 경로로 파일을 둡니다.
+
+```bash
+mkdir -p board/acme/rootfs-overlay/etc/profile.d
+echo "alias ll='ls -l'" > board/acme/rootfs-overlay/etc/profile.d/acme.sh
+```
+
+defconfig에는 이 폴더를 가리키는 줄을 적습니다. 두 가지를 모두 커밋하면 동료의 이미지에도 들어갑니다.
+
+```text
+BR2_ROOTFS_OVERLAY="board/acme/rootfs-overlay"
+```
+
+그러면 빌드할 때마다 이 파일이 `output/target/`에 복사됩니다. 기본 `etc/profile`은 `profile.d/`의 `.sh` 파일을 모두 읽으므로, 원래 파일을 바꾸지 않아도 됩니다([Ch 7](/blog/embedded/buildroot/chapter07-board-customize)).
+
+### 나머지 디렉터리
+
+| 디렉터리 | 열어 볼 때 |
 |---|---|
-| `genimage.cfg` | SD 카드 이미지 레이아웃 (FAT boot 파티션 16M + ext4 rootfs 파티션 512M) |
-| `post-build.sh` | rootfs 조립 직후 실행. 이 보드는 `uEnv.txt`와 `extlinux.conf`를 `BINARIES_DIR`로 복사 |
-| `uEnv.txt`, `extlinux.conf` | U-Boot이 읽는 부팅 설정 |
-| `patches/` | `BR2_GLOBAL_PATCH_DIR`이 가리키는 패치·hash 디렉터리 |
-| `readme.txt` | 보드 설명과 빌드 방법 |
+| `fs/` | 이미지 형식(ext2, squashfs 등 16종)의 옵션과 만드는 명령. 고르는 법은 [Ch 8](/blog/embedded/buildroot/chapter08-filesystems) |
+| `linux/` | 커널을 받고 빌드하는 규칙. 커널은 `package/`에 없음 |
+| `boot/` | U-Boot, GRUB2, TF-A 등 부트로더 21종 |
+| `toolchain/` | 컴파일러를 직접 만들지, 받아 쓸지 정하는 규칙 |
+| `arch/` | CPU 종류와 ABI 옵션 |
+| `system/` | rootfs의 기본 디렉터리, 권한 표 |
+| `support/` | menuconfig, `genimage.sh` 등 빌드가 부르는 도구 |
+| `utils/` | `check-package`, `docker-run` 등 사람이 직접 부르는 도구 |
+| `docs/` | 매뉴얼의 원본 |
 
-`board/`의 파일들은 `configs/<board>_defconfig`의 값으로 참조됩니다. 세 보드의 실제 참조를 defconfig에서 뽑았습니다.
+실제 제품에서는 이 트리에 직접 쓰지 않는 편이 낫습니다. Buildroot를 올릴 때 충돌하기 때문입니다. 같은 모양의 `configs/`, `board/`, `package/`를 트리 밖에 두는 방법이 `BR2_EXTERNAL`입니다([Ch 6](/blog/embedded/buildroot/chapter06-br2-external)).
 
-| 보드 디렉터리 | defconfig가 참조하는 줄 |
-|---|---|
-| `board/qemu/aarch64-virt/` | `BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="board/qemu/aarch64-virt/linux.config"` |
-| `board/beagleboard/beaglebone/` | `BR2_ROOTFS_POST_BUILD_SCRIPT="board/beagleboard/beaglebone/post-build.sh"`, `BR2_ROOTFS_POST_SCRIPT_ARGS="-c board/beagleboard/beaglebone/genimage.cfg"` |
-| `board/raspberrypi4-64/` | `BR2_ROOTFS_POST_IMAGE_SCRIPT="board/raspberrypi4-64/post-image.sh"` |
+## output/ — 빌드가 만드는 곳
 
-QEMU 디렉터리에는 `linux.config`와 `readme.txt` 두 파일만 있습니다. post-image 스크립트는 여러 QEMU 보드가 공유하는 `board/qemu/post-image.sh`를 씁니다. Ch 7에서 `BR2_ROOTFS_OVERLAY`, post-build, post-image hook을 상세히 다룹니다.
+위의 QEMU 빌드가 만든 `output/`은 약 14 GB였습니다.
 
-## configs/ — defconfig 카탈로그
+| 경로 | 크기 | 들어 있는 것 |
+|---|---:|---|
+| `build/` | 13 GB | 패키지마다 푼 소스와 컴파일 결과. 단계 기록 파일 |
+| `host/` | 1.1 GB | PC에서 실행할 도구와 cross toolchain |
+| `target/` | 4.4 MB | 보드에 들어갈 파일을 모으는 곳 |
+| `images/` | 21 MB | `Image`, `rootfs.ext2` 등 보드에 넣을 결과 |
+| `staging/` | — | `host/` 안의 sysroot를 가리키는 링크 |
 
-`configs/`는 *그대로 시작점이 되는* defconfig 모음입니다. 한 파일이 한 보드(또는 한 시나리오)입니다.
+`staging/`과 `target/`은 이름만으로 구별하기 어렵습니다. `staging/`은 다른 패키지를 컴파일할 때 쓸 헤더와 라이브러리이고, `target/`은 보드에서 실행할 때 필요한 파일입니다. 헤더는 보드에 필요 없으므로 `target/`에는 없습니다.
 
-```text
-$ ls configs/ | wc -l
-308
-$ ls configs/qemu_* | wc -l
-46
-$ ls configs/beagle*
-configs/beaglebone_defconfig
-configs/beaglebone_qt5_defconfig
-configs/beagleboneai_defconfig
-configs/beagleboneai64_defconfig
-configs/beagleplay_defconfig
-configs/beaglev_fire_defconfig
-configs/beagley_ai_defconfig
-```
+**`target/`을 그대로 보드에 복사하면 안 됩니다.** 일반 사용자로 빌드하므로 파일 소유자가 root가 아니고 장치 파일도 없습니다. 이미지를 만들 때 복사본에 소유자와 권한을 입힙니다. 보드에는 `images/`의 파일을 씁니다. `target/` 안의 `THIS_IS_NOT_YOUR_ROOT_FILESYSTEM`이 이 실수를 막으려고 둔 파일입니다.
 
-QEMU용만 46개입니다. `qemu_aarch64_virt_defconfig` 외에도 `qemu_riscv64_virt_defconfig`, `qemu_x86_64_defconfig`, `qemu_mips32r2_malta_defconfig`처럼 아키텍처마다 하나 이상 있어, 실 보드 없이 아키텍처별 빌드를 검증할 수 있습니다.
+### target/만 지우면 복구되지 않습니다
 
-defconfig는 *기본값과 다른 옵션만* 담은 압축 형태이며, `make <name>_defconfig`로 `.config`에 풀어 넣습니다. `qemu_aarch64_virt_defconfig`는 18줄이고, 펼친 `.config`는 5,149줄입니다(Ch 3).
+`output/target/`에 시험한 흔적이 쌓였으니 이 폴더만 지우고 `make`를 하면 깨끗해질 것 같습니다. 실제로는 그렇지 않습니다. Buildroot는 패키지의 각 단계를 마치면 `output/build/<패키지>/`에 `.stamp_target_installed` 같은 빈 파일을 남깁니다. 다음 `make`는 **설치된 파일이 아니라 이 기록만 보고** 단계를 건너뜁니다.
+
+모든 패키지의 기록이 있는 상태에서 `target/`을 지우고, `make`가 실행하려는 단계를 `make -n`으로 뽑았습니다.
 
 ```text
-$ make qemu_aarch64_virt_defconfig
-...
-#
-# configuration written to /home/br/buildroot/.config
-#
+>>>   Finalizing host directory
+>>>   Finalizing target directory
+>>>   Sanitizing RPATH in target tree
+>>>   Sanity check in overlays
+>>>   Generating root filesystems common tables
+>>>   Generating filesystem image rootfs.ext2
+>>>   Executing post-image script board/qemu/post-image.sh
 ```
 
-defconfig는 git에 커밋되는 가장 중요한 산출물 중 하나이며, Ch 3 후반에 `make savedefconfig`로 *내 defconfig*를 만드는 흐름을 설명합니다.
-
-## fs/ — 파일시스템 이미지 생성기
-
-`fs/`는 rootfs를 *어떤 형식*으로 패키징할지에 관한 코드입니다.
+`busybox … Installing to target` 같은 줄이 하나도 없습니다. `target/`이 멀쩡할 때와 똑같은 목록입니다. `make -n`은 할 일을 적기만 하므로 끝까지 나오지만, 실제로 실행하면 둘째 줄 `Finalizing target directory`에서 멈춥니다. 고치려는 파일이 없기 때문입니다.
 
 ```text
-$ ls fs/
-btrfs      cloop      common.mk  Config.in  cpio       cramfs
-erofs      ext2       f2fs       initramfs  iso9660    jffs2
-oci        squashfs   tar        ubi        ubifs      yaffs2
+sed: can't read .../target/etc/inittab: No such file or directory
+make: *** [Makefile:759: target-finalize] Error 2
 ```
 
-서브디렉터리는 16개이고, 대부분 `Config.in`과 `<fs>.mk` 두 파일입니다(`cpio/`·`iso9660/`·`ubi/`에는 `dracut.conf`·`grub.cfg`·`ubinize.cfg` 같은 보조 파일이 더 있습니다).
+두 결과는 빌드한 트리 대신 기록 파일만 만들어 놓고 얻었습니다. 지운 파일을 다시 설치하는 단계가 없으므로, 이때는 `make clean all`로 처음부터 빌드합니다.
 
-```text
-$ ls fs/ext2 fs/squashfs
-fs/ext2:
-Config.in  ext2.mk
+반대로 `output/build/busybox-1.37.0/`을 지우면 기록도 함께 없어지므로, busybox만 다운로드 확인부터 다시 합니다. `make busybox-dirclean`이 하는 일입니다.
 
-fs/squashfs:
-Config.in  squashfs.mk
-```
+`host/`도 같습니다. 도구를 설치했다는 기록이 `output/build/`에 남아 있어, 폴더만 지우면 `make`가 다시 설치하지 않습니다.
 
-`Config.in`이 `BR2_TARGET_ROOTFS_EXT2` 같은 옵션을, `.mk`가 이미지 생성 명령을 정의합니다. 예를 들어 `fs/ext2/ext2.mk` 31행은 `$(HOST_DIR)/sbin/mkfs.ext$(BR2_TARGET_ROOTFS_EXT2_GEN)`을 부릅니다. 입력은 `target/` 디렉터리를 fakeroot 안에서 복사한 트리이고, 출력은 `output/images/rootfs.<format>` 파일입니다.
+### 무엇을 지워도 되나
 
-| 포맷 | 용도 | 쓰기 가능 |
+![output의 네 디렉터리와 지운 뒤의 결과. build를 지우면 모든 패키지를 다시 빌드하고, host와 target은 make로 복구되지 않으며, images는 rootfs만 다시 생긴다](/images/blog/buildroot/diagrams/chapter02-output-layout.svg)
+
+| 하려는 일 | 명령 | 치르는 값 |
 |---|---|---|
-| `ext2` (ext2/3/4 변형 선택) | SD/eMMC rootfs | O |
-| `squashfs` | 압축, 읽기 전용 | X |
-| `erofs` | 압축, 읽기 전용 | X |
-| `cpio` | initramfs 재료 | RAM 위에서만 |
-| `tar` | 다른 도구의 입력 | 해당 없음 |
-| `ubifs`·`ubi` | NAND flash | O |
-| `jffs2` | NOR/NAND flash | O |
+| 패키지 하나를 처음부터 | `make <pkg>-dirclean` 뒤 `make` | 그 패키지의 빌드 시간 |
+| 지운 `images/`의 커널을 되살리기 | `make linux-reinstall` 뒤 `make` | 짧음. rootfs는 `make`만으로 생김. 부트로더를 쓰는 보드는 `make uboot-reinstall`도 함께 |
+| `output/`을 비워 14 GB 확보 | `make clean` | 다음에 전체 빌드. `.config`와 `dl/`은 남음 |
+| 설정까지 처음으로 | `make distclean` | 전체 빌드. **`.config`와 트리 안의 `dl/`도 지워짐** |
 
-여러 포맷을 *동시에* 켜면 같은 rootfs가 여러 형식으로 출력됩니다. Ch 8에서 실제 크기를 비교합니다.
+> ⚠️ `make distclean`은 저장하지 않은 menuconfig 변경도 지웁니다. 먼저 `make savedefconfig`로 defconfig에 옮깁니다.
 
-## output/ — 모든 산물의 종착지
+`make clean`도 `output/build/`에서 직접 고친 소스를 지웁니다. 남겨야 할 수정은 `package/<pkg>/`의 패치 파일로 만듭니다. ccache를 켰다면 그 저장소는 기본으로 `~/.buildroot-ccache`에 있어서 두 명령 모두 건드리지 않습니다.
 
-`output/`은 빌드 산물이 들어가는 곳입니다. Buildroot 저장소의 `.gitignore` 첫 줄이 `/output*`이라, 본체 트리 안에서 빌드하면 git에 잡히지 않습니다. `qemu_aarch64_virt_defconfig` 빌드 직후 구조와 크기는 다음과 같습니다.
+## dl/ — 받아 두는 곳
 
-```text
-$ ls output/
-build  host  images  staging  target
-$ du -sh output/build output/host output/images output/target
-13G	output/build
-1.1G	output/host
-21M	output/images
-4.4M	output/target
-$ ls -la output/staging
-lrwxrwxrwx 1 br br 66 Nov 16 07:13 output/staging -> /home/br/buildroot/output/host/aarch64-buildroot-linux-gnu/sysroot
-```
-
-| 경로 | 역할 |
-|---|---|
-| `build/` | 패키지별 빌드 디렉터리 (`busybox-1.37.0/`, `linux-6.18.7/` 등 70개)와 `build-time.log` |
-| `host/` | host용 도구와 cross toolchain. `host/bin/`에 실행 파일 227개 |
-| `host/bin/aarch64-buildroot-linux-gnu-*` | cross compiler·binutils |
-| `staging/` | `host/<tuple>/sysroot`를 가리키는 symlink |
-| `target/` | rootfs를 *조립 중*인 트리 |
-| `images/` | 최종 산출물 (`Image`, `rootfs.ext2`, `start-qemu.sh`) |
-| `per-package/` | `BR2_PER_PACKAGE_DIRECTORIES`를 켰을 때만 생김 |
-
-`staging/`이 symlink인 이유는 매뉴얼 "Buildroot quick start"에 있습니다. "`staging/` is a symlink to the target toolchain sysroot inside `host/`, which exists for backwards compatibility." 같은 절은 `target/`에 대해 *직접 쓰지 말라*고 경고합니다. `/dev` 노드가 없고 권한도 맞지 않기 때문이며("it doesn't have the correct permissions (e.g. setuid for the busybox binary)"), 실제 `target/` 최상위에는 `THIS_IS_NOT_YOUR_ROOT_FILESYSTEM`이라는 파일이 들어 있습니다.
-
-가장 자주 보는 두 곳은 다음입니다.
-
-- **`output/build/<pkg>-<version>/`** — 해당 패키지의 압축 풀린 소스. 빌드 실패 디버깅 시 들어갑니다.
-- **`output/images/`** — flash하거나 QEMU에 넘길 최종 산출물.
-
-네 디렉터리의 역할을 한 장으로 정리하면 다음과 같습니다.
-
-![output 디렉터리 4구역](/images/blog/buildroot/diagrams/chapter02-output-layout.svg)
-
-`make clean`과 `make distclean`이 지우는 범위는 최상위 `Makefile` 1140~1151행에 있습니다.
-
-```makefile
-clean:
-	rm -rf $(BASE_TARGET_DIR) $(BINARIES_DIR) $(HOST_DIR) $(HOST_DIR_SYMLINK) \
-		$(BUILD_DIR) $(BASE_DIR)/staging \
-		$(LEGAL_INFO_DIR) $(GRAPHS_DIR) $(PER_PACKAGE_DIR) $(O)/pkg-stats.*
-
-.PHONY: distclean
-distclean: clean
-ifeq ($(O),$(CURDIR)/output)
-	rm -rf $(O)
-endif
-	rm -rf $(TOPDIR)/dl $(BR2_CONFIG) $(CONFIG_DIR)/.config.old $(CONFIG_DIR)/..config.tmp \
-		$(CONFIG_DIR)/.auto.deps $(BASE_DIR)/.br2-external.*
-```
-
-`distclean`은 설정 파일뿐 아니라 **트리 안의 `dl/`까지 지웁니다**(`rm -rf $(TOPDIR)/dl`). `BR2_DL_DIR`을 트리 밖으로 빼 두지 않았다면 `distclean` 한 번에 1.2 GB 다운로드를 다시 해야 합니다. ccache 디렉터리는 기본값이 `$(HOME)/.buildroot-ccache`라 둘 다 건드리지 않습니다.
-
-## dl/ — 다운로드 캐시
-
-`dl/`은 *다운로드받은 source*의 캐시입니다. 패키지마다 하위 디렉터리를 가집니다.
+받은 소스가 패키지마다 하나의 폴더에 쌓입니다.
 
 ```text
 $ ls dl/busybox dl/linux
@@ -285,83 +188,57 @@ busybox-1.37.0.tar.bz2
 
 dl/linux:
 linux-6.18.7.tar.xz
-$ du -sh dl
-1.2G	dl
 ```
 
-QEMU defconfig 하나로 47개 디렉터리, 1.2 GB가 쌓였습니다. 그중 631 MB가 `dl/glibc`입니다. 이 릴리스의 glibc는 git 커밋으로 지정돼 있어 저장소째 받기 때문입니다.
-
-매뉴얼 "Location of downloaded packages" 절은 여러 트리가 `dl/`을 공유하는 방법으로 환경 변수를 권합니다. 이 변수는 `.config`의 값을 덮어씁니다("Unlike most options in the .config file, this value is overridden by the `BR2_DL_DIR` environment variable").
+QEMU 빌드 하나에 1.2 GB였고, 그중 631 MB가 저장소째 받는 glibc였습니다. 지워도 다시 받을 수 있지만, 인터넷의 원본이 사라졌다면 다시 받지 못할 수 있습니다. 그래서 `dl/`은 트리 밖에 두는 편이 안전합니다. 환경 변수 `BR2_DL_DIR`은 `.config`의 값보다 먼저 적용되고, 여러 트리가 함께 쓸 수 있습니다.
 
 ```bash
-export BR2_DL_DIR=/mnt/shared/buildroot-dl
+export BR2_DL_DIR=$HOME/buildroot-dl
 ```
 
-회사 망 안쪽에서 외부 인터넷 접근이 제한된다면 `BR2_PRIMARY_SITE`로 *사내 미러*를 먼저 시도하게 할 수 있습니다.
+회사 안에서 인터넷 접근이 막혀 있으면 내부 서버를 먼저 찾게 합니다. 둘째 줄을 켜면 다른 곳은 시도하지 않으므로, 내부 서버에 없는 소스는 바로 실패합니다.
 
 ```text
 BR2_PRIMARY_SITE="https://mirror.corp.example.com/buildroot"
 BR2_PRIMARY_SITE_ONLY=y
 ```
 
-`Config.in`의 help에 따르면 `BR2_PRIMARY_SITE`는 wget이 아는 URI, `file://` 절대 경로, `scp://`를 받습니다. `BR2_PRIMARY_SITE_ONLY`를 켜면 다른 위치는 시도하지 않고, help는 그 용도를 "ensure that the project can be built even if the upstream tarball locations disappear"라고 적습니다.
+## 문제가 생기면 어디를 보나
 
-## 보조 디렉터리들
+빌드가 흐르는 순서대로, 결과가 처음으로 어긋난 곳을 찾습니다.
 
-핵심 6개 외에도 몇 군데는 알아두면 좋습니다.
+| 증상 | 볼 곳 |
+|---|---|
+| 켠 옵션이 적용되지 않음 | `.config`에 그 줄이 있는지. 없으면 조건이 안 맞아 빠진 것(Ch 3) |
+| 다운로드나 hash 오류 | `dl/<pkg>/`의 파일과 `package/<pkg>/<pkg>.hash` |
+| 컴파일 오류 | `output/build/<pkg>-<version>/`. autotools 패키지는 `config.log`도 |
+| 파일이 이미지에 없음 | 먼저 `output/target/`에 있는지 확인 |
+| `target/`에는 있고 이미지에는 없음 | `<pkg>-rebuild`만 하고 `make`를 하지 않았는지 |
+| `Maybe you need to increase the filesystem size` | rootfs가 커짐. `BR2_TARGET_ROOTFS_EXT2_SIZE` |
+| 뺀 패키지의 파일이 남음 | Buildroot는 뺀 패키지의 파일을 지우지 않음. `make clean all` |
 
-- **`linux/`** — 커널 빌드 인프라(`linux.mk`)와 RTAI·Xenomai 확장(`linux-ext-*.mk`). 커널은 `package/`가 아니라 여기에 따로 있습니다.
-- **`boot/`** — U-Boot, Barebox, GRUB2, syslinux, edk2, OpenSBI, ARM Trusted Firmware, OP-TEE OS 등 21개 디렉터리. 각자 `Config.in`과 `.mk`를 가집니다.
-- **`toolchain/`** — toolchain을 직접 빌드할지(`toolchain-buildroot/`), 외부 toolchain을 가져올지(`toolchain-external/`)를 결정하는 코드.
-- **`arch/`** — `Config.in.<arch>` 파일들. 각 architecture별 CPU 변형, ABI 옵션.
-- **`system/`** — `skeleton/`(rootfs의 `dev`·`etc`·`usr` 등 기본 디렉터리), `device_table.txt`, `system.mk`.
-- **`support/`** — 호스트 측 도구. `support/kconfig/`에 menuconfig 소스와 `merge_config.sh`, `support/scripts/`에 `genimage.sh`·`br2-external` 같은 스크립트가 있습니다.
-- **`utils/`** — `check-package`, `scancpan`, `scanpypi`, `genrandconfig`, `generate-cyclonedx`, `docker-run` 같은 도구.
+`target/`의 파일을 어느 패키지가 설치했는지 모르면 설치 목록에서 찾습니다. 목록은 `패키지,./경로` 형식입니다.
 
-## 한 번에 보는 빌드 흐름 — 어디서 어디로
+```bash
+grep 'etc/init.d/S50crond' output/build/packages-file-list.txt
+```
 
-위 디렉터리 사이를 데이터가 흐르는 순서는 다음과 같습니다.
-
-1. `configs/<board>_defconfig` → `make <board>_defconfig` → `.config`
-2. `.config`가 고른 패키지마다 `dl/<pkg>/`에 소스가 없으면 다운로드하고 hash를 검증
-3. `output/build/<pkg>-<ver>/`에 압축 해제 + 패치 적용 → configure·build
-4. 라이브러리는 `staging/`(= `host/<tuple>/sysroot`)에, 실행 파일은 `output/target/`에 설치
-5. `fs/<format>/`의 명령이 fakeroot 안에서 `target/` 복사본으로 `output/images/rootfs.<format>` 생성
-6. 커널 `Image`(`linux/`), 부트로더(`boot/`), post-image 스크립트(`board/`)의 산출물이 `output/images/`에 모임
-
-같은 흐름을 그림으로 보면 다음과 같습니다.
-
-![Buildroot 빌드 데이터 흐름](/images/blog/buildroot/diagrams/chapter02-build-flow.svg)
-
-이 흐름이 머릿속에 들어가면 빌드가 어디서 실패해도 *어느 디렉터리를 봐야 하는지* 짚을 수 있습니다. 다운로드 실패는 `dl/`, 컴파일 실패는 `output/build/<pkg>/`, 이미지 크기 초과는 `fs/`의 옵션입니다.
-
-## 자주 하는 실수
-
-- **`output/`을 별도 저장소에 커밋합니다.** 본체 트리의 `.gitignore`는 `/output*`과 `/dl`을 이미 제외하지만, 외부 트리(Ch 6)를 따로 관리하면서 `O=`로 그 안에 output을 두면 직접 제외해야 합니다. 위 빌드의 `output/`은 14 GB였습니다.
-- **`buildroot/` 본체에 직접 패치를 쌓습니다.** 업그레이드 때 충돌이 납니다. 자신의 패키지·보드는 `BR2_EXTERNAL` 트리에 따로 두는 것이 공식 방법입니다. Ch 6에서 다룹니다.
-- **`dl/`을 트리 안에 둔 채 `distclean`을 습관처럼 칩니다.** 위 `Makefile`대로 `dl/`이 같이 지워집니다. `BR2_DL_DIR`을 트리 밖으로 뺍니다.
-- **`output/build/<pkg>/`를 손으로 수정합니다.** `make <pkg>-dirclean`이나 `make clean`이 디렉터리를 지우고 다시 풉니다. 변경은 `package/<pkg>/NNNN-*.patch`나 `BR2_GLOBAL_PATCH_DIR`의 패치로 남겨야 영구적입니다.
+아무것도 나오지 않으면 패키지가 아니라 overlay나 post-build 스크립트가 넣은 파일일 수 있습니다. `make O=...`로 출력 폴더를 따로 정했다면 이 장의 `output/`을 그 폴더로 바꿔 읽습니다. `.config`도 그 안에 있습니다.
 
 ## 정리
 
-- Buildroot의 핵심은 6개 디렉터리, `package/`·`board/`·`configs/`·`fs/`·`output/`·`dl/`입니다.
-- 2026.02.3의 `package/`는 2,941개 디렉터리, `configs/`는 308개 defconfig(QEMU용 46개), `fs/`는 16개 포맷입니다.
-- `board/`는 defconfig가 참조하는 보드별 자산입니다. BeagleBone은 `board/beagleboard/beaglebone/`에 있습니다.
-- `output/`은 QEMU 빌드에서 14 GB였고 그중 13 GB가 `build/`입니다. `staging/`은 sysroot를 가리키는 symlink입니다.
-- `output/target/`은 권한과 `/dev`가 맞지 않으니 직접 쓰지 않고, `output/images/`의 이미지를 씁니다.
-- `make distclean`은 트리 안의 `dl/`까지 지웁니다. `BR2_DL_DIR`을 밖으로 빼거나 환경 변수로 공유합니다.
-- 본체 디렉터리에 직접 수정·패치를 쌓지 말고, 변경은 패치 파일 또는 `BR2_EXTERNAL`로 분리합니다.
+- 고치기 전에 "이 파일은 누가 만들었나"를 묻습니다. `output/`에 있다면 빌드가 만든 것이므로, 그 파일을 만든 `board/`, `package/`, defconfig를 고칩니다.
+- `output/target/`을 고치는 것은 잠깐 시험할 때만 씁니다. 되는 것을 확인하면 overlay로 옮깁니다.
+- `output/`의 일부만 지우면 단계 기록과 실제 파일이 어긋납니다. 패키지 하나는 `dirclean`, 전체는 `make clean`을 씁니다.
+- `distclean`은 `.config`와 트리 안의 `dl/`까지 지웁니다.
 
 ## 다음 장 예고
 
-다음 편은 **Ch 3: Kconfig 설정 — menuconfig와 defconfig**. `make menuconfig`의 최상위 메뉴 10개를 한 번에 둘러봅니다.
-
+[Ch 3](/blog/embedded/buildroot/chapter03-kconfig)에서는 흐름의 맨 위에 있는 defconfig와 `.config`를 다룹니다. menuconfig에서 고른 것이 어떻게 저장되고, 어떤 줄이 말없이 빠지는지 봅니다.
 
 ## 관련 항목
 
-- [Ch 1: Buildroot가 푸는 문제 — Yocto와의 비교](/blog/embedded/buildroot/chapter01-problem)
-- [Ch 3: Kconfig 설정 — menuconfig와 defconfig](/blog/embedded/buildroot/chapter03-kconfig)
-- [Ch 5: 패키지 시스템 — .mk와 Config.in](/blog/embedded/buildroot/chapter05-package-system)
-- [Ch 6: 외부 트리 — BR2_EXTERNAL](/blog/embedded/buildroot/chapter06-br2-external)
-- [Ch 7: 보드 customize — overlay, post-build, post-image](/blog/embedded/buildroot/chapter07-board-customize)
-- [Buildroot Manual — "Buildroot quick start" 절 (output 디렉터리 설명)](https://buildroot.org/downloads/manual/manual.html)
+- [Ch 4: 첫 빌드](/blog/embedded/buildroot/chapter04-first-build) — 단계 기록 파일의 종류와, `rebuild`·`reconfigure`가 어디부터 다시 하는지
+- [Ch 5: 패키지 시스템](/blog/embedded/buildroot/chapter05-package-system) — 고친 것이 반영되지 않을 때와 이미지에 파일이 없을 때 좁히는 순서
+- [Ch 14: 빌드 캐시](/blog/embedded/buildroot/chapter14-build-caching) — `dl/`과 ccache를 여러 빌드가 함께 쓰는 법
+- [Buildroot 매뉴얼: full rebuild가 필요한 때](https://buildroot.org/downloads/manual/manual.html#full-rebuild) — 어떤 변경에 `make clean all`이 필요한지

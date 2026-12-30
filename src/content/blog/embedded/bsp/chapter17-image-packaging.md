@@ -432,7 +432,7 @@ size = 0x1000
 FAIL  no overlap: U-Boot environment ends at 0x401000, boot-a starts at 0x400000
 ```
 
-`flash.bin` 자리에 [Ch 6](/blog/embedded/bsp/chapter06-u-boot-porting)의 파일과 크기가 같은 임의 데이터를 넣어 배치만 확인한 결과입니다. `boot-a`를 8 MB로 옮기면 통과합니다. 이 보드에서는 기본 GPT가 겹치지 않으므로 `gpt-location`도 필요 없습니다.
+`flash.bin` 자리에 임의 데이터를 넣어 배치만 확인한 결과입니다. `boot-a`를 8 MB로 옮기면 통과합니다. 이 보드에서는 기본 GPT가 겹치지 않으므로 `gpt-location`도 필요 없습니다.
 
 ## 카드에 굽고 다시 읽습니다
 

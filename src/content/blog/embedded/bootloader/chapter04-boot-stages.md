@@ -192,7 +192,7 @@ RISC-V의 privilege mode와 Arm의 Exception level은 다른 개념입니다. SB
 
 ## 관련 항목
 
-- [Ch 1: 부트로더가 푸는 문제](/blog/embedded/bootloader/chapter01-boot-problem)
+- [Ch 1: ROM부터 init까지](/blog/embedded/bootloader/chapter01-boot-problem)
 - [Ch 2: U-Boot의 위치](/blog/embedded/bootloader/chapter02-u-boot-position)
 - [Ch 5: Falcon Mode](/blog/embedded/bootloader/chapter05-falcon-mode)
 - [Ch 8: board_init_f vs board_init_r](/blog/embedded/bootloader/chapter08-board-init)

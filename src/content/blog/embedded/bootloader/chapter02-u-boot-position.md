@@ -186,7 +186,7 @@ U-Boot v2024.04 `doc/board/emulation/qemu-riscv.rst`는 U-Boot SPL과 함께 쓰
 
 ## 관련 항목
 
-- [Ch 1: 부트로더가 푸는 문제](/blog/embedded/bootloader/chapter01-boot-problem)
+- [Ch 1: ROM부터 init까지](/blog/embedded/bootloader/chapter01-boot-problem)
 - [Ch 3: 빌드 시스템](/blog/embedded/bootloader/chapter03-build-system)
 - [Ch 4: 부트 단계](/blog/embedded/bootloader/chapter04-boot-stages)
 - [Ch 18: EFI in U-Boot](/blog/embedded/bootloader/chapter18-efi-in-uboot)

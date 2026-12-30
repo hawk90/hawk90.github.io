@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\input{../../_design.tex}
+
+\begin{document}
+% x: 0.25 cm per try, y: 0.02 cm per count
+\begin{tikzpicture}[blog,
+  lab/.style={font=\sffamily\small, text=inkc},
+  lim/.style={draw=inkc, dashed, line width=0.5pt}
+]
+\draw[-{Stealth}, draw=inkc, line width=0.8pt] (0,0) -- (11.2,0) node[lab, anchor=west] {보낸 횟수};
+\draw[-{Stealth}, draw=inkc, line width=0.8pt] (0,0) -- (0,6.0) node[lab, anchor=south] {TEC};
+\foreach \x in {16,32} {\draw[draw=inkc] (0.25*\x,0.08) -- (0.25*\x,-0.08) node[lab, anchor=north] {\x};}
+\draw[lim] (0,2.56) -- (11,2.56);
+\draw[lim] (0,5.12) -- (11,5.12);
+\node[lab, anchor=east] at (-0.1,2.56) {128};
+\node[lab, anchor=east] at (-0.1,5.12) {256};
+\node[lab, anchor=south east] at (11,5.17) {bus-off: 더 보내지 못함};
+\draw[draw=impbord, line width=1.6pt] (0,0) -- (8,5.12);
+\fill[fill=impbord] (8,5.12) circle (0.09);
+\draw[draw=clibord, line width=2.4pt] (0,0) -- (4,2.56) -- (11,2.56);
+\node[lab, anchor=south west] at (7.0,2.62) {듣는 노드가 없음 (LEC 3)};
+\node[lab, anchor=south east, align=right] at (5.3,3.7) {TX 쪽이 끊김\\[2pt](LEC 5)};
+\end{tikzpicture}
+\end{document}

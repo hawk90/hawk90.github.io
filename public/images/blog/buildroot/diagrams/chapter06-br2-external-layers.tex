@@ -7,44 +7,33 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog,
-  layer/.style={rectangle, rounded corners=4pt, draw=nodebord, line width=0.4pt,
-                minimum width=130mm, minimum height=22mm, align=left, inner sep=8pt,
-                text width=124mm},
-  base/.style={layer, draw=absbord, fill=absfill},
-  company/.style={layer, draw=impbord, fill=impfill},
-  product/.style={layer, draw=hibord, fill=hifill},
-  title/.style={font=\sffamily\bfseries\small, text=inkc, anchor=north west, inner sep=0pt},
-  detail/.style={font=\sffamily\footnotesize, text=mutec, anchor=north west, inner sep=0pt},
-  side/.style={font=\sffamily\scriptsize, text=mutec, anchor=west, align=left}
+  tree/.style={cls, minimum width=54mm, minimum height=15mm, inner sep=4pt},
+  res/.style={cls, minimum width=58mm, minimum height=15mm, inner sep=4pt},
+  lab/.style={font=\sffamily\small, text=mutec, align=center}
 ]
+\node[lab] at (0, 1.5)   {git으로 관리하는 폴더};
+\node[lab] at (8.6, 1.5) {한 번의 빌드에서 합쳐지는 것};
 
-\node[base]    (br)  at (0, 6.6) {};
-\node[title]   at ([shift={(4mm, -3mm)}]br.north west) {Buildroot 본체 \texttt{buildroot/}};
-\node[detail]  at ([shift={(4mm, -9mm)}]br.north west)
-  {\texttt{package/} (2,000+),\, \texttt{board/},\, \texttt{configs/},\, \texttt{fs/},\, \texttt{linux/},\, \texttt{boot/}};
-\node[detail]  at ([shift={(4mm, -15mm)}]br.north west)
-  {read-only. \,LTS 업그레이드는 \texttt{git pull --rebase}};
+\node[tree, draw=absbord, fill=absfill] (br) at (0, 0)
+  {\texttt{buildroot/}\\[2pt]\footnotesize 받은 그대로 둔다};
+\node[tree, draw=impbord, fill=impfill] (acme) at (0, -2.4)
+  {\texttt{br2-acme/}\\[2pt]\footnotesize 회사 공통 패키지와 보드};
+\node[tree, draw=hibord, fill=hifill] (px) at (0, -4.8)
+  {\texttt{br2-project-x/}\\[2pt]\footnotesize 제품 하나에만 쓰는 것};
 
-\node[company] (acme) at (0, 3.6) {};
-\node[title]   at ([shift={(4mm, -3mm)}]acme.north west) {회사 트리 \texttt{br2-acme/} (BR2\_EXTERNAL\_ACME\_PATH)};
-\node[detail]  at ([shift={(4mm, -9mm)}]acme.north west)
-  {\texttt{external.desc},\, \texttt{external.mk},\, \texttt{Config.in},\, \texttt{package/acme-firmware/},\, \texttt{board/acme/}};
-\node[detail]  at ([shift={(4mm, -15mm)}]acme.north west)
-  {회사 공통 패키지 + defconfig. \,base 위에 add-on};
+\node[res] (pkg) at (8.6, 0)
+  {패키지\\[2pt]\footnotesize 이름이 같으면 오류로 멈춘다};
+\node[res] (def) at (8.6, -2.4)
+  {\texttt{configs/}의 defconfig\\[2pt]\footnotesize 이름이 같으면 뒤 트리의 것을 쓴다};
+\node[res] (pth) at (8.6, -4.8)
+  {외부 트리의 이름과 경로\\[2pt]\footnotesize 이름이 같으면 오류로 멈춘다};
 
-\node[product] (px) at (0, 0.6) {};
-\node[title]   at ([shift={(4mm, -3mm)}]px.north west) {제품 트리 \texttt{br2-product-x/} (BR2\_EXTERNAL\_PROJECT\_X\_PATH)};
-\node[detail]  at ([shift={(4mm, -9mm)}]px.north west)
-  {\texttt{configs/product\_x\_defconfig},\, \texttt{board/acme/product-x/} overlay};
-\node[detail]  at ([shift={(4mm, -15mm)}]px.north west)
-  {제품별 변형. \,같은 옵션은 \textbf{뒤에 오는 트리가 override}};
-
-\node[font=\sffamily\bfseries\footnotesize, text=mutec, anchor=west] at (14, 6.6)  {base};
-\node[font=\sffamily\bfseries\footnotesize, text=mutec, anchor=west] at (14, 3.6)  {layer 1};
-\node[font=\sffamily\bfseries\footnotesize, text=mutec, anchor=west] at (14, 0.6)  {layer 2};
-
-\node[font=\sffamily\footnotesize\ttfamily, text=inkc, anchor=west] at (-0.4, -1.4)
-  {make BR2\_EXTERNAL=\textasciitilde/work/br2-acme:\textasciitilde/work/br2-product-x ...};
-
+\coordinate (bus) at (4.2, -2.4);
+\draw[line width=0.6pt] (br.east) -| (bus);
+\draw[line width=0.6pt] (px.east) -| (bus);
+\draw[line width=0.6pt] (acme.east) -- (bus);
+\draw[flow] (bus) |- (pkg.west);
+\draw[flow] (bus) -- (def.west);
+\draw[flow] (bus) |- (pth.west);
 \end{tikzpicture}
 \end{document}

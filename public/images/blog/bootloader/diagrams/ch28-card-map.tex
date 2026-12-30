@@ -1,0 +1,50 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  seg/.style={line width=0.5pt, minimum height=1.0cm, inner sep=0pt, align=center, anchor=west},
+  off/.style={font=\sffamily\scriptsize, text=mutec, anchor=north},
+  row/.style={font=\sffamily\small\bfseries, anchor=west},
+  bad/.style={font=\sffamily\footnotesize, text=focusc, anchor=west}]
+\node[row] at (0,0.95) {올바른 배치};
+\draw[draw=neutbord, fill=white] (0,-0.5) rectangle (15,0.5);
+\node[seg, draw=absbord, fill=absfill, minimum width=1.8cm] at (0,0) {GPT};
+\node[seg, draw=clibord, fill=clifill, minimum width=4.0cm] at (2.6,0) {\texttt{flash.bin}};
+\node[off] at (1.8,-0.55) {\texttt{0x4400}};
+\node[off] at (2.9,-0.55) {\texttt{0x8400}};
+\node[off] at (6.4,-0.55) {\texttt{0x1114b0}};
+\node[seg, draw=hibord, fill=hifill, minimum width=1.5cm] at (8.4,0) {환경 변수};
+\node[off] at (8.6,-0.55) {\texttt{0x400000}};
+\node[off] at (10.1,-0.55) {\texttt{0x401000}};
+\node[seg, draw=impbord, fill=impfill, minimum width=3.4cm] at (11.6,0) {파티션 1};
+\node[off] at (11.7,-0.55) {\texttt{0x800000}};
+\node[row] at (0,-1.95) {파티션이 4 MB에서 시작};
+\draw[draw=neutbord, fill=white] (0,-3.4) rectangle (15,-2.4);
+\node[seg, draw=absbord, fill=absfill, minimum width=1.8cm] at (0,-2.9) {GPT};
+\node[seg, draw=clibord, fill=clifill, minimum width=4.0cm] at (2.6,-2.9) {\texttt{flash.bin}};
+\node[off] at (1.8,-3.45) {\texttt{0x4400}};
+\node[off] at (2.9,-3.45) {\texttt{0x8400}};
+\node[off] at (6.4,-3.45) {\texttt{0x1114b0}};
+\node[seg, draw=impbord, fill=impfill, minimum width=6.6cm] at (8.4,-2.9) {파티션 1};
+\node[seg, draw=warnbord, fill=warnfill, minimum width=1.5cm] at (8.4,-2.9) {환경 변수};
+\node[off] at (8.8,-3.45) {\texttt{0x400000}};
+\node[bad] at (8.4,-1.95) {둘이 같은 4 KB를 씀};
+\node[row] at (0,-4.85) {\texttt{flash.bin}을 1 KB에 씀};
+\draw[draw=neutbord, fill=white] (0,-6.3) rectangle (15,-5.3);
+\node[seg, draw=absbord, fill=absfill, minimum width=0.9cm] at (0,-5.8) {GPT};
+\node[seg, draw=warnbord, fill=warnfill, minimum width=4.0cm] at (0.9,-5.8) {\texttt{flash.bin}};
+\node[off] at (0.9,-6.35) {\texttt{0x400}};
+\node[bad] at (5.4,-4.85) {파티션 항목이 덮임};
+\node[seg, draw=hibord, fill=hifill, minimum width=1.5cm] at (8.4,-5.8) {환경 변수};
+\node[off] at (8.6,-6.35) {\texttt{0x400000}};
+\node[off] at (10.1,-6.35) {\texttt{0x401000}};
+\node[seg, draw=impbord, fill=impfill, minimum width=3.4cm] at (11.6,-5.8) {파티션 1};
+\node[off] at (11.7,-6.35) {\texttt{0x800000}};
+\node[font=\sffamily\footnotesize, text=mutec, anchor=west] at (0,-7.3) {칸의 너비는 실제 크기와 비례하지 않습니다.};
+\end{tikzpicture}
+\end{document}

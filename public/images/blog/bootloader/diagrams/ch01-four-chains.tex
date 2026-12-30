@@ -1,0 +1,47 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  abs/.style={draw=absbord, fill=absfill}, ok/.style={draw=okbord, fill=okfill}, hi/.style={draw=clibord, fill=clifill},
+  st/.style={rounded corners=2pt, text width=2.3cm, minimum height=1.25cm, align=center, inner sep=3pt},
+  lab/.style={font=\sffamily\footnotesize\bfseries, anchor=east},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=mutec}]
+\node[lab] at (-1.8,-0.0) {QEMU: U-Boot 하나};
+\node[st,ok] (n00) at (0.0,-0.0) {\textbf{U-Boot}\\[2pt]{\footnotesize EL1}};
+\node[st,hi] (n01) at (3.2,-0.0) {\textbf{Linux}};
+\draw[arr] (n00) -- (n01);
+\node[lab] at (-1.8,-1.9) {QEMU: TF-A};
+\node[st,abs] (n10) at (0.0,-1.9) {\textbf{BL1}\\[2pt]{\footnotesize EL3}};
+\node[st,abs] (n11) at (3.2,-1.9) {\textbf{BL2}\\[2pt]{\footnotesize S-EL1}};
+\draw[arr] (n10) -- (n11);
+\node[st,abs] (n12) at (6.4,-1.9) {\textbf{BL31}\\[2pt]{\footnotesize EL3에 남음}};
+\draw[arr] (n11) -- (n12);
+\node[st,ok] (n13) at (9.600000000000001,-1.9) {\textbf{U-Boot}\\[2pt]{\footnotesize EL1}};
+\draw[arr] (n12) -- (n13);
+\node[st,hi] (n14) at (12.8,-1.9) {\textbf{Linux}};
+\draw[arr] (n13) -- (n14);
+\node[lab] at (-1.8,-3.8) {QEMU: UEFI};
+\node[st,abs] (n20) at (0.0,-3.8) {\textbf{EDK II}\\[2pt]{\footnotesize UEFI 펌웨어}};
+\node[st,ok] (n21) at (3.2,-3.8) {\textbf{shim}};
+\draw[arr] (n20) -- (n21);
+\node[st,ok] (n22) at (6.4,-3.8) {\textbf{GRUB}\\[2pt]{\footnotesize 커널을 읽음}};
+\draw[arr] (n21) -- (n22);
+\node[st,hi] (n23) at (9.600000000000001,-3.8) {\textbf{Linux}\\[2pt]{\footnotesize EFI stub}};
+\draw[arr] (n22) -- (n23);
+\node[lab] at (-1.8,-5.699999999999999) {i.MX 8M Mini};
+\node[st,abs] (n30) at (0.0,-5.699999999999999) {\textbf{BootROM}\\[2pt]{\footnotesize 고칠 수 없음}};
+\node[st,abs] (n31) at (3.2,-5.699999999999999) {\textbf{SPL}\\[2pt]{\footnotesize DRAM을 켬}};
+\draw[arr] (n30) -- (n31);
+\node[st,abs] (n32) at (6.4,-5.699999999999999) {\textbf{BL31}\\[2pt]{\footnotesize EL3에 남음}};
+\draw[arr] (n31) -- (n32);
+\node[st,ok] (n33) at (9.600000000000001,-5.699999999999999) {\textbf{U-Boot}};
+\draw[arr] (n32) -- (n33);
+\node[st,hi] (n34) at (12.8,-5.699999999999999) {\textbf{Linux}};
+\draw[arr] (n33) -- (n34);
+\end{tikzpicture}
+\end{document}

@@ -1,0 +1,29 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  head/.style={draw=absbord, fill=absfill, rounded corners=2pt, text width=4.0cm, minimum height=1.1cm, align=center, inner sep=4pt},
+  pin/.style={draw=okbord, fill=okfill, rounded corners=2pt, text width=4.0cm, minimum height=1.7cm, align=center, inner sep=4pt, font=\sffamily\footnotesize},
+  clk/.style={draw=clibord, fill=clifill, rounded corners=2pt, text width=4.0cm, minimum height=1.7cm, align=center, inner sep=4pt, font=\sffamily\footnotesize},
+  lab/.style={font=\sffamily\footnotesize, text=mutec, anchor=east},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=mutec}
+]
+\foreach \i/\n/\p/\c in {
+  0/SPL/{SoC 내부 메모리\\[2pt]\texttt{0x920000}}/{\texttt{spl.c}, \texttt{lpddr4\_timing.c}\\[2pt]\texttt{-u-boot.dtsi}의 \texttt{bootph} 표시},
+  1/BL31/{SoC 내부 메모리\\[2pt]\texttt{0x970000}}/{TF-A의 빌드 옵션\\[2pt](Ch 7)},
+  2/U-Boot 본체/{DRAM\\[2pt]\texttt{0x40200000}}/{\texttt{acme-cam.dts}, \texttt{acme\_cam.h}\\[2pt]\texttt{acme\_cam\_defconfig}}} {
+  \node[head] (h\i) at (\i*5.0, 0) {\textbf{\n}};
+  \node[pin]  (p\i) at (\i*5.0, -2.1) {\p};
+  \node[clk]  (c\i) at (\i*5.0, -4.4) {\c};
+}
+\draw[arr] (h0) -- (h1);
+\draw[arr] (h1) -- (h2);
+\node[lab] at (-2.5, -2.1) {도는 곳};
+\node[lab] at (-2.5, -4.4) {보드 값};
+\end{tikzpicture}
+\end{document}

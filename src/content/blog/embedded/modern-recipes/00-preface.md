@@ -196,7 +196,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 5-03 | [스테퍼 모터](/blog/embedded/modern-recipes/part5-03-stepper-motor) | 시작 속도·가속도 계산, 펄스를 놓치지 않는 타이머 드라이버, 1/2~1/32 스텝 |
 | 5-04 | [서보 모터](/blog/embedded/modern-recipes/part5-04-servo-motor) | 50 Hz·펄스 폭·calibration |
 | 5-05 | [Character LCD (HD44780)](/blog/embedded/modern-recipes/part5-05-character-lcd) | 4-bit 배선·초기화 순서·custom char |
-| 5-06 | [SPI OLED (SSD1306)](/blog/embedded/modern-recipes/part5-06-spi-oled) | 128×64·framebuffer·page mode |
+| 5-06 | [SPI OLED (SSD1306)](/blog/embedded/modern-recipes/part5-06-spi-oled) | 128×64·framebuffer·부분 갱신 |
 | 5-07 | [TFT 디스플레이](/blog/embedded/modern-recipes/part5-07-tft-display) | ILI9341 SPI·LTDC·이중 버퍼 |
 | 5-08 | [환경 센서](/blog/embedded/modern-recipes/part5-08-environmental-sensors) | BME280·SHT3x·calibration |
 | 5-09 | [IMU](/blog/embedded/modern-recipes/part5-09-imu-sensor) | MPU-6050·Data Ready·complementary filter |
@@ -343,7 +343,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | 12-10 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | V4L2·DMA-BUF·EGL/CUDA import·버퍼 반납 시점 |
 | 12-11 | [온디바이스 LLM](/blog/embedded/modern-recipes/part12-11-on-device-llm) | llama.cpp·GGUF·KV cache·MLX |
 | 12-12 | [TF-M·TrustZone](/blog/embedded/modern-recipes/part12-12-tfm-trustzone) | Cortex-M33 secure·PSA·MCUboot |
-| 12-13 | [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread) | IoT 통합·commissioning·multi-fabric |
+| 12-13 | [Matter·Thread](/blog/embedded/modern-recipes/part12-13-matter-thread) | poll 주기와 배터리·commissioning·multi-fabric |
 
 ## 글에 나오는 수치를 읽는 법
 

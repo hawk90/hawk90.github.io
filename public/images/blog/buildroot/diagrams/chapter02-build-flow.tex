@@ -18,18 +18,18 @@
 ]
 
 \node[source] (def) at (0, 9.6)  {\texttt{configs/<board>\_defconfig}\\[2pt]\footnotesize 시작점이 되는 defconfig};
-\node[config] (cfg) at (0, 7.2)  {\texttt{.config}\\[2pt]\footnotesize Kconfig 전개 결과 (수천 줄)};
-\node[cache]  (dl)  at (0, 4.8)  {\texttt{dl/<pkg>/<tarball>}\\[2pt]\footnotesize 다운로드 캐시, 없으면 fetch};
-\node[build]  (bd)  at (0, 2.4)  {\texttt{output/build/<pkg>-<ver>/}\\[2pt]\footnotesize 압축 해제 + patch + configure + build};
-\node[target] (tg)  at (0, 0)    {\texttt{output/target/}\\[2pt]\footnotesize 조립 중인 staged rootfs};
-\node[image]  (im)  at (0, -2.4) {\texttt{output/images/}\\[2pt]\footnotesize Image, rootfs.ext4, sdcard.img};
+\node[config] (cfg) at (0, 7.2)  {\texttt{.config}\\[2pt]\footnotesize 모든 옵션을 펼친 설정 (수천 줄)};
+\node[cache]  (dl)  at (0, 4.8)  {\texttt{dl/<pkg>/<tarball>}\\[2pt]\footnotesize 받아 둔 소스. 없을 때만 다운로드};
+\node[build]  (bd)  at (0, 2.4)  {\texttt{output/build/<pkg>-<ver>/}\\[2pt]\footnotesize 압축 해제, 패치, 설정, 컴파일};
+\node[target] (tg)  at (0, 0)    {\texttt{output/target/}\\[2pt]\footnotesize 보드에 들어갈 파일을 모으는 곳};
+\node[image]  (im)  at (0, -2.4) {\texttt{output/images/}\\[2pt]\footnotesize 보드에 넣을 커널과 rootfs 이미지};
 
 \node[side] at (def.east) {\,\texttt{make <board>\_defconfig}};
 \node[side] at (cfg.east) {\,\texttt{make}};
-\node[side] at (dl.east)  {\,wget / git fetch};
-\node[side] at (bd.east)  {\,cross-compile (\texttt{TARGET\_CC})};
-\node[side] at (tg.east)  {\,\texttt{fs/<format>/} packagers};
-\node[side] at (im.east)  {\,+ kernel, U-Boot, genimage};
+\node[side] at (dl.east)  {\,압축을 풀어};
+\node[side] at (bd.east)  {\,설치};
+\node[side] at (tg.east)  {\,소유자·권한을 입혀 이미지로};
+\node[side] at (im.east)  {\,커널·부트로더도 여기로};
 
 \draw[flow] (def) -- (cfg);
 \draw[flow] (cfg) -- (dl);
