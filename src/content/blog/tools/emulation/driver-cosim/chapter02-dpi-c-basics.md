@@ -106,7 +106,7 @@ $ verilator --cc --exe --build -j 0 --timing top.sv harness.c main.cpp
 %Error: Exiting due to 1 error(s)
 ```
 
-이 메시지는 Verilator 소스 `src/V3Timing.cpp:954`에 있습니다. 그래서 Verilator 기반 cosim에서는 C가 시간을 진행시키지 않고, C++ main loop가 clock을 돌리면서 C에 "다음 일"을 묻는 구조로 뒤집어야 합니다. 3장과 8장이 이 구조를 씁니다. 상용 simulator(VCS·Questa·Xcelium)는 실행하지 않았고, 그쪽 지원 여부를 확인한 1차 문서도 없어서 적지 않습니다.
+이 메시지는 Verilator 소스 `src/V3Timing.cpp:954`에 있습니다. 그래서 Verilator 기반 cosim에서는 C가 시간을 진행시키지 않고, C++ main loop가 clock을 돌리면서 C에 "다음 일"을 묻는 구조로 뒤집어야 합니다. 3장과 8장에서는 C++ 하네스가 클록을 쥐고, 드라이버가 레지스터에 접근할 때마다 사이클을 진행합니다. 상용 simulator(VCS·Questa·Xcelium)는 실행하지 않았고, 그쪽 지원 여부를 확인한 1차 문서도 없어서 적지 않습니다.
 
 시간을 쓰지 않는 export **function**은 Verilator에서도 동작합니다. 아래는 SV의 cycle counter를 C에 보여 주는 export와, 그것을 부르는 C 함수입니다.
 
@@ -289,7 +289,7 @@ endtask
 Verilator로 DPI가 있는 RTL을 빌드하면 `obj_dir/`에 다음 파일이 생깁니다.
 
 - `Vtop.h`, `Vtop.cpp` — RTL의 C++ 클래스
-- `Vtop__Dpi.h` — DPI import/export prototype. DPI 선언이 하나도 없는 설계(3장의 counter)에서는 생기지 않습니다
+- `Vtop__Dpi.h` — DPI import/export prototype. DPI 선언이 하나도 없는 설계(3장의 `timer.sv`)에서는 생기지 않습니다
 - `Vtop.mk` — make 빌드 파일
 
 C 쪽 파일은 그 헤더를 include해서 시그니처를 맞춥니다. prototype이 다르면 C 컴파일러가 바로 잡아 줍니다.
@@ -322,7 +322,7 @@ DPI-C를 처음 쓰면 자주 막히는 지점들입니다.
 
 ## 다음 장 예고
 
-다음 장에서는 이 표준을 *실제로 돌리는* 가장 가벼운 도구인 **Verilator**를 다룹니다. RTL을 C++ 클래스로 변환해 host의 native 코드로 simulation을 돌리고, DPI-C를 통해 driver C 코드를 link하는 흐름까지.
+다음 장에서는 이 표준을 *실제로 돌리는* 가장 가벼운 도구인 **Verilator**를 다룹니다. RTL을 C++ 클래스로 변환해 host의 native 코드로 simulation을 돌리고, C 드라이버를 같은 프로그램에 묶을 때 클록과 시간을 누가 움직이는지 봅니다.
 
 ## 1차 자료와 검증 범위
 

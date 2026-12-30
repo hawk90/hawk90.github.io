@@ -396,7 +396,7 @@ target_link_libraries(app PRIVATE mylob)  # 타이포!
 # 별칭이면: 생성 단계에서 Target "app" links to: MyProject::mylob ... not found
 ```
 
-두 경우의 4.5.0 실제 출력은 [Ch 3](/blog/tools/build/cmake/chapter03-targets#별칭-없이-사용)에 있습니다.
+두 경우의 실제 출력은 [Ch 3](/blog/tools/build/cmake/chapter03-targets#별칭-없이-사용)에 있습니다.
 
 ### 헤더 전용 라이브러리
 

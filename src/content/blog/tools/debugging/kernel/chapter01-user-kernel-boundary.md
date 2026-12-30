@@ -336,7 +336,7 @@ livepatch는 실행 중인 커널의 함수를 패치 모듈로 바꿔 끼우는
 
 ## debuginfo + debuginfod for kernel
 
-[DWARF 시리즈의 debuginfod](/blog/tools/debugging/dwarf-elf/chapter06-split-dwarf-tools)는 커널에도 통합니다. build-id가 키이므로, 위 `file` 출력의 BuildID를 그대로 질의합니다. 이 게스트에 `debuginfod` 패키지를 설치하자 `/etc/debuginfod/elfutils.urls`에 `https://debuginfod.debian.net`이 들어 있었습니다.
+[Postmortem Ch 4의 debuginfod](/blog/tools/debugging/postmortem/chapter04-debuginfod-minidump-automation#debuginfod--네트워크-자동-다운로드)는 커널에도 통합니다. build-id가 키이므로, 위 `file` 출력의 BuildID를 그대로 질의합니다. 이 게스트에 `debuginfod` 패키지를 설치하자 `/etc/debuginfod/elfutils.urls`에 `https://debuginfod.debian.net`이 들어 있었습니다.
 
 ```text
 $ export DEBUGINFOD_URLS=https://debuginfod.debian.net
