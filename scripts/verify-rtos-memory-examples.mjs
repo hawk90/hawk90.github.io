@@ -39,6 +39,23 @@ const config=readFileSync('scripts/verify-rtos-part3-continuation-examples.mjs',
 writeFileSync(join(work,'FreeRTOSConfig.h'),config);
 const includes=['-I'+work,'-I'+join(kernel,'include'),'-I'+join(kernel,'portable/ThirdParty/GCC/Posix')];
 writeFileSync(join(work,'heap-stubs.c'),`#include "FreeRTOS.h"\n#include "task.h"\nvoid vTaskSuspendAll(void){}\nBaseType_t xTaskResumeAll(void){return pdFALSE;}\nvoid vPortEnterCritical(void){}\nvoid vPortExitCritical(void){}\n`);
+// Kept here since 4-02 states this result in one sentence instead of printing the test.
+writeFileSync(join(work,'heap-coalesce-check.c'),`#include <assert.h>
+#include <stddef.h>
+#include "FreeRTOS.h"
+#include "portable.h"
+void check_heap_coalescing(int expect_coalesce) {
+    void *blocks[256]; size_t count = 0;
+    while (count < 256 && (blocks[count] = pvPortMalloc(512)) != NULL)
+        ++count;
+    assert(count > 2 && count < 256);
+    vPortFree(blocks[0]); vPortFree(blocks[1]);
+    void *large = pvPortMalloc(900);
+    assert((large != NULL) == (expect_coalesce != 0));
+    if (large != NULL) vPortFree(large);
+    for (size_t i = 2; i < count; ++i) vPortFree(blocks[i]);
+}
+`);
 writeFileSync(join(work,'heap-test.c'),`#include <assert.h>
 #include <stdio.h>
 #include <stdint.h>
