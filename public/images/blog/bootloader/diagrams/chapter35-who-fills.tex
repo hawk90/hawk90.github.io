@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bx/.style={cls, minimum width=58mm, text width=54mm, minimum height=15mm, align=center},
+  fw/.style={bx, draw=hibord, fill=hifill},
+  os/.style={bx, draw=absbord, fill=absfill},
+  ram/.style={bx, draw=neutbord, fill=neutfill},
+  who/.style={font=\sffamily\small, text=inkc, anchor=west, align=left, text width=74mm},
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc},
+  lbl/.style={font=\sffamily\footnotesize, text=mutec, anchor=west}]
+\node[hdr] at (0,1.55) {주소가 지나는 길};
+\node[hdr, anchor=west] at (4.2,1.55) {값을 정하는 쪽};
+\node[fw]  (w) at (0,0)     {주소 구간 (CFMWS)\\[2pt]\footnotesize\texttt{0x100\_0000\_0000} + 4 GB};
+\node[os]  (h) at (0,-2.6)  {host bridge의 decoder\\[2pt]\footnotesize 어느 root port로 보낼까};
+\node[os]  (e) at (0,-5.2)  {카드의 decoder\\[2pt]\footnotesize 카드 안의 몇 번지일까};
+\node[ram] (d) at (0,-7.8)  {카드의 DRAM\\[2pt]\footnotesize DPA \texttt{0} + 256 MB};
+\draw[flow] (w) -- node[lbl, right=2mm] {HPA} (h);
+\draw[flow] (h) -- node[lbl, right=2mm] {HPA} (e);
+\draw[flow] (e) -- node[lbl, right=2mm] {DPA} (d);
+\node[who] at (4.2,0)    {\textbf{펌웨어.} CEDT에 적어 넘깁니다.\\[2pt]커널은 이 값을 바꾸지 못합니다.};
+\node[who] at (4.2,-3.9) {\textbf{OS 또는 펌웨어.} 부팅 때 펌웨어가 켜 두거나, 비워 두고 커널이 region을 만들며 켭니다. 한쪽이 두 단을 모두 켭니다.};
+\draw[draw=absbord, line width=0.6pt] (3.55,-1.9) -- (3.8,-1.9) -- (3.8,-5.9) -- (3.55,-5.9);
+\end{tikzpicture}
+\end{document}

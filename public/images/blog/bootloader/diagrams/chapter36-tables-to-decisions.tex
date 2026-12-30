@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bx/.style={cls, minimum width=46mm, text width=42mm, minimum height=14mm, align=center},
+  fw/.style={bx, draw=hibord, fill=hifill},
+  os/.style={bx, draw=absbord, fill=absfill},
+  us/.style={bx, draw=clibord, fill=clifill},
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc}]
+\node[hdr] at (0,1.4) {펌웨어가 적은 표};
+\node[hdr] at (6.4,1.4) {커널이 정하는 것};
+\node[hdr] at (12.8,1.4) {그래서 달라지는 동작};
+\node[fw] (srat) at (0,0)    {SRAT\\[2pt]\footnotesize 주소와 CPU의 소속};
+\node[fw] (slit) at (0,-2.4) {SLIT\\[2pt]\footnotesize 노드 사이의 거리};
+\node[fw] (hmat) at (0,-4.8) {HMAT\\[2pt]\footnotesize 지연과 대역폭};
+\node[os] (node) at (6.4,0)    {노드 번호};
+\node[os] (dist) at (6.4,-2.4) {노드의 순서};
+\node[os] (tier) at (6.4,-4.8) {memory tier\\[2pt]\footnotesize 빠르기로 나눈 층};
+\node[os] (fall) at (12.8,-2.4) {메모리가 모자랄 때\\[2pt]다음에 빌릴 노드};
+\node[os] (dem)  at (12.8,-4.8) {안 쓰는 페이지를\\[2pt]내려보낼 노드};
+\node[us] (sw)   at (12.8,-7.2) {\texttt{demotion\_enabled}\\[2pt]\footnotesize 관리자가 켜야 실제로 이동};
+\draw[flow] (srat) -- (node);
+\draw[flow] (slit) -- (dist);
+\draw[flow] (hmat) -- (tier);
+\draw[flow] (dist) -- (fall);
+\draw[flow] (tier) -- (dem);
+\draw[flow] (sw) -- (dem);
+\draw[flow, dashed] (dist.south east) -- node[above, sloped, font=\sffamily\footnotesize, text=mutec, pos=0.5] {후보가 여럿이면} (dem.north west);
+\end{tikzpicture}
+\end{document}

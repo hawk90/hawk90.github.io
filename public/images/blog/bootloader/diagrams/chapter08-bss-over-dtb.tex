@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  bx/.style={rectangle, line width=0.4pt, minimum width=56mm, text width=52mm, align=center, font=\sffamily\small, inner sep=2pt},
+  im/.style={bx, draw=absbord, fill=absfill},
+  bs/.style={bx, draw=clibord, fill=clifill},
+  dt/.style={bx, draw=hibord, fill=hifill},
+  hdr/.style={font=\sffamily\bfseries\small, text=inkc},
+  adr/.style={font=\ttfamily\footnotesize, text=inkc, anchor=east}]
+\node[hdr] at (0,1.1) {링커가 정한 자리};
+\node[hdr] at (7.6,1.1) {재배치 전에 실제로 있는 것};
+\node[im, minimum height=22mm, anchor=north] (a) at (0,0.5) {코드, 상수, \texttt{.data}, \texttt{.rela.dyn}\\[3pt]\footnotesize 769,040바이트};
+\node[bs, minimum height=22mm, text height=2.5mm, text depth=16mm, anchor=north] (b) at (a.south) {\texttt{.bss} \footnotesize 25,952바이트};
+\node[im, minimum height=22mm, anchor=north] (c) at (7.6,0.5) {같은 이미지\\[3pt]\footnotesize SPL이 올린 것};
+\node[dt, minimum height=34mm, anchor=north] (d) at (c.south) {제어용 DTB\\[3pt]\footnotesize 49,168바이트};
+\node[adr] at ($(a.north west)+(-0.15,-0.18)$) {0x40200000};
+\node[adr] at ($(b.north west)+(-0.15,0)$) {0x402bbc10};
+\node[adr] at ($(b.south west)+(-0.15,0)$) {0x402c2170};
+\draw[draw=focusc, dashed, line width=0.6pt] (b.north east) -- (d.north west);
+\draw[draw=focusc, dashed, line width=0.6pt] (b.south east) -- (b.south -| d.west);
+\node[bs, minimum width=30mm, text width=28mm, minimum height=5mm, font=\ttfamily\footnotesize, draw=focusc] (k) at ($(b.north)+(0,-1.35)$) {key\_bss};
+\draw[flow, draw=focusc] (k.east) -- node[above, font=\sffamily\footnotesize, text=focusc, pos=0.62] {같은 주소} ($(d.north west)+(0.35,-1.35)$);
+\end{tikzpicture}
+\end{document}

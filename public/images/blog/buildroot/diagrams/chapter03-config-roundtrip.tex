@@ -1,0 +1,24 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  b/.style={cls, minimum width=42mm, minimum height=16mm, inner sep=4pt},
+  l/.style={font=\sffamily\footnotesize, align=center}
+]
+\node[b, draw=clibord, fill=clifill] (def) at (0,0) {\texttt{gw\_defconfig}\\[2pt]\footnotesize 사람이 정한 줄, git에 커밋};
+\node[b, draw=absbord, fill=absfill] (dot) at (9.2,0) {\texttt{.config}\\[2pt]\footnotesize 모든 옵션의 값};
+\node[b, draw=impbord, fill=impfill] (img) at (16.2,0) {이미지};
+\node[l] (menu) at (9.2,2.7) {\texttt{make menuconfig}\\[2pt]화면에서 바꿈};
+\node[l] (lost) at (4.6,2.5) {맞지 않는 줄은\\[2pt]오류 없이 버려짐};
+\draw[flow] ([yshift=3.5mm]def.east) -- node[l, above=2pt] (ap) {\texttt{make defconfig}} ([yshift=3.5mm]dot.west);
+\draw[flow] ([yshift=-3.5mm]dot.west) -- node[l, below=2pt] {\texttt{make savedefconfig}\\[2pt]기본값과 다른 줄만 저장} ([yshift=-3.5mm]def.east);
+\draw[flow] (menu) -- (dot);
+\draw[flow, dashed] (ap) -- (lost);
+\draw[flow] (dot) -- node[l, above=2pt] {\texttt{make}} (img);
+\end{tikzpicture}
+\end{document}

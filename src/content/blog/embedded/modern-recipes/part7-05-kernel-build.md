@@ -2,7 +2,7 @@
 title: "임베디드 커널 빌드 — defconfig·menuconfig·Image·deb 패키지"
 slug: "embedded/modern-recipes/part7-05-kernel-build"
 date: 2026-04-16T09:04:00
-description: "Kernel source, defconfig, menuconfig, cross-compile, module 빌드, deb/rpm 패키징까지 KBuild 전 과정을 정리합니다."
+description: "돌고 있는 arm64 보드에 없는 드라이버 하나를 켭니다. 보드의 설정에서 시작해 옵션을 바꾸고, x86 PC에서 빌드하고, 옛 커널을 남긴 채 시험 부팅합니다. 켠 옵션이 사라지거나 모듈이 거부될 때 확인할 곳도 함께 봅니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 79
 tags: [recipes, linux, kernel-build]
@@ -11,102 +11,140 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **"커널 빌드는 `make defconfig` → (설정 조정) → `make -jN` 세 단계입니다."** 그 위에 cross-compile 변수, out-of-tree module, packaging이 얹힙니다. 이 글의 숫자는 모두 Linux v6.12 arm64 `defconfig`를 실제로 빌드해서 얻은 값입니다.
+> **"커널과 모듈은 한 벌입니다."** 보드가 쓰던 설정에서 하나만 바꾸고, 새 이름을 붙여 옛것 옆에 둡니다. 안 되면 옛 커널로 돌아갑니다.
 
 ## 어떤 상황에서 쓰나
 
-새 BSP를 받아 driver 하나를 켜야 할 때, vendor patch가 들어간 커널을 직접 빌드해야 할 때, 디버그 옵션을 켠 커널이 필요할 때 커널을 직접 빌드합니다. 배포판 커널을 쓰더라도 모듈 하나를 더하려면 그 커널과 같은 설정·헤더로 빌드해야 합니다.
-
-Out-of-tree driver를 개발할 때도 같은 빌드 시스템(Kbuild)을 부릅니다. 모듈은 자기를 빌드한 커널 트리의 설정과 구조체 배치를 그대로 가정하기 때문입니다.
-
-## 이 글의 기준
-
-- 소스: kernel.org `linux-6.12.tar.xz`(같은 디렉터리의 `sha256sums.asc`로 확인)
-- 빌드 호스트: Debian 13 arm64 VM(QEMU `-accel hvf`, vCPU 6, RAM 8 GiB), gcc 14.2.0. 다른 빌드 작업이 같은 VM에서 함께 돌던 상태라 시간은 참고값입니다.
-- 호스트와 대상이 모두 arm64라서 cross-compile 없이 빌드했습니다. 아래 cross 명령은 x86-64 호스트에서 쓰는 형태입니다.
-
-## 핵심 개념
-
-| 단계 | 명령 | 이 글의 결과 |
-| --- | --- | --- |
-| 소스 받기 | `tar xf linux-6.12.tar.xz` | — |
-| 설정 시작 | `make defconfig` | `.config` 11,170줄 |
-| 설정 조정 | `make menuconfig` 또는 `scripts/config` + `make olddefconfig` | 아래 예 |
-| 빌드 | `make -j6 Image modules dtbs` | real 11분 22초 |
-| 모듈 설치 | `make INSTALL_MOD_PATH=<dir> modules_install` | 모듈 1,309개, 디렉터리 340 MiB(`du -sh`) |
-| 패키징 | `make bindeb-pkg` | `.deb` 4개 |
-
-산출물과 크기입니다.
-
-| Path | 내용 | 크기 |
-|------|------|------|
-| `arch/arm64/boot/Image` | 압축하지 않은 커널 이미지 | 38,246,912 B |
-| `arch/arm64/boot/Image.gz` | `make Image.gz`. arm64의 기본 `KBUILD_IMAGE` | 13,875,801 B |
-| `arch/arm64/boot/dts/**/*.dtb` | Device Tree blob | 1,191개(`<vendor>/` 바로 아래 1,173개, 한 단계 더 아래 18개) |
-| `*.ko` | loadable module | 1,309개, 합계 349,575,392 B |
-| `System.map` | symbol 주소표 | 7,463,165 B |
-| `vmlinux` | 심볼·디버그 정보를 담은 ELF | 153,683,808 B |
-
-`vmlinux`와 모듈이 큰 것은 v6.12 arm64 `defconfig`가 `CONFIG_DEBUG_INFO=y`로 끝나기 때문입니다(생성된 `.config` 10900행). `Image.gz`는 `gzip -n -f -9`로 만듭니다(`scripts/Makefile.lib:326-327`). arm64의 `KBUILD_IMAGE`가 `Image.gz`라서(`arch/arm64/Makefile:172`) 대상 없이 `make`만 치면 `Image.gz`까지 만듭니다.
-
-Cross-compile에서 핵심 변수는 두 개입니다. `ARCH`를 주지 않으면 `uname -m`으로 정한 호스트 아키텍처가 기본값입니다(`Makefile:381`의 `ARCH ?= $(SUBARCH)`, `scripts/subarch.include:7`).
+arm64 보드의 I²C 버스에 기압 센서 BMP280을 달았습니다. 리눅스에는 이 센서의 드라이버가 이미 있습니다. 그런데 보드에서는 이렇게 나옵니다.
 
 ```text
-ARCH=arm64
-CROSS_COMPILE=aarch64-linux-gnu-     # toolchain prefix
+# modprobe bmp280-i2c
+modprobe: FATAL: Module bmp280-i2c not found in directory /lib/modules/6.12.0
 ```
 
-## 코드 / 실제 사용 예
+소스에 있는 드라이버라도 설정에서 켜지 않으면 빌드되지 않습니다. 커널을 다시 만들어야 합니다. 명령은 몇 줄이지만, 실제로 시간을 쓰는 곳은 다음 세 가지입니다.
 
-### Source 받기
+- 분명히 켰는데 결과물에 드라이버가 없습니다.
+- 빌드한 모듈을 보드가 받아 주지 않습니다.
+- 새 커널이 부팅되지 않아 보드에 접속할 수 없습니다.
+
+이 글은 이 센서 하나를 끝까지 따라가며 셋을 피합니다. 소스는 kernel.org의 Linux v6.12이고, 빌드 시간과 크기는 Debian 13 arm64 VM(vCPU 6개, gcc 14.2.0)에서 `defconfig`를 빌드해 얻었습니다.
+
+## 핵심 개념: 무엇이 어디로 가나
+
+커널의 설정은 `.config` 파일 하나입니다. 옵션마다 값이 셋입니다.
+
+| 값 | 뜻 | 결과 |
+|---|---|---|
+| `=y` | 커널 안에 넣음 | `Image`가 커짐. 부팅하자마자 쓸 수 있음 |
+| `=m` | 모듈로 만듦 | `.ko` 파일. 루트 파일 시스템이 열린 뒤에 올림 |
+| `is not set` | 만들지 않음 | 아무것도 생기지 않음 |
+
+루트 파일 시스템을 읽는 데 필요한 드라이버(eMMC, 파일 시스템)는 `y`여야 합니다. 센서는 나중에 올려도 되므로 `m`으로 합니다.
+
+![PC에서 소스와 .config로 Image와 모듈을 만들고, 보드에서는 Image가 /boot로, 모듈이 /lib/modules의 버전 이름 디렉터리로 간다. 두 곳의 버전 문자열이 같아야 한다](/images/blog/modern-recipes/diagrams/part7-05-two-parts.svg)
+
+결과물은 두 곳으로 나뉘어 갑니다. 커널은 부팅한 뒤 자기 버전 문자열과 같은 이름의 디렉터리에서 모듈을 찾습니다. 한쪽만 바꾸면 모듈을 하나도 찾지 못하거나, 찾아도 거부합니다.
+
+## 1. 정말 다시 빌드해야 하나
+
+보드에서 확인합니다. 커널이 자기 설정을 들고 있으면 `/proc/config.gz`에 있습니다. arm64의 `defconfig`는 이것을 켭니다.
 
 ```bash
-# mainline release tarball
+uname -r
+zcat /proc/config.gz | grep BMP280
+```
+
+파일이 없으면 `/boot/config-$(uname -r)`을 봅니다. 그것도 없으면 PC로 `Image`를 가져와 소스의 `scripts/extract-ikconfig Image`를 실행해 봅니다.
+
+| 나온 값 | 할 일 |
+|---|---|
+| `CONFIG_BMP280=y` | 이미 들어 있습니다. 배선과 디바이스 트리를 봅니다 |
+| `CONFIG_BMP280=m` | 빌드는 됐는데 파일이 설치되지 않았습니다. 그 커널의 모듈을 다시 설치합니다 |
+| `# CONFIG_BMP280 is not set` | 이 글대로 합니다. 보드의 커널과 같은 소스와 컴파일러가 있으면 3번까지 한 뒤 [모듈만 바꾸는 길](#모듈만-바꿔도-되나)이 되는지 먼저 봅니다 |
+
+## 2. 보드의 설정에서 시작합니다
+
+보드가 **지금 쓰는 소스**가 필요합니다. 보드 제조사가 고친 커널이라면 그 저장소의 같은 태그를 받습니다. 예를 들어 NXP는 `linux-imx` 저장소에 `lf-6.12.20-2.0.0` 같은 태그를 답니다. kernel.org의 소스로 바꾸면 제조사만 가진 드라이버가 사라져 센서를 켜려다 화면이나 네트워크를 잃을 수 있습니다. 여기서는 v6.12를 그대로 쓰는 보드입니다.
+
+```bash
 wget https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.tar.xz
 wget https://cdn.kernel.org/pub/linux/kernel/v6.x/sha256sums.asc
 grep " linux-6.12.tar.xz$" sha256sums.asc | sha256sum -c -
-
-# NXP i.MX vendor tree (tag)
-git clone --depth 1 -b lf-6.12.20-2.0.0 https://github.com/nxp-imx/linux-imx.git
+tar xf linux-6.12.tar.xz && cd linux-6.12
 ```
 
-Mainline은 기준으로 쓰고, vendor 트리는 실제 보드 지원(추가 driver·DTS)이 필요할 때 씁니다. NXP의 `linux-imx` 저장소는 릴리스를 `lf-<커널 버전>-<BSP 버전>` 형태의 태그로 냅니다(`git ls-remote`로 `lf-5.15.71-2.2.0`, `lf-6.12.20-2.0.0` 등을 확인).
-
-### Defconfig로 시작
+x86 PC에서 arm64용을 만들려면 변수 두 개를 줍니다. 터미널마다 한 번 설정해 둡니다.
 
 ```bash
-cd linux-6.12
-make defconfig                     # arch/arm64/configs/defconfig
-ls arch/arm64/configs/
-```
-
-v6.12 mainline의 `arch/arm64/configs/`에는 `defconfig`, `hardening.config`, `virt.config` 세 파일만 있습니다. arm64는 보드별 defconfig 대신 하나의 `defconfig`가 여러 SoC를 켜는 구조이고, 뒤의 둘은 기존 설정 위에 덧씌우는 조각입니다. 보드별 defconfig(예: NXP 트리의 `imx_v8_defconfig`)는 vendor 트리에 있습니다.
-
-### 설정 조정과 savedefconfig
-
-`make menuconfig`는 대화형 화면이라 그대로 기록하기 어려워, 같은 일을 `scripts/config`로 했습니다. BMP280/BME280 센서 driver를 모듈로 켭니다.
-
-```bash
-scripts/config --module CONFIG_BMP280
+sudo apt install build-essential gcc-aarch64-linux-gnu make flex bison bc libssl-dev libelf-dev
+export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+scp board:/proc/config.gz . && zcat config.gz > .config
+cp .config before.config
 make olddefconfig
-grep -E "^CONFIG_BMP280" .config
+scripts/diffconfig before.config .config
+```
+
+`ARCH`를 빠뜨리면 make는 PC의 종류를 씁니다. x86 PC라면 x86 설정으로 다시 계산해 **보드의 설정이 망가집니다.** 오류는 나지 않습니다. 이때는 `before.config`에서 다시 시작합니다.
+
+`olddefconfig`는 빠진 항목을 기본값으로 채웁니다. 같은 소스라면 마지막 명령의 출력이 거의 없습니다. 컴파일러가 달라 바뀐 몇 줄(`CC_VERSION_TEXT` 등)은 괜찮습니다. 수십 줄이 바뀌면 소스의 버전이 보드와 다른 것이므로 여기서 멈추고 태그를 다시 확인합니다.
+
+보드가 없이 연습하거나 처음부터 만드는 보드라면 `make defconfig`로 시작합니다. arm64의 `defconfig` 하나가 여러 회사의 칩을 함께 켜므로 11,170줄이나 되고 빌드도 오래 걸립니다.
+
+## 3. 옵션을 켜고 남아 있는지 봅니다
+
+`make menuconfig`에서 `/`를 누르고 `BMP280`을 찾으면 위치와 의존 관계가 나옵니다. 거기서 `m`을 눌러도 되고, 명령으로 할 수도 있습니다.
+
+```bash
+cp .config before.config
+scripts/config --module BMP280 --set-str LOCALVERSION "-bmp1"
+make olddefconfig
+scripts/diffconfig before.config .config
 ```
 
 ```text
-CONFIG_BMP280=m
-CONFIG_BMP280_I2C=m
-CONFIG_BMP280_SPI=m
+ BMP280 n -> m
+ LOCALVERSION "" -> "-bmp1"
++BMP280_I2C m
++BMP280_SPI m
 ```
 
-`scripts/config`는 `.config` 텍스트만 바꾸므로, `make olddefconfig`로 Kconfig를 다시 계산해야 `BMP280`이 `select`하는 `BMP280_I2C`·`BMP280_SPI`(`drivers/iio/pressure/Kconfig:35-36`)가 채워집니다. `make help`는 `olddefconfig`를 "Same as oldconfig but sets new symbols to their default value without prompting"으로 설명합니다. 바뀐 설정을 남길 때는 `make savedefconfig`로 기본값과 다른 항목만 담은 `defconfig`(이 경우 1,686줄)를 만듭니다.
+I²C와 SPI용은 켜지 않았는데도 따라왔습니다. `BMP280`이 `select`로 함께 켜기 때문입니다.
 
-다만 이 파일을 원래 `arch/arm64/configs/defconfig`와 `diff`하면 `CONFIG_BMP280=m` 말고도 다른 줄이 여럿 나왔습니다. 순서만 바뀐 줄과, 다른 옵션이 `imply`해서 기본값이 된 줄이 함께 사라지거나 옮겨졌습니다. `CONFIG_UNIX=y`·`CONFIG_INET=y`가 그 예로, `CONFIG_NET_9P_FD`가 둘을 `imply`합니다(`net/9p/Kconfig:19-22`). 그래서 변경 이력을 남기려면 바꾸기 전과 후를 모두 savedefconfig로 만들어 비교해야 원하는 차이만 보입니다.
+이 확인을 빼면 안 됩니다. `scripts/config`는 글자만 바꾸고, 맞는 이름인지도 켤 수 있는지도 검사하지 않습니다. 판단은 `olddefconfig`가 하는데, **받아들이지 않은 줄을 말없이 지우거나 바꿉니다.** v6.12의 `defconfig`에서 일부러 틀려 본 결과입니다.
 
-### Build
+| 한 일 | `olddefconfig` 뒤 | 이유 |
+|---|---|---|
+| `--module BMP208` (오타) | 줄이 없음 | 그런 옵션이 없음 |
+| `IIO`를 끄고 `--module BMP280` | 줄이 없음 | `BMP280`은 `IIO` 메뉴 안에 있음 |
+| `IIO`를 `m`으로 두고 `--enable BMP280` | `CONFIG_BMP280=m` | 기대는 쪽은 `m`보다 높아질 수 없음 |
+
+세 경우 모두 `make`는 성공하고 경고도 없었습니다. "켰는데 드라이버가 없다"의 첫 번째 원인입니다. 옵션이 사라졌으면 `menuconfig`의 `/` 검색에서 `Depends on` 줄을 보고, `n`인 것을 먼저 켭니다.
+
+켠 옵션을 팀에 남기는 방법은 [BSP 8장](/blog/embedded/bsp/chapter08-kernel-config)의 조각 파일이 알맞습니다. `make savedefconfig`로 남긴다면 **바꾸기 전과 후를 둘 다** 만들어 비교합니다. 소스에 들어 있는 `defconfig`와 비교하면 이 한 줄에 상관없는 줄이 70줄 섞였고, 전후끼리 비교하면 `CONFIG_BMP280=m` 한 줄만 나왔습니다.
+
+### 이름을 바꾸는 이유
+
+`LOCALVERSION`은 버전 문자열 뒤에 붙는 이름입니다. 이것을 바꾸지 않으면 새 모듈이 옛 모듈과 같은 디렉터리에 덮어써져, 새 커널이 실패했을 때 돌아갈 옛 커널의 모듈까지 바뀝니다. 이름이 다르면 두 벌이 나란히 남습니다.
 
 ```bash
-make -j6 Image modules dtbs
+make -s syncconfig kernelrelease
 ```
+
+```text
+6.12.0-bmp1
+```
+
+`syncconfig` 없이 `kernelrelease`만 부르면 지난번 이름이 나올 수 있습니다. git으로 받은 소스에서는 뒤에 더 붙기도 합니다. `LOCALVERSION_AUTO`가 켜져 있으면 커밋 번호와 `-dirty`가, 꺼져 있으면 태그가 아닐 때 `+`가 붙습니다. 보드에 설치할 디렉터리 이름은 늘 이 명령의 출력으로 확인합니다.
+
+## 4. 빌드합니다
+
+커널, 모듈, 디바이스 트리를 한 번에 만듭니다.
+```bash
+make -j"$(nproc)" Image modules dtbs
+```
+
+VM에서는 이렇게 걸렸습니다.
 
 ```text
 real	11m22.550s
@@ -114,147 +152,165 @@ user	53m26.111s
 sys	4m47.814s
 ```
 
-`-j`는 동시에 돌릴 작업 수입니다. 이 실행에서는 user 시간이 real의 약 4.7배였습니다. 위 기준에 적은 대로 다른 작업과 VM을 나눠 쓰던 상태의 값이라, 다른 기계의 빌드 시간을 이 숫자로 예상할 수는 없습니다.
+`user`는 모든 CPU가 쓴 시간의 합입니다. `user`가 `real`의 4.7배이므로 vCPU 6개 가운데 평균 다섯 개쯤(`sys`를 더하면 5.1) 일한 것입니다. 이 배수가 코어 수보다 훨씬 작으면 `-j`가 작거나 디스크를 기다리는 것입니다. 한 번 빌드한 뒤 옵션 하나를 바꾸면 바뀐 곳만 다시 만듭니다.
 
-### Module install
+드라이버가 정말 만들어졌는지 여기서 확인합니다.
 
 ```bash
-make INSTALL_MOD_PATH=/root/p7/rootfs modules_install
-ls /root/p7/rootfs/lib/modules/6.12.0/
+ls drivers/iio/pressure/bmp280*.ko
+modinfo -F vermagic drivers/iio/pressure/bmp280.ko      # must start with 6.12.0-bmp1
 ```
+
+결과물의 크기입니다. `defconfig` 전체를 만든 값이라 실제 제품의 설정에서는 훨씬 작습니다.
+
+| 파일 | 내용 | 크기 |
+|---|---|---|
+| `arch/arm64/boot/Image` | 커널. 보드에 넣는 것 | 36.5 MB |
+| `arch/arm64/boot/Image.gz` | 압축한 커널. 대상 없이 `make`만 치면 만듦 | 13.2 MB |
+| `arch/arm64/boot/dts/**/*.dtb` | 디바이스 트리 | 1,191개 |
+| `*.ko` | 모듈 | 1,309개, 333 MB |
+| `vmlinux` | 심벌과 디버그 정보가 있는 ELF. 보드에 넣지 않고 보관 | 147 MB |
+
+`vmlinux`와 `System.map`은 이 `Image`와 짝입니다. 나중에 커널이 죽었을 때 주소를 함수 이름으로 바꾸려면 필요하므로 버전 이름과 함께 보관합니다.
+
+## 5. 옛 커널 옆에 설치합니다
+
+모듈은 PC의 임시 디렉터리에 먼저 모읍니다.
+
+```bash
+rm -rf staging && mkdir staging
+make INSTALL_MOD_PATH="$PWD/staging" INSTALL_MOD_STRIP=1 modules_install
+rel=$(make -s kernelrelease)
+rm -f "staging/lib/modules/$rel/build"
+tar -C staging/lib/modules -czf modules-bmp1.tar.gz "$rel"
+scp arch/arm64/boot/Image board:/boot/Image-bmp1
+scp modules-bmp1.tar.gz board:/tmp/
+ssh board 'tar -C /lib/modules --no-same-owner -xzf /tmp/modules-bmp1.tar.gz && sync && ls /lib/modules'
+```
+
+- `INSTALL_MOD_PATH`를 빠뜨리면 PC의 `/lib/modules`에 설치합니다. `sudo`까지 붙였다면 PC에 arm64 모듈이 섞입니다.
+- `INSTALL_MOD_STRIP=1`은 모듈에서 디버그 정보를 뺍니다. 이것 없이 설치한 디렉터리는 340 MB였습니다. 작은 보드에는 들어가지 않을 수 있습니다.
+- `build`는 PC의 소스를 가리키는 링크라 보드에서는 끊어진 링크입니다.
+- 모듈의 목록(`modules.dep`)은 `modules_install`이 이미 만들었습니다. 보드에서 `depmod`를 따로 실행하지 않아도 됩니다.
+- 묶음에는 버전 이름의 디렉터리만 넣습니다. `lib`부터 묶어 `/`에 풀면, `/lib`이 `/usr/lib`을 가리키는 링크인 배포판에서 `tar`가 그 링크를 디렉터리로 바꿉니다. 원래 라이브러리가 보이지 않게 되어 시스템이 망가집니다.
+
+디바이스 트리는 옛것을 그대로 씁니다. 센서를 적으려면 [7-03](/blog/embedded/modern-recipes/part7-03-device-tree-basics)과 [7-04](/blog/embedded/modern-recipes/part7-04-device-tree-overlay)를 따릅니다.
+
+## 6. 한 번만 새 커널로 부팅합니다
+
+`/boot`의 원래 `Image`는 그대로 두었습니다. U-Boot 프롬프트에서 이번 한 번만 새 파일을 읽습니다. `saveenv`를 하지 않으므로, 실패하면 **전원을 껐다 켜는 것으로 옛 커널에 돌아갑니다.**
 
 ```text
-build
-kernel
-modules.alias
-modules.alias.bin
-modules.builtin
-modules.builtin.alias.bin
-modules.builtin.bin
-modules.builtin.modinfo
-modules.dep
-modules.dep.bin
-modules.devname
-modules.order
-modules.softdep
-modules.symbols
-modules.symbols.bin
-modules.weakdep
+=> printenv bootcmd bootargs
+=> setenv bootargs console=ttymxc1,115200 root=/dev/mmcblk2p2 rootwait
+=> load mmc 2:2 ${kernel_addr_r} /boot/Image-bmp1
+=> load mmc 2:2 ${fdt_addr_r} /boot/myboard.dtb
+=> booti ${kernel_addr_r} - ${fdt_addr_r}
 ```
 
-`modules_install`은 마지막에 `depmod`를 직접 부릅니다(출력의 `DEPMOD  /root/p7/rootfs/lib/modules/6.12.0`, `scripts/Makefile.modinst:128-135`). 그래서 `modules.dep`가 이미 생겼고, 따로 `depmod -a`를 칠 필요가 없습니다. `build`는 빌드 트리(`/root/linux-6.12`)를 가리키는 symlink라서, 이 디렉터리를 대상 보드에 그대로 복사하면 대상에서는 깨진 링크가 됩니다.
+장치 번호, 콘솔, 파일 이름은 보드마다 다릅니다. 첫 줄에 나온 원래 값을 보고 채웁니다. `extlinux.conf`로 부팅하는 보드라면 파일에 항목을 하나 더하고, `default`는 옛 커널로 남겨 둡니다. 이 명령들의 뜻은 [7-02](/blog/embedded/modern-recipes/part7-02-uboot-usage)에 있습니다. 시리얼 콘솔에 접근할 수 없는 보드에서는 이 방법을 쓸 수 없습니다. 실패를 세어 되돌아가는 장치가 먼저 필요합니다([BSP 18장](/blog/embedded/bsp/chapter18-ota-recovery)).
 
-### Out-of-tree module
-
-```makefile
-obj-m += mydrv.o
-
-KDIR ?= /lib/modules/$(shell uname -r)/build
-
-all:
-	$(MAKE) -C $(KDIR) M=$(PWD) modules
-
-clean:
-	$(MAKE) -C $(KDIR) M=$(PWD) clean
-```
-
-`KDIR`이 *모듈을 올릴 커널*을 빌드한 트리(또는 그 커널의 headers 패키지)를 가리켜야 합니다. [7-03](/blog/embedded/modern-recipes/part7-03-device-tree-basics)의 demo 모듈은 `KDIR=/root/linux-6.12`로 이 글의 트리에 맞춰 빌드했습니다. Cross build라면 같은 명령에 `ARCH`와 `CROSS_COMPILE`을 더합니다.
+부팅되면 순서대로 확인합니다.
 
 ```bash
-make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=/work/linux-6.12
+uname -r                                          # 6.12.0-bmp1
+modprobe bmp280-i2c && lsmod | grep bmp280
+echo bmp280 0x76 > /sys/bus/i2c/devices/i2c-1/new_device
+cat /sys/bus/iio/devices/iio:device*/name
 ```
 
-자세한 흐름은 [7-06](/blog/embedded/modern-recipes/part7-06-kernel-module)에서 다룹니다.
+셋째 줄은 디바이스 트리를 고치기 전에 시험하는 방법입니다. 1번 버스의 0x76에 센서가 있다고 커널에 알려 줍니다. 버스 번호와 주소는 회로도에서 찾고, root로 실행합니다. 마지막 줄에 `bmp280`이 나오면 드라이버가 센서와 통신한 것입니다. 이 결과를 확인한 뒤에 디바이스 트리에 적고, 새 커널을 기본으로 바꿉니다.
 
-### deb 패키지
+이 절의 명령은 보드에서 실행하지 않았습니다.
+
+## 모듈만 바꿔도 되나
+
+매번 커널까지 바꾸는 것은 번거롭습니다. 조건이 맞으면 `.ko` 세 개만 복사해도 됩니다. 앞의 `diffconfig`에서 이름을 빼고 바뀐 것이 `n -> m`과 `+... m`뿐이면 후보입니다. 센서처럼 혼자 떨어진 드라이버는 대개 여기에 듭니다. 이때는 `LOCALVERSION`을 **바꾸지 않고** 빌드합니다. `CONFIG_MODVERSIONS`가 꺼진 커널은 이름이 다른 모듈을 거부하기 때문입니다. `drivers/iio/pressure/`의 `bmp280.ko`, `bmp280-i2c.ko`, `bmp280-spi.ko`를 보드의 `/lib/modules/$(uname -r)/kernel/drivers/iio/pressure/`에 복사합니다. 디렉터리가 없으면 만듭니다. 그다음 보드에서 `depmod -a`와 `modprobe bmp280-i2c`를 실행합니다.
+
+`m`으로 켜기만 해도 커널 안의 구조체가 바뀌는 옵션도 있습니다. `NF_CONNTRACK`은 `struct sk_buff`에 필드를 더합니다([`skbuff.h`](https://github.com/torvalds/linux/blob/v6.12/include/linux/skbuff.h#L912-L914)). 네트워크나 버스 같은 공통 기능이 목록에 있거나 `y`로 바뀐 줄이 하나라도 있으면 커널도 함께 바꿉니다. 소스나 컴파일러가 보드의 커널과 같다고 확신할 수 없을 때도 마찬가지입니다.
+
+내가 쓴 드라이버처럼 커널 소스 밖에 있는 모듈은 이렇게 빌드합니다.
 
 ```bash
-make -j6 bindeb-pkg
-stat -c '%s %n' ../*.deb
+make -C ~/linux-6.12 M="$PWD" modules
 ```
 
-```text
-8379776 /root/linux-headers-6.12.0_6.12.0-2_arm64.deb
-88000844 /root/linux-image-6.12.0-dbg_6.12.0-2_arm64.deb
-28705900 /root/linux-image-6.12.0_6.12.0-2_arm64.deb
-1370568 /root/linux-libc-dev_6.12.0-2_arm64.deb
-```
+앞의 `ARCH`와 `CROSS_COMPILE`이 설정된 터미널에서, 보드의 커널을 빌드한 그 디렉터리를 가리켜야 합니다. Makefile을 쓰는 법은 [7-06](/blog/embedded/modern-recipes/part7-06-kernel-module)에서 다룹니다.
 
-이미 빌드한 트리에서 real 1분 52초가 걸렸고, `.deb`는 소스 트리의 상위 디렉터리에 생겼습니다. `CONFIG_DEBUG_INFO=y`라서 디버그 심볼만 담은 `-dbg` 패키지가 따로 나왔습니다(`scripts/package/mkdebian:242`). 패키지 버전의 `-2`는 `scripts/build-version`이 낸 빌드 번호입니다(`scripts/package/mkdebian:155`). 대상에 설치하는 `dpkg -i`는 이 VM의 부팅 커널을 바꾸게 되어 실행하지 않았습니다.
+## 증상에서 원인으로
 
-### rpm 패키지
+메시지나 증상을 찾아 오른쪽부터 확인합니다.
+| 증상 | 먼저 볼 것 |
+|---|---|
+| `.ko`가 없음 | `.config`에 줄이 남았는지. 오타와 `Depends on` |
+| `Module ... not found in directory` | `uname -r`과 `/lib/modules/` 아래의 이름이 같은지 |
+| `Invalid module format` | `dmesg`의 마지막 줄. `modinfo -F vermagic`과 `uname -r` |
+| `version magic ... should be ...` | 다른 이름이나 설정으로 빌드한 모듈 |
+| `Unknown symbol` | `insmod` 대신 `modprobe`를 썼는지. 기대는 모듈이 빠짐 |
+| 새 커널인데 루트 파일 시스템을 못 찾음 | 저장 장치의 드라이버가 `m`인지. `before.config`와 비교 |
+| 모듈은 올라갔는데 장치가 없음 | 디바이스 트리의 `compatible`과 주소, 배선 |
+| 컴파일러가 `-m...` 옵션을 모른다고 함 | `ARCH`와 `CROSS_COMPILE` 가운데 하나만 설정됨 |
 
-`make help`는 `rpm-pkg`를 "Build both source and binary RPM kernel packages"로 설명합니다. 이 VM에는 `rpmbuild`가 없어 실행하지 않았습니다.
-
-### 빌드 시간 줄이기
-
-`ccache`는 같은 입력의 컴파일 결과를 캐시합니다. `drivers/iio/` 아래 오브젝트를 지우고 다시 빌드하는 작은 실험을 했습니다(ccache 4.11.2, 빈 `CCACHE_DIR`에서 시작, 각 실행 전에 `ccache -z`로 통계를 비움). 이미 빌드된 트리에서 아무것도 바뀌지 않았을 때 같은 명령이 걸린 시간(no-op)도 함께 쟀습니다. Kbuild가 트리 전체의 의존성을 확인하는 고정 비용이 이 값입니다.
-
-```bash
-find drivers/iio -name "*.o" -delete
-make -j6 drivers/iio/                      # plain gcc
-make -j6 CC="ccache gcc" drivers/iio/      # cold cache (after deleting again)
-make -j6 CC="ccache gcc" drivers/iio/      # warm cache (after deleting again)
-```
-
-| 실행 | real | ccache hits / misses |
-| --- | ---: | --- |
-| no-op (변경 없음) | 0.304 s | — |
-| `gcc` | 2.329 s | — |
-| `ccache gcc`, 빈 캐시 | 5.461 s | 24 / 109 |
-| `ccache gcc`, 채운 캐시 | 0.310 s | 63 / 0 |
-
-빈 캐시에서는 결과를 저장하는 비용 때문에 plain `gcc`보다 느렸고, 채운 캐시에서는 모든 호출이 hit이 되어 no-op과 거의 같은 시간이 걸렸습니다. 이 디렉터리에서 다시 만든 오브젝트는 45개였습니다. 지우기 전에는 74개였는데, 차이 29개는 모듈용 오브젝트입니다. 이 실험에서 디렉터리 대상은 built-in 오브젝트만 다시 만들었고 모듈 오브젝트와 `.ko`는 만들지 않았습니다. `.ko` 링크에 필요한 modpost는 `modules`나 `<경로>.ko` 같은 대상에서 돕니다(최상위 `Makefile:1904-1918`). 그래서 실험 뒤 `make modules`로 모듈을 다시 만든 다음에 `modules_install`을 했습니다. 그 전에 `modules_install`을 했더니 `No rule to make target ... imx8qxp-adc.ko`로 멈췄습니다. 전체 빌드에서의 효과는 바뀐 파일의 비율로 정해지므로 이 작은 실험으로 일반화하지 않습니다.
-
-## 측정 / 성능 비교
-
-이 글에서 잰 값은 위 표들에 모두 있습니다. 한 번씩 잰 값이고, 같은 VM에 다른 작업이 돌던 상태였습니다. 다른 코어 수나 ccache 조건의 빌드 시간은 재지 않았습니다.
-
-## 자주 보는 함정
-
-> ⚠️ `ARCH` 없이 cross 설정
-
-`ARCH`의 기본값은 호스트의 `uname -m`에서 유도한 값입니다(`x86_64`→`x86`, `aarch64`→`arm64`, `scripts/subarch.include:7-13`). x86-64 PC에서 `make defconfig`를 하면 x86 설정이 만들어집니다. Cross 환경에서는 `ARCH`와 `CROSS_COMPILE`을 `export`하거나 make 인자로 매번 줍니다.
-
-> ⚠️ 새 커널 소스에 옛 `.config`
-
-옛 `.config`를 새 소스에 복사한 뒤 `make oldconfig`를 하면 새로 생긴 항목마다 질문이 나옵니다. 기본값으로 채우려면 `make olddefconfig`를 씁니다.
-
-> ⚠️ 다른 커널용으로 빌드한 모듈
-
-이 글의 v6.12 트리로 빌드한 모듈(`vermagic: 6.12.0 SMP preempt mod_unload aarch64`)을 Debian 커널(`6.12.116+deb13-arm64`)에 올렸습니다.
+`Invalid module format`의 이유는 여러 가지라서 `dmesg`를 꼭 봅니다. v6.12로 만든 모듈을 Debian의 커널(6.12.116)에 올렸더니 버전이 아니라 구조체의 크기가 다르다고 나왔습니다.
 
 ```text
 insmod: ERROR: could not insert module /root/p7/703/src/demo_v2.ko: Invalid module format
 [ 3671.622591] module demo_v2: .gnu.linkonce.this_module section size must match the kernel's built struct module size at run time
 ```
 
-버전 문자열을 비교하기 전에, 모듈 안의 `struct module` 크기가 실행 중인 커널과 달라 거부됐습니다. `load_module()`은 ELF 검사(`elf_validity_cache_copy()`, 이 메시지가 `kernel/module/main.c:1890`)를 먼저 하고, `version magic ... should be ...` 비교(`:2108`)는 그 뒤의 `check_modinfo()`에서 합니다(`:2883`, `:2887`, `:2839`). 모듈은 올릴 커널을 빌드한 트리나 그 커널의 headers 패키지로 빌드해야 합니다.
+커널은 버전 문자열보다 이 크기를 먼저 검사합니다. 설정이 다르면 `struct module`의 크기도 달라집니다. 어느 메시지든 해결은 같습니다. 그 커널을 빌드한 소스와 설정으로 다시 빌드합니다. `insmod -f`로 억지로 올리면 구조체의 배치가 다른 채로 실행되어 다른 곳에서 커널이 죽을 수 있습니다.
 
-> ⚠️ `make clean`과 `make mrproper`
+`make clean`은 `.config`를 남기지만 **`make mrproper`는 `.config`까지 지웁니다.** `before.config`와 새 `.config`는 소스 디렉터리 밖에도 복사해 둡니다.
 
-`make help` 기준으로 `clean`은 "Remove most generated files but keep the config", `mrproper`는 "Remove all generated files + config + various backup files"입니다. `mrproper`는 `.config`까지 지우므로 설정을 따로 저장해 두지 않았다면 처음부터 다시 맞춰야 합니다.
+## Debian 계열이라면 패키지로 설치합니다
 
-> ⚠️ `INSTALL_MOD_PATH` 없이 `modules_install`
+보드가 Debian이나 Ubuntu로 돈다면 복사 대신 패키지를 만듭니다. 설치하고 지우는 일을 패키지 관리자가 맡고, 옛 커널도 함께 남습니다.
 
-`INSTALL_MOD_PATH`를 주지 않으면 빌드 호스트의 `/lib/modules/<버전>/`에 설치합니다. Cross 빌드라면 호스트에 다른 아키텍처의 모듈이 섞입니다. 대상 rootfs 경로를 항상 명시합니다.
+```bash
+make -j"$(nproc)" bindeb-pkg
+```
+
+VM에서 이미 빌드한 소스로 1분 52초가 걸렸고, 상위 디렉터리에 네 개가 생겼습니다.
+
+| 패키지 | 내용 | 크기 |
+|---|---|---|
+| `linux-image-6.12.0` | 커널과 모듈. 보드에 설치하는 것 | 27.4 MB |
+| `linux-headers-6.12.0` | 보드에서 모듈을 빌드할 때 필요 | 8.0 MB |
+| `linux-image-6.12.0-dbg` | 디버그 심벌 | 83.9 MB |
+| `linux-libc-dev` | 사용자 프로그램용 헤더. 보통 필요 없음 | 1.3 MB |
+
+보드에서 `dpkg -i linux-image-*.deb`로 설치합니다. 배포판의 부팅 설정이 새 커널을 **기본으로 바꿀 수 있습니다.** 재부팅하기 전에 부팅 메뉴에서 옛 커널을 고를 수 있는지 확인합니다. RPM을 쓰는 배포판에는 `make rpm-pkg`가 있습니다. 설치와 RPM은 실행해 보지 않았습니다.
+
+## 다시 빌드하는 시간을 줄이려면
+
+같은 디렉터리에서 다시 `make`하면 바뀐 파일만 컴파일합니다. 브랜치를 오가거나 `make clean`을 자주 한다면 컴파일 결과를 저장해 두는 ccache가 도움이 됩니다. `make CC="ccache aarch64-linux-gnu-gcc"`처럼 씁니다. `drivers/iio/`의 `.o`를 지우고 다시 만드는 데 걸린 시간입니다(VM, 매번 지운 뒤 한 번씩 측정).
+
+| 실행 | 시간 |
+|---|---:|
+| 바뀐 것이 없을 때 | 0.30 s |
+| `gcc` | 2.33 s |
+| `ccache gcc`, 처음 | 5.46 s |
+| `ccache gcc`, 두 번째 | 0.31 s |
+
+처음에는 저장하느라 두 배 넘게 걸렸습니다. 한 번만 빌드하는 CI 서버에서 캐시를 보관하지 않는다면 쓰지 않는 편이 낫습니다. 작은 디렉터리의 값이므로 전체 빌드의 효과로 읽지 않습니다.
 
 ## 정리
 
-- 빌드는 `defconfig` → 설정 조정 → `make -jN` 순서입니다. 이 글의 v6.12 arm64 `defconfig` 빌드는 6 vCPU에서 real 11분 22초였습니다.
-- `ARCH` 기본값은 호스트 아키텍처이고, cross 빌드는 `ARCH`와 `CROSS_COMPILE`이 정합니다.
-- 설정 변경은 `scripts/config`/`menuconfig` 뒤 `olddefconfig`로 의존 항목을 채우고, 비교는 savedefconfig끼리 합니다.
-- `modules_install`은 `depmod`까지 하고, `build` 링크는 빌드 호스트 경로를 가리킵니다.
-- `bindeb-pkg`는 이미 빌드한 트리에서 image·headers·libc-dev·dbg 네 패키지를 만들었습니다.
-- ccache는 같은 입력을 다시 컴파일할 때만 빨라졌고(채운 캐시 0.310 s, no-op 0.304 s), 빈 캐시에서는 plain `gcc`보다 느렸습니다.
-- 다른 커널용 모듈은 `Invalid module format`으로 거부됩니다.
+- 보드의 `/proc/config.gz`에서 시작해 하나만 바꿉니다. `make olddefconfig` 뒤에 그 줄이 남아 있는지 꼭 확인합니다.
+- `LOCALVERSION`을 바꿔 커널과 모듈을 옛것 옆에 둡니다. `saveenv` 없이 시험 부팅하면 전원을 껐다 켜서 돌아갈 수 있습니다.
+- 센서 드라이버처럼 혼자 떨어진 옵션만 `n -> m`으로 바뀌었으면 같은 이름으로 빌드해 모듈만 복사할 수 있습니다. 공통 기능이나 `y`가 바뀌었으면 커널도 바꿉니다.
+- 모듈이 거부되면 `dmesg`, `modinfo -F vermagic`, `uname -r`을 비교합니다.
 
-다음 편은 **Kernel Module 기초**입니다. init/exit, parameter, KBuild를 정리합니다.
+다음 편은 [7-06: 커널 모듈 기초](/blog/embedded/modern-recipes/part7-06-kernel-module)입니다. 소스에 없는 드라이버를 직접 써서 올립니다.
+
+## 참고 자료
+
+- Linux v6.12 — [`Documentation/kbuild/kbuild.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/kbuild/kbuild.rst)(`INSTALL_MOD_PATH`, `INSTALL_MOD_STRIP`), [`scripts/setlocalversion`](https://github.com/torvalds/linux/blob/v6.12/scripts/setlocalversion), [`scripts/Makefile.modinst`](https://github.com/torvalds/linux/blob/v6.12/scripts/Makefile.modinst), [`kernel/module/main.c`](https://github.com/torvalds/linux/blob/v6.12/kernel/module/main.c)(모듈 검사의 순서), [`drivers/iio/pressure/Kconfig`](https://github.com/torvalds/linux/blob/v6.12/drivers/iio/pressure/Kconfig)
+- [`Documentation/i2c/instantiating-devices.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/i2c/instantiating-devices.rst) — `new_device`로 시험하기
 
 ## 관련 항목
 
-- [7-01: i.MX8M Mini EVK Linux 부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow)
-- [7-04: Device Tree Overlay](/blog/embedded/modern-recipes/part7-04-device-tree-overlay)
-- [7-06: Kernel Module 기초](/blog/embedded/modern-recipes/part7-06-kernel-module)
-- [7-07: 캐릭터 드라이버](/blog/embedded/modern-recipes/part7-07-char-driver)
-- [7-14: 루트 파일시스템 (Buildroot 기초)](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot)
+- [7-02: U-Boot 사용법](/blog/embedded/modern-recipes/part7-02-uboot-usage) — 네트워크로 새 커널을 받아 부팅하면 `/boot`를 건드리지 않아도 됩니다
+- [7-03: 디바이스 트리](/blog/embedded/modern-recipes/part7-03-device-tree-basics) — 드라이버는 있는데 장치가 나타나지 않을 때
+- [BSP 8장: 커널 설정](/blog/embedded/bsp/chapter08-kernel-config) — 새 보드의 설정을 정하고 조각 파일로 관리할 때
+- [7-14: Buildroot](/blog/embedded/modern-recipes/part7-14-rootfs-buildroot) — 커널과 루트 파일 시스템을 한 번에 만들 때

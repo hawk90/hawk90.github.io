@@ -456,7 +456,7 @@ aws s3 cp "output/$BOARD/.config" \
     "s3://artifacts.example.com/$BOARD/$rev/config"
 ```
 
-`--dirty`는 커밋하지 않은 변경이 있으면 이름에 표시합니다. 앞의 두 설정은 예를 짧게 하려고 `images/` 전체를 CI 산출물로 올립니다. 용량 한도에 걸리면 큰 파일은 이렇게 저장소로 보내고, `artifacts`와 `upload-artifact`의 경로에는 `.config`와 `build-time.log`만 남깁니다. 이 시리즈에서 `sdcard.img`는 208 MB(Ch 10), SDK는 290 MB(Ch 17)였습니다.
+`--dirty`는 커밋하지 않은 변경이 있으면 이름에 표시합니다. 앞의 두 설정은 예를 짧게 하려고 `images/` 전체를 CI 산출물로 올립니다. 용량 한도에 걸리면 큰 파일은 이렇게 저장소로 보내고, `artifacts`와 `upload-artifact`의 경로에는 `.config`와 `build-time.log`만 남깁니다. 이 시리즈에서 `sdcard.img`는 208 MB(Ch 10), SDK는 277 MB(Ch 17)였습니다.
 
 서명 키는 PR 빌드에 주지 않습니다. PR의 코드가 그대로 실행되므로 키를 읽을 수 있습니다. 서명은 보호된 태그에서 도는 작업에만 둡니다. 태그별 저장과 서명 순서는 [BSP Development Ch 20](/blog/embedded/bsp/chapter20-production)에 있습니다.
 

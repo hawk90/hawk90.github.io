@@ -165,7 +165,7 @@ for (ptr = init_sequence; func = *ptr, !ret && func; ptr++) {
 }
 ```
 
-실패한 함수가 돌아오면 `ptr++`가 먼저 일어나고, 조건식의 `func = *ptr`이 **다음 항목**을 읽은 뒤에야 `!ret`로 반복을 끝냅니다. 그래서 출력되는 주소는 실패한 함수가 아니라 `init_sequence_f`에서 **그다음 함수**입니다. [8장](/blog/embedded/bootloader/chapter08-board-init)의 배열에서 `dram_init` 다음이 `setup_dest_addr`이고, 실제로 그 주소가 나왔습니다. 이 표본처럼 일반 함수 항목의 주소가 나온 경우에는 `addr2line`으로 함수를 찾은 뒤 배열에서 **한 칸 앞** 항목을 의심합니다. event 항목이 실패하면 event 번호·이름을 출력합니다. 실패한 함수가 배열의 마지막 함수면 다음 항목은 종료 표식 NULL이고, 다음 항목이 event 표식이면 출력값은 코드 주소가 아니라 event 번호입니다. 그래서 항상 다음 함수의 코드 주소가 나오지는 않습니다. 이 경우에는 직전에 출력된 `DRAM:  `(`announce_dram_init`)도 같은 결론을 줍니다.
+실패한 함수가 돌아오면 `ptr++`가 먼저 일어나고, 조건식의 `func = *ptr`이 **다음 항목**을 읽은 뒤에야 `!ret`로 반복을 끝냅니다. 그래서 출력되는 주소는 실패한 함수가 아니라 `init_sequence_f`에서 **그다음 함수**입니다. [`init_sequence_f`](https://github.com/u-boot/u-boot/blob/v2024.04/common/board_f.c#L862-L998)에서 `dram_init` 다음이 `setup_dest_addr`이고, 실제로 그 주소가 나왔습니다. 이 표본처럼 일반 함수 항목의 주소가 나온 경우에는 `addr2line`으로 함수를 찾은 뒤 배열에서 **한 칸 앞** 항목을 의심합니다. event 항목이 실패하면 event 번호·이름을 출력합니다. 실패한 함수가 배열의 마지막 함수면 다음 항목은 종료 표식 NULL이고, 다음 항목이 event 표식이면 출력값은 코드 주소가 아니라 event 번호입니다. 그래서 항상 다음 함수의 코드 주소가 나오지는 않습니다. 이 경우에는 직전에 출력된 `DRAM:  `(`announce_dram_init`)도 같은 결론을 줍니다.
 
 ## 단계별로 어디까지 왔는가
 

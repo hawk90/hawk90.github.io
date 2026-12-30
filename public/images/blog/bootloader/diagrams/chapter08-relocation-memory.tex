@@ -21,15 +21,15 @@
 
 % ── Left: board_init_f flow ──
 \node[hdr] at (0, 10.9) {\texttt{board\_init\_f()} — \texttt{init\_sequence\_f}};
-\node[sub] at (0, 10.35) {항목은 \texttt{CONFIG}·architecture 조건부};
+\node[sub] at (0, 10.35) {대표 항목만 적음};
 
 \node[stp] (s1) at (0, 9.2) {\texttt{setup\_mon\_len} · \texttt{fdtdec\_setup} (OF\_CONTROL)};
 \node[stp] (s2) at (0, 7.9) {\texttt{initf\_malloc} · \texttt{log\_init} · \texttt{initf\_dm}};
 \node[hk]  (s3) at (0, 6.6) {\texttt{arch\_cpu\_init} · \texttt{board\_early\_init\_f} 등 hook};
-\node[hk]  (s4) at (0, 5.3) {\texttt{dram\_init} — DRAM 설정};
+\node[hk]  (s4) at (0, 5.3) {\texttt{dram\_init} — DRAM 크기를 알아냄};
 \node[stp] (s5) at (0, 4.0) {\texttt{setup\_dest\_addr} → \texttt{reserve\_*} (오른쪽 그림)};
 \node[stp] (s6) at (0, 2.7) {\texttt{reloc\_fdt} · \texttt{setup\_reloc} (\texttt{gd->reloc\_off})};
-\node[stp, draw=neutbord, fill=neutfill] (s7) at (0, 1.4) {architecture relocation path\\[2pt]\scriptsize (예: Arm \texttt{crt0}의 \texttt{relocate\_code})};
+\node[stp, draw=neutbord, fill=neutfill] (s7) at (0, 1.4) {\texttt{relocate\_code} · BSS 지우기\\[2pt]\scriptsize (\texttt{crt0\_64.S}. C 함수가 아님)};
 \node[fin] (s8) at (0, 0.0) {\texttt{board\_init\_r()} — \texttt{init\_sequence\_r}};
 
 \foreach \a/\b in {s1/s2, s2/s3, s3/s4, s4/s5, s5/s6, s6/s7, s7/s8}
@@ -37,10 +37,10 @@
 
 % ── Right: top-down reservation order ──
 \node[hdr] at (9.0, 10.9) {DRAM 위쪽 예약 순서 (위 → 아래)};
-\node[sub] at (9.0, 10.35) {크기 비례 아님 · 영역 일부 생략};
+\node[sub] at (9.0, 10.35) {크기는 비례하지 않음};
 
-\node[top] (r0) at (9.0, 9.2) {\texttt{reserve\_video} · \texttt{reserve\_trace} 등\\[2pt]\scriptsize (구성에 따라)};
-\node[ub, below=0pt of r0] (r1) {U-Boot code · data · bss\\[2pt]\scriptsize \texttt{reserve\_uboot}: \texttt{mon\_len}만큼, 4 KiB 정렬};
+\node[top] (r0) at (9.0, 9.2) {MMU table · framebuffer\\[2pt]\scriptsize \texttt{arch\_reserve\_mmu} · \texttt{reserve\_video}};
+\node[ub, below=0pt of r0] (r1) {U-Boot code · data · bss\\[2pt]\scriptsize \texttt{reserve\_uboot}: \texttt{mon\_len}만큼, 4 KB 정렬};
 \node[low, below=0pt of r1] (r2) {malloc — \texttt{reserve\_malloc}};
 \node[low, below=0pt of r2] (r3) {bd · gd\\[2pt]\scriptsize \texttt{reserve\_board} · \texttt{reserve\_global\_data}};
 \node[low, below=0pt of r3] (r4) {FDT — \texttt{reserve\_fdt}};
