@@ -2,7 +2,7 @@
 title: "DDR training 깊이 — PHY·컨트롤러·보드 파라미터 검증"
 slug: "embedded/bootloader/chapter26-ddr-training"
 date: 2026-05-19T09:26:00
-description: "i.MX8MM과 U-Boot v2024.04로 DDR training firmware가 binman 심볼을 통해 PHY에 올라가는 경로, message block 주소, 타임아웃 없는 mailbox, training 결과가 컨트롤러 타이밍으로 돌아가는 과정을 실제 빌드와 소스로 추적합니다."
+description: "DDR 레지스터가 설정 표와 다르게 읽힐 때 고장인지 training 결과인지 구분합니다. i.MX8MM에서 training의 입력과 결과가 지나는 길을 따라가고, DRAMTMG2 값에서 보드의 지연 차이를 거꾸로 읽어 두 보드를 비교합니다."
 series: "Bootloader Internals"
 seriesOrder: 26
 tags: [embedded, bootloader, ddr, training, phy, lpddr4]
@@ -10,74 +10,58 @@ draft: false
 topics: ["embedded"]
 ---
 
-[Ch 9](/blog/embedded/bootloader/chapter09-dram-init)에서 i.MX8M Mini(이하 i.MX8MM) SPL의 `ddr_init()` 순서와 `lpddr4_timing.c` 표, training 루프의 큰 흐름을 봤습니다. 이 장은 그 루프 안으로 한 단계 더 들어갑니다. training firmware가 어떻게 PHY 안의 마이크로컨트롤러(PMU)까지 가는지, PMU와 SPL이 무엇을 주고받는지, training이 끝나면 그 결과가 어디로 가는지를 봅니다.
-
-근거는 두 가지입니다. 하나는 U-Boot v2024.04 `drivers/ddr/imx/` 소스이고, 다른 하나는 [Ch 24](/blog/embedded/bootloader/chapter24-spl-deep)에서 만든 `imx8mm_evk_defconfig` 빌드 산출물입니다. 이 빌드에는 NXP의 training firmware가 들어 있지 않습니다(`BINMAN_ALLOW_MISSING=1`). 그 덕분에 firmware가 *없을 때* 이미지가 어떤 모양이 되는지도 직접 볼 수 있습니다. 실제 보드에서 training을 돌린 결과는 이 장에 없습니다.
-
 ## 한 줄 요약
 
-binman은 SPL 바이너리 안의 `_binman_ddr_*` 심볼에 firmware 위치와 크기를 써 넣고, SPL은 그 값으로 IMEM 32 KiB·DMEM 16 KiB를 PHY에 복사합니다. 주파수별 입력은 DMEM `0x54000` 영역(message block)에 쓰고, PMU의 응답은 mailbox로 받는데 이 대기에는 타임아웃이 없습니다. training이 끝나면 message block의 결과로 컨트롤러 타이밍(LPDDR4에서는 `DRAMTMG2`·`RANKCTL`)을 고치고, PHY CSR 719개를 저장해 TF-A에 넘깁니다.
+> **training이 끝나면 컨트롤러 레지스터 일부가 설정 표와 달라지는 것이 정상입니다.** i.MX8M Mini의 `DRAMTMG2`는 training이 잰 지연 차이만큼 커집니다. 그 차이를 거꾸로 계산하면 JTAG 없이도 보드마다 training 결과가 어떻게 달랐는지 비교할 수 있습니다.
 
-## firmware가 PHY까지 가는 길
+## 어떤 문제를 푸는가
 
-DDR PHY 안의 PMU는 작은 전용 CPU입니다. 그런데 이 CPU는 자기 프로그램을 스스로 가져오지 못합니다. 이삿짐센터 직원이 짐 목록을 받아야 일을 시작하듯, SPL이 firmware를 PMU의 명령 메모리(IMEM)와 데이터 메모리(DMEM)에 직접 넣어 줘야 합니다. 그 일을 `drivers/ddr/imx/phy/helper.c:43`의 `ddr_load_train_firmware()`가 맡습니다.
+같은 설계로 만든 i.MX 8M Mini(이하 i.MX8MM) 보드 두 장이 있습니다. A는 멀쩡하고 B는 가끔 메모리 오류가 납니다. 두 장 모두 U-Boot까지는 부팅됩니다. DDR 컨트롤러의 레지스터 하나를 읽어 설정 파일과 비교했습니다.
 
-```c
-#define IMEM_LEN 32768 /* byte */
-#define DMEM_LEN 16384 /* byte */
-#define IMEM_2D_OFFSET	49152
-
-#define IMEM_OFFSET_ADDR 0x00050000
-#define DMEM_OFFSET_ADDR 0x00054000
+```text
+lpddr4_timing.c : { 0x3d400108, 0x70e1617 }
+보드 A          : 3d400108: 070e191b
+보드 B          : 3d400108: 070e1d21
 ```
 
-IMEM은 32 KiB, DMEM은 16 KiB이고, PHY 주소 공간에서 각각 `0x50000`과 `0x54000`에 있습니다. 복사 루프는 SPL 메모리에서 32비트를 읽어 16비트씩 두 번 `writew()`로 PHY에 씁니다. PHY 레지스터 한 칸이 16비트라서 주소(`pr_to32`)도 1씩 늘어납니다.
+둘 다 표와 다릅니다. **레지스터가 잘못 써진 것일까요? A와 B의 차이는 B의 고장과 관계가 있을까요?**
+
+답은 DDR training에 있습니다. training은 부팅할 때마다 신호를 읽고 쓸 시점을 보드에 맞추는 보정입니다. SPL이 어느 단계에서 멈췄는지는 [Ch 9](/blog/embedded/bootloader/chapter09-dram-init)에서, 설정 표를 만드는 방법은 [BSP Ch 5](/blog/embedded/bsp/chapter05-ddr-params)에서 다룹니다. 이 글은 training에 **무엇이 들어가고 무엇이 나와서 어디에 쓰이는지**를 봅니다.
+
+코드는 U-Boot v2024.04와 TF-A v2.15.0입니다. A와 B의 값은 보드에서 읽은 것이 아닙니다. U-Boot의 계산 함수를 PC에서 컴파일하고 가정한 training 결과를 넣어 얻었습니다.
+
+![training의 입력과 결과의 흐름. SPL이 firmware와 message block을 PHY의 PMU에 넣고, PMU가 신호를 재서 PHY 보정값과 지연 차이 CDD를 남긴다. CDD는 컨트롤러의 DRAMTMG2와 RANKCTL에 더해지고, PHY 보정값은 OCRAM_S에 저장돼 TF-A가 쓴다](/images/blog/bootloader/diagrams/ch26-training-flow.svg)
+
+## training에 넣는 것
+
+training은 SPL이 하지 않습니다. DDR PHY(신호를 내보내고 받는 회로) 안에 PMU라는 작은 프로세서가 있고, SPL은 여기에 두 가지를 넣은 다음 결과를 기다립니다. 하나는 프로그램인 firmware이고, 다른 하나는 그 프로그램에 줄 입력인 message block입니다.
 
 ### SPL은 firmware 위치를 어떻게 아나
 
-firmware 파일은 SPL을 링크한 *뒤에* binman이 이미지 끝에 붙입니다. 그래서 SPL 코드는 컴파일할 때 firmware 주소를 알 수 없습니다. 해결책은 빈칸이 있는 양식입니다. SPL에 8바이트짜리 빈칸을 미리 만들어 두고, binman이 이미지를 다 조립한 뒤 빈칸에 실제 주소를 채웁니다. `helper.c`는 이렇게 선언합니다.
+NXP가 배포하는 firmware 파일은 SPL을 링크한 **다음에** 이미지 도구인 binman이 뒤에 붙입니다. SPL의 코드는 컴파일할 때 그 위치를 알 수 없습니다. 그래서 SPL은 위치와 크기를 적을 빈칸을 미리 만들어 둡니다.
 
-```c
+```c title="drivers/ddr/imx/phy/helper.c"
 binman_sym_declare(ulong, ddr_1d_imem_fw, image_pos);
 binman_sym_declare(ulong, ddr_1d_imem_fw, size);
 ```
 
-빌드한 SPL ELF에는 이 빈칸이 심볼로 남아 있습니다. `nm`으로 주소를 찾은 뒤, 같은 위치의 8바이트를 binman이 손대기 전(`spl/u-boot-spl.bin`)과 후(`u-boot-spl-ddr.bin`)로 나눠 읽었습니다.
+binman이 이미지를 조립한 뒤 이 빈칸을 채웁니다. firmware 없이 `BINMAN_ALLOW_MISSING=1`로 빌드한 이미지에서 앞뒤를 읽어 보면 이렇습니다.
 
-| 심볼 | 패치 전 | 패치 후 |
-|------|--------|--------|
-| `_binman_ddr_1d_imem_fw_prop_image_pos` | `0x0` | `0x806418` |
-| `_binman_ddr_1d_imem_fw_prop_size` | `0x0` | `0x0` |
-| `_binman_ddr_2d_dmem_fw_prop_image_pos` | `0x0` | `0x806418` |
-| `_binman_sym_magic` | `0x0` | `0x4d595342` |
+| 빈칸 | 채우기 전 | 채운 뒤 |
+|---|---|---|
+| 1D firmware의 위치 | `0x0` | `0x806418` |
+| 1D firmware의 크기 | `0x0` | `0x0` |
+| 채웠다는 표시 | `0x0` | `0x4d595342` |
 
-magic 값 `0x4d595342`는 ASCII로 `BSYM`이고, `include/binman_sym.h:15`의 `BINMAN_SYM_MAGIC_VALUE`입니다. SPL은 `BINMAN_SYMS_OK`(같은 파일 95행)로 이 magic이 맞는지 확인한 뒤에만 심볼 값을 믿습니다. `image_pos` `0x806418`은 binman map의 firmware 자리와 일치합니다.
+위치 `0x806418`은 SPL의 시작 `0x7E1000`에 SPL과 디바이스 트리의 크기 `0x25418`을 더한 값입니다. 파일이 없으니 크기는 0입니다. **SPL은 이 0을 그대로 믿습니다.** 복사할 것이 없으므로 복사도, 복사한 뒤의 비교도 건너뛰고 PMU를 실행합니다. 이 실수는 실행 중에 오류로 드러나지 않습니다. 빌드 로그의 `missing external blobs`에서 잡습니다.
 
-```text
-ImagePos    Offset      Size  Name
-00000000  00000000  00025418  u-boot-spl-ddr
-00000000   00000000  00025417  u-boot-spl
-00000000    00000000  00023410  u-boot-spl-nodtb
-00023410    00023410  00002007  u-boot-spl-dtb
-00025418   00025418  00000000  ddr-1d-imem-fw
-00025418   00025418  00000000  ddr-1d-dmem-fw
-00025418   00025418  00000000  ddr-2d-imem-fw
-00025418   00025418  00000000  ddr-2d-dmem-fw
-```
+firmware는 두 종류입니다. 1D는 신호를 읽고 쓰는 시점을, 2D는 기준 전압까지 함께 맞춥니다. EVK는 3000, 400, 100 MT/s에서 1D를 한 번씩, 3000 MT/s에서 2D를 한 번 실행합니다. 같은 종류를 이어서 쓸 때는 다시 올리지 않으므로 복사는 두 번입니다.
 
-SPL 로드 주소 `0x7E1000` + 오프셋 `0x25418` = `0x806418`입니다. 네 firmware 슬롯이 모두 같은 위치에 크기 0으로 놓인 것은 파일이 없어서입니다. 정상 빌드라면 `lpddr4_pmu_train_1d_imem.bin` 같은 파일 크기만큼 슬롯이 차례로 늘어서고, `size` 심볼에 그 크기가 들어갑니다(`arch/arm/dts/imx8mm-u-boot.dtsi`의 각 노드는 `align-end = <4>`).
+### message block — 속도마다 바뀌는 입력
 
-여기서 중요한 결론이 하나 나옵니다. **firmware를 빼먹고 빌드한 SPL은 크기 0을 그대로 믿습니다.** `ddr_load_train_firmware()`는 `BINMAN_SYMS_OK`가 참이면 `imem_len = binman_sym(..., size)`로 길이를 덮어쓰므로 복사 루프가 한 번도 돌지 않습니다. PMU는 IMEM에 아무것도 쓰지 않은 채 실행됩니다. 빌드 로그에 `Image 'u-boot-spl-ddr' is missing external blobs and is non-functional`이 찍혔다면 그 이미지를 보드에 올려서는 안 됩니다. binman 심볼이 없는 예전 방식(`BINMAN_SYMS_OK`가 거짓)에서는 `_end` 뒤 DTB 다음 위치를 firmware로 가정하는 fallback 코드가 대신 돕니다(같은 함수의 `CONFIG_SPL_OF_CONTROL` 블록).
+message block은 PMU의 데이터 메모리 앞부분에 놓이는 구조체입니다. `lpddr4_timing.c`의 `ddr_fsp0_cfg` 같은 표가 여기에 값을 씁니다.
 
-### 1D firmware는 한 번만 올린다
-
-`ddr_load_train_firmware()`에는 `static enum fw_type last_type`이 있어서, 직전과 같은 종류면 복사를 건너뜁니다("If FW doesn't change, we can save the loading."). i.MX8MM EVK의 `ddr_dram_fsp_msg[]`는 3000·400·100 MT/s 1D, 그다음 3000 MT/s 2D 순서입니다. 그래서 training은 네 번 돌지만 firmware 복사는 1D 한 번, 2D 한 번, 모두 두 번입니다. `IMEM_2D_OFFSET`(49,152 = 48 KiB)은 fallback 경로에서 2D firmware가 1D의 IMEM+DMEM 48 KiB 뒤에 있다고 가정하는 값입니다.
-
-## message block — 주파수마다 바뀌는 입력
-
-firmware가 프로그램이라면, message block은 그 프로그램에 주는 입력 양식입니다. 시험지는 같아도 수험번호와 과목 코드는 매번 다르게 적는 것과 같습니다. `ddr_cfg_phy()`(`drivers/ddr/imx/phy/ddrphy_train.c:12`)는 firmware를 올린 뒤 `fsp_msg->fsp_cfg` 표를 PHY에 씁니다. EVK의 3000 MT/s 1D 표 앞부분입니다.
-
-```c
+```c title="board/freescale/imx8mm_evk/lpddr4_timing.c"
 struct dram_cfg_param ddr_fsp0_cfg[] = {
 	{ 0xd0000, 0x0 },
 	{ 0x54003, 0xbb8 },
@@ -87,111 +71,214 @@ struct dram_cfg_param ddr_fsp0_cfg[] = {
 	{ 0x54008, 0x131f },
 ```
 
-주소가 `0x540xx`입니다. 앞에서 본 `DMEM_OFFSET_ADDR` `0x54000` 바로 위이므로, 이 표는 PMU의 데이터 메모리에 입력값을 채우는 것입니다. 34줄 중 32줄이 `0x540xx`이고 나머지 2줄은 `0xd0000` 같은 제어 레지스터입니다. 표 네 개를 비교하면 각 칸의 역할이 일부 보입니다.
+U-Boot의 표에는 숫자만 있습니다. 각 칸의 이름은 같은 회사(Synopsys)의 PHY를 쓰는 STM32MP2 코드가 TF-A에 공개한 [구조체](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/drivers/st/ddr/phy/firmware/include/mnpmusrammsgblock_lpddr4.h)에서 찾을 수 있습니다. EVK의 값을 이 이름으로 읽으면 앞뒤가 맞습니다.
 
-| 표 | `0x54003` | `0x54008` |
-|----|----------|----------|
-| `ddr_fsp0_cfg` (1D) | `0xbb8` = 3000 | `0x131f` |
-| `ddr_fsp1_cfg` (1D) | `0x190` = 400 | `0x121f` |
-| `ddr_fsp2_cfg` (1D) | `0x64` = 100 | `0x121f` |
-| `ddr_fsp0_2d_cfg` (2D) | `0xbb8` = 3000 | `0x61` |
+| 주소 | 이름 | 3000 MT/s 1D의 값 | 뜻 |
+|---|---|---|---|
+| `0x54003` | `dramfreq` | `0xbb8` | 3000 MT/s |
+| `0x54006` | `phyvref` | `0x11` | 읽을 때의 기준 전압. VDDQ의 17/128 |
+| `0x54008` | `sequencectrl` | `0x131f` | 실행할 단계를 비트로 고름 |
+| `0x54009` | `hdtctrl` | `0xc8` | 단계가 끝날 때만 메시지를 보냄 |
+| `0x54012` | `cspresentcha` 등 | `0x110` | 채널 A에 CS0 하나, 데이터 16비트 |
 
-`0x54003`은 `fsp_table = { 3000, 400, 100 }`과 정확히 같은 data rate입니다. 3000 MT/s의 1D와 2D 표를 `diff`하면 `0x54008` 값이 다르고 2D에 `0x5400f`·`0x54010` 두 줄이 더 있을 뿐, 나머지는 같습니다. 각 칸의 공식 이름과 비트 의미는 Synopsys PHY 문서에 있고 U-Boot 소스에는 없습니다. 그래서 이 글에서는 이름을 붙이지 않습니다. 이 표를 손으로 고치지 않고 NXP DDR tool로 다시 만드는 이유이기도 합니다(파일 머리 주석: "Generated code from MX8M_DDR_tool").
+400과 100 MT/s의 `sequencectrl`은 `0x121f`입니다. 비트 8, 즉 읽기 데이터 선 사이의 차이를 줄이는 단계(read deskew)를 하지 않습니다.
 
-## mailbox — 기다림에 끝이 없다
+이 이름은 값을 **읽을 때** 씁니다. STM32MP2와 i.MX8MM의 firmware 판이 같다는 보장이 없으므로, 이름만 보고 값을 고쳐 쓰지 않습니다. 고칠 때는 NXP의 DDR 도구로 표를 다시 만듭니다. 도구와 만드는 순서는 [BSP Ch 5](/blog/embedded/bsp/chapter05-ddr-params#계산으로-정할-수-없는-값)에 있습니다.
 
-PMU를 깨운 뒤 SPL은 결과를 기다립니다. 둘 사이의 대화는 교환 일기처럼 한 번에 한 메시지씩 오갑니다. `drivers/ddr/imx/phy/ddrphy_utils.c`의 함수들이 그 규칙을 구현합니다.
+## 기다리는 동안 오가는 것
 
-| 함수 | PHY 레지스터 | 하는 일 |
-|------|------------|--------|
-| `poll_pmu_message_ready()` | `0xd0004` bit 0 | 0이 될 때까지 반복해서 읽음 |
-| `get_mail()` | `0xd0032` | 16비트 메시지 읽기 |
-| `get_stream_message()` | `0xd0032`, `0xd0034` | 32비트(상위·하위 16비트) 읽기 |
-| `ack_pmu_message_receive()` | `0xd0031`에 0 → `0xd0004` bit 0이 1이 될 때까지 대기 → `0xd0031`에 1 | 읽었다고 알림 |
+SPL은 PMU를 깨운 다음 메시지를 하나씩 받습니다. [`wait_ddrphy_training_complete()`](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/ddr/imx/phy/ddrphy_utils.c#L88)가 아는 값은 셋입니다.
 
-메시지 판정은 `wait_ddrphy_training_complete()`(88행)에 있습니다.
+| 메시지 | 뜻 | 기본 빌드의 UART |
+|---|---|---|
+| `0x07` | 성공 | 출력 없음 |
+| `0xff` | 실패 | `Training FAILED` |
+| `0x08` | 진행 상황. 문장 번호와 인자가 이어짐 | 출력 없음 |
 
-```c
-	while (1) {
-		mail = get_mail();
-		decode_major_message(mail);
-		if (mail == 0x08) {
-			decode_streaming_message();
-		} else if (mail == 0x07) {
-			debug("Training PASS\n");
-			return 0;
-		} else if (mail == 0xff) {
-			printf("Training FAILED\n");
-			return -1;
-		}
-	}
-```
+어느 것도 오지 않으면 SPL은 시간 제한 없이 기다립니다. 진행 상황까지 보려면 [Ch 9](/blog/embedded/bootloader/chapter09-dram-init#pc를-볼-수-없으면-debug를-켭니다)의 방법으로 세 파일만 `DEBUG`로 빌드합니다. `0x08`의 문장 번호는 `PMU String index = ...`처럼 숫자로만 나옵니다. 번호를 문장으로 바꾸는 표는 U-Boot에 없고 firmware와 함께 배포됩니다.
 
-이 코드에서 디버깅에 중요한 사실 세 가지를 읽을 수 있습니다.
-
-첫째, **성공은 조용합니다.** `Training PASS`는 `debug()`라서 `DEBUG`를 정의하지 않은 빌드에서는 찍히지 않습니다. 실패만 `printf`로 `Training FAILED`가 나옵니다.
-
-둘째, **타임아웃이 없습니다.** `while (1)`도, 그 안의 `poll_pmu_message_ready()`의 `do ... while (reg & 0x1)`도 횟수나 시간 제한이 없습니다. PMU가 `0x07`도 `0xff`도 보내지 않으면 SPL은 그 자리에서 영원히 기다립니다. 앞 절처럼 firmware 없이 빌드한 이미지에서는 IMEM에 아무것도 쓰지 않은 채 실행된 PMU가 무엇을 보낼지 코드로 알 수 없습니다. 확실한 것은 PMU가 `0x07`이나 `0xff`를 보내기 전까지 SPL이 **아무것도 출력하지 않고** 이 루프에 머문다는 점입니다. 실제 보드에서 확인한 것은 아니고, 위 두 루프를 읽은 결론입니다. "SPL 배너 다음에 아무것도 안 나온다"는 증상에서 DDR training 대기를 의심해야 하는 이유입니다.
-
-셋째, **`0x08` 스트리밍 메시지는 숫자로만 나옵니다.** `decode_streaming_message()`는 문자열 인덱스와 인자를 `debug("PMU String index = 0x%08x\n", ...)`로 찍을 뿐 사람이 읽는 문장으로 바꾸지 않습니다. 인덱스를 문장으로 바꾸는 표는 U-Boot 소스에 없으므로, 이 값을 해석하려면 PHY firmware와 함께 배포되는 자료가 필요합니다.
-
-`ddrphy_init_read_msg_block()`(176행)은 v2024.04에서 빈 함수입니다. 이름과 달리 message block 결과를 읽어 출력하지 않습니다.
+U-Boot 프롬프트까지 왔고 UART에 `Training FAILED`가 없다면 네 번의 training은 모두 `성공`을 보낸 것입니다. 다만 성공은 신호를 읽고 쓸 시점을 **찾았다**는 뜻이지, 여유가 충분하다는 뜻은 아닙니다. B 보드도 여기까지는 A와 같습니다.
 
 ## training 결과가 컨트롤러로 돌아간다
 
-training의 목적은 PHY 안 지연값만 맞추는 데 그치지 않습니다. 결과 일부는 메모리 컨트롤러의 타이밍 설정으로 되돌아갑니다. 1D training이 끝날 때마다 `ddr_cfg_phy()`는 `get_trained_CDD(i)`를 부릅니다(`drivers/ddr/imx/imx8m/ddr_init.c:162`).
+결과는 두 곳에 남습니다. 신호마다 맞춘 시점은 PHY의 레지스터에 있습니다. 그리고 message block의 뒤쪽에 **CDD**(Critical Delay Difference, 명령 사이의 지연 차이)가 있습니다. 읽기 다음에 쓰기, 쓰기 다음에 읽기처럼 방향이 바뀔 때 데이터 선에서 신호가 겹치지 않게 얼마나 더 떨어져야 하는지를 나타냅니다.
 
-```c
-	ddr_type = reg32_read(DDRC_MSTR(0)) & 0x3f;
-	if (ddr_type == 0x20) {
-		for (i = 0; i < 6; i++) {
-			tmp = reg32_read(IP2APB_DDRPHY_IPS_BASE_ADDR(0) + (0x54013 + i) * 4);
-			cdd_cha[i * 2] = tmp & 0xff;
-			cdd_cha[i * 2 + 1] = (tmp >> 8) & 0xff;
-		}
+컨트롤러는 명령의 간격을 정하지만 이 보드의 배선이 얼마나 긴지는 모릅니다. 그래서 1D training이 끝날 때마다 SPL이 [CDD를 읽어 두었다가](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/ddr/imx/imx8m/ddr_init.c#L162-L219) 컨트롤러의 간격에 더합니다.
+
+| 레지스터 | 자리 | 더하는 CDD | 한도 |
+|---|---|---|---|
+| `DRAMTMG2` | 비트 5:0 | 쓰기 → 읽기 | 63 |
+| `DRAMTMG2` | 비트 13:8 | 읽기 → 쓰기 | 63 |
+| `RANKCTL` | 비트 11:8 | 쓰기 → 쓰기(rank가 바뀔 때) | 15 |
+| `RANKCTL` | 비트 7:4 | 읽기 → 읽기(rank가 바뀔 때) | 15 |
+
+rank는 함께 선택되는 DRAM 묶음입니다. 이 EVK에는 하나뿐이라 처음에는 `DRAMTMG2`만 보면 됩니다.
+
+더하는 식은 [`update_umctl2_rank_space_setting()`](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/ddr/imx/imx8m/ddr_init.c#L221-L307)에 있습니다.
+
+```text
+새 값 = 표의 값 + (가장 큰 CDD ÷ 2, 나머지는 버림) + 1      한도를 넘으면 한도
 ```
 
-입력을 썼던 그 DMEM 영역(`0x54013`부터, 채널 B는 `0x5402c`부터)에서 이번에는 결과를 읽습니다. `ddr_type == 0x20`은 LPDDR4 분기이고, DDR4 분기는 `0x54012`부터 29워드(58개 값)를 읽습니다. 읽은 값은 read→read, read→write, write→read, write→write 네 묶음으로 나눠 묶음별 최댓값을 `g_cdd_rr_max[]`, `g_cdd_rw_max[]`, `g_cdd_wr_max[]`, `g_cdd_ww_max[]`에 주파수별로 저장합니다.
+A 보드의 쓰기 → 읽기를 따라가 봅시다. 표의 `0x70e1617`에서 비트 5:0은 `0x17`, 즉 23입니다. CDD의 최댓값이 6이면 23 + 3 + 1 = 27, 곧 `0x1b`입니다. A의 레지스터 끝자리가 바로 `1b`입니다.
 
-이 값을 쓰는 곳이 `update_umctl2_rank_space_setting()`(221행)이고, `ddr_init()`이 PHY 설정 뒤에 `update_umctl2_rank_space_setting(dram_timing->fsp_msg_num - 1)`로 부릅니다(414행). LPDDR4 분기(`ddr_type == 0x20`)에서 이 함수는 `DDRC_DRAMTMG2`의 write→read(`& 0x3f`)·read→write(`>> 8`) 간격에 CDD 최댓값의 절반에 1을 더한 값(`(max >> 1) + 1`, i.MX8MP만 `+1` 없음)을 더하고, 6비트 필드 한계인 `0x3f`에서 자릅니다. `DDRC_RANKCTL`의 `wr_gap`(비트 11:8)과 `rd_gap`(비트 7:4)에도 write→write, read→read 최댓값으로 같은 계산을 하고 4비트 한계 `0xf`에서 자릅니다. `DDRC_DRAMTMG9`를 고치는 것은 DDR4 분기뿐입니다. 공장에서 정한 신호등 주기(`lpddr4_timing.c`의 컨트롤러 표)를 실제로 측정한 교통량(training 결과)에 맞춰 늘리는 셈입니다. 그래서 이 레지스터들의 최종값은 `lpddr4_timing.c`에 적힌 값이 아니라, 그 부팅에서 나온 training 결과에 따라 정해집니다.
+이 식에서 세 가지를 알 수 있습니다.
+
+- **i.MX8MM에서는 표와 같은 값이 나올 수 없습니다.** CDD가 0이어도 1을 더합니다. 표와 똑같다면 이 단계가 실행되지 않은 것입니다. i.MX8MP의 코드에는 `+ 1`이 없어서 같을 수도 있습니다.
+- **음수는 쓰지 않습니다.** CDD는 부호가 있는 값이고, 음수면 더 떨어질 필요가 없다는 뜻이라 0으로 봅니다.
+- **2D training의 CDD는 읽지 않습니다.** 1D가 끝난 뒤의 값만 씁니다.
+
+이 계산은 LPDDR4일 때입니다. DDR4 보드는 쓰기 → 읽기 간격을 `DRAMTMG9`에 더하므로 아래 스크립트로 읽지 않습니다.
+
+### 레지스터에서 CDD를 거꾸로 읽기
+
+식을 뒤집으면 U-Boot에서 레지스터만 읽어 CDD를 알 수 있습니다. 컨트롤러는 속도마다 다른 주소를 쓰므로 세 번 읽습니다.
+
+```text
+md.l 3d400108 1
+md.l 3d402108 1
+md.l 3d403108 1
+```
+
+⚠️ `md`는 읽기만 합니다. `mw`로 이 주소에 쓰면 사용 중인 DRAM의 간격이 바뀝니다. 터미널에 나온 결과를 파일로 저장하고 다음 스크립트로 읽습니다.
+
+```python title="cddread.py"
+#!/usr/bin/env python3
+"""What did DDR training add to DRAMTMG2? For LPDDR4 on i.MX 8M.
+usage: python3 cddread.py lpddr4_timing.c CONSOLE_LOG [mp]
+CONSOLE_LOG: output of  md.l 3d400108 1 ; md.l 3d402108 1 ; md.l 3d403108 1
+mp: i.MX8MP, whose code does not add the extra 1"""
+import re
+import sys
+
+if len(sys.argv) not in (3, 4):
+    sys.exit(__doc__)
+extra = 0 if sys.argv[3:] == ["mp"] else 1
+source = open(sys.argv[1]).read()
+table = {int(a, 16): int(v, 16) for a, v in
+         re.findall(r"\{\s*(0x3d4\w+)\s*,\s*(0x\w+)\s*\}", source)}
+log = {int(a, 16): int(v, 16) for a, v in
+       re.findall(r"^\s*([0-9a-f]{8}): ([0-9a-f]{8})\b", open(sys.argv[2]).read(), re.M)}
+status = 0
+for speed, addr in enumerate((0x3d400108, 0x3d402108, 0x3d403108)):
+    if addr not in table or addr not in log:
+        print(f"speed {speed}: {addr:#x} missing in the table or the log")
+        status = 1
+        continue
+    old, new = table[addr], log[addr]
+    print(f"speed {speed}: table {old:08x}  now {new:08x}")
+    if (old ^ new) & ~0x3f3f:
+        print("  other bits differ: not the same table as this build")
+        status = 1
+        continue
+    for name, shift in (("write->read", 0), ("read->write", 8)):
+        a, b = old >> shift & 0x3f, new >> shift & 0x3f
+        half = b - a - extra
+        if b == 0x3f:
+            text, status = "at the limit 63, real value unknown", 1
+        elif half < 0:
+            text, status = "training result was not added", 1
+        elif half == 0:
+            text = "largest CDD 0 or 1, or all negative"
+        else:
+            text = f"largest CDD {2 * half} or {2 * half + 1}"
+        print(f"  {name}: {a} -> {b}, {text}")
+sys.exit(status)
+```
+
+```bash
+python3 cddread.py board/freescale/imx8mm_evk/lpddr4_timing.c B.log
+```
+
+두 보드의 결과에서 3000 MT/s 부분입니다.
+
+```text
+A  speed 0: table 070e1617  now 070e191b
+     write->read: 23 -> 27, largest CDD 6 or 7
+     read->write: 22 -> 25, largest CDD 4 or 5
+B  speed 0: table 070e1617  now 070e1d21
+     write->read: 23 -> 33, largest CDD 18 or 19
+     read->write: 22 -> 29, largest CDD 12 or 13
+```
+
+나머지를 버리는 나눗셈이라 값은 두 개 중 하나로만 좁혀집니다. 스크립트는 U-Boot의 계산 함수를 PC에서 컴파일한 것과 맞춰 봤습니다. -4부터 127 사이에서 고른 CDD를 i.MX8MM과 i.MX8MP의 식에 넣어 비교했고, 모두 원래 CDD를 포함하는 답이 나왔습니다.
+
+### 처음 질문에 답하기
+
+레지스터는 잘못 써지지 않았습니다. 두 보드 모두 표의 값에 training 결과가 더해졌습니다. 그러면 B의 큰 CDD가 고장의 원인일까요? **이 값만으로는 말할 수 없습니다.** B의 컨트롤러는 큰 CDD에 맞춰 이미 간격을 더 벌렸습니다. 공개된 자료에는 "몇 이상이면 불량"이라는 기준도 없습니다.
+
+이 값은 어디를 더 볼지 정하는 데 씁니다.
+
+| 비교한 결과 | 뜻 | 다음에 할 일 |
+|---|---|---|
+| 같은 보드가 부팅할 때마다 크게 달라짐 | training이 매번 다른 답을 찾음 | 전원과 온도를 바꿔 가며 반복. DRAM 전압을 잼 |
+| 한 보드만 계속 다름 | 그 보드의 부품이나 납땜이 다를 수 있음 | DRAM 부품 번호를 대조하고 [stress test](/blog/embedded/bsp/chapter05-ddr-params#ddr-stress-test) |
+| 모든 보드가 한도 63에 닿음 | 필요한 간격을 다 주지 못했을 수 있음 | 표와 firmware가 이 배선과 맞는지, DDR 도구로 다시 확인 |
+| 모든 보드가 비슷한데 한 장만 오류 | CDD로는 구분되지 않음 | 특정 주소나 비트에 몰리는지 [Recipe 4-14](/blog/embedded/modern-recipes/part4-14-ddr-init-failure#증상으로-원인-좁히기)로 확인 |
+
+쓸모 있는 비교가 되려면 기준이 있어야 합니다. 멀쩡한 보드 여러 장에서 같은 빌드로 여러 번 부팅해 값의 범위를 먼저 적어 둡니다. 두 장을 한 번씩 읽은 차이로는 B가 이상하다고 할 수 없습니다.
+
+### rank가 둘인 보드에서는 RANKCTL을 믿기 전에
+
+`RANKCTL`은 rank가 바뀔 때의 간격이라, rank가 하나인 EVK에서는 문제가 되지 않습니다. rank가 둘인 보드라면 U-Boot의 코드에서 걸리는 곳이 있습니다.
+
+```c title="drivers/ddr/imx/imx8m/ddr_init.c"
+			tmp = reg32_read(IP2APB_DDRPHY_IPS_BASE_ADDR(0) + (0x5402c + i) * 4);
+			if (i == 0) {
+				cdd_cha[0] = (tmp >> 8) & 0xff;
+			} else if (i == 6) {
+				cdd_cha[11] = tmp & 0xff;
+			} else {
+```
+
+이 반복문은 채널 B를 읽습니다. 앞의 공개 구조체를 보면 `0x5402c`의 위쪽 바이트는 `cdd_chb_rr_1_0`, 즉 채널 **B**의 값입니다. 그런데 채널 A의 배열 `cdd_cha`에 넣습니다. 그 결과 A의 값 두 개는 덮여 사라지고, `cdd_chb[0]`과 `cdd_chb[11]`은 초기화되지 않은 채 최댓값을 구할 때 쓰입니다. 의도한 코드는 아닙니다. 같은 U-Boot의 [i.MX9용 함수](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/ddr/imx/imx9/ddr_init.c#L125-L127)는 같은 자리에서 `cdd_chb`에 넣습니다. i.MX8M의 코드는 v2026.10에도 그대로입니다.
+
+그래서 rank가 둘인 보드의 `RANKCTL`은 training 결과가 아닌 값의 영향을 받을 수 있습니다. 덮여 사라진 A의 값이 가장 컸다면, 부팅마다 똑같이 필요한 것보다 좁게 정해질 수도 있습니다. 값이 부팅마다 흔들린다면 하드웨어를 의심하기 전에 두 줄을 `cdd_chb`로 바꾼 SPL로 비교해 봅니다. `DRAMTMG2`가 쓰는 칸은 이 문제와 관계없습니다.
 
 ## 저장해서 TF-A에 넘긴다
 
-PHY 설정의 마지막 단계는 `ddrphy_trained_csr_save()`(`helper.c:160`)입니다. `drivers/ddr/imx/phy/ddrphy_csr.c`의 `ddrphy_trained_csr[]` 목록에 있는 PHY 레지스터 **719개**를 하나씩 `dwc_ddrphy_apb_rd()`로 읽어 값 칸을 채웁니다. `dram_config_save()`도 이 전역 목록을 저장합니다(`helper.c:211-216`). 보드 파일 `lpddr4_timing.c:331`에도 같은 719개짜리 `ddr_ddrphy_trained_csr[]`가 값 `0x0`으로 있고 `dram_timing.ddrphy_trained_csr`에 연결돼 있지만, 이 저장 경로는 그 표를 읽지 않습니다.
+DRAM은 부팅 뒤에도 다시 설정됩니다. Linux가 절전에서 깨어날 때와 DRAM 속도를 바꿀 때이고, 이 일은 EL3에 남아 있는 TF-A의 BL31이 합니다. 그때마다 training을 다시 할 수는 없으므로 SPL이 결과를 넘깁니다.
 
-그다음 `ddr_init()` 끝의 `dram_config_save()`가 표 전체를 `CONFIG_SAVED_DRAM_TIMING_BASE`로 복사합니다. 빌드한 `.config`에서 이 값은 `0x180000`이고, U-Boot i.MX8M MMU 맵(`arch/arm/mach-imx/imx8m/soc.c`)에서 `OCRAM_S`(32 KiB)가 시작하는 주소입니다. TF-A v2.15.0의 i.MX8MM 포트는 같은 주소를 `SAVED_DRAM_TIMING_BASE = OCRAM_S_BASE`로 정하고(`plat/imx/imx8m/imx8mm/include/platform_def.h:173`), `imx8mm_bl31_setup.c:247`에서 `dram_info_init(SAVED_DRAM_TIMING_BASE)`로 읽어 갑니다. i.MX8MM에서는 `plat/imx/imx8m/ddr/dram.c:240`이 `dram_info.timing_info`를 그 주소에 바로 연결해, OCRAM_S의 표를 제자리에서 씁니다. 같은 파일의 `dram_timing_saved[13 * 1024]`로 복사하는 코드는 `#if defined(PLAT_imx8mq)` 안에 있어 i.MX8MQ에만 해당합니다. 그래서 TF-A는 Linux가 저전력에서 돌아올 때 training을 다시 돌리지 않고 이 표와 결과로 controller와 PHY를 다시 설정합니다. DDR 주파수를 바꿀 때는 `fsp_table`에서 속도를 읽습니다. [Ch 9](/blog/embedded/bootloader/chapter09-dram-init)에서 본 것처럼, SPL 쪽 표를 바꾸면 런타임 동작도 같이 바뀝니다.
+[`dram_config_save()`](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/ddr/imx/phy/helper.c#L177-L228)는 칩 안의 작은 메모리 OCRAM_S의 `0x180000`에 설정 표와 PHY 레지스터 719개의 값을 저장합니다. TF-A도 [같은 주소](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/plat/imx/imx8m/imx8mm/include/platform_def.h#L170-L173)를 읽습니다. 두 저장소에 따로 적힌 값이므로 한쪽만 바꾸면 안 됩니다.
 
-## 실패를 조사하는 순서
+여기서 저장되는 컨트롤러 설정은 **표의 원래 값**입니다. CDD를 더한 값이 아닙니다. 대신 BL31이 시작할 때 [`DRAMTMG2`와 `RANKCTL`을 레지스터에서 직접 읽어](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/plat/imx/imx8m/ddr/dram.c#L118-L139) 따로 갖고 있다가, 절전에서 돌아오면 표를 쓴 다음 [그 값을 다시 씁니다](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/plat/imx/imx8m/ddr/dram_retention.c#L26-L49).
 
-위 코드에서 증상별로 확인할 곳을 거꾸로 정리할 수 있습니다.
+이 순서에서 확인할 것이 하나 나옵니다. 부팅 직후에는 멀쩡하고 **절전에서 돌아온 뒤에만** 메모리 오류가 난다면, 깨어난 뒤의 `DRAMTMG2`를 부팅 직후의 값과 비교합니다. 표의 값으로 돌아가 있다면 CDD가 빠진 것이므로, 이 복원 코드가 없는 TF-A를 쓰고 있는지 봅니다.
+
+## 증상별로 볼 곳
+
+지금까지의 내용을 증상에서 거꾸로 찾도록 모았습니다.
 
 | 증상 | 먼저 볼 곳 |
-|------|----------|
-| SPL 배너 뒤 아무 출력 없이 멈춤 | firmware 누락 여부(빌드 로그의 `missing external blobs`, binman map의 firmware 크기), mailbox 무한 대기 |
-| `Training FAILED` 출력 | 그 주파수의 message block 표, DRAM 부품과 `lpddr4_timing.c` 생성 조건 일치 여부 |
-| `check ddr_pmu_train_imem code fail=` 출력 | IMEM 복사 후 읽기 검증 실패(`helper.c`), firmware 파일 손상이나 PHY 접근 문제 |
-| 부팅은 되지만 간헐 오류 | training 결과 의존 레지스터(LPDDR4는 `DRAMTMG2`·`RANKCTL`), 온도·전압 조건 |
-
-가장 먼저 할 일은 출력이 없는 상태를 없애는 것입니다. `ddrphy_utils.c`, `ddrphy_train.c`, `ddr_init.c` 맨 위에 `#define DEBUG`를 넣고 SPL을 다시 빌드하면 `DDRINFO: start DRAM init`부터 `[PMU Major message = 0x%08x]`, `Training PASS`까지 단계별 `debug()` 출력이 살아납니다. 소스를 고치지 않고 `make ... CFLAGS_ddrphy_utils.o=-DDEBUG CFLAGS_ddrphy_train.o=-DDEBUG CFLAGS_ddr_init.o=-DDEBUG spl/u-boot-spl`처럼 세 파일에만 DEBUG를 줄 수도 있습니다. 이렇게 빌드해 보니 `size`의 text 열(코드+rodata)이 115,537 B에서 116,093 B로 556 B 늘었고, 바이너리에 `DDRINFO: start DRAM init`, `[PMU Major message = 0x%08x]`, `Training PASS` 문자열이 들어갔습니다. [Ch 24](/blog/embedded/bootloader/chapter24-spl-deep)에서 잰 코드·데이터 여유 15,344 B 안에 넉넉히 들어갑니다. 파일 전체에 DEBUG를 켜면 이야기가 달라지므로, 범위는 이렇게 좁혀 둡니다.
+|---|---|
+| SPL 배너 뒤에 조용히 멈춤 | 빌드 로그의 `missing external blobs`, [Ch 9의 멈춘 PC](/blog/embedded/bootloader/chapter09-dram-init#멈춘-pc로-단계-찾기) |
+| `Training FAILED` | 그 속도의 표와 DRAM 부품, 전압 |
+| `check ddr_pmu_train_imem code fail=` | firmware를 PHY에 올리는 단계 |
+| `DRAMTMG2`가 표와 똑같음(i.MX8MM) | training 결과를 더하는 단계가 빠졌는지, 읽은 주소가 맞는지 |
+| 부팅은 되는데 가끔 오류 | 보드끼리 CDD를 비교한 다음 stress test |
+| 절전에서 돌아온 뒤에만 오류 | 앞뒤의 `DRAMTMG2`, TF-A의 버전 |
 
 ## 정리
 
-- binman은 SPL 안의 `_binman_ddr_*_prop_image_pos/size` 심볼에 firmware 위치를 써 넣고, magic `BSYM`(`0x4d595342`)으로 유효함을 표시합니다. 이 빌드에서는 위치 `0x806418`, 크기 0이었습니다.
-- firmware가 빠진 빌드는 크기 0을 믿고 아무것도 복사하지 않습니다. `missing external blobs` 경고가 있는 이미지는 보드에 올리지 않습니다.
-- PMU 입력(message block)은 DMEM `0x54000` 영역에 쓰며, `0x54003`이 data rate(3000/400/100)와 일치합니다. 1D firmware는 세 주파수에 한 번만 올립니다.
-- mailbox는 `0x07` PASS, `0xff` FAIL이고, PASS는 `debug()`라 기본 빌드에서 보이지 않습니다. 대기 루프에 타임아웃이 없어서, PMU가 응답하지 않으면 SPL은 아무 출력 없이 멈춥니다.
-- LPDDR4에서 1D training 결과(CDD)는 `DDRC_DRAMTMG2`·`RANKCTL`의 rank 간 간격에 더해집니다(`DRAMTMG9`는 DDR4 분기만).
-- training 뒤 PHY CSR 719개를 읽어 OCRAM_S `0x180000`에 저장하고, TF-A가 DVFS·저전력 복귀에 다시 씁니다.
+- training에는 firmware와 message block이 들어가고, PHY의 보정값과 CDD가 나옵니다.
+- CDD는 컨트롤러의 명령 간격에 더해집니다. i.MX8MM의 `DRAMTMG2`가 표보다 1 이상 큰 것은 정상입니다.
+- 레지스터와 표의 차이에서 CDD를 거꾸로 읽어 보드를 비교할 수 있습니다. 불량 기준은 아니므로 멀쩡한 보드의 범위와 견줍니다.
+- `성공`은 시점을 찾았다는 뜻입니다. 여유는 stress test로 따로 확인합니다.
+- 저장된 표에는 CDD가 들어 있지 않습니다. 절전 뒤의 문제는 TF-A가 이 값을 되돌려 쓰는지부터 봅니다.
 
 ## 다음 장 예고
 
-다음 편은 **Ch 27: 신뢰 체인**(Chain of Trust)입니다. [Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)의 HAB, [Ch 25](/blog/embedded/bootloader/chapter25-tfa-optee)의 TF-A, U-Boot FIT 서명이 하나의 체인으로 이어지는 조건을 봅니다.
+[Ch 27: Chain of Trust](/blog/embedded/bootloader/chapter27-chain-of-trust)에서는 [Ch 23](/blog/embedded/bootloader/chapter23-bootrom-efuse-otp)의 HAB부터 TF-A와 U-Boot의 서명 검사까지가 끊기지 않고 이어지는 조건을 봅니다.
+
+## 근거 자료
+
+- U-Boot v2024.04: [`drivers/ddr/imx/imx8m/ddr_init.c`](https://github.com/u-boot/u-boot/blob/v2024.04/drivers/ddr/imx/imx8m/ddr_init.c), [`drivers/ddr/imx/phy/`](https://github.com/u-boot/u-boot/tree/v2024.04/drivers/ddr/imx/phy), [EVK의 `lpddr4_timing.c`](https://github.com/u-boot/u-boot/blob/v2024.04/board/freescale/imx8mm_evk/lpddr4_timing.c)
+- TF-A v2.15.0: [`plat/imx/imx8m/ddr/`](https://github.com/TrustedFirmware-A/trusted-firmware-a/tree/v2.15.0/plat/imx/imx8m/ddr), STM32MP2용 [LPDDR4 message block 구조체](https://github.com/TrustedFirmware-A/trusted-firmware-a/blob/v2.15.0/drivers/st/ddr/phy/firmware/include/mnpmusrammsgblock_lpddr4.h)
+- 실제 보드에서 training을 돌리거나 레지스터를 읽지는 않았습니다. firmware의 위치와 크기는 firmware 없이 빌드한 이미지에서 읽었습니다.
 
 ## 관련 항목
 
-- [Ch 9: DRAM 초기화](/blog/embedded/bootloader/chapter09-dram-init) — `ddr_init()` 전체 순서와 QEMU `mtest`
-- [Ch 24: SPL·TPL 내부 해부](/blog/embedded/bootloader/chapter24-spl-deep) — SPL 크기 제한과 메모리 배치
-- [Ch 25: ARM TF-A 통합](/blog/embedded/bootloader/chapter25-tfa-optee) — 저장된 DRAM 표를 읽는 BL31
-- [Ch 27: Chain of Trust](/blog/embedded/bootloader/chapter27-chain-of-trust)
-- [U-Boot v2024.04 — drivers/ddr/imx/phy](https://github.com/u-boot/u-boot/tree/v2024.04/drivers/ddr/imx/phy) — training firmware 적재·mailbox 소스
-- [NXP i.MX8/MSCALE DDR Tool Release](https://community.nxp.com/t5/i-MX-Processors-Knowledge-Base/i-MX-8-8X-Family-DDR-Tools-Release/ta-p/1121519) — `lpddr4_timing.c` 생성 도구
+- [Ch 9: DDR Controller 프로그래밍](/blog/embedded/bootloader/chapter09-dram-init) — training 앞뒤의 전체 순서와 멈춘 단계 찾기
+- [BSP Ch 5: DDR 매개변수 결정](/blog/embedded/bsp/chapter05-ddr-params) — 데이터시트로 설정 표를 검사하고 stress test로 여유를 보는 방법
+- [Recipe 4-14: DDR 초기화 실패](/blog/embedded/modern-recipes/part4-14-ddr-init-failure) — 메모리 오류의 모양으로 배선과 설정을 나누기
+- [Ch 25: ARM Trusted Firmware-A 통합](/blog/embedded/bootloader/chapter25-tfa-optee) — 저장된 표를 읽는 BL31이 부팅에서 하는 일
