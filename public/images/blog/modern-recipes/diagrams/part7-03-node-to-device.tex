@@ -1,0 +1,37 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=1cm, y=1cm]
+\tikzset{
+  nd/.style={draw=nodebord, fill=white, thick, minimum width=4.6cm, minimum height=1.05cm, align=center},
+  dev/.style={draw=absbord, fill=absfill, thick, minimum width=4.6cm, minimum height=1.05cm, align=center},
+  no/.style={draw=warnbord, fill=warnfill, thick, minimum width=4.6cm, minimum height=1.05cm, align=center},
+  way/.style={-{Stealth[length=3mm]}, thick},
+  tree/.style={thick, draw=nodebord},
+}
+\node[font=\bfseries] at (2.9,1.2) {DTB의 노드};
+\node[font=\bfseries] at (11.2,1.2) {/sys/bus/platform/devices};
+\node[nd, minimum width=1.2cm] (r) at (-0.6,0) {/};
+\node[nd] (a) at (3.4,-0.0) {demo@9100000};
+\node[nd] (b) at (3.4,-1.7) {fpga@9200000\\[2pt]simple-bus, ranges};
+\node[nd] (c) at (4.4,-3.2) {demo@0};
+\node[nd] (d) at (3.4,-4.9) {fpga@9300000\\[2pt]myco,fpga};
+\node[nd] (e) at (4.4,-6.4) {demo@0};
+\draw[tree] (r) -- (a);
+\draw[tree] (r.south) |- (b.west);
+\draw[tree] (r.south) |- (d.west);
+\draw[tree] (1.5,-2.24) |- (c.west);
+\draw[tree] (1.5,-5.44) |- (e.west);
+\node[dev] (a2) at (11.2,0) {9100000.demo};
+\node[dev] (c2) at (11.2,-3.2) {9200000.demo};
+\node[no] (e2) at (11.2,-6.4) {장치 없음\\[2pt]로그도 없음};
+\draw[way] (a) -- (a2);
+\draw[way] (c) -- (c2);
+\draw[way, dashed] (e) -- (e2);
+\end{tikzpicture}
+\end{document}
