@@ -112,7 +112,18 @@ SPI kernel 100 MHz: /8   SCK 12.50 MHz, 4096 bytes 2.62 ms
 SPI kernel  80 MHz: /4   SCK 20.00 MHz, 4096 bytes 1.64 ms
 ```
 
-두 번째 UART 줄이 처음에 본 고장입니다. PCLK2를 절반으로 낮추고 `BRR`을 868로 그대로 두면 baud도 절반인 57,604가 됩니다. 세 번째 줄처럼 `BRR`을 434로 다시 계산하면 오차는 원래대로 0.006%입니다. 값을 바꾸는 동안에는 통신을 할 수 없으므로, 송신이 끝나기를 기다린 뒤 USART를 끄고 클록과 `BRR`을 바꿔야 합니다.
+두 번째 UART 줄이 처음에 본 고장입니다. PCLK2를 절반으로 낮추고 `BRR`을 868로 그대로 두면 baud도 절반인 57,604가 됩니다. 세 번째 줄처럼 `BRR`을 434로 다시 계산하면 오차는 원래대로 0.006%입니다. 값을 바꾸는 동안에는 통신을 할 수 없으므로, 송신이 끝나기를 기다린 뒤 USART를 끄고 클록과 `BRR`을 바꿔야 합니다. APB2의 분주를 2에서 4로 바꿀 때는 이 순서입니다.
+
+```c
+while ((USART1->ISR & USART_ISR_TC) == 0u) { }          /* last frame is out */
+USART1->CR1 &= ~USART_CR1_UE;                           /* BRR is read-only while UE = 1 */
+RCC->D2CFGR = (RCC->D2CFGR & ~RCC_D2CFGR_D2PPRE2) | RCC_D2CFGR_D2PPRE2_DIV4;  /* PCLK2 = 50 MHz */
+(void)RCC->D2CFGR;                                      /* read back: the write has arrived */
+USART1->BRR = 434u;
+USART1->CR1 |= USART_CR1_UE;
+```
+
+뒤의 [빌드 옵션](#클록을-켠-직후에는-기다립니다)으로 컴파일했고 보드에서 실행하지는 않았습니다. PCLK2로 속도를 만드는 APB2의 다른 주변장치도 함께 절반으로 느려지므로 그쪽 분주도 다시 계산합니다. SPI1처럼 커널 클록을 PLL1의 Q 출력에서 받는 장치는 그대로입니다.
 
 네 번째 줄은 커널 클록을 HSI로 돌린 경우입니다. PCLK2가 얼마든 결과가 같습니다. 대신 HSI는 외부 크리스털보다 부정확합니다. datasheet의 하한을 모두 겹치면(출하 시 63.7 MHz, 온도 −2%, 전원 전압 −0.12%) 약 62.35 MHz이고, 이때 오차는 −2.65%입니다.
 
@@ -218,7 +229,7 @@ arm-none-eabi-gcc -DSTM32H743xx -std=c11 -ffreestanding \
 
 전압까지 낮추면 이득이 커집니다. 회로가 스위칭할 때 쓰는 동적 전력은 대략 $C V^2 f$에 비례하므로, 같은 주파수에서 전압을 10% 낮추면 0.9² = 0.81배가 됩니다. 멈춰 있어도 새는 누설 전력은 이 식에 들어 있지 않습니다. Linux에서 CPU 주파수를 고르는 조절기(governor)는 [전력과 성능 선택](/blog/embedded/performance-engineering/part3-09-power-vs-performance)에서 다룹니다.
 
-PLL의 정수 곱셈값(N)이나 P·Q 분주값을 바꾸려면 PLL을 껐다가 다시 켜야 합니다. 앞에서 SPI1을 위해 Q를 8에서 10으로 바꾼 것도 여기에 해당하므로, 동작 중에 바꾸지 말고 처음 클록을 설정할 때 정합니다. PLL을 켜고 준비를 기다려 시스템 클록으로 바꾸는 코드는 STM32F407을 예로 든 [클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)에 있습니다.
+PLL의 정수 곱셈값(N)이나 P·Q 분주값을 바꾸려면 PLL을 껐다가 다시 켜야 합니다. 앞에서 SPI1을 위해 Q를 8에서 10으로 바꾼 것도 여기에 해당하므로, 동작 중에 바꾸지 말고 처음 클록을 설정할 때 정합니다. PLL을 켜고 준비를 기다려 시스템 클록으로 바꾸는 코드는 STM32F407을 예로 든 [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)에 있습니다.
 
  DS12110의 Table 137에서 PLL이 안정되는 시간은 보통 50 µs, 최대 150 µs(정수 모드)입니다. 그동안 시스템은 HSI 같은 다른 클록으로 돌아야 하고, PLL1에서 클록을 받던 SPI1은 멈춥니다. PCLK2 분주만 바꾸는 방법에는 이 대기가 없습니다.
 
