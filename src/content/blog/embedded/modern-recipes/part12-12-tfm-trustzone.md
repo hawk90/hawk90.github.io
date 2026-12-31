@@ -196,7 +196,7 @@ int main(int argc, char **argv)
 }
 ```
 
-TF-M v2.3의 Crypto는 TF-PSA-Crypto라는 라이브러리를 씁니다. 그 전까지 쓰던 Mbed TLS도 같은 PSA API를 제공하고 PC에서 `make` 한 번으로 빌드되므로, 여기서는 Mbed TLS 3.6.0에 연결했습니다. **아래 출력은 API의 규칙을 확인한 것이고, 이 파일을 TF-M에 올려 실행한 결과는 아닙니다.**
+TF-M v2.3의 Crypto는 TF-PSA-Crypto라는 라이브러리를 씁니다. 그 전까지 쓰던 Mbed TLS도 같은 PSA API를 제공하고 PC에서 `make` 한 번으로 빌드되므로, 여기서는 Mbed TLS 3.6.0에 연결했습니다. PC에서 API를 확인하는 용도이고, 제품에 넣을 버전은 아닙니다. 3.6 계열의 지원은 [2027년 3월에 끝납니다](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md). **아래 출력은 API의 규칙을 확인한 것이고, 이 파일을 TF-M에 올려 실행한 결과는 아닙니다.**
 
 ```bash
 curl -LO https://github.com/Mbed-TLS/mbedtls/releases/download/v3.6.0/mbedtls-3.6.0.tar.bz2

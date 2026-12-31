@@ -225,6 +225,8 @@ void task_dispatch(void *arg) {
 
 한 태스크가 여러 큐를 동시에 기다립니다. `configUSE_QUEUE_SETS`를 1로 두어야 쓸 수 있고, 큐 set 자체도 handle을 담는 큐라 메모리를 추가로 씁니다. 20은 임의의 상수가 아니라 멤버 큐 용량의 합 이상이어야 합니다. 비어 있는 큐만 set에 추가하고, 반환된 handle에서 한 항목을 소비해야 set의 알림과 실제 큐 내용이 어긋나지 않습니다. 다른 소비자가 멤버 큐를 직접 비우는 구조와 섞지 않습니다([queue.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/queue.h)).
 
+`xQueueAddToSet()`의 두 번째 인자에 set이 아니라 보통 큐를 넣는 실수도 조심합니다. 이 글이 쓰는 V11.2.0은 이를 확인하지 않습니다. 그대로 연결하면 커널이 나중에 그 큐의 항목 크기만큼 스택을 읽어 넣습니다. [V11.3.1부터는 `pdFAIL`을 돌려줍니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.4/History.txt). 어느 버전이든 위 두 호출의 반환값이 `pdPASS`인지 확인하는 코드를 넣어 둡니다.
+
 ### Stream 버퍼 (가변 길이)
 
 레코드 경계 없이 들어오는 바이트는 stream 버퍼가 맞습니다. 아래는 한 송신자와 한 수신자가 같은 객체를 쓰는 발췌입니다.
