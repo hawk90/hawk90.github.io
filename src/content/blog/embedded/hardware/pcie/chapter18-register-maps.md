@@ -30,7 +30,7 @@ topics: ["embedded", "embedded/hardware"]
 |---|---|
 | 장치가 메모리 접근과 DMA를 해도 되는 상태인가 | [Command](#command-register-0x04) |
 | 링크가 몇 GT/s, 몇 lane으로 잡혔나 | [Link Status](#link-status-0x12) |
-| MPS·MRRS가 얼마인가 | [Device Control](#device-control-0x08) |
+| MPS(Max Payload Size, 패킷 하나에 싣는 데이터의 상한)와 MRRS가 얼마인가 | [Device Control](#device-control-0x08) |
 | 오류가 난 적이 있나 | [Device Status](#device-status-0x0a), [AER](#aer-capability-extended-id-0x0001) |
 | bridge 아래 장치가 왜 안 보이나 | [Type 1 Header](#type-1-header-bridge--차이점)의 bus 번호 |
 | 인터럽트가 켜졌나 | [MSI](#msi-capability-id-0x05), [MSI-X](#msi-x-capability-id-0x11) |
@@ -588,7 +588,7 @@ config의 Total VFs는 8이지만 sysfs `sriov_totalvfs`는 7이었습니다. �
 | 9:0 | `PCI_LTR_VALUE_MASK` 0x3ff | Value |
 | 12:10 | `PCI_LTR_SCALE_MASK` 0x1c00 | Scale |
 
-Scale 값의 단위는 pciutils 3.13.0 `cap_ltr_scale()`(`ls-ecaps.c:53-56`)이 `PCI_LTR_*` 필드를 해석할 때 쓰는 `1 << (scale * 5)` ns이고, Linux v6.12 `encode_l12_threshold()`(`drivers/pci/pcie/aspm.c:514-545`)도 L1.2 threshold에 같은 단위를 씁니다. 0=1 ns, 1=32 ns, 2=1024 ns, 3=32768 ns, 4=1048576 ns, 5=33554432 ns입니다. 예를 들어 0x1003은 Scale이 `(0x1003 & 0x1c00) >> 10 = 4`, Value가 3이므로 약 3.1 ms입니다. Linux의 mask 0x1c00은 내리기 전 값에 씌우고, pciutils의 mask 0x7은 내린 뒤에 씌웁니다. 둘을 한 식에 섞으면 값이 틀립니다. 시리즈 VM에는 LTR 장치가 없습니다.
+LTR(Latency Tolerance Reporting)은 장치가 참을 수 있는 지연을 host에 알리는 기능이고, 이 두 레지스터에는 장치가 알릴 수 있는 값의 상한이 들어갑니다. Scale 값의 단위는 pciutils 3.13.0 `cap_ltr_scale()`(`ls-ecaps.c:53-56`)이 `PCI_LTR_*` 필드를 해석할 때 쓰는 `1 << (scale * 5)` ns이고, Linux v6.12 `encode_l12_threshold()`(`drivers/pci/pcie/aspm.c:514-545`)도 L1.2 threshold에 같은 단위를 씁니다. 0=1 ns, 1=32 ns, 2=1024 ns, 3=32768 ns, 4=1048576 ns, 5=33554432 ns입니다. 예를 들어 0x1003은 Scale이 `(0x1003 & 0x1c00) >> 10 = 4`, Value가 3이므로 약 3.1 ms입니다. Linux의 mask 0x1c00은 내리기 전 값에 씌우고, pciutils의 mask 0x7은 내린 뒤에 씌웁니다. 둘을 한 식에 섞으면 값이 틀립니다. 시리즈 VM에는 LTR 장치가 없습니다.
 
 ## ECAM 주소 계산
 
