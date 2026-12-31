@@ -29,7 +29,7 @@ EtherCAT, PROFINET, EtherNet/IP, POWERLINK, Sercos는 장치의 데이터를 어
 
 ## 첫째: 선로 시간으로 지운다
 
-장치 목록이나 가격을 보기 전에 계산부터 합니다. 데이터가 주기 안에 선로를 지나가지 못하면 어떤 제품을 사도 안 되기 때문입니다. 후보마다 케이블을 쓰는 방법이 달라 식도 다르고, 나온 숫자의 뜻도 둘로 갈립니다. EtherCAT, IRT, POWERLINK는 시간표대로 보내므로 **반드시 필요한 시간**이 나옵니다. RT와 EtherNet/IP는 스위치에서 서로 기다리므로 **가장 늦을 때의 시간**, 곧 상한이 나옵니다.
+장치 목록이나 가격을 보기 전에 계산부터 합니다. 데이터가 주기 안에 선로를 지나가지 못하면 어떤 제품을 사도 안 되기 때문입니다. 후보마다 케이블을 쓰는 방법이 달라 식도 다르고, 나온 숫자의 뜻도 둘로 갈립니다. PROFINET에는 우선순위로 먼저 보내는 RT(Real-Time)와 시간을 예약해 보내는 IRT(Isochronous Real-Time)가 있습니다. EtherCAT, IRT, POWERLINK는 시간표대로 보내므로 **반드시 필요한 시간**이 나옵니다. RT와 EtherNet/IP는 스위치에서 서로 기다리므로 **가장 늦을 때의 시간**, 곧 상한이 나옵니다.
 
 | 후보 | 케이블을 쓰는 방법 | 한 주기에 견줄 시간 |
 |---|---|---|
@@ -152,7 +152,7 @@ RPI 1 ms가 반응 시간 1 ms를 뜻하지도 않습니다. 센서가 값을 �
 | 후보 | 끊김을 아는 방법 | 끊겨도 이어 가는 방법 |
 |---|---|---|
 | EtherCAT | 응답한 장치를 세는 WKC(Working Counter)가 모자람 | 제어기의 두 번째 포트로 고리를 만듦([Ch 3](/blog/embedded/protocols/industrial-ethernet/chapter03-ethercat-architecture#두-번째-nic로-고리를-닫으면)) |
-| PROFINET | 정한 횟수만큼 새 데이터가 안 옴 | MRP는 보통 200 ms 미만, IRT의 MRPD는 두 방향으로 미리 보냄([Ch 7](/blog/embedded/protocols/industrial-ethernet/chapter07-profinet-io#mrp와-mrpd-복구-시간을-해석하기)) |
+| PROFINET | 정한 횟수만큼 새 데이터가 안 옴 | 링이 끊기면 길을 바꾸는 MRP(Media Redundancy Protocol)는 보통 200 ms 미만, IRT의 MRPD(Media Redundancy for Planned Duplication)는 두 방향으로 미리 보냄([Ch 7](/blog/embedded/protocols/industrial-ethernet/chapter07-profinet-io#mrp와-mrpd-복구-시간을-해석하기)) |
 | EtherNet/IP | 연결마다 정한 시간이 지남 | 링 구성인 DLR(Device Level Ring)을 장치가 지원하는지 확인 |
 | Sercos | 링이 끊긴 것을 25 μs 안에 앎 | 잃는 데이터는 많아야 한 주기([Sercos](https://www.sercos.org/technology/)) |
 | POWERLINK | 부른 장치의 답(PRes)이 오지 않음([Ch 10](/blog/embedded/protocols/industrial-ethernet/chapter10-powerlink#문제를-좁히는-관찰점)) | 주기를 이끄는 MN을 두 대 두는 메시지가 정의돼 있음. 제품이 지원하는지, 케이블 이중화가 되는지는 제조사에 확인 |
