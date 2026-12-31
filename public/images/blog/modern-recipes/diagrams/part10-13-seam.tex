@@ -1,0 +1,42 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={draw=nodebord, fill=nodefill, rounded corners=2pt, line width=0.5pt, text=inkc,
+              align=center, text width=3.3cm, minimum height=1.2cm, inner sep=4pt},
+  pc/.style={box, draw=absbord, fill=absfill},
+  chip/.style={box, draw=hibord, fill=hifill},
+  drv/.style={box, draw=impbord, fill=impfill, text width=5.2cm},
+  go/.style={-{Latex[length=2mm]}, draw=edgec, line width=0.7pt}
+]
+\node[pc]   (test)  at (-4.6, 5.2) {\texttt{test.c}\\[2pt]시험 일곱 개};
+\node[pc]   (scan)  at ( 0.0, 5.2) {\texttt{scan.c}\\[2pt]인터럽트 넣기};
+\node[chip] (board) at ( 4.6, 5.2) {\texttt{board.c}\\[2pt]클록, 핀, NVIC};
+
+\node[drv] (drv) at (0, 2.9) {\texttt{sensor\_rx.c}\\[2pt]PC와 칩이 같은 파일을 씀};
+
+\draw[dashed, draw=focusc, line width=1pt] (-6.6, 1.35) -- (6.6, 1.35);
+\node[fill=white, text=focusc, inner sep=3pt] at (-5.6, 1.35) {자르는 자리};
+\node[fill=white, text=inkc, inner sep=3pt] at (0, 1.35) {\texttt{rd()\ \ wr()\ \ now\_ms()}};
+
+\node[pc]   (store) at (-4.6,-0.4) {\texttt{fake\_store.c}\\[2pt]쓴 값을 외움};
+\node[pc]   (sim)   at ( 0.0,-0.4) {\texttt{fake\_sim.c}\\[2pt]읽으면 변함};
+\node[chip] (real)  at ( 4.6,-0.4) {\texttt{port.h}의 칩 쪽\\[2pt]진짜 USART1};
+
+\draw[go] (test.south) -- (drv.north west);
+\draw[go] (scan) -- (drv);
+\draw[go] (board.south) -- (drv.north east);
+\draw[go] (drv.south west) -- (store.north);
+\draw[go] (0,1.05) -- (sim.north);
+\draw[draw=edgec, line width=0.7pt] (drv.south) -- (0,1.65);
+\draw[go] (drv.south east) -- (real.north);
+
+\node[text=absbord] at (-2.3,-1.6) {파랑: PC에서만 빌드};
+\node[text=hibord]  at ( 3.6,-1.6) {주황: 칩용으로만 빌드};
+\end{tikzpicture}
+\end{document}
