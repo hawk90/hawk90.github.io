@@ -102,7 +102,7 @@ recovery는 작은 Linux입니다. 슬롯과 데이터 파티션이 모두 깨�
 
 - 저장 장치, 네트워크, watchdog 드라이버를 모듈이 아니라 커널에 넣은(`=y`) 커널
 - `rauc`와 `system.conf`, 믿을 인증서, `fw_env.config`
-- 저장해 둔 공장 버전의 번들. 네트워크가 안 되는 곳에서도 살아나려면 필요합니다
+- 저장해 둔 공장 버전의 번들. 네트워크가 안 되는 곳에서도 살아나려면 필요합니다. `recovery` 파티션에 두고, 뜬 뒤에 이 파티션만 `/recovery`에 마운트합니다
 - 상태를 알리는 수단. LED 하나라도 있으면 전화로 "빨간불이 깜빡이나요?"라고 물을 수 있습니다
 
 뜬 뒤에 할 일은 순서가 중요합니다. **지우기 전에 흔적을 남기고, 설치하기 전에 데이터부터 봅니다.**
@@ -114,10 +114,11 @@ recovery는 작은 Linux입니다. 슬롯과 데이터 파티션이 모두 깨�
 
 ```bash
 grep -o rauc.external /proc/cmdline
-rauc install /recovery/factory.raucb
-fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT   # one slot must have tries again
-reboot
+rauc install /recovery/factory.raucb && \
+    fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT   # one slot must have tries again
 ```
+
+설치가 끝났고 한 슬롯의 횟수가 0보다 클 때만 `reboot`를 실행합니다. 횟수가 모두 0이어서 들어온 경우, 설치가 실패했는데 재부팅하면 부팅할 슬롯이 없어 다시 recovery로 돌아옵니다.
 
 RAUC는 쓰기 전에 대상 슬롯을 부팅할 수 없음으로 표시하고, [다 쓴 뒤에 횟수를 채웁니다](https://github.com/rauc/rauc/blob/v1.13/src/install.c#L1440-L1496). 되살아난 슬롯에서 앱이 정상이면 남은 슬롯에도 설치해 두 벌로 돌려놓습니다.
 
