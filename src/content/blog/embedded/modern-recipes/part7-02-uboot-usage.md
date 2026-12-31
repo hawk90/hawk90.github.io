@@ -41,6 +41,8 @@ qemu-system-aarch64 -M virt -cpu cortex-a57 -m 1G -nographic \
 
 `flash1.img`는 U-Boot의 설정이 저장되는 플래시입니다. 마지막 줄의 `tftp=`는 QEMU 안에 TFTP 서버를 띄웁니다. TFTP(Trivial File Transfer Protocol)는 이름만 대면 파일을 보내 주는 단순한 전송 방식입니다. 보드에서 본 서버 주소는 `10.0.2.2`이고, `tftp` 폴더에 넣은 파일이 그대로 보입니다. 커널 `Image`와, 루트 파일 시스템으로 쓸 작은 압축 파일 `initramfs.cpio.gz`를 넣었습니다.
 
+`initramfs.cpio.gz`는 정적으로 빌드한 busybox와 `/init` 스크립트를 `cpio`로 묶은 것입니다. 만드는 명령은 [7-01의 재현 절](/blog/embedded/modern-recipes/part7-01-linux-boot-flow#qemu-virt에서-커널-쪽-줄-재현하기)에서 "arm64 busybox"로 시작하는 부분입니다. 거기서 나온 `initramfs-good.cpio.gz`의 이름을 바꿔 `tftp` 폴더에 둡니다. 그 명령은 PC에 설치된 `/bin/busybox`를 복사하므로 arm64 Linux에서 실행합니다. x86 PC에서 만들면 `/init`을 실행하지 못해 커널이 패닉합니다.
+
 ## 1단계: 손으로 한 번 부팅합니다
 
 켜자마자 아무 키나 누르면 자동 부팅이 멈추고 `=>` 프롬프트가 나옵니다. 먼저 주소를 받습니다.
