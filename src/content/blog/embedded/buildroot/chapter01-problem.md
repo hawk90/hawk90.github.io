@@ -105,7 +105,7 @@ Yocto로 같은 시스템을 빌드한 시간은 이 글에서 재지 않았습�
 
 ## Yocto의 설계 철학
 
-Yocto는 이 시리즈에서 빌드하지 않았으므로, 이 절의 Yocto 쪽 사실은 Yocto Project 5.0(scarthgap) 문서(`overview-manual/concepts.rst`의 setscene·signature 설명, `sdk-manual/appendix-obtain.rst`)와 openembedded-core scarthgap 트리(commit `fc431686`)에서 확인했습니다. Yocto는 정반대 방향으로 갑니다. 핵심에 BitBake라는 별도의 빌드 엔진이 있고, *recipe*마다 *task*가 있고, task 입력의 *signature*가 같으면 미리 빌드된 sstate 산출물을 재사용합니다. openembedded-core의 `meta/conf/bitbake.conf`는 그 저장 위치를 `SSTATE_DIR ?= "${TOPDIR}/sstate-cache"`로 정의합니다.
+이 글에서는 Yocto를 빌드하지 않았으므로, 이 절의 Yocto 쪽 사실은 Yocto Project 5.0(scarthgap) 문서(`overview-manual/concepts.rst`의 setscene·signature 설명, `sdk-manual/appendix-obtain.rst`)와 openembedded-core scarthgap 트리(commit `fc431686`)에서 확인했습니다. Yocto는 정반대 방향으로 갑니다. 핵심에 BitBake라는 별도의 빌드 엔진이 있고, *recipe*마다 *task*가 있고, task 입력의 *signature*가 같으면 미리 빌드된 sstate 산출물을 재사용합니다. openembedded-core의 `meta/conf/bitbake.conf`는 그 저장 위치를 `SSTATE_DIR ?= "${TOPDIR}/sstate-cache"`로 정의합니다.
 
 ```text
 $ source oe-init-build-env

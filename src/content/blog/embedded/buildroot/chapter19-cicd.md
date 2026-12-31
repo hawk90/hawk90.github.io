@@ -471,7 +471,7 @@ aws s3 cp "output/$BOARD/.config" \
 
 ## 다음 장 예고
 
-[Ch 20: Yocto 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration)에서는 보드와 제품이 늘어 이 구성으로 버티기 어려워지는 때를 다룹니다.
+[Ch 20: Yocto 마이그레이션](/blog/embedded/buildroot/chapter20-yocto-migration)에서는 지난 릴리스에서 반복한 일로 이전 여부를 정하고, 앱 하나를 두 시스템에서 빌드해 차이를 확인합니다.
 
 ## 관련 항목
 
