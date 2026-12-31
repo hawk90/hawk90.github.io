@@ -65,27 +65,27 @@ static void run_holes(unsigned n) {
 }
 ```
 
-`put()`과 `num()`은 문자열과 숫자를 UART로 내보내는 함수입니다. `SYST_CVR`은 SysTick 현재값 레지스터이고, `block`과 `st`는 할당한 포인터 배열과 heap 통계를 담는 전역 변수입니다. `configASSERT`를 켠 Cortex-M3 포트를 `arm-none-eabi-gcc` 16.2.0 `-O2`로 빌드하고, heap 크기 65536으로 QEMU 11.2.0의 `mps2-an385` 보드에서 돌렸습니다. QEMU를 `-icount shift=10`으로 실행하면 명령어 하나가 가상 시간 1024 ns로 고정됩니다. 25 MHz SysTick으로 25.6 tick이므로, tick을 25.6으로 나누면 **실행한 명령어 수**가 됩니다.
+`put()`과 `num()`은 문자열과 숫자를 UART로 내보내는 함수입니다. `SYST_CVR`은 SysTick 현재값 레지스터이고, `block`과 `st`는 할당한 포인터 배열과 heap 통계를 담는 전역 변수입니다. `configASSERT`를 켠 Cortex-M3 포트를 `arm-none-eabi-gcc` 16.2.0 `-O2`로 빌드하고, heap 크기 65536으로 QEMU 11.2.0의 `mps2-an385` 보드에서 돌렸습니다. 전체 파일은 [글 끝](#직접-돌려-보기)에 있습니다. QEMU를 `-icount shift=10`으로 실행하면 명령어 하나가 가상 시간 1024 ns(2¹⁰ ns)로 고정됩니다. 25 MHz SysTick은 40 ns마다 1 tick이므로 명령어 하나가 1024 ÷ 40 = 25.6 tick입니다. 그래서 tick을 25.6으로 나누면 **실행한 명령어 수**가 됩니다.
 
 ```text
-free blocks 2  malloc 135 ok  free 120
-free blocks 11  malloc 234 ok  free 155
+free blocks 2  malloc 133 ok  free 120
+free blocks 11  malloc 233 ok  free 156
 free blocks 101  malloc 1223 ok  free 516
 free blocks 501  malloc 5623 ok  free 2116
 free blocks 1001  malloc 11123 ok  free 4115
-free blocks 2001  malloc 22124 ok  free 8115
-worst: free blocks 2047  malloc 22605 NULL  free bytes 32752
+free blocks 2001  malloc 22123 ok  free 8116
+worst: free blocks 2048  malloc 22615 NULL  free bytes 32776
 ```
 
 free block이 1개 늘 때마다 할당은 11개, 해제는 4개의 명령어가 늘었습니다. 할당 쪽은 역어셈블한 탐색 반복문의 길이와 같습니다. 11개 가운데 4개는 포인터가 heap 안에 있는지 보는 `configASSERT` 검사입니다. `vPortFree()`도 반납할 자리를 주소 순서로 찾느라 list를 훑기 때문에 함께 늘어납니다.
 
-마지막 줄은 이 heap에서 free block이 가장 많은 상태입니다. 1 byte 요청도 16 byte를 쓰므로, 16 byte block을 쓰는 중과 빈 것으로 번갈아 놓으면 32 byte마다 구멍이 하나씩 생깁니다. 65520 byte를 32 byte로 나누면 2047개이고, 맨 끝에 남는 32 byte는 더 나뉘지 않아 구멍이 하나 더 생기지 않습니다. 이때 한 번의 할당이 22,605개 명령어를 실행하고도 실패했습니다.
+마지막 줄은 이 heap에서 free block이 가장 많은 상태입니다. 1 byte 요청도 16 byte를 쓰므로, 16 byte block을 쓰는 중과 빈 것으로 번갈아 놓으면 32 byte마다 구멍이 하나씩 생깁니다. 끝 표시 8 byte를 뺀 65528 byte를 32 byte로 나누면 2047개이고, 맨 끝에 남는 24 byte가 하나를 더해 2048개입니다. 이때 한 번의 할당이 22,615개 명령어를 실행하고도 실패했습니다.
 
 ### 숫자를 deadline과 비교하기
 
 O(N)은 "상한이 없다"는 뜻이 아니라 "상한이 heap 상태에 달렸다"는 뜻입니다. heap 크기와 가장 작은 block 크기를 알면 위처럼 최대 N이 나오고, 이 빌드의 할당 비용은 대략 `11 × N + 110`개 명령어입니다.
 
-100 MHz Cortex-M3에서 명령어 하나를 1 cycle로 낙관적으로 잡아도 22,605개는 약 226 µs입니다. 1 ms 주기의 약 23%이고, 그동안 scheduler가 멈춰 있으므로 우선순위가 더 높은 task도 기다립니다. free block이 10개쯤인 평소 상태의 약 2.3 µs만 재고 넘어가면 이 차이를 볼 수 없습니다.
+100 MHz Cortex-M3에서 명령어 하나를 1 cycle로 낙관적으로 잡아도 22,615개는 약 226 µs입니다. 1 ms 주기의 약 23%이고, 그동안 scheduler가 멈춰 있으므로 우선순위가 더 높은 task도 기다립니다. free block이 10개쯤인 평소 상태의 약 2.3 µs만 재고 넘어가면 이 차이를 볼 수 없습니다.
 
 명령어 수는 실제 시간이 아닙니다. flash 대기, 분기, 인터럽트 때문에 실물에서는 더 걸립니다. 빌드 설정에도 좌우됩니다. 같은 코드를 `-Os`로 빌드하면 free block당 13개로 늘었고, `-O2`에서 `configASSERT`를 끄면 7개로 줄어 최악이 약 14,400개가 됐습니다. 제품에서는 최대 free block 상태를 같은 방법으로 만들고, 보드의 cycle counter(`DWT->CYCCNT`, [2-10](/blog/embedded/rtos/practical-internals/part2-10-scheduler-latency#짧은-구간은-cycle-counter로))로 다시 잽니다. 평소 상태에서 한 번 잰 평균이나 최댓값은 상한이 아닙니다.
 
@@ -93,7 +93,7 @@ O(N)은 "상한이 없다"는 뜻이 아니라 "상한이 heap 상태에 달렸�
 
 ## Fragmentation
 
-free block이 많아지면 느려지기만 하는 것이 아니라 요청이 실패하기도 합니다. external fragmentation은 총 free 공간은 충분해도 한 요청을 담는 연속 block이 없는 상태입니다. 주차장에 빈 칸이 50개 있어도 버스 한 대가 설 연속 다섯 칸이 없으면 버스는 못 들어갑니다.
+free block이 많아지면 느려지기만 하는 것이 아니라 요청이 실패하기도 합니다. 외부 단편화(external fragmentation)는 총 free 공간은 충분해도 한 요청을 담는 연속 block이 없는 상태입니다. 주차장에 빈 칸이 50개 있어도 버스 한 대가 설 연속 다섯 칸이 없으면 버스는 못 들어갑니다.
 
 같은 heap에 1000 byte와 96 byte를 번갈아 가득 할당한 뒤, 1000 byte 쪽만 모두 반납했습니다.
 
@@ -107,7 +107,9 @@ malloc(2000) NULL
 after freeing all avail=65520 largest=65520 freeblocks=1
 ```
 
-free 공간은 59488 byte인데 가장 큰 block은 1024 byte라 2000 byte 요청이 실패했습니다. 구멍은 대부분 1008 byte이고, 맨 끝 구멍만 1024 byte입니다. 마지막 1000 byte 요청 때 남은 자리가 1024 byte였는데, 1008 byte를 떼면 16 byte만 남으므로 heap_4가 자르지 않고 통째로 내줬기 때문입니다. 구멍 사이마다 96 byte block이 살아 있어 이웃끼리 합칠(coalesce) 수 없습니다. 96 byte block까지 모두 반납하자 다시 65520 byte block 하나가 됐습니다. 4-02의 같은 실험은 task와 queue가 heap을 먼저 쓴 상태라 106개에서 가득 찹니다. 그래서 총량만 보면 fragmentation이 보이지 않고, 가장 큰 free block을 같이 봐야 합니다.
+처음의 빈 공간이 앞의 65528이 아니라 65520 byte인 것은 heap 배열이 놓인 주소 때문입니다. 시작 주소가 8의 배수가 아니면 heap_4가 앞뒤를 맞추느라 8 byte를 더 버립니다.
+
+free 공간은 59488 byte인데 가장 큰 block은 1024 byte라 2000 byte 요청이 실패했습니다. 구멍은 대부분 1008 byte이고, 맨 끝 구멍만 1024 byte입니다. 마지막 1000 byte 요청 때 남은 자리가 1024 byte였는데, 1008 byte를 떼면 16 byte만 남으므로 heap_4가 자르지 않고 통째로 내줬기 때문입니다. 구멍 사이마다 96 byte block이 살아 있어 이웃끼리 합칠(coalesce) 수 없습니다. 96 byte block까지 모두 반납하자 다시 65520 byte block 하나가 됐습니다. 4-02에는 task와 큐가 heap을 먼저 쓴 상태의 결과가 있습니다. 그때는 54,320 byte가 54조각으로 비어 있었고 역시 2000 byte를 받지 못했습니다. 그래서 총량만 보면 fragmentation이 보이지 않고, 가장 큰 free block을 같이 봐야 합니다.
 
 internal fragmentation은 헤더·정렬·최소 크기 때문에 요청보다 더 쓰는 공간입니다.
 
@@ -224,11 +226,154 @@ section 이름은 예시이고, 실제 이름과 주소는 그 보드의 linker 
 ## 정리
 
 - heap_4의 탐색 횟수는 free block 수가 상한입니다. 이 실험의 빌드에서는 block 하나마다 할당 11개, 해제 4개의 명령어가 늘었습니다.
-- 64 KB heap에서 free block은 최대 2047개이고, 그때 할당 한 번이 약 22,600개 명령어입니다. 그동안 scheduler가 멈춥니다.
+- 64 KB heap에서 free block은 최대 2048개이고, 그때 할당 한 번이 약 22,600개 명령어입니다. 그동안 scheduler가 멈춥니다.
 - free 공간이 59488 byte여도 가장 큰 block이 1024 byte면 2000 byte 요청은 실패합니다.
 - static → pool → TLSF → heap_4 순서로 검토하고, heap_4를 쓰면 최대 free block 수로 최악 비용을 계산합니다.
 
 다음 [4-02](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap)에서 FreeRTOS의 heap_1부터 heap_5까지를 소스 수준에서 비교합니다.
+
+## 직접 돌려 보기
+
+새 폴더에 아래 네 파일을 두고 실행합니다. `heap-cost.c`의 `@@` 줄은 [본문의 측정 부분](#heap_4의-최악은-free-block-수가-정합니다)으로 바꿉니다.
+
+```bash
+git clone --depth 1 -b V11.2.0 https://github.com/FreeRTOS/FreeRTOS-Kernel k
+sh run.sh                  # -O2
+sh run.sh -Os
+sh run.sh -DNO_ASSERT
+```
+
+`stdlib.h`가 없다는 오류가 나면 C 라이브러리가 빠진 컴파일러입니다. Homebrew의 `arm-none-eabi-gcc`가 그렇습니다. 이 프로그램에 필요한 `memset()`은 `heap-cost.c`에 있으므로 짧은 헤더 두 개로 대신할 수 있습니다.
+
+```bash
+mkdir nolibc
+echo '#include <stddef.h>' > nolibc/stdlib.h
+echo '#include <stddef.h>
+void *memset(void *, int, size_t);' > nolibc/string.h
+sh run.sh -isystem nolibc
+```
+
+<details>
+<summary>heap-cost.c, FreeRTOSConfig.h, board.ld, run.sh</summary>
+
+```c title="heap-cost.c"
+#include <stdint.h>
+#include "FreeRTOS.h"
+#include "task.h"
+
+#define REG(a)    (*(volatile uint32_t *)(a))
+#define SYST_CSR  REG(0xE000E010)
+#define SYST_RVR  REG(0xE000E014)
+#define SYST_CVR  REG(0xE000E018)
+#define UART(o)   REG(0x40004000 + (o))         /* UART0 of the MPS2 boards */
+
+static void put(const char *s) { while (*s) UART(0) = (uint8_t)*s++; }
+static void num(uint32_t v)
+{
+    char b[11], *p = b + 10;
+    *p = 0;
+    do *--p = (char)('0' + v % 10); while (v /= 10);
+    put(p);
+}
+static void quit(void)                          /* QEMU semihosting: SYS_EXIT */
+{
+    register int r0 __asm("r0") = 0x18;
+    register int r1 __asm("r1") = 0x20026;
+    __asm volatile("bkpt 0xab" : : "r"(r0), "r"(r1));
+    for (;;) { }
+}
+
+static void *block[4100];
+static HeapStats_t st;
+
+@@
+
+/* As many 16-byte holes as the heap can hold. */
+static void run_worst(void) {
+    int ok;
+    unsigned count = 0;
+    while (count < 4100u && (block[count] = pvPortMalloc(8)) != NULL) count++;
+    for (unsigned i = 0; i < count; i += 2) vPortFree(block[i]);
+    vPortGetHeapStats(&st);
+    uint32_t cost = malloc_cost(&ok);
+    put("worst: free blocks "); num(st.xNumberOfFreeBlocks);
+    put("  malloc "); num(cost); put(ok ? " ok" : " NULL");
+    put("  free bytes "); num(st.xAvailableHeapSpaceInBytes); put("\n");
+}
+
+int main(void)
+{
+    static const unsigned holes[] = { 1, 10, 100, 500, 1000, 2000 };
+    UART(8) = 1;                                /* enable TX */
+    SYST_RVR = 0xFFFFFF;
+    SYST_CVR = 0;
+    SYST_CSR = 5;                               /* core clock, no interrupt */
+    for (unsigned i = 0; i < sizeof holes / sizeof holes[0]; i++) run_holes(holes[i]);
+    run_worst();
+    quit();
+}
+
+void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
+
+extern uint32_t _stack[], _bss[], _ebss[];
+void reset(void)
+{
+    for (uint32_t *p = _bss; p < _ebss; p++) *p = 0;
+    main();
+}
+static void fault(void) { put("fault\n"); quit(); }
+__attribute__((section(".vectors"), used))
+static void *const vectors[] = { _stack, reset, fault, fault, fault, fault, fault };
+```
+
+```c title="FreeRTOSConfig.h"
+#ifndef FREERTOS_CONFIG_H
+#define FREERTOS_CONFIG_H
+#include <stdint.h>
+#define configCPU_CLOCK_HZ                    25000000
+#define configTICK_RATE_HZ                    1000
+#define configTICK_TYPE_WIDTH_IN_BITS         TICK_TYPE_WIDTH_32_BITS
+#define configMAX_PRIORITIES                  4
+#define configMINIMAL_STACK_SIZE              128
+#define configUSE_PREEMPTION                  1
+#define configUSE_IDLE_HOOK                   0
+#define configUSE_TICK_HOOK                   0
+#define configTOTAL_HEAP_SIZE                 65536
+#define configPRIO_BITS                       3
+#define configKERNEL_INTERRUPT_PRIORITY       (7 << (8 - configPRIO_BITS))
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY  (2 << (8 - configPRIO_BITS))
+#ifndef NO_ASSERT
+#define configASSERT(x) if ((x) == 0) for (;;) { }
+#endif
+#endif
+```
+
+```text title="board.ld"
+ENTRY(reset)
+MEMORY
+{
+    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 4M
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 4M
+}
+SECTIONS
+{
+    .text : { KEEP(*(.vectors)) *(.text*) *(.rodata*) } > FLASH
+    .data : { *(.data*) } > RAM                  /* QEMU loads it straight into RAM */
+    .bss (NOLOAD) : { _bss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > RAM
+    _stack = ORIGIN(RAM) + LENGTH(RAM);
+}
+```
+
+```bash title="run.sh"
+P=k/portable/GCC/ARM_CM3
+arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -O2 -Wall -ffreestanding -nostdlib \
+  "$@" -I. -Ik/include -I$P -T board.ld heap-cost.c \
+  k/tasks.c k/list.c k/portable/MemMang/heap_4.c $P/port.c -lgcc -o heap-cost.elf &&
+qemu-system-arm -M mps2-an385 -display none -serial stdio -monitor none \
+  -semihosting -icount shift=10 -kernel heap-cost.elf
+```
+
+</details>
 
 ## 근거 자료
 
