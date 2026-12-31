@@ -26,7 +26,7 @@ app/src/main.c:23:(.text.main+0x54): undefined reference to `__device_dts_ord_7'
 
 [5-02](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source)에서는 이미 있는 드라이버를 읽으며 이 번호가 나오는 길을 따라갔습니다. 이 글에서는 반대로 처음부터 만듭니다. Zephyr 소스는 고치지 않고 앱 폴더 안에서만 작업합니다.
 
-Zephyr v4.5.1을 Arm GNU Toolchain 14.2로 빌드해 QEMU 11.2.0의 `qemu_cortex_m3` 보드에서 돌렸습니다. 센서 `acme,tp1`은 **지어낸 부품**이고, QEMU에는 이 센서가 없으므로 Zephyr의 I2C 에뮬레이터로 흉내 냈습니다. 실제 센서와 I2C 배선에서는 돌리지 않았습니다.
+Zephyr v4.5.1을 Arm GNU Toolchain 14.2로 빌드해 QEMU 11.2.0의 `qemu_cortex_m3` 보드에서 돌렸습니다. 센서 `acme,tp1`은 **지어낸 부품**이고, QEMU에는 이 센서가 없으므로 Zephyr의 I2C 에뮬레이터로 흉내 냈습니다. 실제 센서와 I2C 배선에서는 돌리지 않았습니다. [5-02](/blog/embedded/rtos/practical-internals/part5-02-zephyr-source)는 v3.7.0의 소스를 읽은 글이라, 파일 위치와 매크로가 이 글과 다를 수 있습니다.
 
 ## 센서가 하는 말
 
