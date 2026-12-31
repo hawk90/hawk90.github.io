@@ -2,7 +2,7 @@
 title: "Buildroot OTA 업데이트 — RAUC와 SWUpdate의 A/B 슬롯 연결"
 slug: "embedded/buildroot/chapter16-ota"
 date: 2026-05-19T09:16:00
-description: "Buildroot에서 만든 루트 파일 시스템을 RAUC 번들로 묶고, U-Boot와 장치 설정이 같은 슬롯을 가리키는지 확인한 뒤 SWUpdate에서 달라지는 설치 대상 선택을 비교합니다."
+description: "Buildroot 이미지를 RAUC 번들로 만들어 반대편 슬롯에 설치하고, 새 버전이 세 번 실패하면 옛 버전으로 돌아오게 합니다. U-Boot 스크립트와 panic=, 상태 검사를 연결해 QEMU에서 실행하고, SWUpdate는 무엇이 다른지 비교합니다."
 series: "Buildroot Practical"
 seriesOrder: 16
 tags: [embedded, buildroot, ota, rauc, swupdate, mender, ab-update]
@@ -104,7 +104,7 @@ bootname=B
 
 시험용 CA와 서명 인증서를 만드는 명령은 [BSP 18장](/blog/embedded/bsp/chapter18-ota-recovery)에 있습니다. 그 글은 CA와 서명 인증서 사이에 중간 인증서를 하나 더 둡니다. 그대로 만들었다면 뒤에 나오는 `rauc bundle` 명령에 `--intermediate=int.crt`를 추가하고, 장치에는 `root.crt`를 `ca.cert.pem`으로 넣습니다.
 
-또 필요한 파일은 U-Boot 환경의 위치를 적은 `/etc/fw_env.config`입니다. `libubootenv` 패키지는 도구만 설치하고 이 파일은 만들지 않으므로 오버레이에 직접 넣습니다. [13장의 환경 변수 설정](/blog/embedded/buildroot/chapter13-uboot-integration)에서 보드별 저장 위치와 크기를 확인합니다. 부트로더와 Linux가 같은 환경을 보고 있어야 다음 부팅을 바꿀 수 있습니다. 환경을 기록하다 전원이 끊기면 슬롯 정보가 깨질 수 있습니다. U-Boot에서 `CONFIG_SYS_REDUNDAND_ENVIRONMENT=y`와 `CONFIG_ENV_OFFSET_REDUND`를 설정해 부트로더와 겹치지 않는 곳에 사본을 두 벌 둡니다. `/etc/fw_env.config`에도 두 위치를 한 줄씩 적습니다.
+또 필요한 파일은 U-Boot 환경의 위치를 적은 `/etc/fw_env.config`입니다. `libubootenv` 패키지는 도구만 설치하고 이 파일은 만들지 않으므로 오버레이에 직접 넣습니다. [13장의 환경 변수 설정](/blog/embedded/buildroot/chapter13-uboot-integration)에서 보드별 저장 위치와 크기를 확인합니다. 부트로더와 Linux가 같은 환경을 보고 있어야 다음 부팅을 바꿀 수 있습니다. 환경을 기록하다 전원이 끊기면 슬롯 정보가 깨질 수 있습니다. U-Boot 2026.01에서는 `CONFIG_ENV_REDUNDANT=y`와 `CONFIG_ENV_OFFSET_REDUND`를 설정해 부트로더와 겹치지 않는 곳에 사본을 두 벌 둡니다. v2025.07까지는 앞의 이름이 `CONFIG_SYS_REDUNDAND_ENVIRONMENT`였고, 버전에 없는 이름을 적으면 오류 없이 버려지므로 빌드된 `.config`에서 확인합니다. `/etc/fw_env.config`에도 두 위치를 한 줄씩 적습니다.
 
 ### 현재 슬롯 대조하기
 
@@ -222,7 +222,7 @@ rauc install /data/myboard.raucb
 fw_printenv BOOT_ORDER BOOT_B_LEFT
 ```
 
-A에서 실행 중이었다면 [설치 명령](https://rauc.readthedocs.io/en/v1.15.2/using.html#installing-bundles)은 B에 이미지를 쓰고 다음 부팅 순서를 바꿉니다. 재부팅하기 전에 `BOOT_ORDER=B A`와 `BOOT_B_LEFT=3`이 저장됐는지 확인합니다. 설치부터 롤백까지는 이 글에서 실행하지 않았고, RAUC 문서와 소스를 기준으로 적었습니다.
+A에서 실행 중이었다면 [설치 명령](https://rauc.readthedocs.io/en/v1.15.2/using.html#installing-bundles)은 B에 이미지를 쓰고 다음 부팅 순서를 바꿉니다. 재부팅하기 전에 `BOOT_ORDER=B A`와 `BOOT_B_LEFT=3`이 저장됐는지 확인합니다. 뒤의 [실행 기록](#설치하고-세-번-실패하고-a로-돌아오기까지)에서 이 값이 부팅마다 어떻게 바뀌는지 봅니다.
 
 ![A에서 B를 설치한 뒤 매번 B의 남은 횟수를 하나씩 줄인다. 상태 점검을 통과하면 세 번으로 복원하고, 확정 없이 기회를 다 쓰면 A로 부팅한다.](/images/blog/buildroot/diagrams/chapter16-ota-trials.svg)
 
@@ -253,8 +253,10 @@ for BOOT_SLOT in "${BOOT_ORDER}"; do
 done
 
 if test -n "${bootargs}"; then
+  echo "Trying ${bootargs}, left A=${BOOT_A_LEFT} B=${BOOT_B_LEFT}"
   saveenv
   run boot_kernel
+  reset
 else
   echo "No valid slot found, resetting tries to 3"
   setenv BOOT_A_LEFT 3
@@ -264,7 +266,31 @@ else
 fi
 ```
 
-횟수가 남은 첫 슬롯을 고르고, **커널을 실행하기 전에 횟수를 줄여 저장**합니다. `default_bootargs`와 `boot_kernel`에는 보드에 맞는 공통 인자와 커널 부팅 명령을 넣습니다. 예제처럼 두 슬롯의 기회가 모두 없으면 횟수를 되돌리고 다시 시작하는데, 둘 다 고장 난 장치라면 재부팅만 되풀이합니다. 이 스크립트는 보드에서 실행하지 않았습니다. 같은 구조를 QEMU에서 돌린 출력은 [부트로더 17장](/blog/embedded/bootloader/chapter17-ab-update)에 있습니다.
+횟수가 남은 첫 슬롯을 고르고, **커널을 실행하기 전에 횟수를 줄여 저장**합니다. `default_bootargs`와 `boot_kernel`은 스크립트 맨 앞에서 정합니다. 콘솔 이름과 파일 이름은 보드에 맞게 바꿉니다.
+
+```text
+setenv default_bootargs "console=ttymxc1,115200 rootwait=10 panic=10"
+setenv boot_kernel 'load mmc 0:1 ${kernel_addr_r} Image && load mmc 0:1 ${fdt_addr_r} myboard.dtb && booti ${kernel_addr_r} - ${fdt_addr_r}'
+```
+
+`&&`로 이었으므로 파일 하나라도 읽지 못하면 `booti`를 부르지 않습니다. 작은따옴표로 감싼 것은 `${kernel_addr_r}` 같은 변수를 실행할 때 풀기 위해서입니다.
+
+`run boot_kernel`은 부팅에 성공하면 돌아오지 않습니다. 그다음 줄의 `reset`은 커널을 읽지 못했거나 `booti`가 거절해 **돌아왔을 때만** 실행됩니다. 이 줄이 없으면 스크립트가 끝나고, `bootcmd`에 다른 부팅 방법이 남아 있으면 그쪽으로, 없으면 U-Boot 프롬프트로 갑니다. 어느 쪽이든 정한 순서대로 횟수가 줄지 않습니다. RAUC의 원본 예제에는 이 줄이 없습니다.
+
+다만 이 보드는 커널을 두 슬롯이 함께 씁니다. 커널 파일이 깨졌다면 A로 넘어가도 같은 파일을 읽으므로 `reset`으로 되살아나지 않습니다. 여기서 `reset`이 돕는 것은 저장 장치를 한 번 잘못 읽은 경우입니다. 커널까지 되돌리려면 커널을 각 rootfs의 `/boot`에 넣고, `load mmc 0:1`의 번호도 슬롯마다 바꿉니다.
+
+예제처럼 두 슬롯의 기회가 모두 없으면 횟수를 되돌리고 다시 시작하는데, 둘 다 고장 난 장치라면 재부팅만 되풀이합니다.
+
+두 조각을 이은 스크립트를 QEMU의 U-Boot 2025.01에서 `BOOT_ORDER`를 `B A`로 두고 돌렸습니다. eMMC가 없는 가상 머신이라 `load`가 늘 실패합니다. 출력에서 처음 네 번의 슬롯 줄만 골랐습니다.
+
+```text
+Trying console=ttymxc1,115200 rootwait=10 panic=10 root=/dev/mmcblk0p3 rauc.slot=B, left A=3 B=2
+Trying console=ttymxc1,115200 rootwait=10 panic=10 root=/dev/mmcblk0p3 rauc.slot=B, left A=3 B=1
+Trying console=ttymxc1,115200 rootwait=10 panic=10 root=/dev/mmcblk0p3 rauc.slot=B, left A=3 B=0
+Trying console=ttymxc1,115200 rootwait=10 panic=10 root=/dev/mmcblk0p2 rauc.slot=A, left A=2 B=0
+```
+
+`reset` 한 줄을 지우면 첫 줄만 나오고 U-Boot 프롬프트에서 멈춥니다. 그때 `BOOT_B_LEFT`는 2였습니다.
 
 아래 표는 A에 기회가 세 번 남아 있고 B를 설치한 직후부터 시작합니다.
 
@@ -276,7 +302,11 @@ fi
 | 다시 확정 없이 재부팅 | `B A` | 3 | 0 | `p3` 마지막 시도 |
 | 세 번째도 실패하고 재부팅 | `B A` | 2 | 0 | B를 건너뛰고 `p2`로 부팅 |
 
-B의 횟수가 0이 된 순간에도 마지막 기회로 B가 실행 중일 수 있습니다. 그때 정상 동작을 확인하고 `rauc status mark-good`을 호출하면 B의 기회가 다시 세 번으로 찹니다. A로 돌아왔다면 A도 점검을 거쳐 성공을 기록합니다. 두 슬롯 모두 부팅하지 못할 때 쓸 복구 경로는 따로 준비합니다.
+B의 횟수가 0이 된 순간에도 마지막 기회로 B가 실행 중일 수 있습니다. 그때 정상 동작을 확인하고 `rauc status mark-good`을 호출하면 B의 기회가 다시 세 번으로 찹니다. A로 돌아왔다면 A도 점검을 거쳐 성공을 기록합니다.
+
+**확정되지 않은 슬롯에서는 새 번들을 설치하지 않습니다.** B를 확인하기 전에 B에서 설치하면 정상인 A를 덮어씁니다. A로 돌아온 뒤에도 `BOOT_ORDER`는 `B A` 그대로입니다. A의 기회마저 다 쓰면 스크립트가 횟수를 되돌려 실패한 B부터 부팅하므로, A를 확정한 뒤 `rauc status mark-bad other`로 B를 순서에서 뺍니다. 다음 설치가 끝나면 RAUC가 다시 넣습니다. 이 글의 시험에서는 실행하지 않았습니다. RAUC 1.13에서 실행해 `BOOT_ORDER`가 `A`로, `BOOT_B_LEFT`가 0으로 바뀐 결과는 [부트로더 20장](/blog/embedded/bootloader/chapter20-rauc-swupdate)에 있습니다.
+
+두 슬롯 모두 부팅하지 못할 때 쓸 복구 경로는 따로 준비합니다.
 
 ### 무엇을 확인하고 성공을 기록할까
 
@@ -291,9 +321,124 @@ set -eu
 rauc status mark-good
 ```
 
+검사가 실패하면 `set -e` 때문에 성공을 기록하지 않고 끝납니다. **이대로 넣으면 장치는 불량인 B에 켜진 채 남습니다.** 제품에는 재부팅까지 하는 [뒤의 스크립트](#실패가-재부팅으로-이어지게-합니다)를 넣습니다.
+
 Buildroot의 기본 init인 BusyBox를 쓴다면 이 파일을 오버레이의 `etc/init.d/S99mark-good`에 두고 실행 권한을 줍니다. BusyBox는 `S`로 시작하는 파일을 번호 순서로 실행하므로 검사할 서비스보다 뒤 번호를 씁니다. systemd를 쓴다면 필요한 서비스가 모두 뜬 뒤에 실행되도록 `After=`로 순서를 정합니다.
 
-실패한 채 계속 켜져 있으면 부팅 횟수는 줄지 않습니다. 진단 결과를 보관하고 재시작할 책임을 어디에 둘지 정합니다. 프로그램이 아예 멎는 경우에는 정상 동작을 확인한 쪽에서만 감시 타이머(watchdog)를 갱신해야 리셋이 일어납니다.
+### 실패가 재부팅으로 이어지게 합니다
+
+앞의 표에서 `확정 없이 재부팅`은 저절로 일어나지 않습니다. 실패한 채 켜져 있으면 횟수는 줄지 않고 A로도 돌아가지 않습니다. 실패한 곳마다 재부팅할 책임을 정해 둡니다.
+
+| 실패한 곳 | 넣어 두지 않으면 | 넣을 것 |
+|---|---|---|
+| `boot_kernel`이 실패하고 돌아옴 | U-Boot 프롬프트에 머묾 | 스크립트의 `reset` |
+| 커널이 rootfs나 init을 열지 못해 panic | 멈춘 채 기다림 | 커널 인자 `panic=10` |
+| 검사가 실패함 | B가 켜진 채로 남음 | 아래 스크립트의 `reboot` |
+| root 파티션이 나타나지 않음 | `rootwait`가 끝없이 기다려 panic도 나지 않음 | `rootwait=10`처럼 초를 적음 |
+| 커널이나 검사 프로그램이 멎음 | 그대로 멎어 있음 | watchdog |
+
+둘째 줄은 커널의 기본값 때문입니다. panic 뒤에 기다리는 시간은 [`CONFIG_PANIC_TIMEOUT`](https://github.com/torvalds/linux/blob/v6.12/lib/Kconfig.debug#L1056)이 정하고 기본값은 0입니다. 커널은 이 값이 [0보다 크면 그만큼 기다린 뒤 재시작하고, 0이면 끝없이 멈춰 있습니다](https://github.com/torvalds/linux/blob/v6.12/kernel/panic.c#L419-L443). 음수면 바로 재시작합니다. `panic=10`은 이 값을 10초로 바꿉니다. 시리얼 로그를 남길 시간이 되면서도 사용자가 오래 기다리지 않는 정도로 정합니다. 부팅한 장치에서는 `cat /proc/sys/kernel/panic`으로 들어간 값을 확인합니다. `rootwait`에도 시간을 적습니다. 값 없이 쓰면 커널은 root 장치를 [끝없이 기다리므로](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/kernel-parameters.txt#L5907-L5913) panic까지 가지 않습니다. 시간을 적는 `rootwait=`는 커널 v6.6부터 있습니다. v6.5까지의 커널에서는 `rootwait`를 그대로 쓰고, 이 경우의 재시작은 아래의 watchdog에 맡깁니다.
+
+셋째 줄을 맡도록 앞의 `S99mark-good`을 바꿉니다.
+
+```bash
+#!/bin/sh
+if ! /usr/local/bin/health-check.sh; then
+  echo "health check failed, restarting in 10 s"
+  sync; sleep 10; reboot -f
+fi
+rauc status mark-good
+```
+
+이 스크립트는 화면에만 알립니다. 제품에서는 재시작하기 전에 진단 결과를 공용 데이터 파티션에 쓰는 줄을 `sync` 앞에 더합니다. `mark-good`이 실패하면 횟수가 채워지지 않아 정상인 슬롯도 몇 번 뒤에 버려지므로, 이 명령의 실패도 함께 남깁니다. **이 스크립트는 A에도 똑같이 들어갑니다.** 센서 자체가 고장 났다면 A에서도 검사가 실패해 재부팅이 끝나지 않습니다. 제품이 그렇게 되면 안 된다면, 연속으로 실패한 횟수를 데이터 파티션에 적어 두고 일정 횟수를 넘으면 재부팅 대신 복구 화면이나 원격 진단으로 들어갑니다.
+
+watchdog은 정해진 시간 동안 신호가 없으면 보드를 리셋하는 타이머입니다. 정상 동작을 확인한 쪽에서만 신호를 보내야 리셋이 일어납니다. 부트로더가 켜 둔 watchdog은 누군가 `/dev/watchdog`을 열 때까지 커널이 끝없이 대신 갱신하므로, 검사 프로그램이 멎어도 리셋되지 않습니다. 커널 인자 `watchdog.open_timeout=120`처럼 [대신 갱신할 시간](https://github.com/torvalds/linux/blob/v6.12/drivers/watchdog/Kconfig#L61-L68)을 정하고, 그 안에 검사를 마친 프로그램이 넘겨받게 합니다. 120초는 예이므로 부팅과 검사에 걸리는 시간에 맞춥니다. 번들을 설치하는 동안에도 신호는 끊기지 않아야 합니다.
+
+## 설치하고, 세 번 실패하고, A로 돌아오기까지
+
+이 규칙들이 맞물리는지 QEMU의 가상 보드에서 끝까지 돌렸습니다. A에는 정상인 1.4.0을 넣고, 설치할 번들은 셋을 만들었습니다. `panic.raucb`에는 `/sbin/init`이 없고, `sick.raucb`는 부팅되지만 검사가 늘 실패하며, `good.raucb`는 정상입니다.
+
+실제 보드와 다른 점은 다음과 같습니다.
+
+- Buildroot 이미지가 아니라 Debian 13의 커널 6.12.123, RAUC 1.13, U-Boot 2025.01과 BusyBox 1.37.0으로 만든 작은 rootfs입니다.
+- 디스크 이름이 `mmcblk0p2`, `mmcblk0p3`이 아니라 `vda2`, `vda3`입니다. `system.conf`는 이 이름만 바꿨습니다. `boot.cmd`는 이름과 콘솔, `boot_kernel`이 읽는 파일을 바꾸고 `rootwait`를 뺐습니다. 슬롯을 고르고 횟수를 줄이는 부분은 같습니다.
+- 이 커널은 디스크 드라이버가 모듈이라 initramfs가 rootfs를 마운트합니다.
+- U-Boot 환경은 파일 하나에 한 벌만 둡니다. U-Boot에는 이 파일이 flash로, Linux에는 두 번째 디스크 `/dev/vdb`로 보이고 `/etc/fw_env.config`도 `/dev/vdb`를 가리킵니다. QEMU는 flash의 내용을 시작할 때만 읽으므로, 재부팅할 때마다 QEMU를 끝내고 다시 시작했습니다. 그대로 재부팅하면 Linux가 바꾼 순서를 U-Boot가 보지 못합니다.
+
+initramfs를 거치므로 이 시험에서는 `/sbin/init`만 없어도 `switch_root`가 실패해 panic이 납니다. initramfs 없이 부팅하는 앞의 보드에서는 커널이 `/sbin/init` 다음에 `/etc/init`, `/bin/init`, `/bin/sh`를 [차례로 찾으므로](https://github.com/torvalds/linux/blob/v6.12/init/main.c#L1525-L1532) 셸이 뜨고 panic은 나지 않습니다. 보드에서 panic을 만들려면 시험용 rootfs에서 네 파일을 모두 뺍니다.
+
+A에서 `rauc install /data/panic.raucb`를 실행하고 재부팅했습니다. 부팅마다 로그에서 몇 줄만 골라 번호를 붙였습니다.
+
+```text
+boot 1
+Trying console=ttyAMA0 panic=10 root=/dev/vda2 rauc.slot=A, left A=2 B=3
+rauc status: marked slot rootfs.0 as good
+Installing `/data/panic.raucb` succeeded
+reboot: Restarting system
+boot 2
+Trying console=ttyAMA0 panic=10 root=/dev/vda3 rauc.slot=B, left A=3 B=2
+switch_root: can't execute '/sbin/init': No such file or directory
+Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000100
+Rebooting in 10 seconds..
+boot 3
+Trying console=ttyAMA0 panic=10 root=/dev/vda3 rauc.slot=B, left A=3 B=1
+...
+boot 4
+Trying console=ttyAMA0 panic=10 root=/dev/vda3 rauc.slot=B, left A=3 B=0
+...
+boot 5
+Trying console=ttyAMA0 panic=10 root=/dev/vda2 rauc.slot=A, left A=2 B=0
+rauc status: marked slot rootfs.0 as good
+```
+
+3번과 4번은 2번과 같은 panic으로 끝났습니다. 앞의 표와 같은 순서입니다. 1번에서 2로 줄었던 A의 횟수가 2번에서 3인 것은 `mark-good`이 다시 채웠기 때문입니다. `Rebooting in 10 seconds..`가 `panic=10`의 결과입니다.
+
+같은 B를 `panic=` 없이 부팅해 보면 로그가 다음 줄에서 끝나고, QEMU를 켠 지 60초가 되어 시험을 끝낼 때까지 그대로였습니다. 횟수가 남아 있어도 쓰이지 않습니다.
+
+```text
+---[ end Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000100 ]---
+```
+
+돌아온 A에서 `sick.raucb`를 설치했습니다. 이번에는 B의 커널과 RAUC가 모두 뜨지만 검사에서 걸립니다.
+
+```text
+boot 6
+Trying console=ttyAMA0 panic=10 root=/dev/vda3 rauc.slot=B, left A=3 B=2
+sensor: no sample
+health check failed, restarting in 10 s
+reboot: Restarting system
+...
+boot 9
+Trying console=ttyAMA0 panic=10 root=/dev/vda2 rauc.slot=A, left A=2 B=0
+rauc status: marked slot rootfs.0 as good
+Installing `/data/good.raucb` succeeded
+reboot: Restarting system
+boot 10
+Trying console=ttyAMA0 panic=10 root=/dev/vda3 rauc.slot=B, left A=3 B=2
+rauc status: marked slot rootfs.1 as good
+```
+
+**부팅이 되는 불량 버전은 스크립트가 재부팅해 주어야 돌아갑니다.** 9번에서 A로 돌아와 정상 번들을 설치하자 10번에서는 B가 확정됐습니다. 앞의 두 버전이 실패한 B에도 설치할 때 기회가 다시 세 번 주어집니다. 10번에서 상태를 물은 결과의 일부입니다.
+
+```text
+# rauc status
+...
+Booted from: rootfs.1 (B)
+...
+x [rootfs.1] (/dev/vda3, ext4, booted)
+      bootname: B
+      mounted: /
+      boot status: good
+...
+# fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT
+BOOT_ORDER=B A
+BOOT_A_LEFT=3
+BOOT_B_LEFT=3
+```
+
+이 시험에는 전원 차단이 없습니다. 설치하는 중이나 U-Boot가 환경을 저장하는 순간에 전원이 끊기는 경우는 실제 저장 장치로 따로 시험합니다.
+
+### 되돌아가도 데이터는 그대로입니다
 
 **A로 돌아가도 공유 데이터는 그대로 남습니다.** B가 설정 파일을 A가 읽을 수 없는 형식으로 바꿨다면 A를 부팅해도 제품은 복구되지 않습니다. 첫 부팅에서는 이전 형식의 사본을 보존하고, A가 그 사본으로 동작하는지까지 복구 시험에 넣습니다.
 
@@ -372,7 +517,7 @@ cpio -it < myboard.swu
 
 이 보드에서는 장치가 현재 슬롯을 알아내고 같은 번들을 반대편에 쓸 수 있어 RAUC를 골랐습니다. SWUpdate에서는 제품 코드가 현재 슬롯을 확인하고 그에 맞는 모드를 선택합니다. 두 경우 모두 설치를 마친 시점과 새 버전이 현장에서 제 역할을 하기 시작한 시점을 구분합니다.
 
-여기서 실측한 범위는 빌드 머신에서 RAUC 번들을 만들고 인증서를 바꿔 검증한 부분입니다. 보드에 적용할 때는 B 설치 중 전원이 끊긴 경우, B가 부팅만 되고 센서가 동작하지 않는 경우, A로 돌아온 뒤 기존 데이터를 읽는 경우를 나눠 확인합니다.
+옛 버전으로 돌아가는 일은 횟수를 세는 것만으로 되지 않습니다. 커널을 읽지 못했을 때는 `reset`이, panic에는 `panic=10`이, 검사 실패에는 스크립트의 `reboot`가 있어야 다음 부팅으로 넘어갑니다. 보드에 적용할 때는 세 경우를 하나씩 일부러 만들어 보고, 설치 중 전원이 끊긴 경우와 A로 돌아온 뒤 기존 데이터를 읽는 경우도 확인합니다.
 
 ## 다음 장
 
