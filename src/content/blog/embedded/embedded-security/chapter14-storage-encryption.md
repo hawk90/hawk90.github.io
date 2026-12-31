@@ -28,14 +28,17 @@ QEMU 11.2.0의 arm64 VM, Debian 13, 커널 `6.12.123+deb13-arm64`, cryptsetup 2.
 truncate -s 160M emmc.img
 printf 'size=32M\nsize=+\n' | sudo sfdisk -q emmc.img
 L=$(sudo losetup -fP --show emmc.img)      # ${L}p1 = boot, ${L}p2 = data
+sudo mkfs.ext4 -q ${L}p1; sudo mkdir -p /data /boot2 /run/hw
 ```
+
+절마다 `umount`와 `losetup -d $L`로 정리한 뒤 이 블록으로 이미지를 새로 만들고 시작합니다.
 
 ## 암호화하지 않으면
 
 데이터 파티션에 파일 두 개를 만들고, 하나는 지웠습니다.
 
 ```bash
-sudo mkfs.ext4 -q ${L}p1; sudo mkfs.ext4 -q ${L}p2; sudo mount ${L}p2 /data
+sudo mkfs.ext4 -q ${L}p2; sudo mount ${L}p2 /data
 echo 'psk=correct-horse-battery' | sudo tee /data/wifi.conf
 echo 'token=old-cloud-token-1234' | sudo tee /data/token
 sync; sudo rm /data/token; sync
@@ -62,7 +65,7 @@ sudo cryptsetup open --key-file /boot2/data.key ${L}p2 data
 sudo mkfs.ext4 -q /dev/mapper/data; sudo mount /dev/mapper/data /data
 ```
 
-같은 파일을 쓰고 지운 뒤 `strings`로 찾으니 0줄입니다. 검사 목록의 "저장 데이터 암호화"에 표시할 수 있을 것 같습니다. 이제 훔친 사람이 이미지를 복사해 엽니다.
+같은 파일을 쓰고 지운 뒤 `strings`로 찾으니 0줄입니다. 검사 목록의 "저장 데이터 암호화"에 표시할 수 있을 것 같습니다. 이제 기기 쪽을 정리하고(`umount`, `cryptsetup close data`), 훔친 사람이 이미지를 복사해 엽니다. 복사본을 `losetup`으로 연결한 것이 아래의 `$L`입니다.
 
 ```bash
 sudo mount -o ro ${L}p1 /boot2
