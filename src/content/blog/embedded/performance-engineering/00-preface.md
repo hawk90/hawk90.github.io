@@ -136,7 +136,7 @@ CPU 바깥의 병목인 버스, DMA, 인터럽트, 클록, 온도를 봅니다. 
 | 3-02 | [Bus Contention](/blog/embedded/performance-engineering/part3-02-bus-contention) | 버스트 길이·전송 간격·우선순위로 CPU 대기 줄이기 |
 | 3-03 | [DMA 전송 설계](/blog/embedded/performance-engineering/part3-03-dma-performance) | 버스트·연결 목록·버퍼 재사용 |
 | 3-04 | [DMA vs CPU Copy](/blog/embedded/performance-engineering/part3-04-dma-vs-cpu) | 몇 바이트부터 DMA가 이득인지 계산하고 재기 |
-| 3-05 | [Interrupt Latency](/blog/embedded/performance-engineering/part3-05-interrupt-latency) | ISR 진입 시간, tail-chaining |
+| 3-05 | [Interrupt Latency](/blog/embedded/performance-engineering/part3-05-interrupt-latency) | 최악 지연 계산, 가장 긴 마스킹 구간 재기, tail-chaining |
 | 3-06 | [Interrupt Storm](/blog/embedded/performance-engineering/part3-06-interrupt-storm) | 처리량이 0이 되는 이유, 세 가지 대책, 한계 빈도 계산 |
 | 3-07 | [Memory-Mapped I/O](/blog/embedded/performance-engineering/part3-07-mmio) | 읽기 부작용·W1C·순서와 완료 |
 | 3-08 | [Peripheral Clock](/blog/embedded/performance-engineering/part3-08-peripheral-clock) | 클록 소스·통신 속도·전류 |

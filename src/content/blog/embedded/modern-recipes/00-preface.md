@@ -217,8 +217,8 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 |---|---|---|
 | 6-01 | [RTOS 도입 결정](/blog/embedded/modern-recipes/part6-01-rtos-decision) | 기다리는 절차의 수·flash와 RAM 비용·새로 생기는 고장 |
 | 6-02 | [Task 설계 패턴](/blog/embedded/modern-recipes/part6-02-task-design) | 데드라인에 따른 태스크 분할·우선순위·스택 크기 |
-| 6-03 | [Scheduler 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | 깨어난 task가 늦게 도는 원인·전환 요청·지연 측정 |
-| 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | binary·counting·알림 포화 |
+| 6-03 | [Scheduler 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | 깨어난 태스크가 늦게 도는 원인·전환 요청·원인별 지연 분포 |
+| 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | 사라진 알림·binary·counting·notification 선택 |
 | 6-05 | [Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) | priority inheritance·recursive |
 | 6-06 | [Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) | 포인터 큐·풀 크기·반환 책임 |
 | 6-07 | [Event Group](/blog/embedded/modern-recipes/part6-07-event-group) | 놓치는 알림과 헛도는 태스크·상태와 사건 bit |

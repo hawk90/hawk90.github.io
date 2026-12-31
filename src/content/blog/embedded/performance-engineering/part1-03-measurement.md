@@ -298,7 +298,7 @@ void sensor_main(void *arg) {
 
 ![센서 신호가 올라간 뒤 IRQ_PIN이 올라갈 때까지가 ISR 시작까지의 시간이고, IRQ_PIN부터 TASK_PIN이 올라갈 때까지가 ISR에서 태스크까지의 시간이다](/images/blog/perf-eng/diagrams/part1-03-two-pins.svg)
 
-두 간격이 늘어나는 원인은 다릅니다. 앞 간격은 인터럽트를 막은 구간이나 더 높은 우선순위의 ISR이 늘리고([3-05](/blog/embedded/performance-engineering/part3-05-interrupt-latency)), 뒤 간격에는 우선순위가 높은 태스크도 끼어듭니다. 처리하는 동안 센서 신호가 또 오면 `IRQ_PIN`이 이미 올라가 있어 두 번째가 보이지 않으니, 그런 신호라면 ISR 안에서 핀을 내려 짧은 펄스로 만듭니다.
+두 간격이 늘어나는 원인은 다릅니다. 앞 간격은 인터럽트를 막은 구간이나 우선순위가 더 높거나 같은 ISR이 늘리고([3-05](/blog/embedded/performance-engineering/part3-05-interrupt-latency)), 뒤 간격에는 우선순위가 높은 태스크도 끼어듭니다. 처리하는 동안 센서 신호가 또 오면 `IRQ_PIN`이 이미 올라가 있어 두 번째가 보이지 않으니, 그런 신호라면 ISR 안에서 핀을 내려 짧은 펄스로 만듭니다.
 
 장비에도 눈금이 있습니다. 초당 2,400만 번 표본을 뜨는 분석기는 약 42 ns보다 가는 차이를 못 봅니다. 핀을 쓰는 데도 시간이 드니, 바로 올렸다 내린 펄스의 폭을 먼저 재서 뺍니다. 한 구간의 폭을 보는 방법과 `PIN_HIGH`의 정의는 [5-07](/blog/embedded/performance-engineering/part5-07-baremetal-profiling#핀으로-정말-늦었는지-봅니다)에 있습니다.
 
