@@ -356,7 +356,7 @@ Tested 1 iteration(s) with 0 errors.
 Tested 16 iteration(s) with 0 errors.
 ```
 
-`mtest`는 word마다 1씩 커지는 값을 쓰고 나중에 다시 읽습니다. 값이 모두 달라서, 두 주소가 모두 검사 구간 안에 있으면 같은 칸을 가리키는 고장도 드러납니다. 짝수 번째 반복에서는 pattern을 뒤집고 1씩 줄입니다. 다만 상온에서 한 번 통과했다고 여유가 충분하다는 뜻은 아닙니다. 오래 돌리는 시험은 [BSP Ch 5](/blog/embedded/bsp/chapter05-ddr-params#ddr-stress-test)에, 배선 고장을 찾는 pattern은 [Recipe 4-14](/blog/embedded/modern-recipes/part4-14-ddr-init-failure#address-test--0번-셀을-빼먹지-않기)에 있습니다.
+`mtest`는 word마다 1씩 커지는 값을 쓰고 나중에 다시 읽습니다. 값이 모두 달라서, 두 주소가 모두 검사 구간 안에 있으면 같은 칸을 가리키는 고장도 드러납니다. 다만 주소 핀이 칩 하나에서만 끊기면, 그 칩이 맡은 비트가 두 주소에서 같아 놓칠 수 있습니다. 시험마다 놓치는 고장은 [Recipe 4-14](/blog/embedded/modern-recipes/part4-14-ddr-init-failure)에서 비교합니다. 짝수 번째 반복에서는 pattern을 뒤집고 1씩 줄입니다. 다만 상온에서 한 번 통과했다고 여유가 충분하다는 뜻은 아닙니다. 오래 돌리는 시험은 [BSP Ch 5](/blog/embedded/bsp/chapter05-ddr-params#ddr-stress-test)에, 배선 고장을 찾는 pattern은 [Recipe 4-14](/blog/embedded/modern-recipes/part4-14-ddr-init-failure#address-test--0번-셀을-빼먹지-않기)에 있습니다.
 
 ## 전체 코드로 재현하기
 
