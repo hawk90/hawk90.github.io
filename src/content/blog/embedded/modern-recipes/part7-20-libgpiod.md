@@ -29,7 +29,7 @@ echo: write error: Invalid argument
 
 ### 실습 환경
 
-QEMU 11.2.0의 arm64 `virt`, Debian 13, 커널 `6.12.123+deb13-arm64`, libgpiod 2.2.1입니다. 이 보드에는 PL061이라는 GPIO 컨트롤러 모델이 있습니다. 여기에 커널의 시험용 드라이버 [gpio-sim](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/gpio/gpio-sim.rst)으로 가상의 칩을 하나 더 만들었습니다. 입력 핀에 걸리는 전압은 `pull` 파일로 정합니다. Debian 커널에는 gpio-sim이 꺼져 있어서 v6.12 소스를 모듈로 빌드했습니다.
+QEMU 11.2.0의 arm64 `virt`, Debian 13, 커널 `6.12.123+deb13-arm64`, libgpiod 2.2.1입니다. 이 보드에는 PL061이라는 GPIO 컨트롤러 모델이 있습니다. 여기에 커널의 시험용 드라이버 [gpio-sim](https://github.com/torvalds/linux/blob/v6.12/Documentation/admin-guide/gpio/gpio-sim.rst)으로 가상의 칩을 하나 더 만들었습니다. 입력 핀에 걸리는 전압은 `pull` 파일로 정합니다. Debian 커널에는 gpio-sim이 꺼져 있어서 v6.12 소스를 모듈로 빌드했습니다. 함께 쓰이는 `irq_sim.c`에는 모듈이 부를 수 없는 `irq_to_desc()`가 있어, 이 호출을 `generic_handle_irq()`로 바꾸고 `MODULE_LICENSE`를 넣었습니다. 실제 핀은 쓰지 않았고, 뒤에 나오는 `gpioset --daemonize`와 `gpio-hog`는 실행하지 않았습니다.
 
 전압, 전류, 풀업 저항은 여기서 볼 수 없습니다.
 
