@@ -23,7 +23,7 @@ topics: ["embedded"]
 | `lock`: 일의 30%를 mutex 하나를 쥐고 함 | 556 | 1,545 | 2.78 |
 | `share`: 한 단계마다 공유 atomic 변수를 하나 올림 | 512 | 31 | 0.06 |
 
-단위는 초당 백만 단계이고, Apple M2 Pro(성능 코어 8개, 효율 코어 4개), macOS 27.2.1에서 다섯 번 잰 중앙값입니다. 코드는 [글 끝](#smplossc)에 있습니다. 보드의 값이 아니라 세 모양을 구별하는 예로 씁니다.
+단위는 초당 백만 단계이고, Apple M2 Pro(성능 코어 8개, 효율 코어 4개), macOS 27.2.1에서 다섯 번 잰 중앙값입니다. 뒤에 나오는 출력은 한 번 실행한 것이라 값이 조금 다릅니다. 코드는 [글 끝](#smplossc)에 있습니다. 보드의 값이 아니라 세 모양을 구별하는 예로 씁니다.
 
 `lock`과 `share`는 둘 다 "코어를 늘려도 안 빨라지는" 프로그램이지만 고치는 방법은 다릅니다. **처리량만 보고는 둘을 구별할 수 없습니다. 무엇을 더 봐야 할까요?**
 
@@ -326,7 +326,7 @@ MCU의 SMP 커널에는 `mpstat`이 없지만 물음은 같습니다. 태스크(
 | 조심할 점 | 만든 뒤 `vTaskCoreAffinitySet()`을 부르면 그 사이 다른 core가 먼저 실행할 수 있음 | 실행 가능한 스레드에 부르면 `-EINVAL`. `K_FOREVER`로 만들어 고정한 뒤 시작 |
 | 조건 | SMP를 지원하는 포트 | `CONFIG_SCHED_DUMB` |
 
-고정하면 빈 core가 도와주지 못하는 것도 같습니다. 두 core에서 돌린 결과와 지원하는 포트 목록은 [Practical RTOS 4-07](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)에 있습니다.
+고정하면 빈 코어가 도와주지 못하는 것도 같습니다. 두 core에서 돌린 결과와 지원하는 포트 목록은 [Practical RTOS 4-07](/blog/embedded/rtos/practical-internals/part4-07-smp-rtos)에 있습니다.
 
 ## 고르는 순서
 
