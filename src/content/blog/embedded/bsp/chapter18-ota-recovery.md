@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 현장의 카메라 보드에 1.5.0을 보냈습니다. 새 버전은 B 슬롯에 설치됐고, 앱이 뜨지 않아 세 번 만에 A의 1.4.0으로 돌아왔습니다. 여기까지는 설계대로입니다. 그런데 A의 앱도 뜨지 않습니다. 1.5.0이 첫 부팅에서 설정 파일을 새 형식으로 바꿔 놓았고, 1.4.0은 그 파일을 읽지 못합니다. 이제 두 슬롯 모두 남은 횟수가 0입니다.
 
-이 글은 그다음을 다룹니다. **이때 보드는 무엇을 하고, 사람이 가지 않고 되살리려면 무엇을 미리 넣어 두어야 하는가**입니다. A에서 B로 넘어가고 돌아오는 과정은 이미 다른 글에 있습니다. 부팅 횟수를 QEMU로 확인한 기록은 [Bootloader Ch 17](/blog/embedded/bootloader/chapter17-ab-update), 번들을 만드는 방법은 [Buildroot Ch 16](/blog/embedded/buildroot/chapter16-ota), RAUC와 SWUpdate를 설치까지 돌린 비교는 [Bootloader Ch 20](/blog/embedded/bootloader/chapter20-rauc-swupdate)입니다.
+이 글은 그다음을 다룹니다. **이때 보드는 무엇을 하고, 사람이 가지 않고 되살리려면 무엇을 미리 넣어 두어야 하는가**입니다. A에서 B로 넘어가고 돌아오는 과정은 이미 다른 글에 있습니다. 부팅 횟수를 QEMU로 확인한 기록은 [Bootloader Ch 17](/blog/embedded/bootloader/chapter17-ab-update), 번들을 만들어 설치하고, 세 번 실패한 뒤 돌아오는 실행 기록은 [Buildroot Ch 16](/blog/embedded/buildroot/chapter16-ota), RAUC와 SWUpdate를 설치까지 돌린 비교는 [Bootloader Ch 20](/blog/embedded/bootloader/chapter20-rauc-swupdate)입니다.
 
 여기서는 업데이트 도구로 RAUC(Robust Auto-Update Controller) 1.13, 부트로더로 U-Boot v2024.04를 씁니다. 파티션은 [Ch 17](/blog/embedded/bsp/chapter17-image-packaging)의 배치에 `recovery` 하나를 더합니다. Ch 17의 카드는 Orange Pi PC용이지만, 이 글의 장치 번호와 콘솔 이름은 i.MX 8M Plus EVK의 값입니다. 복구 절차는 소스와 문서를 따라 만든 것이고 보드에서 실행하지는 않았습니다. 그래서 끝에 직접 해 볼 시험을 둡니다.
 
