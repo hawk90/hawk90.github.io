@@ -120,12 +120,12 @@ RTOS의 마감이 짧다면 나누기에서 시작합니다. core가 부족해�
 | 상황 | 먼저 볼 것 |
 |---|---|
 | 칩에 Cortex-M core가 따로 있음 | 그 core에 RTOS를 두는 AMP. 공유 메모리와 장치 접근을 칩의 방화벽으로 막을 수 있는지 확인 |
-| 마감이 수백 µs보다 넉넉하고 RTOS 코드를 새로 짜도 됨 | [PREEMPT_RT](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux). OS 하나로 끝나는지 먼저 측정 |
+| PREEMPT_RT로 잰 최악 지연이 마감 안에 들고, RTOS 코드를 새로 짜도 됨 | [PREEMPT_RT](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux). OS 하나로 끝나는지 먼저 측정 |
 | Cortex-A만 있고, 두 OS 모두 우리가 만들며 함께 재시작해도 됨 | core를 나눈 AMP |
 | Cortex-A만 있고, Linux가 죽거나 뚫려도 RTOS는 계속 돌아야 함 | core를 나누는 하이퍼바이저와 SMMU |
 | 인증받은 RTOS 이미지를 고치지 않고 옮겨야 함 | 하이퍼바이저. 인증 기관이 요구하는 근거를 줄 수 있는 제품인지 먼저 확인 |
 
-"수백 µs"는 출발점으로 적은 어림값입니다. 같은 커널이라도 보드와 드라이버에 따라 달라지므로 측정으로 정합니다.
+최악 지연은 같은 커널이라도 보드와 드라이버에 따라 달라지므로, 숫자를 빌려 오지 말고 내 보드에서 잽니다.
 
 넷째 줄에는 조건이 하나 더 있습니다. 전원과 클럭입니다. Linux가 클럭을 끄거나 칩 전체를 재시작할 수 있으면 메모리를 막아도 RTOS가 함께 멈춥니다. 클럭, 전원, 리셋, 워치독을 누가 쥐는지 목록으로 적고, 함께 쓰는 것은 한쪽이나 하이퍼바이저가 맡습니다.
 
