@@ -43,6 +43,7 @@ C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트�
 | 펌웨어가 플래시에 들어가지 않습니다 | [맵 파일](/blog/embedded/modern-recipes/part3-10-map-file-analysis) → [용량 줄이기](/blog/embedded/modern-recipes/part8-10-code-size-optimization) | 어느 오브젝트가 무엇 때문에 링크됐는지 |
 | 릴리스 빌드나 다른 코어에서만 HardFault가 납니다 | [하드폴트](/blog/embedded/modern-recipes/part10-04-hardfault-analysis) → [메모리 정렬](/blog/embedded/modern-recipes/part8-02-memory-alignment) | fault 원인 레지스터와, 수신 버퍼를 구조체 포인터로 읽는 코드 |
 | 건드리지 않은 변수가 바뀝니다 | [메모리 오염](/blog/embedded/modern-recipes/part10-08-memory-corruption) → [스택 분석](/blog/embedded/modern-recipes/part8-09-stack-analysis) | 값을 쓴 주소를 잡는 watchpoint나 MPU 영역 |
+| 디버거가 보드에 붙지 않습니다 | [JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) | 프로브가 읽은 VTref 전압 |
 
 ### 동시성과 RTOS
 
@@ -59,6 +60,8 @@ C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트�
 | 부팅이 중간에 멈춥니다 | [부팅 흐름](/blog/embedded/modern-recipes/part7-01-linux-boot-flow) → [U-Boot](/blog/embedded/modern-recipes/part7-02-uboot-usage) | 콘솔에 마지막으로 나온 줄이 어느 단계의 것인지 |
 | Device Tree에 노드를 넣었는데 드라이버가 붙지 않습니다 | [Device Tree](/blog/embedded/modern-recipes/part7-03-device-tree-basics) → [Platform 드라이버](/blog/embedded/modern-recipes/part7-08-platform-driver) | `compatible` 문자열과 `status` |
 | `smp_affinity`에 쓴 값이 거부되거나 되돌아갑니다 | [IRQ affinity](/blog/embedded/modern-recipes/part7-13-irq-affinity) | irqbalance와, 커널이 직접 관리하는 IRQ인지 여부 |
+| PCIe 카드의 레지스터가 모두 `0xffffffff`이거나 DMA가 끝났는데 버퍼가 그대로입니다 | [PCIe BAR 매핑](/blog/embedded/modern-recipes/part11-03-pcie-bar) → [DMA Completion](/blog/embedded/modern-recipes/part11-08-dma-completion) | COMMAND 레지스터의 Memory Space와 Bus Master 비트 |
+| 부하가 높을 때만 카메라 화면이 섞입니다 | [Zero-Copy Camera](/blog/embedded/modern-recipes/part12-10-zero-copy-camera) | 다 쓰기 전에 버퍼를 카메라에 돌려주는지 |
 | CXL 장치가 메모리로 보이지 않습니다 | [CXL 드라이버](/blog/embedded/modern-recipes/part11-17-linux-cxl-driver) → [QEMU 환경](/blog/embedded/modern-recipes/part11-16-qemu-cxl-emulation) | PCI, 모듈, CXL 등록, region, NUMA 노드 가운데 끊긴 층 |
 | 같은 모델인데 추론이 예상보다 느립니다 | [ONNX Runtime](/blog/embedded/modern-recipes/part12-07-onnx-runtime) → [단계별 측정](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement) | 연산이 실제로 어느 실행 장치에 배치됐는지 |
 | 처음에는 빠르다가 몇 분 뒤 느려집니다 | [온도 관리](/blog/embedded/modern-recipes/part12-08-thermal) | 온도가 안정된 뒤의 처리량 |
@@ -71,7 +74,7 @@ C의 포인터·구조체·비트 연산을 읽을 수 있고, AND/OR 게이트�
 |---|---|---|
 | 8.68 µs 근처 | 84 MHz ÷ 729 = 115,226 baud. 보내는 쪽의 속도는 맞습니다 | 양쪽의 패리티·데이터 길이, 접지, 받는 쪽 속도와 [허용 오차](/blog/embedded/modern-recipes/part1-04-uart-hardware) |
 | 45.6 µs 근처 | 16 MHz ÷ 729 = 21,948 baud. PCLK2가 리셋 직후의 내부 발진기(HSI) 16 MHz 그대로일 때 나오는 값입니다 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)에서 클록을 높이는 회로인 PLL(Phase-Locked Loop)로 바꾸는 코드가 불렸는지 |
-| 그 밖의 폭 | 729 ÷ 폭(µs) = 실제 PCLK2(MHz). 91.1 µs라면 8 MHz입니다 | [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup)의 분주비와 크리스털 값 |
+| 그 밖의 폭 | 729 ÷ 폭(µs) = 실제 PCLK2(MHz). 91.1 µs라면 8 MHz입니다 | [배수로 원인 찾기](/blog/embedded/modern-recipes/part1-02-clock-timing#배수로-원인-찾기)로 크리스털, PLL, 분주비 가운데 하나를 고른 뒤 [클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup) |
 | 변화 없음 | 이때는 글자가 깨지는 것이 아니라 아예 안 나옵니다 | [UART 점검](/blog/embedded/modern-recipes/part10-05-uart-not-printing)의 점검 1~4. 변환기, 레지스터, 핀, `printf` 순서 |
 
 같은 "글자가 깨진다"가 폭 하나로 갈립니다. 폭이 5.25배로 늘었다면 배선을 바꾸거나 수신 코드를 고쳐도 소용이 없습니다. 원인을 찾을 때는 이렇게 **한 번 재서 층 하나를 지우는** 순서로 좁힙니다. 표의 baud와 폭은 식으로 계산한 값이고, 보드에서 잰 값이 아닙니다.
@@ -213,14 +216,14 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
 | 6-01 | [RTOS 도입 결정](/blog/embedded/modern-recipes/part6-01-rtos-decision) | 기다리는 절차의 수·flash와 RAM 비용·새로 생기는 고장 |
-| 6-02 | [Task 설계 패턴](/blog/embedded/modern-recipes/part6-02-task-design) | 마감에 따른 task 분할·우선순위·stack 크기 |
-| 6-03 | [Scheduler 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | 깨어난 task가 늦게 도는 원인·전환 요청·지연 측정 |
-| 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | binary·counting·알림 포화 |
+| 6-02 | [Task 설계 패턴](/blog/embedded/modern-recipes/part6-02-task-design) | 데드라인에 따른 태스크 분할·우선순위·스택 크기 |
+| 6-03 | [Scheduler 동작 분석](/blog/embedded/modern-recipes/part6-03-scheduler-internals) | 깨어난 태스크가 늦게 도는 원인·전환 요청·원인별 지연 분포 |
+| 6-04 | [Semaphore 활용](/blog/embedded/modern-recipes/part6-04-semaphore-usage) | 사라진 알림·binary·counting·notification 선택 |
 | 6-05 | [Mutex 활용](/blog/embedded/modern-recipes/part6-05-mutex-usage) | priority inheritance·recursive |
 | 6-06 | [Queue 활용](/blog/embedded/modern-recipes/part6-06-queue-usage) | 포인터 큐·풀 크기·반환 책임 |
 | 6-07 | [Event Group](/blog/embedded/modern-recipes/part6-07-event-group) | 놓치는 알림과 헛도는 태스크·상태와 사건 bit |
 | 6-08 | [Software Timer](/blog/embedded/modern-recipes/part6-08-software-timer) | 디바운스·타임아웃·주기 점검·안전한 해제 |
-| 6-09 | [ISR-Safe API](/blog/embedded/modern-recipes/part6-09-isr-api) | ISR과 task의 공유 변수·critical section·처리 미루기 |
+| 6-09 | [ISR-Safe API](/blog/embedded/modern-recipes/part6-09-isr-api) | ISR과 태스크의 공유 변수·critical section·처리 미루기 |
 | 6-10 | [Priority Inversion 진단](/blog/embedded/modern-recipes/part6-10-priority-inversion) | 리셋 뒤에 읽는 잠금 기록·우선순위 상속·대기 상한 |
 | 6-11 | [Timer Wheel](/blog/embedded/modern-recipes/part6-11-timer-services) | hashed·hierarchical·O(1) tick |
 | 6-12 | [RTOS 디버깅](/blog/embedded/modern-recipes/part6-12-rtos-debugging) | stack overflow·deadlock·heap |
@@ -303,7 +306,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 
 ### Part 11: FPGA와 가속기 (17편)
 
-FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세 편은 PCIe 위에서 메모리를 확장하는 CXL(Compute Express Link)입니다.
+FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세 편은 PCIe 위에서 메모리를 확장하는 CXL(Compute Express Link)입니다. 이 세 편은 다음 글 버튼으로는 12-13 뒤에 나오므로, 11-14에서 이어 읽으려면 아래 표에서 고릅니다.
 
 | 번호 | 글 | 다루는 것 |
 |---|---|---|
@@ -368,7 +371,7 @@ FPGA와 PCIe 장치를 호스트 드라이버 쪽에서 봅니다. 마지막 세
 | QEMU `netduinoplus2` | STM32F405 모델(Cortex-M4) | Part 1, 3, 4, 10 일부 |
 | i.MX8M Mini EVK, QEMU `virt` | Cortex-A53, 가상 보드 | Part 7 |
 | Debian 13 arm64 가상 머신 | 호스트 CPU | Part 3, 7~9, 11, 12 |
-| Apple M2 Pro | 측정에 쓴 개발 컴퓨터 | Part 9, 12 일부 |
+| Apple M2 Pro | 측정에 쓴 개발 컴퓨터 | Part 8, 9, 11, 12 일부 |
 | Zynq-7000, Artix-7 | FPGA | Part 11 |
 | Jetson Orin | GPU·DLA | Part 12. 문서로 정리했고 보드에서 돌리지는 않았습니다 |
 

@@ -29,9 +29,9 @@ FPGA로 만든 PCIe 카드를 꽂고 첫 드라이버를 올립니다. `lspci`�
 
 ### 실습 환경
 
-카드 대신 QEMU 11.1.3에 들어 있는 교육용 PCI 장치 **edu**를 씁니다. 1 MB짜리 레지스터 공간과 DMA 엔진이 있어 첫 드라이버를 연습하기 좋습니다. QEMU 명령에 `-device edu,dma_mask=0xffffffffff`를 더하면 생깁니다. Debian VM을 띄우는 명령의 예는 [PCIe Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals#실험-환경)에 있습니다. 장치 구성이 달라 `00:03.0` 같은 번호는 다르게 나올 수 있으므로 `lspci -d 1234:11e8`로 찾습니다. VM은 `-M virt`, Debian 13 arm64, 커널 `6.12.116+deb13-arm64`, gcc 14.2.0입니다. 커널 소스는 v6.12의 줄 번호로 적습니다.
+카드 대신 QEMU 11.2.0에 들어 있는 교육용 PCI 장치 **edu**를 씁니다. 1 MB짜리 레지스터 공간과 DMA 엔진이 있어 첫 드라이버를 연습하기 좋습니다. QEMU 명령에 `-device edu,dma_mask=0xffffffffff`가 있으면 생깁니다. Debian VM을 띄우는 명령의 예는 [PCIe Ch 1](/blog/embedded/hardware/pcie/chapter01-fundamentals#실험-환경)에 있습니다. 그 명령에는 `dma_mask`가 없는 edu가 이미 있으므로, 하나를 더하지 말고 `-device edu,id=edu0,bus=dp1` 뒤에 `,dma_mask=0xffffffffff`를 붙입니다. 둘이 되면 모듈이 양쪽에 붙어, 28비트까지만 내는 쪽이 엉뚱한 주소로 DMA를 합니다. 장치 구성이 달라 번호는 다르게 나옵니다. PCIe Ch 1의 VM에서 edu는 `06:00.0`이고, `00:03.0`은 NVMe 앞의 root port입니다. `lspci -d 1234:11e8`로 찾은 번호를 아래 명령과 `barmap`의 경로에 넣습니다. **번호를 바꾸지 않고 `setpci`를 치면 다른 장치가 꺼집니다.** VM은 `-M virt`, Debian 13 arm64, 커널 `6.12.123+deb13-arm64`, gcc 14.2.0입니다. 커널 소스 링크는 v6.12입니다.
 
-셸 출력과 `edu_bar`, `barmap`의 결과는 이 VM에서 나온 것입니다. 뒤에 나오는 두 함수 `bar_silent_reason()`과 `edu_loopback()`은 v6.12에 맞춰 컴파일하고 PC에서 장치를 흉내 낸 코드로 시험했습니다. VM이나 실제 카드에서는 아직 돌리지 않았습니다.
+셸 출력과 모듈의 로그는 모두 이런 VM에서 나온 것입니다. NVMe의 BAR와 부팅 로그, 끝의 sparse 출력은 같은 구성의 앞선 판(QEMU 11.1.3, 커널 6.12.116)에서 받았습니다. 실제 카드에서는 돌리지 않았습니다.
 
 ## 설정 공간에서 세 곳을 먼저 봅니다
 
@@ -58,7 +58,7 @@ $ lspci -s 00:03.0 -xxx
 
 ## BAR의 비트 구성
 
-BAR(Base Address Register)는 장치가 필요한 주소 공간의 크기를 알리고, 소프트웨어가 시작 주소를 적는 레지스터입니다. 아래쪽 네 비트는 주소가 아니라 종류입니다(`include/uapi/linux/pci_regs.h:102-113`).
+BAR(Base Address Register)는 장치가 필요한 주소 공간의 크기를 알리고, 소프트웨어가 시작 주소를 적는 레지스터입니다. 아래쪽 네 비트는 주소가 아니라 종류입니다([`include/uapi/linux/pci_regs.h`](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/pci_regs.h#L102-L113)).
 
 | 비트 | 뜻 |
 |---|---|
@@ -153,7 +153,7 @@ MODULE_DESCRIPTION("Managed EDU BAR liveness example");
 MODULE_LICENSE("GPL");
 ```
 
-`obj-m += edu_bar.o` 한 줄을 담은 `Makefile`을 옆에 두고 빌드해 올립니다. 커널 헤더 패키지가 필요합니다.
+`obj-m += edu_bar.o` 한 줄을 담은 `Makefile`을 옆에 두고 빌드해 올립니다. Debian에서는 `sudo apt install build-essential linux-headers-$(uname -r) pciutils`로 준비합니다.
 
 ```bash
 make -C /lib/modules/$(uname -r)/build M=$PWD modules
@@ -170,15 +170,15 @@ edu_bar 0000:00:03.0: liveness: wrote 0x12345678, read 0xedcba987
     10000000-100fffff : edu_bar
 ```
 
-첫 줄이 이 글의 첫 스위치입니다. `pcim_enable_device()`가 COMMAND를 `0000`에서 `0002`로 바꿔 Memory Space를 켰습니다. 이미 켜져 있었다면 이 줄은 나오지 않습니다(`drivers/pci/setup-res.c:523-526`).
+첫 줄이 이 글의 첫 스위치입니다. `pcim_enable_device()`가 COMMAND를 `0000`에서 `0002`로 바꿔 Memory Space를 켰습니다. 이미 켜져 있었다면 이 줄은 나오지 않습니다([`drivers/pci/setup-res.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/setup-res.c#L523-L526)).
 
 직접 만드는 카드에도 이런 레지스터 두 개를 넣어 두면 좋습니다. 값이 정해진 ID는 "읽기가 되는가"를, 쓴 값을 뒤집어 돌려주는 레지스터는 "쓰기도 되는가"를 알려 줍니다. 쓴 값을 그대로 돌려주는 것보다 뒤집는 편이 낫습니다. 뒤집힌 값은 장치의 회로를 거쳐야만 나오기 때문입니다.
 
-자주 보이는 옛 함수 `pcim_iomap_regions()`와 `pcim_iomap_table()`은 v6.12에서 쓰지 말라고 표시됐습니다(`drivers/pci/devres.c:548-563`, `789`). 위의 `pcim_iomap_region()`은 v6.12에서 쓸 수 있습니다. 더 오래된 커널이면 자신의 소스에서 먼저 찾아봅니다.
+자주 보이는 옛 함수 `pcim_iomap_regions()`와 `pcim_iomap_table()`은 v6.12에서 쓰지 말라고 표시됐습니다([`pcim_iomap_regions()`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/devres.c#L789), [`pcim_iomap_table()`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/devres.c#L548-L563)). 위의 `pcim_iomap_region()`은 v6.12에서 쓸 수 있습니다. 더 오래된 커널이면 자신의 소스에서 먼저 찾아봅니다.
 
 ## User space에서 BAR 접근
 
-드라이버를 짜기 전에 레지스터 몇 개만 읽어 보고 싶을 때가 있습니다. sysfs의 `resource0` 파일을 `mmap()`하면 됩니다(`Documentation/PCI/sysfs-pci.rst`). root로 실행합니다.
+드라이버를 짜기 전에 레지스터 몇 개만 읽어 보고 싶을 때가 있습니다. sysfs의 `resource0` 파일을 `mmap()`하면 됩니다([`Documentation/PCI/sysfs-pci.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/PCI/sysfs-pci.rst)). `gcc -Wall -O2 barmap.c -o barmap`으로 빌드하고, 아래의 `setpci`와 함께 root로 실행합니다. 경로의 `0000:00:03.0`이 다르면 자신의 `resource0` 경로를 인자로 줍니다.
 
 > ⚠️ 오프셋 `0x04`에 쓰는 줄은 edu 전용입니다. 다른 장치에서는 지웁니다. 드라이버가 쓰는 중인 장치도 건드리지 않습니다.
 
@@ -227,7 +227,7 @@ liveness = 0x35010ff2
 
 `mmap()`은 두 번 다 성공했습니다. 주소를 잇는 것과 장치가 그 주소에 대답하는 것은 별개입니다. `COMMAND=0002:0002`는 비트 1만 1로 바꾸라는 뜻입니다. `0xcafef00d`를 뒤집으면 `0x35010ff2`이므로 쓰기도 됐습니다.
 
-`0xffffffff`가 어디서나 나오는 것은 아닙니다. 대답 없는 읽기를 CPU 예외로 돌려주는 SoC도 있습니다. 32비트 커널의 i.MX6 PCIe 드라이버는 그 예외를 받아 읽은 값을 모두 1로 바꿔 줍니다(`drivers/pci/controller/dwc/pci-imx6.c:520-552`). 이런 처리가 없는 보드에서는 같은 원인이 `0xffffffff` 대신 예외로 나타납니다.
+`0xffffffff`가 어디서나 나오는 것은 아닙니다. 대답 없는 읽기를 CPU 예외로 돌려주는 SoC도 있습니다. 32비트 커널의 i.MX6 PCIe 드라이버는 그 예외를 받아 읽은 값을 모두 1로 바꿔 줍니다([`drivers/pci/controller/dwc/pci-imx6.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/controller/dwc/pci-imx6.c#L520-L552)). 이런 처리가 없는 보드에서는 같은 원인이 `0xffffffff` 대신 예외로 나타납니다.
 
 `volatile`은 컴파일러가 접근을 없애지 못하게 할 뿐, 메모리와 레지스터 사이의 순서는 지켜 주지 않습니다. DMA까지 하는 프로그램은 [7-11의 VFIO](/blog/embedded/modern-recipes/part7-11-uio-vfio)를 씁니다.
 
@@ -282,11 +282,49 @@ static const char *bar_silent_reason(struct pci_dev *pdev, int bar)
 
 | 메시지 | 고칠 곳 |
 |---|---|
-| `link or device is gone` | 카드의 전원과 리셋, FPGA가 구워졌는지. 그다음 [PCIe Ch 16의 순서](/blog/embedded/hardware/pcie/chapter16-troubleshooting) |
+| `link or device is gone` | 카드의 전원과 리셋, FPGA가 구워졌는지. suspend 뒤라면 전원까지 끊긴 D3cold일 수도 있음. 그다음 [PCIe Ch 16의 순서](/blog/embedded/hardware/pcie/chapter16-troubleshooting) |
 | `device was reset behind the kernel` | 카드를 다시 굽거나 리셋한 뒤 그대로 썼음. 드라이버를 내리고 장치를 [remove, rescan](/blog/embedded/hardware/pcie/chapter10-linux-basics#remove와-rescan--장치-객체를-다시-만들기) |
 | `Memory Space bit is off` | `pcim_enable_device()`를 부르지 않았거나 반환값을 보지 않음 |
-| `device is not in D0` | 저전력 상태. 드라이버가 깨우기 전에 읽음 |
+| `device is not in D0` | 설정 공간은 대답하는 저전력 상태(D3hot 등). `probe()`보다는 suspend한 장치를 깨우기 전에 읽을 때 나옴 |
 | `check the bridge window, then the device` | 카드의 설정은 정상. SoC 보드라면 먼저 위쪽 bridge의 window와 디바이스 트리의 `ranges`([PCIe Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)). 맞다면 회로에서 이 오프셋을 맡은 블록이 있는지, 그 블록의 클록과 리셋이 살아 있는지([11-04](/blog/embedded/modern-recipes/part11-04-axi)) |
+
+### 메시지를 일부러 만들어 봅니다
+
+`edu_probe()`를 한 군데씩 틀리게 고쳐 올렸습니다. 셋은 각각 다음과 같습니다.
+
+- `pcim_enable_device()`를 부르는 세 줄을 뺀 모듈
+- 정상 모듈을 올리기 전에 `setpci -s 00:03.0 BASE_ADDRESS_0=0`으로 BAR를 지운 경우. 카드를 다시 구운 상황을 흉내 냅니다.
+- `EDU_REG_ID`를 `0x00`이 아니라 아무 레지스터도 없는 `0x50`으로 적은 모듈
+
+올리기 전마다 앞의 모듈을 내리고 두 비트를 껐습니다. 이 단계를 빼면 앞에서 켠 Memory Space가 남아 있어 첫 모듈도 정상으로 읽힙니다.
+
+```bash
+sudo rmmod edu_bar
+sudo setpci -s 00:03.0 COMMAND=0000:0006   # Memory Space and Bus Master off
+sudo insmod edu_bar.ko
+```
+
+시험할 때는 고친 곳마다 이름이 다른 모듈로 빌드했습니다. 아래와 다음 절의 로그에서는 드라이버 이름을 `edu_bar`로 통일하고 시각을 뺐습니다. 다음 절에서는 앞에 나오는 `enabling device`, `BAR0`, `id`, `liveness` 줄도 뺐습니다.
+
+```text
+edu_bar 0000:00:03.0: BAR0: Memory Space bit is off
+```
+
+```text
+edu_bar 0000:00:03.0: enabling device (0000 -> 0002)
+edu_bar 0000:00:03.0: BAR0: BAR lost its address: device was reset behind the kernel
+```
+
+```text
+edu_bar 0000:00:03.0: enabling device (0000 -> 0002)
+edu_bar 0000:00:03.0: BAR0: config space is fine: check the bridge window, then the device
+```
+
+가운데가 순서의 이유를 보여 줍니다. 커널은 BAR가 비었는데도 `enabling device`를 찍고 Memory Space를 켰습니다. COMMAND만 보면 정상인 장치입니다. BAR를 지우기 전에 `setpci -s 00:03.0 BASE_ADDRESS_0`으로 읽어 둔 값(이 VM은 `10000000`)으로 되돌리고 다시 올리면 정상으로 읽힙니다. edu에서는 이것으로 충분하지만, 실제 카드는 BAR 말고도 지워진 것이 많으므로 표처럼 remove, rescan을 합니다.
+
+세 경우 모두 `insmod`는 성공(종료 코드 0)으로 끝납니다. 드라이버 등록은 됐고 장치 하나의 `probe()`만 실패했기 때문입니다. `-ENODEV`로 실패하면 커널이 따로 오류를 찍지도 않습니다. 그래서 이유를 `dev_err()`로 직접 남깁니다. 나머지 두 메시지(장치가 사라짐, D0가 아님)는 edu로 만들 수 없어 실행해 보지 못했습니다.
+
+드라이버를 올리기 전에 셸에서 같은 값을 보는 방법은 [PCIe Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio#0xffffffff가-읽힐-때-보는-순서)에 있습니다.
 
 64비트 BAR에서 위쪽 칸까지 비교하는 것도 필요합니다. `0x8000000000`에 놓인 BAR는 아래쪽 32비트가 원래 0이라, 한 칸만 보면 지워진 BAR와 구분되지 않습니다.
 
@@ -294,22 +332,26 @@ static const char *bar_silent_reason(struct pci_dev *pdev, int bar)
 
 ## DMA는 끝났다는데 버퍼가 그대로일 때
 
-레지스터가 읽히면 이제 반대 방향입니다. DMA(Direct Memory Access)는 장치가 CPU를 거치지 않고 메모리를 읽고 쓰는 것입니다. 이 길의 스위치가 Bus Master이고, `pci_set_master()`가 켭니다(`Documentation/PCI/pci.rst:221-224`).
+레지스터가 읽히면 이제 반대 방향입니다. DMA(Direct Memory Access)는 장치가 CPU를 거치지 않고 메모리를 읽고 쓰는 것입니다. 이 길의 스위치가 Bus Master이고, `pci_set_master()`가 켭니다([`Documentation/PCI/pci.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/PCI/pci.rst#L221-L224)).
 
-이 한 줄을 빼면 어떻게 될까요? 4 KB를 `0xa5`로 채워 edu로 보냈다가 다른 버퍼로 되받는 모듈을 두 번 올렸습니다. edu의 DMA 주소는 기본이 28비트라 이 VM의 메모리에 닿지 않으므로 `-device edu,dma_mask=0xffffffffff`로 넓혔습니다.
+이 한 줄을 빼면 어떻게 될까요? 4 KB를 `0xa5`로 채워 edu로 보냈다가 다른 버퍼로 되받는 함수 `edu_loopback()`을 만들고, `pci_set_master()`가 없는 모듈과 있는 모듈을 차례로 올렸습니다. 코드는 바로 다음 절에 있습니다.
 
 ```text
-edu_dma 0000:00:03.0: master=0 a_dma=0x0000000104630000 rc=0 b[0]=0x00 b[4095]=0x00 MISMATCH
-edu_dma 0000:00:03.0: master=1 a_dma=0x0000000131bf6000 rc=0 b[0]=0xa5 b[4095]=0xa5 match
+edu_bar 0000:00:03.0: loopback MISMATCH, b[0]=0x5a COMMAND=0x0002
+edu_bar 0000:00:03.0: probe with driver edu_bar failed with error -5
 ```
 
-`rc=0`은 장치가 완료를 알렸다는 뜻입니다. Bus Master를 끈 쪽도 완료인데 데이터만 없습니다. QEMU는 이 비트가 꺼지면 장치가 메모리로 가는 창을 닫고(`hw/pci/pci.c`의 `bus_master_enable_region`), edu는 접근이 성공했는지 보지 않고 완료로 표시합니다(`hw/misc/edu.c`의 `edu_dma_timer()`). 실제 카드는 다를 수 있습니다. 실패를 확인하는 DMA 엔진이면 오류 비트를 세우거나 멈춥니다. 어느 쪽인지는 IP의 문서에서 확인합니다.
+```text
+edu_bar 0000:00:03.0: loopback match, b[0]=0xa5 COMMAND=0x0006
+```
+
+`COMMAND`의 비트 2(`0x4`)가 빠진 쪽만 데이터가 없습니다. 이 함수는 완료가 오지 않으면 `loopback` 줄을 찍지 않고 `-ETIMEDOUT`으로 끝납니다. 줄이 찍혔으니 **장치는 두 번 모두 끝났다고 알렸습니다.** QEMU는 이 비트가 꺼지면 장치가 메모리로 가는 창을 닫고(`hw/pci/pci.c`의 `bus_master_enable_region`), edu는 접근이 성공했는지 보지 않고 완료로 표시합니다(`hw/misc/edu.c`의 `edu_dma_timer()`). 실제 카드는 다를 수 있습니다. 실패를 확인하는 DMA 엔진이면 오류 비트를 세우거나 멈춥니다. 어느 쪽인지는 IP의 문서에서 확인합니다.
 
 MSI 인터럽트도 같은 창으로 나갑니다. MSI는 장치가 정해진 주소에 값을 쓰는 방식이기 때문입니다(QEMU `hw/pci/pci.c`의 `pci_msi_trigger()`). **데이터와 인터럽트가 함께 오지 않으면 이 비트부터 봅니다.**
 
 ### 0이 아닌 값으로 채우고 시작합니다
 
-위 출력의 `b[0]=0x00`에는 아쉬운 점이 있습니다. 장치가 0을 쓴 것인지 아무것도 쓰지 않은 것인지 알 수 없습니다. `dma_alloc_coherent()`가 준 버퍼는 원래 0이기 때문입니다. 받을 버퍼를 보낼 값도 0도 아닌 `0x5a`로 채워 두면 구분됩니다.
+`b[0]=0x5a`는 받을 버퍼에 미리 채워 둔 값입니다. 이 값이 남았으니 장치는 아무것도 쓰지 않았습니다. 채워 두지 않았다면 `0x00`이 나왔을 것이고, 장치가 0을 쓴 것인지 쓰지 않은 것인지 알 수 없습니다. `dma_alloc_coherent()`가 준 버퍼는 원래 0이기 때문입니다. 그래서 보낼 값도 0도 아닌 값을 고릅니다.
 
 ```c
 static int edu_copy(void __iomem *mmio, u64 src, u64 dst, u64 cmd)
@@ -375,7 +417,7 @@ static int edu_loopback(struct pci_dev *pdev, void __iomem *mmio)
 #define EDU_DMA_BITS   40        /* -device edu,dma_mask=0xffffffffff */
 ```
 
-코드대로라면 성공했을 때 `loopback match, b[0]=0xa5`가 나옵니다. 둘째 증상을 직접 보려면 `pci_set_master(pdev);` 줄을 지우고 다시 올립니다. 실패했을 때 출력을 읽는 법입니다.
+둘째 증상을 직접 보려면 `pci_set_master(pdev);` 줄을 지우고 다시 빌드한 뒤, 앞의 모듈을 `rmmod`로 내리고 올립니다. 실패했을 때 출력을 읽는 법입니다.
 
 | 결과 | 뜻 | 볼 곳 |
 |---|---|---|
@@ -383,17 +425,17 @@ static int edu_loopback(struct pci_dev *pdev, void __iomem *mmio)
 | `b[0]=0x5a`, 비트 2가 1 | 다른 주소에 썼거나 쓰지 않음 | DMA mask, 장치에 적은 주소, 전송 방향 비트. IOMMU가 있으면 `dmesg`의 fault 기록 |
 | `b[0]`이 `0x00`이나 다른 값 | 쓰기는 왔고 내용이 틀림 | 앞의 전송(메모리에서 장치로), 장치 안의 버퍼 |
 | `b[0]=0xa5`인데 `MISMATCH` | 앞부분만 옴 | 전송 길이, 바이트 단위인지 워드 단위인지 |
-| `-ETIMEDOUT` | 완료가 오지 않음 | 시작 비트, 엔진의 클록과 리셋 |
+| `-ETIMEDOUT` | 완료가 오지 않음 | 먼저 `pci_set_master()`. 막힌 접근에서 멈추는 엔진도 있고, 이때는 COMMAND가 찍히지 않음. 그다음 시작 비트, 엔진의 클록과 리셋. `EDU_DMA_CMD`가 모두 1로 읽히면 앞 절의 `bar_silent_reason()` |
 
 이 프로그램은 `dma_alloc_coherent()`로 얻은 버퍼를 씁니다. `dma_map_single()`로 넘긴 버퍼라면 unmap이나 sync를 빼먹어도 옛값이 보입니다([8-04](/blog/embedded/modern-recipes/part8-04-dma-allocator)).
 
-COMMAND를 로그에 함께 찍는 이유가 있습니다. `pcim_enable_device()`로 켠 장치는 `probe()`가 실패하면 커널이 정리하면서 Bus Master를 끕니다(`drivers/pci/pci.c:2231-2242`). 실패한 뒤에 `setpci`로 보면 원인과 상관없이 꺼져 있습니다.
+COMMAND를 로그에 함께 찍는 이유가 있습니다. `pcim_enable_device()`로 켠 장치는 `probe()`가 실패하면 커널이 정리하면서 Bus Master를 끕니다([`drivers/pci/pci.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/pci.c#L2231-L2242)). 실패한 뒤에 `setpci`로 보면 원인과 상관없이 꺼져 있습니다.
 
 timeout 뒤의 `pci_clear_master()`도 빠뜨리지 않습니다. 장치가 늦게라도 쓰기 시작하면 이미 돌려준 메모리를 덮어씁니다. 관리되는(managed) 자원은 나중에 얻은 것부터 풀리므로, 그냥 돌아가면 버퍼가 장치보다 먼저 풀립니다.
 
 ### 주소 폭이 좁은 엔진
 
-둘째 줄의 DMA mask는 장치가 낼 수 있는 주소의 폭을 커널에 알리는 값입니다. FPGA의 DMA 엔진을 32비트 주소로 만들었다면 `DMA_BIT_MASK(32)`를 적습니다. 실제보다 넓게 적으면 커널은 엔진이 닿지 못하는 주소를 줍니다. edu는 넘친 위쪽 비트를 버리고 그 주소로 접근합니다(`hw/misc/edu.c`의 `edu_clamp_addr()`). 내 버퍼는 그대로이고 **다른 메모리가 덮어써집니다.** Bus Master를 뺀 것보다 위험한 실수입니다. 알린 폭으로 닿을 메모리가 없으면 `dma_set_mask_and_coherent()`가 오류를 돌려주므로 반환값을 꼭 봅니다. IOMMU가 있을 때와 없을 때의 차이는 [PCIe Ch 11](/blog/embedded/hardware/pcie/chapter11-linux-dma)에 있습니다.
+앞 표에서 비트 2가 1인데 버퍼가 그대로일 때 첫 후보가 DMA mask입니다. 장치가 낼 수 있는 주소의 폭을 커널에 알리는 값입니다. FPGA의 DMA 엔진을 32비트 주소로 만들었다면 `DMA_BIT_MASK(32)`를 적습니다. 실제보다 넓게 적으면 커널은 엔진이 닿지 못하는 주소를 줍니다. edu는 넘친 위쪽 비트를 버리고 그 주소로 접근합니다(`hw/misc/edu.c`의 `edu_clamp_addr()`). 내 버퍼는 그대로이고 **다른 메모리가 덮어써집니다.** Bus Master를 뺀 것보다 위험한 실수입니다. 알린 폭으로 닿을 메모리가 없으면 `dma_set_mask_and_coherent()`가 오류를 돌려주므로 반환값을 꼭 봅니다. IOMMU가 있을 때와 없을 때의 차이는 [PCIe Ch 11](/blog/embedded/hardware/pcie/chapter11-linux-dma)에 있습니다.
 
 ## 시작 신호가 데이터를 앞지르지 않게
 
@@ -404,11 +446,11 @@ memcpy(dma_buf, data, len);          /* 1. fill the coherent buffer */
 writel(DMA_START, mmio + REG_CMD);   /* 2. waits for the writes above */
 ```
 
-CPU는 서로 다른 주소에 쓰는 순서를 바꿀 수 있습니다. 순서가 뒤집히면 장치가 채워지기 전의 버퍼를 읽습니다. 그런데 `writel()`은 앞선 메모리 쓰기를 기다린 뒤 나가도록 정해져 있습니다(`Documentation/memory-barriers.txt:2578-2583`). arm64에서는 `writel()` 안에 `dma_wmb()`가 들어 있습니다(`arch/arm64/include/asm/io.h:115`). `dma_alloc_coherent()`로 얻은 버퍼라면 barrier를 더 넣지 않아도 됩니다.
+CPU는 서로 다른 주소에 쓰는 순서를 바꿀 수 있습니다. 순서가 뒤집히면 장치가 채워지기 전의 버퍼를 읽습니다. 그런데 `writel()`은 앞선 메모리 쓰기를 기다린 뒤 나가도록 정해져 있습니다([`Documentation/memory-barriers.txt`](https://github.com/torvalds/linux/blob/v6.12/Documentation/memory-barriers.txt#L2578-L2583)). arm64에서는 `writel()` 안에 `dma_wmb()`가 들어 있습니다([`arch/arm64/include/asm/io.h`](https://github.com/torvalds/linux/blob/v6.12/arch/arm64/include/asm/io.h#L115)). `dma_alloc_coherent()`로 얻은 버퍼라면 barrier를 더 넣지 않아도 됩니다.
 
 이 보장은 접근 함수가 주는 것입니다. `writel_relaxed()`나 포인터 대입에는 없습니다. `dma_map_single()`로 넘긴 버퍼는 캐시 처리도 필요하고, 메모리에 둔 descriptor의 유효 비트는 따로 순서를 지켜야 합니다. 두 경우는 [8-04](/blog/embedded/modern-recipes/part8-04-dma-allocator)와 [11-07](/blog/embedded/modern-recipes/part11-07-cq-sq)에서 다룹니다.
 
-반대로 `writel()`이 돌아왔다고 장치에 도착한 것은 아닙니다. PCI의 메모리 쓰기는 대답을 기다리지 않고 보내는 쓰기(posted write)입니다. 리셋을 걸고 10 µs를 기다려야 한다면, 쓴 뒤에 같은 장치의 안전한 레지스터를 `readl()`로 한 번 읽고 나서 시간을 잽니다(`Documentation/PCI/pci.rst:550-566`).
+반대로 `writel()`이 돌아왔다고 장치에 도착한 것은 아닙니다. PCI의 메모리 쓰기는 대답을 기다리지 않고 보내는 쓰기(posted write)입니다. 리셋을 걸고 10 µs를 기다려야 한다면, 쓴 뒤에 같은 장치의 안전한 레지스터를 `readl()`로 한 번 읽고 나서 시간을 잽니다([`Documentation/PCI/pci.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/PCI/pci.rst#L550-L566)).
 
 ### 포인터로 읽는 실수는 sparse가 잡습니다
 
@@ -433,9 +475,9 @@ $ make -C /lib/modules/$(uname -r)/build M=$PWD C=2 modules
 
 ## 자주 하는 실수
 
-- **prefetchable BAR라고 레지스터까지 write-combining으로 매핑합니다.** `ioremap_wc()`로 매핑하면 CPU가 시키지 않은 읽기를 하고 쓰기를 합칠 수 있습니다(`Documentation/driver-api/device-io.rst:330-350`). 읽으면 지워지는 상태 레지스터는 non-prefetchable BAR에 두고 `pcim_iomap_region()`으로 매핑합니다. prefetchable인지와 상관없이 `ioremap()`을 씁니다.
-- **BAR 끝을 넘어 읽습니다.** 회로에서 레지스터를 늘리고 BAR 크기를 그대로 두면 host에는 BAR만큼만 보입니다. 쓸 마지막 오프셋을 `pci_resource_len()`과 비교합니다.
-- **Linux가 도는 SoC를 카드 쪽으로 쓰면서 아무 크기나 BAR로 요청합니다.** PCI endpoint framework의 `pci_epf_alloc_space()`는 크기가 고정된 BAR보다 큰 요청을 거절하고, 따로 정해진 정렬이 없으면 2의 거듭제곱으로 올립니다(`drivers/pci/endpoint/pci-epf-core.c:273-288`).
+- **prefetchable BAR라고 레지스터까지 write-combining으로 매핑합니다.** `ioremap_wc()`로 매핑하면 CPU가 시키지 않은 읽기를 하고 쓰기를 합칠 수 있습니다([`Documentation/driver-api/device-io.rst`](https://github.com/torvalds/linux/blob/v6.12/Documentation/driver-api/device-io.rst#L330-L350)). 읽으면 지워지는 상태 레지스터는 non-prefetchable BAR에 두고 `pcim_iomap_region()`으로 매핑합니다. prefetchable인지와 상관없이 `ioremap()`을 씁니다.
+- **BAR 끝을 넘어 읽습니다.** 회로에서 레지스터를 늘리고 BAR 크기를 그대로 두면 호스트에는 BAR만큼만 보입니다. 쓸 마지막 오프셋을 `pci_resource_len()`과 비교합니다.
+- **Linux가 도는 SoC를 카드 쪽으로 쓰면서 아무 크기나 BAR로 요청합니다.** PCI endpoint framework의 `pci_epf_alloc_space()`는 크기가 고정된 BAR보다 큰 요청을 거절하고, 따로 정해진 정렬이 없으면 2의 거듭제곱으로 올립니다([`drivers/pci/endpoint/pci-epf-core.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/pci/endpoint/pci-epf-core.c#L273-L288)).
 - **에러 로그가 없으니 PCIe는 정상이라고 봅니다.** 장치의 오류 보고가 꺼져 있으면 오류가 나도 `dmesg`는 조용합니다. [PCIe Ch 16의 사례](/blog/embedded/hardware/pcie/chapter16-troubleshooting#사례-오류는-있는데-로그가-없습니다)에서 장치의 기록을 직접 봅니다.
 
 ## 정리

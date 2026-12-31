@@ -2,7 +2,7 @@
 title: "부트로그 디버깅 — earlyprintk·loglevel·serial 추적"
 slug: "embedded/bsp/chapter11-bootlog-debugging"
 date: 2026-05-18T09:11:00
-description: "Starting kernel 뒤로 화면이 조용하면 커널이 죽은 것일까요, 콘솔만 안 보이는 것일까요. earlycon과 watchdog으로 둘을 가르고, 멈춘 초기화 함수와 panic, Oops의 원인을 로그에서 찾습니다."
+description: "Starting kernel 뒤로 화면이 조용하면 커널이 죽은 것일까요, 콘솔만 안 보이는 것일까요. 조용한 부팅 하나를 earlycon과 keep_bootcon으로 풀고, watchdog reset과 멈춤을 가린 뒤 panic과 Oops의 원인을 로그에서 찾습니다."
 series: "BSP Development"
 seriesOrder: 11
 tags: [embedded, bsp, debugging, bootlog]
@@ -12,7 +12,7 @@ topics: ["embedded"]
 
 ## 한 줄 요약
 
-> **조용하다고 죽은 것은 아닙니다.** `Starting kernel ...` 뒤가 비면 `earlycon`에 UART 주소까지 적어 먼저 보이게 만듭니다. 그래도 비면 60초를 기다려 watchdog이 보드를 reset하는지 봅니다. 커널의 DT에 그 watchdog이 켜져 있을 때만 통하는 방법입니다.
+> **조용하다고 죽은 것은 아닙니다.** `Starting kernel ...` 뒤가 비면 `earlycon`에 UART 주소까지 적어 먼저 보이게 만듭니다. 그래도 비면 60초를 기다려 watchdog이 보드를 reset하는지 봅니다. U-Boot가 watchdog을 켰고, 커널에 그 드라이버가 들어 있고, 커널의 DT에도 켜져 있을 때만 통하는 방법입니다.
 
 ## 어떤 문제를 푸는가
 
@@ -22,12 +22,13 @@ topics: ["embedded"]
 Starting kernel ...
 
 
-[chain-run] stop-pattern NOT matched after 30.4s wall
 ```
 
-U-Boot는 할 일을 마쳤고 그 뒤로 한 글자도 없습니다. 마지막 줄은 스크립트가 30.4초에 기다리기를 그만두며 남긴 것입니다. **커널이 죽었을까요, 살아 있는데 보이지 않는 것일까요?** 둘은 볼 곳이 전혀 다릅니다. 죽었다면 DTB와 커널 설정, DRAM을, 살아 있다면 콘솔 설정을 고칩니다.
+부트로더는 할 일을 마쳤고 그 뒤로 2분이 지나도록 한 글자도 없습니다. **커널이 죽었을까요, 살아 있는데 보이지 않는 것일까요?** 둘은 볼 곳이 전혀 다릅니다. 죽었다면 DTB와 커널 설정, DRAM을, 살아 있다면 콘솔 설정을 고칩니다.
 
-이 로그의 답은 "살아 있다"입니다. UART가 `ttyAMA0`인 QEMU 머신에 일부러 `console=ttyS0`를 주고 `earlycon`은 뺐습니다. 이 글은 이것을 어떻게 알아내는지부터 시작해, 글자가 나온 뒤에 만나는 고장을 부팅 순서대로 봅니다. 실행 결과는 Ch 10과 같은 QEMU 구성에서 커널 인자를 하나씩 틀리게 주고 받은 것입니다. i.MX 8M Plus EVK의 동작은 U-Boot v2024.04와 Linux v6.12의 소스로 따라갑니다.
+이 로그의 답은 "살아 있다"입니다. i.MX 8M Plus EVK를 흉내 내는 QEMU 머신에서 일부러 다른 UART의 이름을 `console=`에 주었습니다. 이 글은 이것을 어떻게 알아내는지부터 시작해, 글자가 나온 뒤에 만나는 고장을 부팅 순서대로 봅니다.
+
+앞부분의 조용한 부팅은 QEMU 11.2.0의 `imx8mp-evk` 머신과 Debian 13의 커널 6.12.123으로 돌렸습니다. U-Boot 대신 작은 프로그램이 60초짜리 watchdog을 켜고 커널로 넘깁니다([전체 코드](#더-알아둘-규칙)). 뒷부분의 panic과 Oops 로그는 Ch 10과 같은 QEMU 구성에서 받았습니다. 실제 EVK에서는 실행하지 않았고, 보드에서만 보이는 동작은 U-Boot v2024.04와 Linux v6.12의 소스로 따라갑니다.
 
 ## 조용할 때 — 살아 있는지부터 봅니다
 
@@ -55,6 +56,32 @@ earlycon=ec_imx6q,0x30890000,115200
 
 `extlinux.conf`로 부팅하는 보드에서는 이 값이 버려집니다. U-Boot가 [그 파일의 `append` 줄로 `bootargs`를 덮어쓰기](https://github.com/u-boot/u-boot/blob/v2024.04/boot/pxe_utils.c#L582-L605) 때문입니다. 파일의 `append` 줄에 `earlycon`을 넣고, 부팅할 때 U-Boot가 찍는 `append:` 줄에 들어갔는지 봅니다.
 
+### 이 부팅에서는 이렇게 보였습니다
+
+도입의 부팅에 `earlycon`을 더했습니다. 커널 인자는 `console=ttymxc0,115200 earlycon=ec_imx6q,0x30890000,115200`입니다. 이제 261줄이 나오고 다음에서 끊깁니다.
+
+```text
+[    0.796019] 30860000.serial: ttymxc0 at MMIO 0x30860000 (irq = 15, base_baud = 5000000) is a IMX
+[    0.798361] printk: legacy console [ttymxc0] enabled
+[    0.799129] printk: legacy bootconsole [ec_imx6q0] disabled
+```
+
+커널은 0.8초까지 멀쩡히 왔습니다. 마지막 줄은 임시 콘솔을 끄고 `ttymxc0`으로 옮겼다는 뜻입니다. 그런데 `ttymxc0`의 주소는 `0x30860000`이고, 지금 보고 있는 UART2는 `0x30890000`입니다. 여기서 콘솔 이름이 의심스럽지만, 하필 이 순간에 커널이 멈췄을 수도 있습니다.
+
+그래서 임시 콘솔을 끄지 않게 하는 `keep_bootcon`을 더했습니다. 같은 자리를 지나 로그가 이어집니다.
+
+```text
+[    0.845273] printk: legacy console [ttymxc0] enabled
+[    0.848683] 30880000.serial: ttymxc2 at MMIO 0x30880000 (irq = 16, base_baud = 5000000) is a IMX
+[    0.850788] 30890000.serial: ttymxc1 at MMIO 0x30890000 (irq = 17, base_baud = 1500000) is a IMX
+...
+[    1.539455] init: up, watchdog0 state: inactive
+```
+
+커널은 살아 있었고 init까지 갔습니다. 마지막 줄의 `inactive`는 watchdog이 꺼졌다는 뜻이 아니라 `/dev/watchdog`을 연 프로그램이 없다는 뜻입니다. 신호는 커널이 대신 보냅니다([Ch 14](/blog/embedded/bsp/chapter14-thermal-watchdog)). 셋째 줄이 고칠 값도 알려 줍니다. `0x30890000`의 이름은 `ttymxc1`입니다. `console=ttymxc1,115200`으로 바꾸자 `bootconsole [ec_imx6q0] disabled` 뒤로도 같은 화면에 로그가 끝까지 나왔습니다.
+
+이 부팅은 `earlycon` 하나로 풀렸습니다. `earlycon`을 넣어도 조용하다면 다음 질문으로 갑니다.
+
 ### 둘째, 60초를 기다립니다
 
 그래도 조용하면 화면 말고 다른 증거가 필요합니다. EVK에서는 watchdog이 그 역할을 합니다. U-Boot는 부팅하면서 60초짜리 watchdog을 켜 두고 끄지 않은 채 커널로 넘어갑니다. 돌고 있는 커널은 watchdog 드라이버(`imx2_wdt`)를 올려 신호를 이어 보냅니다([Ch 14](/blog/embedded/bsp/chapter14-thermal-watchdog)).
@@ -74,10 +101,26 @@ earlycon=ec_imx6q,0x30890000,115200
 
 조건이 맞으면 60초를 넘겨 기다립니다.
 
-- **`U-Boot SPL`이 다시 나온다.** 신호를 이어 보낼 커널이 없었습니다. 커널이 드라이버를 올리기 전에 멈췄거나 panic으로 끝났습니다. panic이면 메시지가 있었을 텐데 `earlycon`의 이름이나 주소가 틀려 보이지 않았을 수 있습니다. 같은 `earlycon`으로 글자가 나오던 커널을 한 번 부팅해 인자부터 확인합니다.
+- **`U-Boot SPL`이 다시 나온다.** 신호를 이어 보낼 커널이 없었습니다. 커널이 드라이버를 올리기 전에 멈췄거나, 그 뒤에 통째로 멈췄거나, panic으로 끝났습니다. panic이면 메시지가 있었을 텐데 `earlycon`의 이름이나 주소가 틀렸거나 커널에 `CONFIG_SERIAL_IMX_EARLYCON`이 없어 보이지 않았을 수 있습니다. 같은 `earlycon`으로 글자가 나오던 커널을 한 번 부팅해 인자부터 확인합니다.
 - **2분이 지나도 그대로다.** 커널의 타이머와 스레드가 돌고 있다는 뜻입니다. 콘솔 설정부터 봅니다. **부팅이 끝났다는 뜻은 아닙니다.** `rootwait`로 나타나지 않는 디스크를 기다리는 커널도 신호를 계속 보냅니다. 네트워크가 되는 보드라면 `ping`이나 `ssh`로 어디까지 왔는지 확인합니다.
 
-조건이 맞지 않는 보드라면 이 결과로 판단하지 않습니다. DTS에 `&wdog1`을 켠 뒤 다시 하거나, JTAG으로 코어가 실행 중인 주소를 봅니다. QEMU `virt`에는 이 watchdog이 없어 여기서 실행해 보이지는 못했습니다.
+조건이 맞지 않는 보드라면 이 결과로 판단하지 않습니다. DTS에 `&wdog1`을 켠 뒤 다시 하거나, JTAG으로 코어가 실행 중인 주소를 봅니다.
+
+### 같은 침묵 다섯 가지를 기다려 봤습니다
+
+조건이 왜 필요한지 `earlycon` 없이 `console=ttymxc0`으로 부팅해 비교했습니다. 화면에는 다섯 모두 `Starting kernel ...`만 나옵니다. 잘린 파일만은 `earlycon`을 넣었는데도 조용했습니다.
+
+| 커널의 상태 | 60초 뒤 | 맞는 판단인가 |
+|---|---|---|
+| 살아 있음, 콘솔 이름만 틀림 | 135초 동안 그대로 | 예. 살아 있음 |
+| `Image`의 뒤가 잘려 멈춤 | reset | 예. 죽음 |
+| root가 없어 panic | reset | 예. 죽음 |
+| 살아 있음, DTB의 `wdog1`이 `disabled` | reset | **아니요. 멀쩡한데 reset** |
+| 살아 있음, `imx2_wdt` 모듈을 올리지 않음 | reset | **아니요. 멀쩡한데 reset** |
+
+아래 두 줄이 조건 2와 3이 빠진 경우입니다. 다른 UART에 나간 로그를 보면 두 커널 모두 init까지 갔고 31초에도 글을 남겼는데, 60초에 reset됐습니다. 조건을 확인하지 않고 커널이 죽었다고 판단했다면 멀쩡한 DRAM을 의심했을 것입니다.
+
+**언제 reset됐는지도 봅니다.** `Starting kernel ...`부터 다음 배너까지가 60초 안팎이면 watchdog입니다. 배너부터 재면 U-Boot가 파일을 읽은 시간이 더해집니다. 커널이 watchdog을 넘겨받은 뒤에 멈췄다면 마지막 신호부터 60초를 세므로 그보다 늦습니다. 몇 초 만에 되풀이된다면 `panic=` 인자로 재부팅했거나 전원이 떨어진 것입니다. reset 원인을 기록한 레지스터로는 이 둘이 잘 갈리지 않습니다. EVK의 `reboot`도 같은 watchdog을 쓰기 때문입니다([Ch 14](/blog/embedded/bsp/chapter14-thermal-watchdog#reset이-pmic까지-닿게-합니다)). QEMU는 reset할 때 이 기록을 지우므로 여기서는 보지 못했습니다.
 
 ### 멈췄다면 `booti`가 확인한 것부터 뺍니다
 
@@ -98,11 +141,11 @@ ERROR: FDT image overlaps OS image (OS=...)
 
 ### 돌고 있다면 콘솔 이름을 봅니다
 
-`console=`에 적은 이름과 실제 UART가 다르면 도입의 로그가 됩니다. i.MX의 UART는 `ttymxc0`부터 세므로 EVK의 UART2는 `ttymxc1`입니다. QEMU의 PL011은 `ttyAMA0`입니다.
+`console=`에 적은 이름과 보고 있는 UART가 다르면 도입의 화면이 됩니다. i.MX의 UART는 `ttymxc0`부터 세므로 EVK의 UART2는 `ttymxc1`입니다. QEMU의 PL011은 `ttyAMA0`입니다.
 
 `earlycon`을 넣었을 때는 끊기는 자리가 단서입니다. 정식 콘솔이 등록되면 커널은 임시 콘솔을 [끄면서](https://github.com/torvalds/linux/blob/v6.12/kernel/printk/printk.c#L4062-L4080) `bootconsole [...] disabled`를 찍습니다. 이 줄이 마지막이라면 둘 중 하나입니다. 커널이 고른 정식 콘솔이 지금 보고 있는 UART가 아니거나, 콘솔을 바꾼 직후에 커널이 멈췄습니다. 반대로 커널 로그는 끝까지 나왔는데 `Warning: unable to open an initial console.`이 보이고 login이 없다면, `console=`의 이름에 맞는 장치가 하나도 없는 것입니다.
 
-둘은 임시 콘솔을 끄지 않게 하는 `keep_bootcon` 인자로 가릅니다. 넣고 부팅했을 때 로그가 계속 이어지면 콘솔 이름이 문제이고, 같은 자리에서 멈추면 커널이 멈춘 것입니다. 콘솔이 제대로 바뀐 보드에서는 같은 줄이 두 번씩 나오므로 확인한 뒤에는 뺍니다.
+`bootconsole [...] disabled`에서 끊겼을 때의 두 경우는 앞에서처럼 `keep_bootcon` 인자로 가릅니다. 넣고 부팅했을 때 로그가 계속 이어지면 콘솔 이름이 문제이고, 같은 자리에서 멈추면 커널이 멈춘 것입니다. 콘솔이 제대로 바뀐 보드에서는 같은 줄이 두 번씩 나오므로 확인한 뒤에는 뺍니다.
 
 ## 중간에 멈출 때 — 끝나지 않은 함수를 찾습니다
 
@@ -225,8 +268,8 @@ dmesg -l err,warn                          # what the console may have hidden
 | 보이는 것 | 먼저 할 일 |
 |---|---|
 | `Starting kernel ...` 뒤로 조용함 | `earlycon`에 주소까지 넣음 |
-| `earlycon`을 넣어도 조용하고 60초 뒤 reset | DT에 `wdog1`이 켜져 있는지부터. 켜져 있으면 읽은 바이트 수, DTB, 페이지 크기, DRAM |
-| `earlycon`을 넣어도 조용하고 reset도 없음 | `earlycon`과 `console=`의 이름, 기다리는 `root=` |
+| `earlycon`을 넣어도 조용하고 60초 뒤 reset | DT에 `wdog1`이 켜져 있고 커널에 `CONFIG_IMX2_WDT=y`가 있는지부터. 둘 다 맞으면 읽은 바이트 수, DTB, 페이지 크기, DRAM |
+| `earlycon`을 넣어도 조용하고 reset도 없음 | U-Boot 로그에 `WDT:   Started` 줄이 있는지부터. 있으면 `earlycon`과 `console=`의 이름, 기다리는 `root=` |
 | `bootconsole ... disabled`에서 끊김 | `keep_bootcon`을 넣어 이어지는지 봄 |
 | 중간에 멈추고 오류가 없음 | `initcall_debug ignore_loglevel` |
 | `Unable to mount root fs` | 앞줄. `Cannot open root device`면 장치, `No filesystem could mount root`면 파일 시스템 |
@@ -250,6 +293,76 @@ console=tty0 console=ttymxc1,115200
 </details>
 
 <details>
+<summary>조용한 부팅을 다시 해 보기: `wdboot.S`와 실행 명령</summary>
+
+U-Boot 대신 쓴 프로그램입니다. watchdog에 쓰는 값 `0x773f`는 U-Boot의 드라이버가 60초로 켤 때와 같습니다.
+
+```asm
+/* wdboot.S: print a banner on UART2, start wdog1 with 60 s, jump to the kernel 2 MB above */
+        .global _start
+_start: b       1f                      /* arm64 Image header, so that qemu -kernel takes it */
+        .word   0
+        .quad   0                       /* text_offset */
+        .quad   0x5000000               /* image_size: keeps initrd and DTB clear of the kernel */
+        .quad   0xa                     /* flags: little endian, 4 KB pages, anywhere in DRAM */
+        .quad   0, 0, 0
+        .ascii  "ARM\x64"
+        .word   0
+1:      ldr     x1, =0x30890000         /* UART2 */
+        mov     w2, #1                  /* UCR1: UARTEN */
+        str     w2, [x1, #0x80]
+        mov     w2, #0x4046             /* UCR2: IRTS | WS | TXEN | RXEN | SRST */
+        str     w2, [x1, #0x84]
+        adr     x3, msg
+2:      ldrb    w4, [x3], #1
+        cbz     w4, 3f
+        str     w4, [x1, #0x40]         /* UTXD */
+        b       2b
+3:      ldr     x1, =0x30280000         /* wdog1 */
+        mov     w2, #0x773f             /* WCR as imx_watchdog_init() writes it: (60 s / 0.5 s - 1) << 8 | bits */
+        strh    w2, [x1]
+        mov     w2, #0x5555
+        strh    w2, [x1, #2]
+        mov     w2, #0xaaaa
+        strh    w2, [x1, #2]
+        adr     x5, _start
+        add     x5, x5, #0x200000
+        br      x5                      /* x0 still holds the DTB address */
+msg:    .asciz  "\r\n[wdboot] wdog1 started, 60 s\r\nStarting kernel ...\r\n\r\n"
+        .balign 8
+        .ltorg
+```
+
+initramfs의 `/init`입니다. BusyBox는 `/bin/busybox`에, 압축을 푼 `imx2_wdt.ko`는 `/mods`에 넣고, 빈 디렉터리 `/proc`, `/sys`, `/dev`도 만들어 둡니다. `/init`에 실행 권한을 주고, 그 디렉터리 안에서 `find . | cpio -o -H newc | gzip > ../initrd`로 묶습니다.
+
+```sh
+#!/bin/busybox sh
+# PID 1: load the watchdog driver unless told not to, then stay alive
+/bin/busybox --install -s /bin; export PATH=/bin
+mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev
+grep -q nowdt /proc/cmdline || insmod /mods/imx2_wdt.ko
+echo "init: up, watchdog0 state: $(cat /sys/class/watchdog/watchdog0/state 2>/dev/null || echo none)" > /dev/kmsg
+while :; do sleep 30; echo "init: still running" > /dev/kmsg; done
+```
+
+커널은 압축하지 않은 `Image`이고, DTB는 같은 Debian 커널 패키지에 든 `imx8mp-evk.dtb`입니다. 화면은 UART2이고 UART1은 파일로 받습니다.
+
+```bash
+aarch64-elf-gcc -nostdlib -Wl,-Ttext=0 wdboot.S -o wdboot.elf
+aarch64-elf-objcopy -O binary wdboot.elf wdboot.bin
+truncate -s 2M wdboot.bin                       # the kernel starts at 2 MB
+cat wdboot.bin Image > boot.img
+qemu-system-aarch64 -M imx8mp-evk -m 1G -display none \
+  -serial file:uart1.log -serial stdio \
+  -kernel boot.img -dtb imx8mp-evk.dtb -initrd initrd \
+  -append "console=ttymxc0,115200"
+```
+
+잘린 커널은 `Image`의 앞 20,000,000바이트만 이어 붙이고 앞의 `earlycon`도 주었습니다. panic은 `-initrd`를 뺐습니다. 모듈을 올리지 않은 경우는 인자에 `nowdt`를 더했습니다. `wdog1`을 끈 DTB는 `fdtput -t s imx8mp-evk.dtb /soc@0/bus@30000000/watchdog@30280000 status disabled`로 만들 수 있습니다.
+
+</details>
+
+<details>
 <summary>멈춘 커널 안을 들여다보는 도구</summary>
 
 아래 도구는 이 글에서 실행하지 않았습니다. 이름과 용도만 적습니다.
@@ -263,7 +376,8 @@ console=tty0 console=ttymxc1,115200
 
 ## 정리
 
-- 조용한 커널은 주소까지 적은 `earlycon`으로 보이게 합니다. 그래도 조용하면 watchdog의 reset으로 가르되, 커널의 DT에 그 watchdog이 켜져 있는지 먼저 봅니다.
+- `earlycon`이 `bootconsole ... disabled`에서 끊기면 `keep_bootcon`을 더해 이어지는지 봅니다. 이어지면 콘솔 이름이 틀린 것입니다.
+- 조용한 커널은 주소까지 적은 `earlycon`으로 보이게 합니다. 그래도 조용하면 watchdog의 reset으로 가르되, U-Boot가 watchdog을 켰는지, 커널에 드라이버가 들어 있는지, 커널의 DT에 켜져 있는지 먼저 봅니다.
 - `Starting kernel ...`이 나왔다면 커널과 DTB의 표식은 `booti`가 이미 확인했습니다. 남은 것은 파일의 끝까지 읽었는지와 내용입니다.
 - 중간에 멈추면 짝이 없는 `calling`을, panic이면 마지막 줄보다 앞줄의 값을 봅니다.
 - 이미지마다 `vmlinux`를 보관해야 Oops를 소스 줄로 바꿀 수 있습니다.

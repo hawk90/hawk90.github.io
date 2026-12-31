@@ -2,7 +2,7 @@
 title: "Zero-Copy Camera Pipeline — V4L2·DMA-BUF·GPU Import·NPU 직결"
 slug: "embedded/modern-recipes/part12-10-zero-copy-camera"
 date: 2026-04-21T09:08:00
-description: "카메라 프레임을 CPU로 복사하지 않고 GPU·NPU·디스플레이에 넘기는 방법을 정리합니다. 카메라마다 남는 복사, 소비 장치별 DMA-BUF 연결 방법, 버퍼를 언제 돌려줘야 하는지를 실행 결과와 계산으로 봅니다."
+description: "카메라 프레임을 CPU로 복사하지 않고 GPU·NPU·디스플레이에 넘기는 방법을 정리합니다. 버퍼를 fd로 내보내 다른 장치가 받는 전체 코드를 가상 카메라에서 실행하고, 버퍼를 너무 일찍 돌려준 프레임이 언제 덮어써지는지 확인합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 146
 tags: [recipes, camera, v4l2, dma-buf, zero-copy, isp, libcamera]
@@ -19,7 +19,7 @@ topics: ["embedded"]
 
 DMA-BUF는 이럴 때 쓰는 커널의 버퍼 공유 방법입니다. 버퍼를 가진 드라이버가 fd로 내보내고(exporter), 다른 드라이버가 그 fd를 받아 같은 메모리를 씁니다(importer). DMA-BUF 자체의 수명과 오류 정리는 [8-05: Zero-Copy Pipeline](/blog/embedded/modern-recipes/part8-05-zero-copy)에서 다뤘고, 이 글은 카메라에서 각 소비 장치까지 잇는 데 집중합니다.
 
-실행 환경은 Debian 13 arm64 가상 머신(커널 6.12.116, gcc 14.2.0)이고, 카메라는 커널의 가상 V4L2 드라이버 `vivid`로 대신했습니다. 버퍼 공유는 여기서 실행해 확인했습니다. GPU와 DRM 장치가 없어 EGL·DRM·libcamera 코드는 Debian 13의 헤더(libdrm 2.4.124, libcamera 0.4.0)로 문법과 타입 검사까지만, CUDA 코드는 문서 대조까지만 했습니다.
+실행 환경은 Debian 13 arm64 가상 머신(커널 6.12.123, gcc 14.2.0)이고, 카메라는 커널의 가상 V4L2 드라이버 `vivid`로 대신했습니다. 버퍼 공유와 돌려주는 시점은 [글 끝의 `zc.c`](#전체-코드-zcc)를 여기서 실행해 확인했습니다. GPU와 DRM 장치가 없어 EGL·DRM·libcamera 코드는 Debian 13의 헤더(libdrm 2.4.124, libcamera 0.4.0)로 문법과 타입 검사까지만, CUDA 코드는 문서 대조까지만 했습니다.
 
 ## 내 카메라에는 어떤 복사가 남나
 
@@ -49,69 +49,88 @@ V4L2(Video4Linux2)에서 버퍼를 요청할 때 고르는 방식이 누가 메�
 
 ### 카메라가 할당하고 내보내기
 
-`VIDIOC_REQBUFS`로 버퍼를 요청하고, 버퍼마다 `VIDIOC_EXPBUF`로 fd를 얻은 뒤 `VIDIOC_QBUF`로 넣습니다. 요청하고 내보내는 코드는 [8-05](/blog/embedded/modern-recipes/part8-05-zero-copy)에 있습니다. 여기서는 그렇게 얻은 `fds[]`가 정말 같은 메모리인지, 다른 장치가 받는지를 확인합니다. 실행한 `zc.c`에서 그 부분만 옮겼습니다.
+`VIDIOC_REQBUFS`로 버퍼를 요청하고, 버퍼마다 `VIDIOC_EXPBUF`로 fd를 한 번씩 얻습니다. fd는 프레임마다 새로 만들지 않고 끝까지 같은 것을 씁니다. `xioctl()`은 `ioctl()`이 실패하면 이름을 찍고 끝내는 함수입니다.
 
 ```c
-/* the exported fd maps the same pages as the capture buffer */
-uint8_t *dmap = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fds[idx], 0);
+struct v4l2_requestbuffers req = { .count = WANTED, .type = CAP, .memory = V4L2_MEMORY_MMAP };
 
-/* another device imports the capture fds */
-struct v4l2_requestbuffers ro = { .count = 4, .type = OUT, .memory = V4L2_MEMORY_DMABUF };
-ioctl(out, VIDIOC_REQBUFS, &ro);
-struct v4l2_plane p[1] = { { .m.fd = fds[i], .length = size, .bytesused = size } };
-struct v4l2_buffer ob = { .type = OUT, .memory = V4L2_MEMORY_DMABUF, .index = i, .length = 1, .m.planes = p };
-ioctl(out, VIDIOC_QBUF, &ob);
+xioctl(cam, VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");
+nbuf = req.count;                   /* the driver decides, not WANTED */
+for (unsigned i = 0; i < nbuf; i++) {
+    struct v4l2_exportbuffer e = { .type = CAP, .index = i, .flags = O_RDWR | O_CLOEXEC };
+    xioctl(cam, VIDIOC_EXPBUF, &e, "VIDIOC_EXPBUF");
+    fds[i] = e.fd;
+    buf_ioctl(cam, CAP, VIDIOC_QBUF, i, -1);
+}
 ```
 
+받는 쪽은 `vivid`의 화면 출력 장치(output 노드)입니다. 카메라가 채운 버퍼의 fd를 output의 입력 큐에 넣고, **output이 그 버퍼를 놓았을 때** 카메라에 돌려줍니다. 프레임이 도는 부분은 이것이 전부이고 `memcpy`는 없습니다.
+
+```c
+if (p[0].revents & POLLIN) {        /* the camera filled a buffer */
+    struct v4l2_buffer b = buf_ioctl(cam, CAP, VIDIOC_DQBUF, 0, -1);
+    buf_ioctl(out, OUT, VIDIOC_QBUF, b.index, fds[b.index]);
+}
+if (p[1].revents & POLLOUT) {       /* the output device let one go */
+    struct v4l2_buffer b = buf_ioctl(out, OUT, VIDIOC_DQBUF, 0, -1);
+    buf_ioctl(cam, CAP, VIDIOC_QBUF, b.index, -1);
+}
+```
+
+`zc.c`를 저장하고 빌드해 실행합니다. `gcc`와 `v4l-utils` 패키지, `vivid` 모듈이 있는 커널(`CONFIG_VIDEO_VIVID`)이 필요합니다. 뒤의 udmabuf 시험은 `/dev/udmabuf`(`CONFIG_UDMABUF`)도 씁니다. Debian 13의 기본 커널에는 둘 다 있습니다. `vivid`의 노드 번호는 `v4l2-ctl --list-devices`로 확인합니다.
+
 ```bash
-modprobe vivid n_devs=1 multiplanar=2
-gcc -std=c11 -Wall -O2 zc.c -o zc
-./zc /dev/video0 /dev/video1
+sudo modprobe vivid n_devs=1 multiplanar=2
+gcc -std=gnu11 -Wall -O2 zc.c -o zc
+sudo ./zc /dev/video0 /dev/video1
 ```
 
 ```text
-capture fmt 1920x1080 NV12 planes 1 sizeimage 3110400 bytesperline 1920
-buffer 0: length 3110400 exported dma-buf fd 5
-buffer 1: length 3110400 exported dma-buf fd 6
-buffer 2: length 3110400 exported dma-buf fd 7
-buffer 3: length 3110400 exported dma-buf fd 8
-captured 60 frames in 11.81 s; last index 3 bytesused 3110400
-dma-buf mmap equals capture mmap: yes
-byte written through dma-buf fd visible in capture mapping: yes
-output node queued 4 capture dma-bufs; dequeued index 0 fd 5 (same fd as capture export)
+camera 640x360, stride 640, 345600 bytes, 1/25 s per frame
+buffer 0 is fd 4
+buffer 1 is fd 5
+buffer 2 is fd 6
+buffer 3 is fd 7
+pipeline: 92 frames given to the output device, 90 buffers returned to the camera
 ```
 
-fd를 `mmap`한 내용이 카메라 버퍼와 같고, fd 쪽에 쓴 바이트가 카메라 쪽 매핑에서 보였습니다. 두 매핑이 같은 메모리라는 뜻입니다. 다른 장치인 output 노드도 fd 네 개를 그대로 받았습니다. 60프레임에 11.81초가 걸린 것은 `vivid`가 가상 머신의 CPU로 화면을 그리기 때문이고, 카메라 성능과는 관계없습니다.
+fd 네 개로 90프레임이 돌았습니다. 넘긴 수가 두 장 많은 것은 끝날 때 output이 아직 두 장을 갖고 있었기 때문입니다. `vivid`의 output은 다음 버퍼가 와야 앞의 것을 놓으므로 한두 장은 늘 남습니다. `vivid`는 CPU로 그림을 그리므로 가상 머신이 제때 그리도록 640×360, 25 fps로 낮췄습니다. 이 결과가 보여 주는 것은 fd를 주고받는 절차뿐입니다. `vivid`의 output은 버퍼를 받았다가 놓을 뿐 [내용을 읽지 않고](https://github.com/torvalds/linux/blob/v6.12/drivers/media/test-drivers/vivid/vivid-kthread-out.c), 실제 카메라의 DMA나 성능도 보여 주지 않습니다. fd가 카메라 버퍼와 같은 메모리라는 것은 뒤의 [일부러 늦추는 시험](#가상-카메라에서-일부러-늦춰-봅니다)에서 드러납니다. fd로 `mmap`한 내용이 카메라가 다시 채울 때 함께 바뀝니다.
 
 ### 다른 곳에서 할당하고 카메라가 채우기
 
 GPU나 디스플레이가 요구하는 메모리 조건이 까다로우면 그쪽에서 할당하고 카메라가 받습니다. 여기서는 일반 메모리를 DMA-BUF로 만들어 주는 `/dev/udmabuf`를 할당기로 썼습니다.
 
 ```c
-int memfd = memfd_create("frame", MFD_ALLOW_SEALING);
-ftruncate(memfd, usz);                       /* sizeimage rounded up to the page size */
-fcntl(memfd, F_ADD_SEALS, F_SEAL_SHRINK);    /* udmabuf requires the shrink seal */
-int ud = open("/dev/udmabuf", O_RDWR);
-struct udmabuf_create uc = { .memfd = memfd, .flags = UDMABUF_FLAGS_CLOEXEC, .offset = 0, .size = usz };
-int ufd = ioctl(ud, UDMABUF_CREATE, &uc);
+int mem = memfd_create("frame", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+int dev = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+struct udmabuf_create c = { .memfd = mem, .flags = UDMABUF_FLAGS_CLOEXEC, .size = bytes };
 
-struct v4l2_requestbuffers rd = { .count = 1, .type = CAP, .memory = V4L2_MEMORY_DMABUF };
-ioctl(cam, VIDIOC_REQBUFS, &rd);
-struct v4l2_plane up[1] = { { .m.fd = ufd, .length = usz } };
-struct v4l2_buffer ub = { .type = CAP, .memory = V4L2_MEMORY_DMABUF, .index = 0, .length = 1, .m.planes = up };
-ioctl(cam, VIDIOC_QBUF, &ub);
+ftruncate(mem, bytes);                       /* sizeimage rounded up to the page size */
+fcntl(mem, F_ADD_SEALS, F_SEAL_SHRINK);      /* udmabuf requires the shrink seal */
+pl.m.fd = ioctl(dev, UDMABUF_CREATE, &c);
+pl.length = bytes;
+xioctl(cam, VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");     /* .memory = V4L2_MEMORY_DMABUF */
+xioctl(cam, VIDIOC_QBUF, &b, "VIDIOC_QBUF");             /* .m.planes = &pl */
 ```
 
 ```text
-udmabuf fd 11 (size 3112960)
-capture into udmabuf: dqbuf ok, bytesused 3110400, non-zero bytes seen through memfd 3110400 of 3110400
+$ sudo ./zc /dev/video0 udmabuf
+camera 640x360, stride 640, 345600 bytes, 1/25 s per frame
+camera wrote 345600 bytes into udmabuf fd; 345600 non-zero bytes seen through the memfd
 ```
 
 카메라가 쓴 프레임이 애플리케이션의 `memfd` 메모리에서 바로 보였습니다. 이 결과를 실제 카메라에 그대로 옮기면 실패할 수 있습니다. `vivid`는 CPU로 쓰므로 물리 주소가 흩어져 있어도 되지만, 물리적으로 이어진 메모리만 받는 드라이버는 `contiguous chunk is too small`이라는 커널 로그를 남기고 거절합니다([`videobuf2-dma-contig.c`](https://github.com/torvalds/linux/blob/v6.12/drivers/media/common/videobuf2/videobuf2-dma-contig.c#L713)). **조건이 가장 까다로운 장치에서 할당하고 나머지가 받게** 하면 이런 실패를 줄일 수 있습니다.
 
 ### Y와 UV의 위치를 맞춥니다
 
-NV12는 밝기(Y)와 색(UV)이 나뉜 형식입니다. 이름에 `M`이 붙은 NV12M만 두 plane을 서로 다른 버퍼에 둘 수 있습니다. `vivid`에서 두 형식을 차례로 설정한 결과입니다.
+NV12는 밝기(Y)와 색(UV)이 나뉜 형식입니다. 이름에 `M`이 붙은 NV12M만 두 plane을 서로 다른 버퍼에 둘 수 있습니다. `vivid`에서 두 형식을 차례로 설정하고, 볼 줄만 골랐습니다.
+
+```bash
+for f in NV12 NM12; do
+  sudo v4l2-ctl -d /dev/video0 --set-fmt-video=width=1920,height=1080,pixelformat=$f
+  sudo v4l2-ctl -d /dev/video0 --get-fmt-video | grep -E 'Pixel Format|planes|Size Image'
+done
+```
 
 ```text
 Pixel Format      : 'NV12' (Y/UV 4:2:0)
@@ -126,6 +145,8 @@ Number of planes  : 2
 NV12는 버퍼가 하나이고 UV는 1920 × 1080 = 2,073,600바이트 뒤에서 시작합니다. NV12M은 버퍼가 둘이라 fd도 둘입니다. 실제 드라이버는 줄 끝에 여백을 붙이기도 합니다. 이렇게 한 줄이 차지하는 바이트 수를 V4L2는 `bytesperline`, EGL과 DRM은 pitch라고 부릅니다. 아래 예제의 1920 자리에는 `VIDIOC_S_FMT`가 돌려준 `bytesperline`을, UV 위치에는 `bytesperline × 높이`를 씁니다. 색이 어긋나거나 화면이 비스듬히 밀리면 이 두 값부터 봅니다.
 
 ## 소비 장치마다 받는 방법이 다릅니다
+
+내 파이프라인에 있는 장치의 절만 읽고 [버퍼를 돌려주는 때](#버퍼는-언제-돌려줘야-하나)로 넘어가도 됩니다. Jetson Orin에서 CUDA를 쓴다면 EGL 절도 함께 읽습니다.
 
 ### GPU에서 그릴 때: EGL
 
@@ -152,7 +173,8 @@ GLuint import_nv12(EGLDisplay egl_display, int dma_fd, EGLImageKHR *image_out) {
         EGL_DMA_BUF_PLANE1_PITCH_EXT,  1920,
         EGL_NONE,
     };
-    EGLImageKHR image = eglCreateImageKHR(egl_display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
+    EGLImageKHR image = eglCreateImageKHR(egl_display, EGL_NO_CONTEXT,
+                                          EGL_LINUX_DMA_BUF_EXT, NULL, attrs);
     if (image == EGL_NO_IMAGE_KHR) return 0;
     GLuint tex;
     glGenTextures(1, &tex);
@@ -207,7 +229,7 @@ cuStreamSynchronize(stream);         /* wait until the kernel has finished readi
 cuGraphicsUnregisterResource(res);   /* VIDIOC_QBUF is safe only after the wait */
 ```
 
-등록한 이미지는 따로 map하지 않고 바로 주소를 얻을 수 있습니다. 다만 EGL과 CUDA 사이의 순서는 저절로 맞지 않습니다. 그래서 `cuStreamSynchronize()`로 커널이 끝나기를 기다린 뒤에 등록을 풀고 버퍼를 돌려줍니다.
+등록한 이미지는 따로 map하지 않고 바로 주소를 얻을 수 있습니다. 다만 EGL과 CUDA 사이의 순서는 저절로 맞지 않습니다. 그래서 `cuStreamSynchronize()`로 GPU에서 도는 함수(CUDA kernel, 여기서는 `nv12_to_tensor`)가 끝나기를 기다린 뒤에 등록을 풀고 버퍼를 돌려줍니다.
 
 Jetson에서는 카메라를 여는 방법도 골라야 합니다. [r36.4.3 카메라 문서](https://docs.nvidia.com/jetson/archives/r36.4.3/DeveloperGuide/SD/CameraDevelopment/CameraSoftwareDevelopmentSolution.html)에 따르면 Raw Bayer 센서를 ISP(Image Signal Processor)로 처리하려면 libargus나 `nvarguscamerasrc`를 쓰고, V4L2로 열면 ISP를 거치지 않습니다. YUV를 바로 내는 카메라라면 [`12_v4l2_camera_cuda`](https://docs.nvidia.com/jetson/archives/r36.4.3/ApiReference/l4t_mm_12_v4l2_camera_cuda.html) 예제가 시작점입니다. NVIDIA 쪽에서 할당한 버퍼를 V4L2와 CUDA가 함께 씁니다. GStreamer의 caps에 보이는 `(memory:NVMM)`도 이런 NVIDIA 버퍼를 뜻합니다. DeepStream의 `nvinfer`에 넣을 때는 앞에 `nvstreammux`를 둬야 합니다. `nvinfer`가 요구하는 batch 정보를 이 요소가 붙이기 때문입니다([Gst-nvinfer 문서](https://docs.nvidia.com/metropolis/deepstream/dev-guide/text/DS_plugin_gst-nvinfer.html)).
 
@@ -222,21 +244,23 @@ Jetson에서는 카메라를 여는 방법도 골라야 합니다. [r36.4.3 카�
 리눅스의 디스플레이 드라이버 계층인 DRM(Direct Rendering Manager)은 fd를 자기 손잡이(handle)로 바꾼 뒤 화면용 버퍼로 등록합니다.
 
 ```c
-int show_dmabuf(int drm_fd, int dma_fd, uint32_t crtc_id, uint32_t conn_id, drmModeModeInfo *mode) {
+int show_dmabuf(int drm_fd, int dma_fd, uint32_t crtc_id, uint32_t conn_id,
+                drmModeModeInfo *mode) {
     uint32_t handle;
     if (drmPrimeFDToHandle(drm_fd, dma_fd, &handle)) return -1;   /* DRM_IOCTL_PRIME_FD_TO_HANDLE */
     uint32_t handles[4] = { handle, handle };                      /* Y and UV in the same buffer */
     uint32_t pitches[4] = { 1920, 1920 };
     uint32_t offsets[4] = { 0, 1920 * 1080 };
     uint32_t fb_id;
-    if (drmModeAddFB2(drm_fd, 1920, 1080, DRM_FORMAT_NV12, handles, pitches, offsets, &fb_id, 0)) return -1;
+    if (drmModeAddFB2(drm_fd, 1920, 1080, DRM_FORMAT_NV12,
+                      handles, pitches, offsets, &fb_id, 0)) return -1;
     return drmModeSetCrtc(drm_fd, crtc_id, fb_id, 0, 0, &conn_id, 1, mode);
 }
 ```
 
 NV12는 두 plane을 모두 넘깁니다. 디스플레이 컨트롤러가 이 형식과 pitch를 지원해야 하므로, 실패하면 `modetest -p`로 plane이 받는 형식을 확인합니다. 화면에 나가는 버퍼는 다음 프레임으로 바뀔 때까지 계속 읽힙니다. 이 점이 바로 다음 절의 문제가 됩니다.
 
-위 함수는 화면을 처음 켤 때 씁니다. 그다음 프레임부터는 새 `fb_id`를 넘겨 화면을 바꾸고, 바뀌었다는 이벤트를 받습니다.
+위 함수는 화면을 처음 켤 때 씁니다. 나머지 카메라 버퍼도 시작할 때 `drmPrimeFDToHandle()`과 `drmModeAddFB2()`로 한 번씩 등록하고, 얻은 `fb_id`를 버퍼 번호별로 보관합니다. fd가 끝까지 같으므로 프레임마다 다시 등록하지 않습니다. 그다음 프레임부터는 꺼낸 버퍼 번호의 `fb_id`를 넘겨 화면을 바꾸고, 바뀌었다는 이벤트를 받습니다.
 
 ```c
 /* previous buffer is free only after this event arrives on drm_fd */
@@ -289,14 +313,37 @@ hold 55 ms   return after use: dropped 120 torn   0   return at once: dropped   
 hold 70 ms   return after use: dropped 200 torn   0   return at once: dropped   0 torn 596
 ```
 
-- **50 ms까지는 둘 다 멀쩡합니다.** 바로 돌려줘도 앞에 빈 버퍼 셋이 기다리고 있어, 카메라가 이 버퍼까지 오는 데 세 프레임(50 ms)이 걸립니다. 잘못된 코드가 시험을 통과하는 이유입니다.
+- **50 ms까지는 둘 다 멀쩡합니다.** 바로 돌려줘도 앞에 빈 버퍼 셋이 기다리고 있어, 카메라가 이 버퍼를 다시 채우기 시작할 때까지 세 프레임(50 ms)이 걸립니다. 잘못된 코드가 시험을 통과하는 이유입니다.
 - **50 ms를 넘으면 증상이 갈립니다.** 다 쓴 뒤에 돌려주면 프레임이 빠지고(55 ms에서 600장 중 120장), 바로 돌려주면 하나도 안 빠지는 대신 거의 모든 프레임이 읽는 도중에 덮어써집니다.
+
+아래 그림은 55 ms일 때 버퍼 0에 생기는 일입니다. 꺼내자마자 돌려준 버퍼 0은 맨 뒤에 줄을 섭니다. 버퍼 1, 2, 3이 차는 동안은 아무 일도 없고, 그다음 프레임이 읽는 도중에 들어옵니다.
+
+![버퍼 4개로 60 fps를 받을 때, 꺼내자마자 돌려준 버퍼 0은 세 프레임 뒤인 66.7 ms에 다시 채워진다. 소비 장치가 16.7 ms부터 55 ms 동안 읽으면 마지막 부분이 덮어쓰기와 겹친다.](/images/blog/modern-recipes/diagrams/part12-10-early-return.svg)
+
+### 가상 카메라에서 일부러 늦춰 봅니다
+
+계산이 맞는지 `zc.c`로 확인합니다. 느린 소비 장치 대신, 프레임을 꺼낼 때와 `HOLD_MS`가 지난 뒤에 체크섬을 한 번씩 구합니다. 둘이 다르면 쓰는 동안 내용이 바뀐 것입니다. `early`는 꺼내자마자, `after`는 다 쓴 뒤에 돌려줍니다. 버퍼를 만들 때 나오는 줄은 뺐습니다.
+
+```text
+$ sudo ./zc /dev/video0 early 140
+return at once  , hold 140 ms:  0 of 90 frames changed while in use, 0 skipped
+$ sudo ./zc /dev/video0 early 170
+return at once  , hold 170 ms: 90 of 90 frames changed while in use, 0 skipped
+$ sudo ./zc /dev/video0 after 200
+return after use, hold 200 ms:  0 of 90 frames changed while in use, 44 skipped
+```
+
+140 ms까지는 틀린 코드도 한 장도 바뀌지 않고, 170 ms에서는 90장이 모두 바뀝니다. 건너뛴 프레임은 0이라 fps만 보면 정상입니다. 다 쓴 뒤에 돌려주면 내용은 그대로이고, 모자란 만큼 44장이 빠집니다. `-DWANTED=6`으로 버퍼를 여섯 개로 늘려 빌드하면 200 ms에서도 빠지는 프레임이 없습니다. 몇 개가 필요한지 계산하는 식은 다음 절에 있습니다. 빠지는 수는 실행할 때마다 한두 장 다릅니다.
+
+경계가 계산과 한 프레임 다릅니다. 25 fps에 버퍼 4개면 계산으로는 3 × 40 = 120 ms인데, 여기서는 4 × 40 = 160 ms입니다. DMA로 받는 카메라는 한 프레임 동안 줄을 차례로 채우지만, `vivid`는 [프레임 간격이 끝날 때 버퍼를 골라 한꺼번에 채우기](https://github.com/torvalds/linux/blob/v6.12/drivers/media/test-drivers/vivid/vivid-kthread-cap.c#L579-L629) 때문입니다. 실제 카메라에서는 120 ms를 경계로 봅니다.
+
+### 돌려주는 때를 정합니다
 
 프레임이 빠지는 것은 fps에 나타나지만, 섞인 프레임은 fps도 정상이고 오류도 없습니다. 그래서 반드시 다 쓴 뒤에 돌려줍니다. 소비 장치가 여럿이면 버퍼마다 남은 수를 세고, 0이 될 때 `VIDIOC_QBUF`를 부릅니다. GPU는 작업을 제출한 때가 아니라 완료를 확인한 때, 화면은 다음 프레임으로 바뀌었다는 page flip 이벤트가 온 때가 끝입니다. 이때 풀려나는 것은 새 버퍼가 아니라 직전에 보이던 버퍼입니다.
 
-필요한 버퍼 수는 `올림(hold ÷ 프레임 간격) + 1`입니다. 마지막 1은 카메라가 지금 채우는 버퍼입니다. 55 ms라면 4 + 1 = 5개입니다. 드라이버가 여러 개를 미리 요구하면 그만큼 더 둡니다. 한 단계가 16.7 ms보다 오래 걸리면 버퍼를 늘려도 프레임이 빠집니다([PE 6-04의 실험](/blog/embedded/performance-engineering/part6-04-case-dma-tuning)). 그때는 [12-02](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)처럼 오래된 프레임을 버립니다.
+필요한 버퍼 수는 `올림(hold ÷ 프레임 간격) + 1`입니다. 마지막 1은 카메라가 지금 채우는 버퍼입니다. 55 ms라면 4 + 1 = 5개이고, 앞의 시험처럼 25 fps에 200 ms라면 5 + 1 = 6개입니다. 200 ms처럼 딱 나누어떨어지면 여유가 없습니다. 위 계산을 25 fps, 6개로 바꿔 돌리면 hold가 0.5 ms만 늘어도 프레임이 빠지고, 7개면 빠지지 않습니다. `hold`에는 평균이 아니라 가장 오래 걸린 값을 넣습니다. `vivid`는 버퍼를 한 프레임 늦게 골라 6개로도 통과했습니다. 드라이버가 여러 개를 미리 요구하면 그만큼 더 둡니다. 한 단계가 16.7 ms보다 오래 걸리면 버퍼를 늘려도 프레임이 빠집니다([PE 6-04의 실험](/blog/embedded/performance-engineering/part6-04-case-dma-tuning)). 그때는 [12-02](/blog/embedded/modern-recipes/part12-02-edge-pipeline-measurement)처럼 오래된 프레임을 버립니다.
 
-libcamera도 규칙은 같습니다. 완료된 요청을 다시 넣는 `queueRequest()`가 반납입니다. 프레임마다 DMA-BUF fd가 들어 있어 따로 내보낼 필요는 없습니다.
+libcamera도 규칙은 같습니다. 완료된 요청을 다시 넣는 `queueRequest()`가 돌려주는 호출입니다. 프레임마다 DMA-BUF fd가 들어 있어 따로 내보낼 필요는 없습니다.
 
 ```cpp
 static std::mutex m;
@@ -353,7 +400,16 @@ sudo perf record -a -g -- sleep 5
 sudo perf report --no-children --sort symbol
 ```
 
-`bufinfo`는 버퍼마다 크기와 `Attached Devices`를 보여 줍니다. 카메라 버퍼에 GPU나 디스플레이의 장치 이름이 없다면 그 장치는 이 버퍼를 직접 읽지 않는 것이고, 어딘가에서 복사할 가능성이 큽니다. 다만 CPU로 접근하는 드라이버(`vivid`)나 이 방식을 따르지 않는 제조사 드라이버는 연결돼 있어도 나오지 않습니다. `perf`에서는 `memcpy` 계열 함수의 비율이 줄었는지 봅니다. 이 세 명령의 출력은 실제 카메라에서 확인하지 못했습니다.
+`bufinfo`는 버퍼마다 크기와 `Attached Devices`를 보여 줍니다. `zc`가 도는 동안 본 버퍼 하나입니다.
+
+```text
+size    	flags   	mode    	count   	exp_name	ino     	name
+00348160	00000002	00080007	00000003	videobuf2_vmalloc	00000004	<none>
+	Attached Devices:
+Total 0 devices attached
+```
+
+크기는 페이지 단위로 올린 값이고, `exp_name`은 버퍼를 내보낸 쪽입니다. output 노드가 이 버퍼를 받았는데도 `Total 0 devices attached`입니다. `vivid`가 쓰는 videobuf2의 vmalloc 방식은 fd를 받아도 DMA 장치로 붙지 않고(`dma_buf_attach()`를 부르지 않음) CPU 주소만 얻기 때문입니다. 그래서 이 줄은 실제 장치에서만 뜻이 있습니다. 카메라 버퍼에 GPU나 디스플레이의 장치 이름이 없다면 그 장치는 이 버퍼를 직접 읽지 않는 것이고, 어딘가에서 복사할 가능성이 큽니다. 다만 이 방식을 따르지 않는 제조사 드라이버도 0으로 나올 수 있습니다. `perf`에서는 `memcpy` 계열 함수의 비율이 줄었는지 봅니다. `perf`는 실제 카메라가 없어 실행하지 않았습니다.
 
 효과는 같은 카메라와 모델에서 버퍼 경로만 바꿔 비교합니다. V4L2의 `timestamp`부터 화면에 나갈 때까지의 지연, CPU 사용률, SoC 카운터의 메모리 대역폭을 함께 기록합니다.
 
@@ -364,7 +420,7 @@ sudo perf report --no-children --sort symbol
 | 증상 | 먼저 볼 것 |
 | --- | --- |
 | 부하가 높을 때만 화면 위아래가 다른 프레임 | 다 쓰기 전에 `VIDIOC_QBUF`를 불렀는지 |
-| `sequence` 번호가 건너뜀 | hold 시간과 버퍼 수. 반납을 빠뜨린 버퍼가 있는지 |
+| `sequence` 번호가 건너뜀 | hold 시간과 버퍼 수. 돌려주지 않은 버퍼가 있는지 |
 | import가 실패함 | 커널 로그, 물리 연속성, pitch와 위치의 정렬. 할당하는 쪽을 바꿔 봅니다. |
 | 색이 어긋나거나 비스듬히 밀림 | `bytesperline`과 UV 위치 |
 | `num_planes`를 2로 줬는데 1로 돌아옴 | NV12는 1개, NV12M이 2개 |
@@ -377,9 +433,255 @@ sudo perf report --no-children --sort symbol
 
 어느 쪽이든 추론과 화면이 모두 끝난 뒤에 돌려줍니다.
 
-연결은 정상 부하에서 확인해도 되지만 반납은 그렇지 않습니다. **추론을 일부러 `(버퍼 수 - 1) × 프레임 간격`보다 길게 늦추고**, 버퍼를 꺼낸 직후와 소비 장치가 끝난 직후에 CPU로 체크섬을 구해 비교합니다. 버퍼 수는 요청한 값이 아니라 `VIDIOC_REQBUFS`가 돌려준 `count`입니다. 4개에 60 fps라면 경계가 50 ms이므로 60 ms면 되지만, 드라이버가 6개를 줬다면 경계가 83 ms라 60 ms로는 드러나지 않습니다. 두 값이 다르면 읽는 동안 카메라가 덮어쓴 것이므로 너무 일찍 돌려주고 있습니다. 이 검사는 CPU가 프레임을 읽으므로 시험할 때만 켭니다.
+연결은 정상 부하에서 확인해도 되지만 돌려주는 때는 그렇지 않습니다. **추론을 일부러 `(버퍼 수 - 1) × 프레임 간격`보다 길게 늦추고**, 버퍼를 꺼낸 직후와 소비 장치가 끝난 직후에 CPU로 체크섬을 구해 비교합니다. 버퍼 수는 요청한 값이 아니라 `VIDIOC_REQBUFS`가 돌려준 `count`입니다. 4개에 60 fps라면 경계가 50 ms이므로 60 ms면 되지만, 드라이버가 6개를 줬다면 경계가 83 ms라 60 ms로는 드러나지 않습니다. 두 값이 다르면 읽는 동안 카메라가 덮어쓴 것이므로 너무 일찍 돌려주고 있습니다. `zc.c`의 `hold_test()`가 이 검사입니다. 이 검사는 CPU가 프레임을 읽으므로 시험할 때만 켭니다.
 
 다음 [온디바이스 LLM 편](/blog/embedded/modern-recipes/part12-11-on-device-llm)에서는 프레임 버퍼 대신 모델의 가중치와 KV cache가 메모리를 얼마나 쓰는지 계산합니다.
+
+## 전체 코드: zc.c
+
+fd로 내보내기, 다른 장치에 넘기기, 다른 곳의 메모리에 채우기, 일찍 돌려주는 시험이 모두 들어 있습니다. 버퍼 하나에 plane 하나인 NV12를 가정합니다. 내 카메라에서 쓰려면 `camera_open()`의 크기와 형식부터 바꾸고, `VIDIOC_S_FMT`가 돌려준 형식과 plane 수가 요청과 같은지 확인합니다. SoC의 CSI 드라이버에는 `VIDIOC_S_PARM`이 없을 수 있습니다. v6.12의 rkisp1, i.MX8 ISI, Qualcomm CAMSS 드라이버에 없습니다. `VIDIOC_S_PARM: Inappropriate ioctl for device`로 끝나면 그 호출을 지우고 프레임 속도는 센서 쪽에서 정합니다. `driver wants 6 buffers`로 끝나면 드라이버가 요청보다 많이 준 것이므로 `gcc -std=gnu11 -Wall -O2 -DWANTED=6 zc.c -o zc`처럼 그 수로 다시 빌드합니다. 멀티플레인 API를 쓰지 않는 카메라(USB 카메라 등)에는 `CAP`과 plane 배열도 단일 플레인용으로 고쳐야 합니다.
+
+<details>
+<summary>zc.c 펼치기</summary>
+
+```c title="zc.c"
+/* zc.c: share camera buffers without a copy, and find out when they may go back */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/dma-buf.h>
+#include <linux/udmabuf.h>
+#include <linux/videodev2.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CAP V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE
+#define OUT V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE
+#ifndef WANTED
+#define WANTED 4             /* camera buffers to ask for */
+#endif
+#define FRAMES 90
+
+static int cam, fds[WANTED];            /* fds[i] is camera buffer i as a DMA-BUF */
+static unsigned nbuf, size;
+static const uint8_t *view[WANTED];     /* fds[i] mapped for the CPU */
+
+static void xioctl(int fd, unsigned long req, void *arg, const char *name)
+{
+    int r;
+    do { r = ioctl(fd, req, arg); } while (r < 0 && errno == EINTR);
+    if (r < 0) { fprintf(stderr, "%s: %s\n", name, strerror(errno)); exit(1); }
+}
+
+static double now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+/* QBUF or DQBUF. fd is used only by a device that imports the buffer. */
+static struct v4l2_buffer buf_ioctl(int dev, int type, unsigned long req, int index, int fd)
+{
+    static struct v4l2_plane pl[VIDEO_MAX_PLANES];
+    struct v4l2_buffer b = { .type = type, .index = index, .length = 1, .m.planes = pl };
+
+    memset(pl, 0, sizeof pl);
+    b.memory = type == CAP ? V4L2_MEMORY_MMAP : V4L2_MEMORY_DMABUF;
+    if (type == OUT) {
+        pl[0].m.fd = fd;
+        pl[0].length = pl[0].bytesused = size;
+    }
+    xioctl(dev, req, &b, req == VIDIOC_QBUF ? "VIDIOC_QBUF" : "VIDIOC_DQBUF");
+    return b;
+}
+
+static void camera_open(const char *path)
+{
+    struct v4l2_format f = { .type = CAP };
+    struct v4l2_streamparm p = { .type = CAP };
+
+    cam = open(path, O_RDWR | O_CLOEXEC);
+    if (cam < 0) { perror(path); exit(1); }
+    f.fmt.pix_mp.width = 640;
+    f.fmt.pix_mp.height = 360;
+    f.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12;
+    xioctl(cam, VIDIOC_S_FMT, &f, "VIDIOC_S_FMT");
+    size = f.fmt.pix_mp.plane_fmt[0].sizeimage;
+    p.parm.capture.timeperframe = (struct v4l2_fract){ 1, 25 };
+    xioctl(cam, VIDIOC_S_PARM, &p, "VIDIOC_S_PARM");
+    printf("camera %ux%u, stride %u, %u bytes, %u/%u s per frame\n",
+           f.fmt.pix_mp.width, f.fmt.pix_mp.height, f.fmt.pix_mp.plane_fmt[0].bytesperline, size,
+           p.parm.capture.timeperframe.numerator, p.parm.capture.timeperframe.denominator);
+}
+
+/* The camera driver allocates; every buffer is exported once and stays exported. */
+static void camera_buffers(void)
+{
+    struct v4l2_requestbuffers req = { .count = WANTED, .type = CAP, .memory = V4L2_MEMORY_MMAP };
+
+    xioctl(cam, VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");
+    if (req.count > WANTED) { fprintf(stderr, "driver wants %u buffers\n", req.count); exit(1); }
+    nbuf = req.count;                   /* the driver decides, not WANTED */
+    for (unsigned i = 0; i < nbuf; i++) {
+        struct v4l2_exportbuffer e = { .type = CAP, .index = i, .flags = O_RDWR | O_CLOEXEC };
+        xioctl(cam, VIDIOC_EXPBUF, &e, "VIDIOC_EXPBUF");
+        fds[i] = e.fd;
+        view[i] = mmap(NULL, size, PROT_READ, MAP_SHARED, e.fd, 0);
+        if (view[i] == MAP_FAILED) { perror("mmap"); exit(1); }
+        buf_ioctl(cam, CAP, VIDIOC_QBUF, i, -1);
+        printf("buffer %u is fd %d\n", i, e.fd);
+    }
+}
+
+static void stream(int dev, int type, unsigned long req) { xioctl(dev, req, &type, "stream on/off"); }
+
+static uint32_t checksum(int i)         /* FNV-1a over the frame, read through the DMA-BUF */
+{
+    struct dma_buf_sync s = { .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ };
+    uint32_t h = 2166136261u;
+
+    xioctl(fds[i], DMA_BUF_IOCTL_SYNC, &s, "sync start");
+    for (unsigned k = 0; k < size; k++) h = (h ^ view[i][k]) * 16777619u;
+    s.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+    xioctl(fds[i], DMA_BUF_IOCTL_SYNC, &s, "sync end");
+    return h;
+}
+
+/* camera -> output device: the buffer goes back when the output device releases it */
+static void pipeline(const char *path)
+{
+    struct v4l2_format f = { .type = OUT };
+    struct v4l2_requestbuffers req = { .count = nbuf, .type = OUT, .memory = V4L2_MEMORY_DMABUF };
+    int out = open(path, O_RDWR | O_CLOEXEC), queued = 0, returned = 0, on = 0;
+
+    if (out < 0) { perror(path); exit(1); }
+    f.fmt.pix_mp.width = 640;
+    f.fmt.pix_mp.height = 360;
+    f.fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12;
+    xioctl(out, VIDIOC_S_FMT, &f, "VIDIOC_S_FMT(out)");
+    if (f.fmt.pix_mp.plane_fmt[0].sizeimage != size) { fprintf(stderr, "layouts differ\n"); exit(1); }
+    xioctl(out, VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS(out)");
+    if (req.count < nbuf) { fprintf(stderr, "output took %u buffers\n", req.count); exit(1); }
+
+    stream(cam, CAP, VIDIOC_STREAMON);
+    while (returned < FRAMES) {
+        struct pollfd p[2] = { { cam, POLLIN, 0 }, { on ? out : -1, POLLOUT, 0 } };
+        if (poll(p, 2, 5000) <= 0) { fprintf(stderr, "no frame for 5 s\n"); exit(1); }
+        if (p[0].revents & POLLIN) {
+            struct v4l2_buffer b = buf_ioctl(cam, CAP, VIDIOC_DQBUF, 0, -1);
+            buf_ioctl(out, OUT, VIDIOC_QBUF, b.index, fds[b.index]);
+            queued++;
+            if (!on) { stream(out, OUT, VIDIOC_STREAMON); on = 1; }
+        }
+        if (p[1].revents & POLLOUT) {
+            struct v4l2_buffer b = buf_ioctl(out, OUT, VIDIOC_DQBUF, 0, -1);
+            buf_ioctl(cam, CAP, VIDIOC_QBUF, b.index, -1);
+            returned++;
+        }
+    }
+    printf("pipeline: %d frames given to the output device, %d buffers returned to the camera\n",
+           queued, returned);
+    stream(out, OUT, VIDIOC_STREAMOFF);
+    stream(cam, CAP, VIDIOC_STREAMOFF);
+}
+
+/* A consumer that needs hold ms per frame. early: give the buffer back at once. */
+static void hold_test(int early, double hold)
+{
+    struct { int index; double due; uint32_t sum; } fifo[FRAMES];
+    int head = 0, tail = 0, changed = 0, missing = 0;
+    uint32_t last = 0;
+
+    stream(cam, CAP, VIDIOC_STREAMON);
+    while (head < FRAMES) {
+        double wait = head < tail ? fifo[head].due - now_ms() : 5000;
+        struct pollfd p = { cam, tail < FRAMES ? POLLIN : 0, 0 };
+
+        if (wait > 0 && poll(&p, tail < FRAMES && (early || tail - head < (int)nbuf), (int)wait + 1) > 0) {
+            struct v4l2_buffer b = buf_ioctl(cam, CAP, VIDIOC_DQBUF, 0, -1);
+            if (tail) missing += b.sequence - last - 1;
+            last = b.sequence;
+            fifo[tail].index = b.index;
+            fifo[tail].due = now_ms() + hold;
+            fifo[tail++].sum = checksum(b.index);
+            if (early) buf_ioctl(cam, CAP, VIDIOC_QBUF, b.index, -1);
+        } else if (head == tail) {
+            fprintf(stderr, "no frame for 5 s\n");
+            exit(1);
+        }
+        while (head < tail && now_ms() >= fifo[head].due) {
+            changed += checksum(fifo[head].index) != fifo[head].sum;
+            if (!early) buf_ioctl(cam, CAP, VIDIOC_QBUF, fifo[head].index, -1);
+            head++;
+        }
+    }
+    printf("return %s, hold %3.0f ms: %2d of %d frames changed while in use, %d skipped\n",
+           early ? "at once  " : "after use", hold, changed, FRAMES, missing);
+    stream(cam, CAP, VIDIOC_STREAMOFF);
+}
+
+/* Someone else allocates (here /dev/udmabuf) and the camera fills that memory. */
+static void fill_elsewhere(void)
+{
+    long page = sysconf(_SC_PAGESIZE);
+    size_t bytes = (size + page - 1) / page * page, seen = 0;
+    int mem = memfd_create("frame", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    int dev = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+    struct udmabuf_create c = { .memfd = mem, .flags = UDMABUF_FLAGS_CLOEXEC, .size = bytes };
+    struct v4l2_requestbuffers req = { .count = 1, .type = CAP, .memory = V4L2_MEMORY_DMABUF };
+    struct v4l2_plane pl = { 0 };
+    struct v4l2_buffer b = { .type = CAP, .memory = V4L2_MEMORY_DMABUF, .length = 1, .m.planes = &pl };
+    struct pollfd p = { cam, POLLIN, 0 };
+
+    if (mem < 0 || dev < 0) { perror("memfd or /dev/udmabuf"); exit(1); }
+    if (ftruncate(mem, bytes) || fcntl(mem, F_ADD_SEALS, F_SEAL_SHRINK)) { perror("memfd"); exit(1); }
+    pl.m.fd = ioctl(dev, UDMABUF_CREATE, &c);
+    if (pl.m.fd < 0) { perror("UDMABUF_CREATE"); exit(1); }
+    pl.length = bytes;
+    xioctl(cam, VIDIOC_REQBUFS, &req, "VIDIOC_REQBUFS");
+    xioctl(cam, VIDIOC_QBUF, &b, "VIDIOC_QBUF");
+    stream(cam, CAP, VIDIOC_STREAMON);
+    if (poll(&p, 1, 5000) <= 0) { fprintf(stderr, "no frame for 5 s\n"); exit(1); }
+    xioctl(cam, VIDIOC_DQBUF, &b, "VIDIOC_DQBUF");
+
+    const uint8_t *m = mmap(NULL, bytes, PROT_READ, MAP_SHARED, mem, 0);
+    if (m == MAP_FAILED) { perror("mmap"); exit(1); }
+    for (unsigned k = 0; k < size; k++) seen += m[k] != 0;
+    printf("camera wrote %u bytes into udmabuf fd; %zu non-zero bytes seen through the memfd\n",
+           pl.bytesused, seen);
+    stream(cam, CAP, VIDIOC_STREAMOFF);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[2], "udmabuf")) {
+        camera_open(argv[1]);
+        fill_elsewhere();
+    } else if (argc == 3) {
+        camera_open(argv[1]);
+        camera_buffers();
+        pipeline(argv[2]);
+    } else if (argc == 4 && (!strcmp(argv[2], "early") || !strcmp(argv[2], "after"))) {
+        camera_open(argv[1]);
+        camera_buffers();
+        hold_test(argv[2][0] == 'e', atof(argv[3]));
+    } else {
+        fprintf(stderr, "usage: zc CAMERA OUTPUT | CAMERA early|after HOLD_MS | CAMERA udmabuf\n");
+        return 2;
+    }
+    return 0;
+}
+```
+
+</details>
 
 ## 관련 항목
 

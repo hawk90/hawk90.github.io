@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,backgrounds}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog,x=2.1cm,background rectangle/.style={fill=white},show background rectangle,
+ lab/.style={font=\sffamily\small,text=inkc}, sm/.style={font=\sffamily\footnotesize,text=mutec}]
+% grid: one column is one frame period
+\foreach \i in {0,...,6} \draw[draw=nodebord,line width=0.3pt] (\i,0.45) -- (\i,-4.45);
+\foreach \i/\t in {0/0,1/16.7,2/33.3,3/50,4/66.7,5/83.3,6/100}
+  \node[sm] at (\i,-4.75) {\t};
+\node[sm,anchor=west] at (6.2,-4.75) {ms};
+% camera writes
+\foreach \r/\a in {0/0,1/1,2/2,3/3}{
+  \node[lab,anchor=east] at (-0.25,-\r*1.15-0.1) {버퍼 \r};
+  \draw[draw=absbord,fill=absfill,line width=0.5pt] (\a,-\r*1.15+0.2) rectangle (\a+1,-\r*1.15-0.4);
+  \node[lab] at (\a+0.5,-\r*1.15-0.1) {채움};
+}
+\draw[draw=absbord,fill=absfill,line width=0.5pt] (4,0.2) rectangle (5,-0.4);
+\draw[draw=absbord,fill=absfill,line width=0.5pt] (5,-0.95) rectangle (6,-1.55);
+\node[lab] at (5.5,-1.25) {채움};
+% the consumer still reads buffer 0
+\draw[draw=impbord,fill=impfill,line width=0.5pt] (1,0.2) rectangle (4,-0.4);
+\draw[draw=hibord,fill=hifill,line width=0.8pt] (4,0.2) rectangle (4.3,-0.4);
+\node[lab] at (2.5,-0.1) {소비 장치가 읽음, 55 ms};
+\node[lab] at (4.65,-0.1) {채움};
+\draw[-{Stealth[length=2.2mm]},line width=0.9pt,draw=edgec] (1,1.0) -- (1,0.25);
+\node[lab,anchor=south] at (1,1.05) {꺼내자마자 돌려줌};
+\draw[-{Stealth[length=2.2mm]},line width=0.9pt,draw=hibord] (4.15,1.0) -- (4.15,0.25);
+\node[lab,anchor=south] at (4.15,1.05) {읽는 중에 덮어씀};
+\end{tikzpicture}
+\end{document}

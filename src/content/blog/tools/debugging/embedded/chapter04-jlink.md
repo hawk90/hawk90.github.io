@@ -74,13 +74,14 @@ JLinkGDBServer -device STM32F407VG -if SWD -endian little -speed 4000 \
 
 semihosting은 펌웨어가 디버거를 통해 PC의 화면이나 파일을 쓰는 방식입니다. [6장](/blog/tools/debugging/embedded/chapter06-trace)에서 다룹니다.
 
-나머지 자주 쓰는 옵션입니다.
+아래는 필요할 때만 더하는 옵션입니다. CI에서 GDB 스크립트를 한 번 돌리고 끝낼 때는 `-singlerun`, 태스크마다 스택을 볼 때는 `-rtos`, 구운 내용까지 비교할 때는 `-vd`를 봅니다.
 
 | 옵션 | 의미 (문서 기준) |
 |------|------|
 | `-speed <kHz>` | 초기 속도. `adaptive`, `auto` 또는 kHz 정수 |
 | `-rtos <file>` | RTOS 플러그인. embOS와 FreeRTOS 플러그인이 `GDBServer` 디렉터리에 기본 포함 |
 | `-singlerun` / `-s` | 모든 클라이언트가 끊기면 종료, 타깃 연결 실패 시 즉시 종료 |
+| `-noreset` | 연결할 때 리셋하지 않고 CPU만 멈춤. [멈춘 보드에서 로그를 꺼낼 때](#멈춘-보드에서-로그-꺼내기) 씀 |
 | `-vd` / `-novd` | 다운로드한 데이터 검증 켜기 / 끄기(기본) |
 | `-ir` / `-noir` | 시작 시 CPU 레지스터 초기화 / 하지 않음 |
 | `-jlinkscriptfile <f>` | J-Link script 파일 |
@@ -112,7 +113,7 @@ Breakpoint 1 at 0x800037a: file Src\main.c, line 38.
 
 `.data` 줄에서 lma(Load Memory Address, 굽는 주소)가 flash(0x80006fc)인 점을 봅니다. `.data`는 실행 중에는 RAM에 있는 변수인데 초깃값은 flash에 굽습니다. 이 구분은 [5장](/blog/tools/debugging/embedded/chapter05-elf-map)에서 다룹니다.
 
-GDB 안에서 `monitor`를 앞에 붙이면 GDB Server의 명령을 부릅니다. flash 지우기(`flash erase`), semihosting 설정, SWO 설정, 디버그 포트 레지스터 읽기(`ReadDP`)까지 있고, 전체 목록은 [GDB Server 문서](https://kb.segger.com/J-Link_GDB_Server)에 있습니다. 자주 쓰는 것은 다음과 같습니다.
+GDB 안에서 `monitor`를 앞에 붙이면 GDB Server의 명령을 부릅니다. flash 지우기(`flash erase`), semihosting 설정, SWO 설정, 디버그 포트 레지스터 읽기(`ReadDP`)까지 있고, 전체 목록은 [GDB Server 문서](https://kb.segger.com/J-Link_GDB_Server)에 있습니다. 자주 쓰는 것은 다음과 같습니다. `#` 뒤는 설명이므로 입력하지 않습니다. `monitor` 뒤에 적은 글은 모두 GDB Server로 갑니다.
 
 ```text
 (gdb) monitor reset                         # reset the target
@@ -239,7 +240,7 @@ arm-none-eabi-nm firmware.elf | grep _SEGGER_RTT
 (gdb) monitor exec SetRTTAddr 0x20000000
 ```
 
-범위로 알려 주려면 `SetRTTSearchRanges`를 씁니다. 매번 지정하기 번거로우면 1번 방법을 쓰도록 벡터 테이블에 주소를 넣습니다. Cortex-M4의 오프셋 0x20은 예약된 자리입니다. 다음은 [5장](/blog/tools/debugging/embedded/chapter05-elf-map)의 `startup.c`에 더한 예입니다.
+범위로 알려 주려면 `SetRTTSearchRanges`를 씁니다. 매번 지정하기 번거로우면 1번 방법을 쓰도록 벡터 테이블에 주소를 넣습니다. Cortex-M4의 오프셋 0x20은 예약된 자리입니다. 다음은 [5장](/blog/tools/debugging/embedded/chapter05-elf-map)의 `startup.c`에서 벡터 테이블을 바꾼 예입니다. `_SEGGER_RTT`를 알 수 있도록 파일 맨 위에 `#include "SEGGER_RTT.h"`도 넣습니다.
 
 ```c
 __attribute__((section(".isr_vector"), used))
@@ -254,12 +255,21 @@ const void *const g_vectors[16] = {
 
 ### 멈춘 보드에서 로그 꺼내기
 
-펌웨어가 멈춰 버린 뒤에도 RTT 버퍼는 RAM에 남아 있습니다. 전원을 끄거나 리셋하기 전에 Commander로 RAM을 저장합니다. STM32F407의 SRAM 128 KB라면 다음과 같습니다.
+펌웨어가 멈춰 버린 뒤에도 RTT 버퍼는 RAM에 남아 있습니다. 전원을 끄면 지워지고, 리셋하면 시작 코드가 그 자리를 다시 초기화합니다. 그래서 **리셋하지 않고 붙어** RAM부터 저장합니다. GDB Server의 `-noreset`은 연결할 때 리셋하지 않고 CPU만 멈춥니다([문서](https://kb.segger.com/J-Link_GDB_Server)의 `-noreset` 항목).
 
-```text
-h
-savebin ram.bin 0x20000000 0x20000
+```bash
+JLinkGDBServer -device STM32F407VG -if SWD -endian little -speed 4000 \
+  -strict -LocalhostOnly 1 -noreset
 ```
+
+다른 터미널에서 GDB로 붙어 STM32F407의 SRAM 128 KB를 파일로 저장합니다. 앞의 GDB 예에 있던 `monitor reset`과 `load`는 부르지 않습니다.
+
+```bash
+arm-none-eabi-gdb -batch -ex 'target remote localhost:2331' \
+  -ex 'dump binary memory ram.bin 0x20000000 0x20020000' firmware.elf
+```
+
+Commander의 `savebin ram.bin 0x20000000 0x20000`도 같은 범위를 저장합니다. 다만 Commander 문서에서는 연결할 때 리셋하지 않게 하는 옵션을 찾지 못했습니다. 앞의 `flash.jlink`는 `r`로 리셋부터 하므로 여기에는 쓰지 않습니다.
 
 다음 스크립트는 그 파일에서 control block을 찾아 아직 읽지 않은 로그를 출력합니다. J-Link가 하는 2번 검색과 같은 일입니다. 32비트 little-endian 타깃과 RTT V8.58.0의 구조를 기준으로 합니다.
 
@@ -429,7 +439,7 @@ GDB Server에서는 `monitor flash breakpoints = <value>`로 켜고 끕니다. �
 
 ### Adaptive Clocking
 
-RTCK(타깃이 돌려주는 클럭)를 제공하는 JTAG 타깃에서는 그 클럭에 맞춰 속도를 조절하는 adaptive clocking을 쓸 수 있습니다. GDB Server에서는 `-speed adaptive`로 켭니다. 타깃이 지원하지 않으면 고정 속도를 씁니다.
+RTCK(타깃이 돌려주는 클록)를 제공하는 JTAG 타깃에서는 그 클록에 맞춰 속도를 조절하는 adaptive clocking을 쓸 수 있습니다. GDB Server에서는 `-speed adaptive`로 켭니다. 타깃이 지원하지 않으면 고정 속도를 씁니다.
 
 ### 잠긴 칩
 
