@@ -198,6 +198,8 @@ count changed after check   HARM  HARM  HARM  HARM  HARM    ok
 
 FreeRTOS **V11.2.0**의 `ARM_CM3_MPU` 포트에서 user task가 `xQueueSend()`를 부르면 실제로는 `MPU_xQueueGenericSend()`가 불립니다. 이 함수는 `CONTROL` bit 0을 보고 [user라면 `svc`를 실행합니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3_MPU/mpu_wrappers_v2_asm.c#L942-L958). handler는 일을 직접 하지 않습니다. [stack을 system call용으로 바꾸고 `nPRIV`를 지운 뒤](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3_MPU/port.c#L515-L560) 돌아갑니다. 그래서 커널 함수는 Thread mode에서 돌고, 큐가 비면 기다릴 수도 있습니다.
 
+이 handler의 우선순위는 버전에 따라 다릅니다. V11.2.0은 [가장 높은 0으로 둡니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/portable/GCC/ARM_CM3_MPU/port.c#L866). handler가 도는 짧은 동안에는 커널이 막지 않기로 한 급한 인터럽트도 기다립니다. V11.3.2부터는 [`configMAX_SYSCALL_INTERRUPT_PRIORITY` 바로 위로 낮췄습니다](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.3.4/portable/GCC/ARM_CM3_MPU/port.c#L886). 그보다 급한 인터럽트의 지연이 중요한 제품이라면 버전을 확인합니다.
+
 앞의 검사가 어디 있는지 찾아보면 이렇습니다.
 
 | 검사 | FreeRTOS V11.2.0 | Zephyr v3.7.0 |

@@ -37,8 +37,9 @@ stack 하나의 대역폭은 `데이터 선 수 × pin rate ÷ 8`입니다. pin 
 | HBM3E | 2024 | 1,024 | 9.6 Gbps | 1,229 GB/s | 24, 36 GB |
 | HBM4 규격 | 2025 | 2,048 | 8 Gbps | 2,048 GB/s | 최대 64 GB |
 | HBM4 제품 | 2026 | 2,048 | 11.7 Gbps | 2,995 GB/s | 24~36 GB |
+| HBM4E | 2026 | 2,048 | 16 Gbps | 4,096 GB/s | 32 GB |
 
-이 표에는 성격이 다른 두 가지 값이 섞여 있습니다. HBM2, HBM3, HBM4 규격은 표준을 정하는 단체 JEDEC이 발표한 값입니다. 용량의 "최대"는 규격이 허용하는 조합이지 살 수 있는 제품이 아닙니다. HBM, HBM2E, HBM3E, HBM4 제품은 제조사가 발표한 값입니다.
+이 표에는 성격이 다른 두 가지 값이 섞여 있습니다. HBM2, HBM3, HBM4 규격은 표준을 정하는 단체 JEDEC이 발표한 값입니다. 용량의 "최대"는 규격이 허용하는 조합이지 살 수 있는 제품이 아닙니다. HBM, HBM2E, HBM3E, HBM4 제품, HBM4E는 제조사가 발표한 값입니다.
 
 가장 빠른 값만 모은 표도 아닙니다. Samsung은 HBM3E에서 [최대 1,280 GB/s](https://news.samsung.com/global/samsung-develops-industry-first-36gb-hbm3e-12h-dram)(계산하면 10 Gbps), HBM4에서 최대 13 Gbps까지 된다고 발표했습니다.
 
@@ -48,6 +49,7 @@ stack 하나의 대역폭은 `데이터 선 수 × pin rate ÷ 8`입니다. pin 
 - **HBM3:** [JEDEC의 2022년 발표](https://www.jedec.org/news/pressreleases/jedec-publishes-hbm3-update-high-bandwidth-memory-hbm-standard)입니다.
 - **HBM3E:** [SK hynix의 2024년 12-Hi 발표](https://news.skhynix.com/en/sk-hynix-begins-volume-production-of-the-world-first-12-layer-hbm3e/)입니다. 24 Gb(3 GB) die 8장이면 24 GB, 12장이면 36 GB입니다.
 - **HBM4:** 규격은 [JEDEC의 2025년 발표](https://www.storagenewsletter.com/2025/04/17/jedec-and-industry-leaders-collaborate-to-release-jesd270-4-hbm4-standard/), 제품은 [Samsung의 2026년 2월 양산 발표](https://news.samsung.com/global/samsung-ships-industry-first-commercial-hbm4-with-ultimate-performance-for-ai-computing)입니다. [Micron](https://micron.gcs-web.com/node/50236)도 2026년 1분기에 11 Gbps가 넘는 36 GB 제품의 양산 출하를 시작했습니다.
+- **HBM4E:** [SK hynix의 2026년 12월 양산 발표](https://www.prnewswire.com/news-releases/sk-hynix-completes-development-and-begins-mass-production-of-hbm4e-302975041.html)입니다. 32 Gb die 8층에 pin당 16 Gbps가 넘는다고 적었습니다. 선 수는 발표에 없습니다. Samsung이 [같은 16 Gbps로 4.0 TB/s](https://www.techpowerup.com/347431/samsung-unveils-hbm4e-solutions-at-nvidia-gtc-2026)라고 했으므로 거꾸로 계산하면 약 2,000개이고, HBM4와 같은 2,048개로 봤습니다. 아래에서 비교하는 카드에는 아직 쓰이지 않았습니다.
 
 13년 동안 선 수는 한 번 늘었습니다. HBM부터 HBM3E까지 1,024개를 그대로 두고 pin rate만 9.6배로 올렸고, HBM4에서 처음으로 선을 두 배로 늘렸습니다. HBM4 규격의 8 Gbps는 HBM3E 제품보다 오히려 느립니다. 선이 두 배이므로 느리게 돌려도 stack당 대역폭은 1.7배입니다. 제품은 여기서 그치지 않고 pin rate까지 HBM3E 위로 올렸습니다.
 

@@ -30,7 +30,7 @@ topics: ["embedded"]
 - **내 AES-GCM 호출은 정말 엔진으로 갈까요? 간다면 왜 빨라지지 않을까요?**
 - 엔진이 제대로 돌아도 여전히 내가 책임져야 하는 것은 무엇일까요?
 
-실험에는 [Mbed TLS 3.6.4](https://github.com/Mbed-TLS/mbedtls/tree/c765c831e5c2a0971410692f92f7a81d6ec65ec2)를 썼습니다. 앞 장의 [Ch 2](/blog/embedded/embedded-security/chapter02-secure-boot)가 서명 검증에 쓴 것과 같은 계열입니다.
+실험에는 [Mbed TLS 3.6.4](https://github.com/Mbed-TLS/mbedtls/tree/c765c831e5c2a0971410692f92f7a81d6ec65ec2)를 썼습니다. 앞 장의 [Ch 2](/blog/embedded/embedded-security/chapter02-secure-boot)가 서명 검증에 쓴 것과 같은 계열입니다. 3.6 계열은 [2027년 3월에 지원이 끝나므로](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md), 제품에서는 그 전에 4.1로 옮길 계획을 세웁니다.
 
 ## GCM은 두 가지 계산입니다
 

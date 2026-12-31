@@ -39,7 +39,7 @@ QEMU의 `mps2-an385` 보드(Cortex-M3)에 작은 부트 ROM을 올립니다. 이
 
 QEMU에서 이 영역들은 모두 평범한 메모리입니다. 바꿀 수 없다는 성질은 시험하는 사람이 지키는 약속이고, 실제 칩에서는 하드웨어가 지킵니다.
 
-암호 계산은 직접 만들지 않고 [Mbed TLS v3.6.8](https://github.com/Mbed-TLS/mbedtls/tree/82e69999f91126589a28b70dd75b69fbcabe2711)을 씁니다. Apache-2.0과 GPL-2.0-or-later 가운데 골라 쓸 수 있는 라이브러리입니다. 서명은 타원 곡선 P-256을 쓰는 **ECDSA**(Elliptic Curve Digital Signature Algorithm)이고, PC의 OpenSSL로 만듭니다. [글 끝](#전체-코드)의 파일을 한 폴더에 저장하고 다음을 실행합니다. `arm-none-eabi-gcc`가 `PATH`에 있어야 하고, C 라이브러리 newlib가 함께 든 [Arm GNU 툴체인](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)을 씁니다. Homebrew의 `arm-none-eabi-gcc` 패키지처럼 컴파일러만 있으면 `stdint.h`가 없다는 오류로 멈춥니다.
+암호 계산은 직접 만들지 않고 [Mbed TLS v3.6.8](https://github.com/Mbed-TLS/mbedtls/tree/82e69999f91126589a28b70dd75b69fbcabe2711)을 씁니다. Apache-2.0과 GPL-2.0-or-later 가운데 골라 쓸 수 있는 라이브러리입니다. 3.6은 [2027년 3월까지만 지원](https://github.com/Mbed-TLS/mbedtls/blob/development/BRANCHES.md)하고 다음 장기 지원판 4.1은 2029년 3월까지입니다. 새로 시작하는 제품은 4.1을 먼저 검토하되, 4.x는 암호 함수의 API가 달라 이 글의 코드를 그대로 쓸 수 없습니다. 서명은 타원 곡선 P-256을 쓰는 **ECDSA**(Elliptic Curve Digital Signature Algorithm)이고, PC의 OpenSSL로 만듭니다. [글 끝](#전체-코드)의 파일을 한 폴더에 저장하고 다음을 실행합니다. `arm-none-eabi-gcc`가 `PATH`에 있어야 하고, C 라이브러리 newlib가 함께 든 [Arm GNU 툴체인](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)을 씁니다. Homebrew의 `arm-none-eabi-gcc` 패키지처럼 컴파일러만 있으면 `stdint.h`가 없다는 오류로 멈춥니다.
 
 ```bash
 git clone --depth 1 --branch v3.6.8 https://github.com/Mbed-TLS/mbedtls.git mbedtls-3.6.8
