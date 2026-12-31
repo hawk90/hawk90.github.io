@@ -17,14 +17,14 @@
 % offsets are from the SP value stored in the TCB; heights are not to scale
 \newcommand{\bx}[6]{\filldraw[fill=#1fill, draw=#1bord, line width=0.5pt] (#2,#4) rectangle (#3,#5); \node[txt] at ({(#2+#3)/2},{(#4+#5)/2}) {#6};}
 
-\node[head] at (2.1,8.7) {FPU를 쓰지 않은 task};
+\node[head] at (2.1,8.7) {FPU를 쓰지 않은 태스크};
 \bx{abs}{0}{4.2}{2.4}{3.8}{xPSR, PC, LR, R12\\R3--R0}
 \bx{cli}{0}{4.2}{1.0}{2.4}{EXC\_RETURN\\R11--R4}
 \node[adr] at (4.25,3.8) {+68};
 \node[adr] at (4.25,2.4) {+36 (PSP)};
 \node[adr] at (4.25,1.0) {+0};
 
-\node[head] at (9.1,8.7) {FPU를 쓴 task};
+\node[head] at (9.1,8.7) {FPU를 쓴 태스크};
 \bx{abs}{7}{11.2}{5.8}{8.2}{예약 1 word, FPSCR\\S15--S0}
 \bx{abs}{7}{11.2}{4.4}{5.8}{xPSR, PC, LR, R12\\R3--R0}
 \bx{cli}{7}{11.2}{2.4}{4.4}{S31--S16}
@@ -39,7 +39,7 @@
 \draw[decorate, decoration={brace, amplitude=5pt}, draw=edgec] (13.4,8.2) -- (13.4,4.5);
 \node[who] at (13.7,6.35) {예외 진입 때\\하드웨어가 저장};
 \draw[decorate, decoration={brace, amplitude=5pt}, draw=edgec] (13.4,4.3) -- (13.4,1.0);
-\node[who] at (13.7,2.65) {PendSV handler가\\저장};
+\node[who] at (13.7,2.65) {PendSV 핸들러가\\저장};
 \node[txt, text=mutec] at (2.1,0.6) {여기를 TCB에 적음};
 \node[txt, text=mutec] at (9.1,0.6) {여기를 TCB에 적음};
 \end{tikzpicture}

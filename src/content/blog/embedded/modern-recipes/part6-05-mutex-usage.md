@@ -371,4 +371,4 @@ deadlock이 나면 그 태스크는 영원히 기다리고, 기록도 남지 않
 - [PRTOS 3-04: Priority Inversion](/blog/embedded/rtos/practical-internals/part3-04-priority-inversion) — 중간 우선순위 작업이 만드는 대기를 살펴봅니다.
 - [PRTOS 3-05: Priority Inheritance](/blog/embedded/rtos/practical-internals/part3-05-priority-inheritance) — 상속 우선순위를 커널이 관리하는 과정을 따라갑니다.
 - [PRTOS 3-10: Deadlock](/blog/embedded/rtos/practical-internals/part3-10-deadlock) — 여러 잠금을 함께 잡는 교착 조건을 분석합니다.
-- [9-07: Spinlock vs Mutex](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) — 다른 잠금 방식의 대기 비용과 적용 범위를 비교합니다.
+- [9-07: Spinlock vs Mutex](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) — 인터럽트와 데이터를 나눌 때 어떤 잠금을 쓸지 고릅니다.

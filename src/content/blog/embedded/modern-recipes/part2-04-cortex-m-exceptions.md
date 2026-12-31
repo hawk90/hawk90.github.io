@@ -223,7 +223,7 @@ application 쪽에서는 `SystemInit()`을 봅니다. 템플릿은 `USER_VECT_TA
 
 > ⚠️ Priority bit 수가 다른 칩으로 이식
 
-CMSIS `NVIC_SetPriority`는 인자를 `8 - __NVIC_PRIO_BITS`만큼 밀고 하위 8 bit만 남깁니다. 4 bit 칩에서 쓰던 `NVIC_SetPriority(IRQn, 9)`를 `__NVIC_PRIO_BITS`가 3인 장치에서 쓰면 9 << 5 = 0x120 → 0x20이 저장되어 우선순위 1이 됩니다. 낮은 우선순위로 두려던 IRQ가 8단계 중 두 번째로 높은 우선순위가 됩니다. 장치에 구현된 bit 수는 IRQ를 enable하기 전에 priority 바이트에 0xFF를 써서 읽어 보면 알 수 있습니다. 구현하지 않은 bit는 0으로 읽히므로(UG 4.2.7) STM32F407에서는 0xF0이 나와야 합니다. BASEPRI에 shift하지 않은 값을 쓰는 같은 종류의 실수는 [2-03](/blog/embedded/modern-recipes/part2-03-arm-registers)의 함정 절에 있습니다.
+CMSIS `NVIC_SetPriority`는 인자를 `8 - __NVIC_PRIO_BITS`만큼 밀고 하위 8 bit만 남깁니다. 4 bit 칩에서 쓰던 `NVIC_SetPriority(IRQn, 9)`를 `__NVIC_PRIO_BITS`가 3인 장치에서 쓰면 9 << 5 = 0x120 → 0x20이 저장되어 우선순위 1이 됩니다. 낮은 우선순위로 두려던 IRQ가 8단계 중 두 번째로 높은 우선순위가 됩니다. 장치에 구현된 bit 수는 IRQ를 enable하기 전에 priority 바이트에 0xFF를 써서 읽어 보면 알 수 있습니다. 구현하지 않은 bit는 0으로 읽히므로(UG 4.2.7) STM32F407에서는 0xF0이 나와야 합니다. BASEPRI에 shift하지 않은 값을 쓰는 같은 종류의 실수는 [2-03의 함정 절](/blog/embedded/modern-recipes/part2-03-arm-registers#자주-보는-함정)에 있습니다.
 
 ```c
 uint8_t saved = NVIC->IP[EXTI0_IRQn];

@@ -87,7 +87,7 @@ linux-next next-20261221
 
 - **제품의 지원 기간**이 커널의 EOL보다 먼저 끝나야 합니다. 모자라면 제품이 팔리는 중에 LTS를 한 번 더 바꾸는 비용을 계획에 넣습니다.
 - **SoC 공급자의 커널**을 쓴다면 공급자가 그 버전을 내는지 확인합니다. kernel.org의 EOL은 공급자 커널에 적용되지 않습니다. 버전 뒤에 `-ti-r13` 같은 꼬리가 붙은 커널은 공급자가 지원하고, 고침도 공급자가 합쳐야 도착합니다. 두 커널의 선택은 [Ch 8](/blog/embedded/bsp/chapter08-kernel-config#vendor-커널-vs-mainline-커널)에서 다뤘습니다.
-- **빌드 시스템의 LTS**도 따로 끝납니다. Buildroot는 홀수 해의 `.02` 릴리스를 3년, Yocto는 2년마다 나오는 LTS를 4년 지원합니다([Buildroot Ch 20](/blog/embedded/buildroot/chapter20-yocto-migration)).
+- **빌드 시스템의 LTS**도 따로 끝납니다. Buildroot는 홀수 해의 `.02` 릴리스를 3년, Yocto는 2년마다 나오는 LTS를 4년 지원합니다([Ch 16](/blog/embedded/bsp/chapter16-rootfs#어느-쪽을-고를까)).
 
 그래도 6.18로 가는 예행연습은 일찍 해 볼 가치가 있습니다. 옮길 날이 왔을 때 걸릴 일이 무엇인지, 어떤 패치를 미리 업스트림에 보내야 하는지 알려 주기 때문입니다. 이 글도 stable 갱신을 먼저 끝내고 LTS 변경을 이어서 해 봅니다.
 

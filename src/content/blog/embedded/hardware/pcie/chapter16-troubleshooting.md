@@ -48,7 +48,10 @@ root로 실행하고, 마지막에 파일 크기를 봅니다. `path.txt`에 `<a
 
 순서에는 이유가 있습니다. 장치가 응답하지 않으면 드라이버가 붙을 수 없고, 주소가 닫혀 있으면 드라이버가 읽는 값은 모두 의미가 없습니다. 반대로 link가 느린 것은 동작을 막지 않으므로 뒤에 둡니다. 오류 기록은 앞 질문의 원인일 때도 있습니다. 앞에서 걸렸다면 저장해 둔 파일에서 위쪽 port의 기록도 함께 봅니다.
 
-아래 스크립트는 다섯 질문의 답을 한 번에 읽습니다. 읽기만 하고 아무것도 바꾸지 않습니다. 오류는 두 곳을 나란히 보여 줍니다. `recorded`는 장치의 레지스터에 남은 기록이고, `kernel saw`는 커널에 도착해서 센 개수입니다.
+`pcie_first_look.py`는 다섯 질문의 답을 한 번에 읽는 스크립트입니다. 전체 코드는 아래에 접어 두었습니다. 읽기만 하고 아무것도 바꾸지 않습니다. 오류는 두 곳을 나란히 보여 줍니다. `recorded`는 장치의 레지스터에 남은 기록이고, `kernel saw`는 커널에 도착해서 센 개수입니다.
+
+<details>
+<summary>pcie_first_look.py</summary>
 
 ```python title="pcie_first_look.py"
 #!/usr/bin/env python3
@@ -167,6 +170,8 @@ totals = [f"{kind} {t.split()[-1]}" for kind in ("correctable", "nonfatal", "fat
 print("  kernel saw", *(totals or ["nothing: no AER counters for this device"]))
 ```
 
+</details>
+
 ```bash
 sudo python3 pcie_first_look.py 0000:03:00.0
 ```
@@ -175,11 +180,13 @@ sudo python3 pcie_first_look.py 0000:03:00.0
 
 | 줄 | 정상 | 아니면 |
 |---|---|---|
-| `1 present` | ID가 나오고 전원이 `D0` | `NO`면 표 아래의 순서. `ASLEEP`이면 3번이 `on`이어도 레지스터가 모두 `0xffffffff`([Ch 6](/blog/embedded/hardware/pcie/chapter06-power-management#d3hot을-직접-만들어-보기)). `ffffffff`면 등록된 뒤에 사라진 것([Ch 14](/blog/embedded/hardware/pcie/chapter14-linux-operations)) |
+| `1 present` | ID가 나오고 전원이 `D0` | `NO`, `ASLEEP`, `ffffffff`는 표 아래에서 하나씩 설명 |
 | `2 driver` | 기대한 이름 | `NONE`이면 `dmesg`의 `probe ... failed`. `driver_override`에 다른 이름이 있으면 그 드라이버만 붙음([Ch 10](/blog/embedded/hardware/pcie/chapter10-linux-basics)) |
 | `3 access` | 둘 다 `on` | memory가 꺼졌으면 레지스터가 모두 `0xffffffff`로 읽힘. bus master가 꺼졌으면 DMA가 안 됨. `EMPTY`면 장치가 초기화됨([Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)) |
 | `4 link` | 지금 값이 양쪽 한계 중 낮은 쪽과 같음 | [Ch 9의 판정표](/blog/embedded/hardware/pcie/chapter09-physical-layer#증상에서-원인으로-좁히기). 쉬는 동안 속도를 낮추는 장치도 있으니 부하를 주고 다시 봄 |
 | `5 recorded` | `none` | 아래에서 `kernel saw`와 함께 읽음 |
+
+`ASLEEP`이면 3번이 `on`이어도 레지스터가 모두 `0xffffffff`로 읽힙니다. 장치를 깨운 뒤에 다시 봅니다([Ch 6](/blog/embedded/hardware/pcie/chapter06-power-management#d3hot을-직접-만들어-보기)). `ffffffff`는 등록된 뒤에 사라진 장치입니다([Ch 14](/blog/embedded/hardware/pcie/chapter14-linux-operations)).
 
 `NO`가 나온 장치는 위쪽 port에서 찾습니다. 장치가 꽂힌 port를 `lspci -vv -s <port>`로 봅니다.
 
@@ -187,11 +194,11 @@ sudo python3 pcie_first_look.py 0000:03:00.0
 - `DLActive+`면 `Bus: primary=.., secondary=.., subordinate=..` 줄을 봅니다. `secondary`가 0이면 port가 아래쪽 bus의 번호를 받지 못했습니다. config 요청이 아래로 내려가지 않아 장치가 있어도 보이지 않습니다. 펌웨어나 커널이 번호를 나눠 주다 실패한 것이므로 `dmesg`에서 그 port의 줄을 찾습니다([Ch 3](/blog/embedded/hardware/pcie/chapter03-config-space#configuration-access--type-0-vs-type-1)).
 - 번호도 있으면 장치가 아직 준비되지 않았을 수 있습니다. port의 상태를 저장한 뒤 `echo 1 > /sys/bus/pci/rescan`으로 다시 찾습니다.
 
-드라이버가 없는 장치라면 3번이 `OFF`인 것이 정상입니다. 그 비트를 켜는 것이 드라이버이기 때문입니다. 그래서 2번부터 고칩니다.
+드라이버가 없는 장치라면 3번에 `OFF`가 있어도 정상입니다. 그 비트를 켜는 것이 드라이버이기 때문입니다. VM에서 e1000e 드라이버를 떼어 보니 memory는 `on`으로 남고 bus master만 `OFF`가 됐습니다. 그래서 2번부터 고칩니다.
 
 ## 사례: 오류는 있는데 로그가 없습니다
 
-처음의 카드에 스크립트를 대 봅니다. 시리즈 VM의 igb(`03:00.0`)에 QEMU monitor로 Malformed TLP라는 치명적 오류를 넣었을 때의 레지스터 값입니다([Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)). 아래 출력은 그 값을 옮겨 담은 시험용 디렉터리에서 스크립트를 실행한 것입니다. **이 스크립트는 시험용 디렉터리에서만 실행했고, VM의 카드나 실제 장치에서는 아직 돌리지 않았습니다.** 디렉터리를 만드는 코드는 [글 끝](#스크립트를-시험하는-디렉터리)에 있습니다.
+처음의 카드에 스크립트를 대 봅니다. 시리즈 VM의 igb(`03:00.0`)에 QEMU monitor로 오류를 넣고 root로 실행한 출력입니다. 마지막에 넣은 것은 Malformed TLP라는 치명적 오류입니다([Ch 7](/blog/embedded/hardware/pcie/chapter07-error-handling)). VM이 없어도 같은 출력을 만들어 볼 수 있게 시험용 디렉터리를 만드는 코드를 [글 끝](#스크립트를-시험하는-디렉터리)에 두었습니다.
 
 ```text
 1 present    8086:10c9, power state D0
@@ -214,7 +221,7 @@ sudo python3 pcie_first_look.py 0000:03:00.0
 
 ### 남은 기록은 언제 생긴 것인지 말해 주지 않습니다
 
-바로 카드를 의심하기 전에 확인할 것이 있습니다. 이때 넣은 오류는 `MalfTLP` 하나인데 `CmpltAbrt`도 켜져 있습니다. 오류 비트는 누가 지울 때까지 남으므로, 이것은 그 전에 생긴 기록입니다. 지금의 실패와 관계있는지 알려면 지우고 다시 일으켜야 합니다. 켜진 비트에 1을 쓰면 지워집니다.
+바로 카드를 의심하기 전에 확인할 것이 있습니다. 오류 비트는 누가 지울 때까지 남습니다. 위의 `CmpltAbrt`는 `MalfTLP`보다 먼저 따로 넣은 오류인데, 출력만 봐서는 언제 생겼는지 알 수 없습니다. 지금의 실패와 관계있는지 알려면 지우고 다시 일으켜야 합니다. 켜진 비트에 1을 쓰면 지워집니다.
 
 > ⚠️ 앞 절의 증거를 저장한 뒤에 지웁니다. 되돌릴 수 없습니다.
 
@@ -251,7 +258,9 @@ setpci -s 03:00.0 ECAP_AER+4.l               # must be 00000000 now
 | `vfio-pci`가 붙음 | IOMMU 연결은 따로 실패할 수 있음. `VFIO_SET_IOMMU`가 `Operation not permitted` | `dmesg`의 `No interrupt remapping support` |
 | 가상 머신에 줄 장치가 하나 | 같은 IOMMU group에 다른 장치가 있음. 위 port에 ACS가 없을 때 생김 | `/sys/kernel/iommu_groups/<N>/devices`([Ch 11](/blog/embedded/hardware/pcie/chapter11-linux-dma)) |
 
-VFIO의 거절은 고장이 아니라 보호입니다. 장치는 메모리에 값을 써서 인터럽트를 냅니다. 하드웨어가 이 쓰기를 장치별로 걸러 주지 못하면, 가상 머신에 넘긴 장치가 다른 장치의 인터럽트를 흉내 낼 수 있습니다. 그래서 커널이 막습니다. `allow_unsafe_interrupts`로 푸는 것은 이 위험을 받아들이겠다는 뜻이므로 시험용 장비에서만 씁니다. reset 범위도 함께 봅니다. `reset_method`에 `bus`밖에 없는 장치는 그 bus에 혼자 있을 때만 VFIO가 열면서 reset합니다. 이웃이 있으면 커널이 이 reset을 거절하고 장치는 앞 상태 그대로 열립니다([Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)).
+VFIO의 거절은 고장이 아니라 보호입니다. 장치는 메모리에 값을 써서 인터럽트를 냅니다. 하드웨어가 이 쓰기를 장치별로 걸러 주지 못하면, 가상 머신에 넘긴 장치가 다른 장치의 인터럽트를 흉내 낼 수 있습니다. 그래서 커널이 막습니다. `allow_unsafe_interrupts`로 푸는 것은 이 위험을 받아들이겠다는 뜻이므로 시험용 장비에서만 씁니다.
+
+reset 범위도 함께 봅니다. `reset_method`에 `bus`밖에 없는 장치는 그 bus에 혼자 있을 때만 VFIO가 열면서 reset합니다. 이웃이 있으면 커널이 이 reset을 거절하고 장치는 앞 상태 그대로 열립니다([Ch 12](/blog/embedded/hardware/pcie/chapter12-virtualization-1)).
 
 ## 고장처럼 보이지만 정상인 것
 
@@ -379,7 +388,7 @@ rm -r case-quiet case-gone case-reset case-asleep case-slow
 4 link       2.5 GT/s x1, device and port allow 8 GT/s x4 <- LOOK
 ```
 
-이 스크립트가 보지 않는 것도 있습니다. 위로 올라가는 길에 switch가 여럿이면 link는 바로 위 port하고만 비교합니다. BAR는 memory BAR만 보고 I/O BAR는 건너뜁니다. 커널이 자리를 주지 못한 BAR도 표시하지 않으므로 `dmesg`의 `can't assign`은 따로 찾습니다([Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)). SR-IOV의 VF는 레지스터가 비어 있는 것이 정상이라 PF에서 실행하라고 하고 끝냅니다. 실제 장치에서 돌려 본 적이 없으므로, 처음 쓸 때는 정상인 장치에 먼저 대 보고 `lspci -vv`와 맞는지 비교합니다.
+이 스크립트가 보지 않는 것도 있습니다. 위로 올라가는 길에 switch가 여럿이면 link는 바로 위 port하고만 비교합니다. BAR는 memory BAR만 보고 I/O BAR는 건너뜁니다. 커널이 자리를 주지 못한 BAR도 표시하지 않으므로 `dmesg`의 `can't assign`은 따로 찾습니다([Ch 4](/blog/embedded/hardware/pcie/chapter04-bar-mmio)). SR-IOV의 VF는 레지스터가 비어 있는 것이 정상이라 PF에서 실행하라고 하고 끝냅니다. VM의 igb, e1000e, NVMe에서는 돌려 봤지만 실제 하드웨어에서는 돌려 본 적이 없으므로, 처음 쓸 때는 정상인 장치에 먼저 대 보고 `lspci -vv`와 맞는지 비교합니다.
 
 ## 정리
 

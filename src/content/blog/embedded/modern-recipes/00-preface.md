@@ -183,7 +183,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 4-11 | [저전력 모드](/blog/embedded/modern-recipes/part4-11-low-power-modes) | Sleep/Stop/Standby·wake-up |
 | 4-12 | [워치독 (IWDG/WWDG)](/blog/embedded/modern-recipes/part4-12-watchdog) | refresh 전략·debug freeze |
 | 4-13 | [Flash 프로그래밍](/blog/embedded/modern-recipes/part4-13-flash-programming) | erase/write·dual bank·EEPROM emul |
-| 4-14 | [DDR 초기화 실패](/blog/embedded/modern-recipes/part4-14-ddr-init-failure) | timing·calibration·walking bit |
+| 4-14 | [DDR 초기화 실패](/blog/embedded/modern-recipes/part4-14-ddr-init-failure) | 증상별 순서·메모리 시험·캐시 |
 
 ### Part 5: 주변장치 제어 (14편)
 
@@ -277,7 +277,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 | 9-04 | [Hazard Pointer](/blog/embedded/modern-recipes/part9-04-hazard-pointer) | 메모리 회수·ABA 회피 |
 | 9-05 | [Compare-And-Swap 패턴](/blog/embedded/modern-recipes/part9-05-cas-patterns) | strong vs weak·exponential backoff |
 | 9-06 | [Atomic operation 비용](/blog/embedded/modern-recipes/part9-06-atomic-cost) | 공유 카운터의 비용·나눌지 정하는 계산 |
-| 9-07 | [Spinlock vs Mutex 결정](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) | 인터럽트와 공유하는 잠금·PREEMPT_RT·MCS lock |
+| 9-07 | [Spinlock vs Mutex 결정](/blog/embedded/modern-recipes/part9-07-spinlock-vs-mutex) | 인터럽트와 공유하는 잠금·커널 경고·PREEMPT_RT |
 | 9-08 | [ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem) | tagged pointer·hazard pointer |
 | 9-09 | [False sharing 해결](/blog/embedded/modern-recipes/part9-09-false-sharing) | alignas·padding·per-CPU |
 | 9-10 | [MPMC 큐](/blog/embedded/modern-recipes/part9-10-mpmc-queue) | mutex 큐와 Vyukov 큐 고르기·칸마다 두는 순번·멈춘 생산자 |
@@ -290,7 +290,7 @@ CMSIS(Cortex Microcontroller Software Interface Standard) 헤더의 레지스터
 |---|---|---|
 | 10-01 | [디버깅 마인드셋](/blog/embedded/modern-recipes/part10-01-debug-mindset) | 가설·실패율·git bisect·수정 확인 |
 | 10-02 | [JTAG·SWD 안 붙을 때](/blog/embedded/modern-recipes/part10-02-jtag-swd) | 핀·VTref·속도·리셋·보호 설정 |
-| 10-03 | [GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) | OpenOCD·pyOCD·script |
+| 10-03 | [GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) | OpenOCD·watchpoint·SWO |
 | 10-04 | [하드폴트 분석](/blog/embedded/modern-recipes/part10-04-hardfault-analysis) | xPSR·stacked PC·CFSR·HFSR |
 | 10-05 | [UART 안 찍힐 때](/blog/embedded/modern-recipes/part10-05-uart-not-printing) | 변환기 루프백·레지스터·핀 토글·printf |
 | 10-06 | [부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure) | 멈춘 pc·Default_Handler·크리스털·빈 플래시 |

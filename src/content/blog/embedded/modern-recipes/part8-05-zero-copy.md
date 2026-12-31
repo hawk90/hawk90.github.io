@@ -86,7 +86,14 @@ gcc -std=gnu11 -Wall reuse.c -o reuse
 ./reuse sendfile
 ```
 
-`copy`에서는 `write()`가 A를 소켓으로 복사했으므로 받는 쪽은 A를 얻습니다. `sendfile`에서 B가 나오면 소켓이 파일의 페이지를 공유한 것입니다. Linux 6.12의 유닉스 소켓은 `sendfile()`이 넘긴 페이지를 복사하지 않고 송신 데이터에 연결합니다. 소스대로라면 B가 나옵니다. 직접 실행한 결과는 아니므로 출력은 싣지 않았습니다. A가 나왔다고 해서 덮어써도 안전하다는 뜻은 아닙니다. 커널이나 파일 시스템이 그때 복사했을 뿐이고, 매뉴얼이 요구하는 조건은 그대로입니다.
+```text
+read+write: receiver got A
+sendfile: receiver got B
+```
+
+QEMU의 arm64 Linux 6.12.123에서 실행한 출력입니다. ext4와 tmpfs에서 결과가 같았습니다.
+
+`copy`에서는 `write()`가 A를 소켓으로 복사했으므로 받는 쪽은 A를 얻습니다. `sendfile`에서는 덮어쓴 B가 나왔습니다. Linux 6.12의 유닉스 소켓은 `sendfile()`이 넘긴 페이지를 복사하지 않고 송신 데이터에 연결하기 때문입니다. `sendfile()`은 이미 성공을 돌려준 뒤이므로 보내는 쪽에는 오류가 남지 않습니다. 다른 커널이나 파일 시스템에서 A가 나왔다고 해서 덮어써도 안전하다는 뜻은 아닙니다. 커널이나 파일 시스템이 그때 복사했을 뿐이고, 매뉴얼이 요구하는 조건은 그대로입니다.
 
 ## 어떻게 고치나
 
@@ -278,6 +285,15 @@ static inline void zc_on_cqe(const struct io_uring_cqe *cqe)
 #endif
 ```
 
+TCP 소켓으로 64 KB를 보내 두 CQE를 차례로 받아 봤습니다(liburing 2.9, 같은 VM). 위 헤더로 만든 시험 프로그램의 출력이고, 줄 끝의 `result` 값은 뺐습니다.
+
+```text
+cqe 1 flags 0x2 res 65536 -> sent 1 busy 1
+cqe 2 flags 0x8 res 0 -> sent 1 busy 0
+```
+
+`0x2`가 `IORING_CQE_F_MORE`, `0x8`이 `IORING_CQE_F_NOTIF`입니다. 첫 CQE에서 보낸 바이트 수는 나왔지만 `busy`는 아직 1입니다. 유닉스 소켓으로 바꾸면 첫 CQE의 `res`가 -95(`-EOPNOTSUPP`)인데도 `0x2`가 켜져 있고, 두 번째 CQE가 왔습니다.
+
 `zc_prepare()`는 큐에 적기만 하므로 이어서 `io_uring_submit()`을 불러야 전송이 시작됩니다. `sent`가 참이어도 `busy`가 참이면 버퍼를 건드리지 않습니다. 반대로 `busy`가 거짓이 됐다고 상대가 받았다는 뜻도 아닙니다. 통지는 버퍼의 수명만 알려 줍니다.
 
 `result`는 요청한 길이보다 작을 수 있습니다. `MSG_WAITALL`을 넣으면 커널이 나머지를 이어서 보내려고 하지만, 도중에 연결이 끊기면 여전히 짧습니다. 나머지를 새 요청으로 보낼 때는 **`zc_request`도 새로 씁니다.** 첫 요청의 해제 통지는 두 번째 요청을 낸 뒤에 올 수 있습니다. 상태를 함께 쓰면 그 늦은 통지가 두 번째 요청의 `busy`까지 거짓으로 만듭니다. 버퍼 전체는 그 버퍼를 쓴 모든 요청의 `busy`가 거짓일 때 다시 씁니다.
@@ -305,7 +321,7 @@ static inline void zc_on_cqe(const struct io_uring_cqe *cqe)
 
 ### 드라이버에서 받는 쪽의 정리 순서
 
-인코더 드라이버를 직접 쓴다면 디스크립터를 받아 장치가 읽을 주소로 바꿔야 합니다. 세 단계를 거치고, 중간에 실패하면 한 일만 거꾸로 되돌립니다. 버퍼의 참조를 얻고, 이 장치를 버퍼에 붙이고, 장치용 주소를 만드는 순서입니다. 방향의 뜻은 [8-04](/blog/embedded/modern-recipes/part8-04-dma-allocator)와 같습니다. 인코더는 메모리를 읽으므로 `DMA_TO_DEVICE`입니다.
+인코더 드라이버를 직접 쓴다면 디스크립터를 받아 장치가 읽을 주소로 바꿔야 합니다. 세 단계를 거치고, 중간에 실패하면 한 일만 거꾸로 되돌립니다. `dma_buf_get()`으로 버퍼의 참조를 얻고, `dma_buf_attach()`로 이 장치를 버퍼에 붙이고, `dma_buf_map_attachment_unlocked()`로 장치용 주소 목록(`sg_table`)을 만드는 순서입니다. 방향의 뜻은 [8-04](/blog/embedded/modern-recipes/part8-04-dma-allocator)와 같습니다. 인코더는 메모리를 읽으므로 `DMA_TO_DEVICE`입니다.
 
 ```c title="frame-import.h"
 #ifndef FRAME_IMPORT_H
@@ -352,6 +368,8 @@ static inline void frame_import_end(struct frame_import *frame)
 }
 #endif
 ```
+
+이 헤더는 6.12.123 커널의 모듈로 빌드되는 것까지만 확인했습니다. 실제 장치와 버퍼로 부르지는 않았습니다.
 
 `frame_import_begin()`에 넘기는 구조체는 0으로 초기화해 둡니다. 이름이 `_unlocked`로 끝나는 함수는 버퍼의 lock을 안에서 잡았다 놓으므로, 그 lock을 이미 잡은 코드에서 부르지 않습니다. Linux 6.12에서 DMA-BUF 함수들은 `DMA_BUF` 이름 공간(namespace)으로 내보내집니다. 모듈로 빌드한다면 소스에 `MODULE_IMPORT_NS(DMA_BUF);`를 적습니다.
 

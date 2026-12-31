@@ -70,11 +70,21 @@ done
 sh heatlog.sh 200 taskset -c 4 ./my_benchmark | tee heat.log
 ```
 
-가짜 `perf`와 센서 파일로 계산과 출력 형식만 확인했고, 보드에서 실행하지는 않았습니다. `perf`의 `cycles`가 한 줄인 경우와 코어 종류마다 나뉘는 경우를 모두 시험했습니다.
+출력은 이런 모양입니다.
+
+```text
+run  wall_ms   cpu_ms  Mcycles   GHz  max_C  cooling
+  1     2000     2000     6000  3.00   66.0  none
+  2     2000     2000     6000  3.00   71.0  none
+  3     2500     2500     6000  2.40   86.0  cpufreq-cpu4=2
+  4     2500     2500     6000  2.40   86.0  cpufreq-cpu4=2
+```
+
+보드에서 잰 값이 아닙니다. 미리 정한 숫자를 내놓는 가짜 `perf`와 센서 파일로 계산과 출력 형식만 확인했습니다. `perf`의 `cycles`가 한 줄인 경우와 코어 종류마다 나뉘는 경우를 모두 시험했습니다.
 
 ### 클록이 낮아졌는지 가려냅니다
 
-`GHz` 열은 cycle을 CPU 시간으로 나눈 값, 곧 **일하는 동안의 평균 클록**입니다. 첫 줄이 6,000 M cycle에 2.0초라면 3.0 GHz이고, 뒤의 줄이 같은 6,000 M cycle에 2.5초라면 2.4 GHz입니다(예로 든 값). 할 일의 양은 그대로인데 1초에 뛰는 횟수가 줄었습니다.
+`GHz` 열은 cycle을 CPU 시간으로 나눈 값, 곧 **일하는 동안의 평균 클록**입니다. 위의 출력에서 첫 줄은 6,000 M cycle에 2.0초라서 3.0 GHz이고, 셋째 줄은 같은 6,000 M cycle에 2.5초라서 2.4 GHz입니다. 할 일의 양은 그대로인데 1초에 뛰는 횟수가 줄었습니다.
 
 다른 원인은 다른 열을 움직입니다.
 
@@ -101,7 +111,9 @@ sh heatlog.sh 200 taskset -c 4 ./my_benchmark | tee heat.log
 cd /sys/kernel/tracing
 echo 1 > events/thermal/thermal_zone_trip/enable   # printed on every check while at or above a trip
 echo 1 > events/thermal/cdev_update/enable         # a cooling device got a new state
-cat trace_pipe
+cat trace_pipe                                     # stop with Ctrl-C
+echo 0 > events/thermal/thermal_zone_trip/enable
+echo 0 > events/thermal/cdev_update/enable
 ```
 
 `CONFIG_THERMAL_STATISTICS`를 켠 커널이라면 `cooling_deviceN/stats/time_in_state_ms`에 단계별로 머문 시간도 쌓입니다.
@@ -196,7 +208,9 @@ bool read_temp_c(int32_t *temp_c)
 }
 ```
 
-채널의 샘플링 시간은 데이터시트에 적힌 온도 센서의 최솟값보다 길게 잡습니다(RM0090 13.10절). 짧으면 값이 틀리는데 오류는 나지 않습니다. 첫 인자 3300은 실제 기준 전압(mV)으로 바꿉니다. 보정값 자체에도 ±5 °C의 오차가 있습니다. RM0090도 이 센서가 절대 온도보다 온도의 **변화**를 보는 데 알맞다고 적습니다. 105 °C에서 반드시 꺼야 한다면 외부 센서를 붙입니다. HAL 드라이버 v1.8.3에서 이 매크로는 F429, F439, F479에는 정의되지 않습니다. 110 °C 보정값이 없는 칩이라 데이터시트의 대푯값으로 계산하는 다른 매크로(`__LL_ADC_CALC_TEMPERATURE_TYP_PARAMS`)를 씁니다.
+채널의 샘플링 시간은 데이터시트에 적힌 온도 센서의 최솟값보다 길게 잡습니다(RM0090 13.10절). 짧으면 값이 틀리는데 오류는 나지 않습니다. 첫 인자 3300은 실제 기준 전압(mV)으로 바꿉니다.
+
+보정값 자체에도 ±5 °C의 오차가 있습니다. RM0090도 이 센서가 절대 온도보다 온도의 **변화**를 보는 데 알맞다고 적습니다. 105 °C에서 반드시 꺼야 한다면 외부 센서를 붙입니다. HAL 드라이버 v1.8.3에서 이 매크로는 F429, F439, F479에는 정의되지 않습니다. 110 °C 보정값이 없는 칩이라 데이터시트의 대푯값으로 계산하는 다른 매크로(`__LL_ADC_CALC_TEMPERATURE_TYP_PARAMS`)를 씁니다.
 
 ### 클록을 낮추면 통신 속도도 바뀝니다
 
@@ -252,7 +266,18 @@ FreeRTOS는 스케줄러를 시작할 때 SysTick의 재시작 값을 [한 번�
 
 1 ms마다 끝나야 하는 태스크가 최고 클록에서 0.6 ms 걸린다고 합시다. 메모리를 거의 기다리지 않는 코드라면 클록이 절반일 때 1.2 ms가 걸려 마감을 넘깁니다. 서늘한 책상에서는 며칠을 돌려도 드러나지 않습니다.
 
-그래서 최악 실행 시간은 **온도 제한이 낮출 수 있는 가장 낮은 클록**에서 잽니다. Linux라면 `/sys/devices/system/cpu/cpuN/cpufreq/scaling_available_frequencies`에서 가장 낮은 값을 찾습니다. CPU의 냉각 장치는 주파수 표를 한 칸씩 내려가므로 마지막 단계가 그 값입니다. 이 파일이 없는 드라이버라면 `cpuinfo_min_freq`를 봅니다. `scaling_max_freq`에 그 값을 적어 두고 잽니다. 그 클록에서 마감을 못 지키면 일을 줄이거나 방열을 키웁니다.
+그래서 최악 실행 시간은 **온도 제한이 낮출 수 있는 가장 낮은 클록**에서 잽니다. Linux라면 `/sys/devices/system/cpu/cpuN/cpufreq/scaling_available_frequencies`에서 가장 낮은 값을 찾습니다. CPU의 냉각 장치는 주파수 표를 한 칸씩 내려가므로 마지막 단계가 그 값입니다. 이 파일이 없는 드라이버라면 `cpuinfo_min_freq`를 봅니다. `scaling_max_freq`를 그 값으로 낮춰 재고, 끝나면 되돌립니다.
+
+```bash
+# as root
+P=/sys/devices/system/cpu/cpu4/cpufreq
+old=$(cat $P/scaling_max_freq)
+cat $P/cpuinfo_min_freq > $P/scaling_max_freq    # or the lowest value from the list
+taskset -c 4 ./my_benchmark
+echo "$old" > $P/scaling_max_freq                # restore
+```
+
+이 명령은 보드에서 실행해 보지 않았습니다. 재는 동안 `scaling_cur_freq`를 읽어 정말 낮아졌는지 확인합니다. 그 클록에서 마감을 못 지키면 일을 줄이거나 방열을 키웁니다.
 
 > ⚠️ 중요한 코어를 냉각 장치에서 빼면 클록은 지켜도 보호 장치가 하나 사라집니다.
 

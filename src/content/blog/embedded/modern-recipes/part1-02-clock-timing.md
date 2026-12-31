@@ -561,7 +561,7 @@ NMI 핸들러에서는 먼저 `RCC->CIR`의 `CSSC`에 1을 써서 대기 비트�
 ## 관련 항목
 
 - [1-04: UART 하드웨어 동작](/blog/embedded/modern-recipes/part1-04-uart-hardware) — 수신기가 비트를 읽는 자리와 오차 한도의 계산
-- [4-04: 클럭 설정](/blog/embedded/modern-recipes/part4-04-clock-setup) — PLL 값을 고르는 식, 버스별 최대 주파수, MCO 설정
+- [4-04: 클록 설정](/blog/embedded/modern-recipes/part4-04-clock-setup) — PLL 값을 고르는 식, 버스별 최대 주파수, MCO 설정
 - [PE 3-08: 주변장치 클록](/blog/embedded/performance-engineering/part3-08-peripheral-clock) — 버스 클록과 따로 고르는 USART·SPI의 클록 소스
 - [10-06: 부팅 안 될 때](/blog/embedded/modern-recipes/part10-06-boot-failure) — 크리스털이 준비되지 않아 멈춘 펌웨어를 찾는 방법
 - [4-06: SysTick 타이머](/blog/embedded/modern-recipes/part4-06-systick-timer) — 같은 고장이 tick 간격에 나타나는 모습과, 클록을 인자로 넘기는 방법

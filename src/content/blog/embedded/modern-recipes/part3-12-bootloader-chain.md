@@ -18,7 +18,7 @@ topics: ["embedded"]
 
 NXP i.MX8M Mini EVK(이하 i.MX8MM)를 SD 카드로 부팅하려고 합니다. U-Boot 문서대로 카드에 `flash.bin`을 썼고 보드가 켜졌습니다. 그다음 kernel을 넣으려고 같은 카드에 파티션을 만들고 포맷했더니 더는 부팅하지 않습니다. `flash.bin`이 있는 자리는 건드린 적이 없고 파티션 도구도 문제가 없다고 합니다.
 
-무엇이 깨졌는지 알려면 단계마다 카드의 어디를 읽는지 알아야 합니다. 이 글은 이 카드를 따라가며 위치를 계산하고, 덮인 부분을 찾아냅니다. 뒤에서는 같은 순서 위에 놓이는 FIT 서명, secure boot, A/B 업데이트가 각각 무엇을 막아 주는지 봅니다. 소스는 U-Boot v2024.04이고, 1 KB는 1,024 byte입니다.
+무엇이 깨졌는지 알려면 단계마다 카드의 어디를 읽는지 알아야 합니다. 이 글은 이 카드를 따라가며 위치를 계산하고, 덮인 부분을 찾아냅니다. 뒤에서는 같은 순서 위에 놓이는 FIT 서명, secure boot, A/B 업데이트가 각각 무엇을 막아 주는지 봅니다. 소스는 U-Boot v2024.04입니다. 같은 보드를 다루는 [7-01](/blog/embedded/modern-recipes/part7-01-linux-boot-flow)과 [7-02](/blog/embedded/modern-recipes/part7-02-uboot-usage)는 v2025.04라 줄 번호가 다릅니다. 1 KB는 1,024 byte입니다.
 
 ## 각 단계는 다음 단계를 어디서 읽나
 
@@ -93,7 +93,14 @@ flash.bin 끝 = 33 x 1,024 + 1,085,600 = 1,119,392 byte
 
 `flash.bin`은 1 MB를 70,816 byte 넘어갑니다. 그런데 파티션 도구는 시작 위치를 정해 주지 않으면 보통 1 MB, 곧 섹터 2048에서 첫 파티션을 시작합니다. util-linux v2.40의 fdisk도 기본값이 1 MB입니다(`libfdisk/src/alignment.c`).
 
-카드 대신 64 MB 파일로 같은 순서를 실행해 봤습니다. `flash.bin`은 크기와 `u-boot.itb`의 처음 4 byte만 위 빌드와 같게 만들고 나머지는 임의의 값으로 채운 파일입니다. `sgdisk`의 `1:0:+32M`에서 0은 시작 위치를 도구에 맡긴다는 뜻입니다.
+카드 대신 64 MB 파일로 같은 순서를 실행해 봤습니다. `flash.bin`은 크기와 `u-boot.itb`의 처음 4 byte만 위 빌드와 같게 만들고 나머지는 임의의 값으로 채운 파일입니다. 보드용 빌드가 없어도 다음 두 줄로 만들 수 있습니다.
+
+```bash
+head -c 1085600 /dev/urandom > flash.bin
+printf '\320\015\376\355' | dd of=flash.bin bs=1 seek=$((0x57C00)) conv=notrunc
+```
+
+네 숫자는 `d0 0d fe ed`를 8진수로 적은 것입니다. 이제 이 파일을 카드에 쓰고 파티션을 만듭니다. `sgdisk`의 `1:0:+32M`에서 0은 시작 위치를 도구에 맡긴다는 뜻입니다.
 
 ```bash
 truncate -s 64M sd.img
@@ -128,7 +135,7 @@ dd if=sd.img bs=1024 skip=33 2>/dev/null | cmp -n "$(wc -c < flash.bin)" - flash
 stdin flash.bin differ: char 1014785, line 4088
 ```
 
-`cmp`는 1부터 세므로 앞의 1,014,784 byte는 같습니다. 여기에 33 KB를 더하면 정확히 1 MB입니다. `mkfs`가 `u-boot.itb`의 뒷부분을 덮었습니다.
+임의의 값으로 채웠으므로 `d00dfeed` 뒤의 값과 `line` 번호는 실행할 때마다 다르지만, `char` 번호는 같습니다. `cmp`는 1부터 세므로 앞의 1,014,784 byte는 같습니다. 여기에 33 KB를 더하면 정확히 1 MB입니다. `mkfs`가 `u-boot.itb`의 뒷부분을 덮었습니다.
 
 이 카드로 켜면 BootROM과 SPL은 자기 자리를 그대로 읽으므로 SPL 배너까지는 나옵니다. SPL이 손상을 알려 주리라고 기대할 수는 없습니다. SPL은 `CONFIG_SPL_FIT_SIGNATURE`가 켜졌을 때만 이미지의 hash를 확인하는데(`common/spl/spl_fit.c`), 이 보드의 defconfig에는 이 설정이 없습니다. 그래서 깨진 내용을 올리고 그대로 넘어갑니다.
 
@@ -317,7 +324,11 @@ Saving Environment to Flash... Un-Protected 2 sectors
 booting slot B
 ```
 
-`saveenv`를 실행한 부팅이 첫 번째였으므로 A는 두 번 더 시도했고, 네 번째에 B로 넘어갔습니다. 반대로 정상 부팅한 뒤에도 `bootcount`를 0으로 돌리지 않으면 멀쩡한 새 버전이 버려집니다. 이 처리를 업데이트 도구 RAUC에 맡기는 방법은 [Bootloader 17장](/blog/embedded/bootloader/chapter17-ab-update)에 있습니다.
+`saveenv`를 실행한 부팅이 첫 번째였으므로 A는 두 번 더 시도했고, 네 번째에 B로 넘어갔습니다. U-Boot는 켜질 때 센 횟수를 `bootcount` 변수에 넣어 두므로, `saveenv`가 이 1까지 함께 저장한 것입니다(`include/bootcount.h`의 `bootcount_inc()`).
+
+새 버전에 `bootlimit`만큼의 기회를 모두 주려면 `saveenv` 앞에 `setenv bootcount 0`을 넣습니다. 그러면 다음 부팅부터 1, 2, 3으로 세므로 A를 세 번 시도한 뒤 네 번째 부팅에서 넘어갑니다. 이 순서는 소스에서 읽은 것이고, 위 로그는 이 줄 없이 실행한 결과입니다. 실제 업데이트 스크립트에는 이 줄을 넣습니다.
+
+반대로 정상 부팅한 뒤에도 `bootcount`를 0으로 돌리지 않으면 멀쩡한 새 버전이 버려집니다. 이 처리를 업데이트 도구 RAUC에 맡기는 방법은 [Bootloader 17장](/blog/embedded/bootloader/chapter17-ab-update)에 있습니다.
 
 ## 다른 칩으로 옮길 때
 

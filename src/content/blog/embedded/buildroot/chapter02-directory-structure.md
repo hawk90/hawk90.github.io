@@ -14,11 +14,13 @@ topics: ["embedded"]
 
 > **Buildroot의 디렉터리는 사람이 고치는 곳, 받아 두는 곳, 빌드가 만드는 곳으로 나뉩니다.** 빌드가 만드는 `output/`을 고치면 그 변경은 언젠가 사라집니다.
 
+## 어떤 문제를 푸는가
+
 보드에 로그인할 때마다 쓸 `alias` 하나를 `output/target/etc/profile`에 더했습니다. `make`를 다시 실행하고 부팅하니 잘 됩니다. 그런데 며칠 뒤 `make clean all`을 했더니 `alias`가 없어졌고, 같은 저장소를 받은 동료의 이미지에는 처음부터 없었습니다.
 
 **처음에는 되던 변경이 왜 사라졌을까요? 그리고 어디를 고쳤어야 할까요?** 이 질문에 답하면 Buildroot의 디렉터리 구조가 거의 다 보입니다. 이어서 같은 기준으로, 디스크가 찼을 때 무엇을 지워도 되는지도 정합니다.
 
-목록과 개수는 **Buildroot 2026.02.3** 소스에서, `output/`과 `dl/`의 크기는 [Ch 1](/blog/embedded/buildroot/chapter01-problem)에서 `qemu_aarch64_virt_defconfig`를 빌드한 결과에서 가져왔습니다.
+목록과 개수는 **Buildroot 2026.02.3**(지원 종료) 소스에서, `output/`과 `dl/`의 크기는 [Ch 1](/blog/embedded/buildroot/chapter01-problem)에서 `qemu_aarch64_virt_defconfig`를 빌드한 결과에서 가져왔습니다.
 
 ## 세 종류로 나누기
 
@@ -86,7 +88,7 @@ BR2_ROOTFS_POST_SCRIPT_ARGS="-c board/beagleboard/beaglebone/genimage.cfg"
 
 ### 처음 문제의 답: overlay에 둡니다
 
-사라진 `alias`도 `board/`에 두면 됩니다. overlay 폴더를 만들고, 그 안에 이미지와 같은 경로로 파일을 둡니다.
+사라진 `alias`도 `board/`에 두면 됩니다. overlay 폴더를 만들고, 그 안에 이미지와 같은 경로로 파일을 둡니다. 여기서는 알아보기 쉽게 Buildroot 트리 안에 만듭니다. 제품이라면 뒤에 나오는 `BR2_EXTERNAL`로 트리 밖에 둡니다.
 
 ```bash
 mkdir -p board/acme/rootfs-overlay/etc/profile.d
@@ -98,6 +100,8 @@ defconfig에는 이 폴더를 가리키는 줄을 적습니다. 두 가지를 �
 ```text
 BR2_ROOTFS_OVERLAY="board/acme/rootfs-overlay"
 ```
+
+defconfig를 고친 것만으로는 바뀌지 않습니다. `.config`가 이미 있으면 `make`는 defconfig를 다시 읽지 않기 때문입니다. `make <이름>_defconfig`로 다시 적용한 뒤 `make`를 실행합니다. 이때 `.config`를 새로 쓰므로, menuconfig에서 바꾼 것이 있으면 먼저 defconfig에 저장합니다([Ch 3](/blog/embedded/buildroot/chapter03-kconfig)).
 
 그러면 빌드할 때마다 이 파일이 `output/target/`에 복사됩니다. 기본 `etc/profile`은 `profile.d/`의 `.sh` 파일을 모두 읽으므로, 원래 파일을 바꾸지 않아도 됩니다([Ch 7](/blog/embedded/buildroot/chapter07-board-customize)).
 
@@ -209,7 +213,7 @@ BR2_PRIMARY_SITE_ONLY=y
 
 | 증상 | 볼 곳 |
 |---|---|
-| 켠 옵션이 적용되지 않음 | `.config`에 그 줄이 있는지. 없으면 조건이 안 맞아 빠진 것(Ch 3) |
+| 켠 옵션이 적용되지 않음 | `.config`에 그 줄이 있는지. 없으면 조건이 안 맞아 빠진 것([Ch 3](/blog/embedded/buildroot/chapter03-kconfig)) |
 | 다운로드나 hash 오류 | `dl/<pkg>/`의 파일과 `package/<pkg>/<pkg>.hash` |
 | 컴파일 오류 | `output/build/<pkg>-<version>/`. autotools 패키지는 `config.log`도 |
 | 파일이 이미지에 없음 | 먼저 `output/target/`에 있는지 확인 |

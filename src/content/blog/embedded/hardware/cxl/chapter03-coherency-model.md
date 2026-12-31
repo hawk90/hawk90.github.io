@@ -277,8 +277,6 @@ Device Bias에서는 장치의 읽기와 쓰기에 메시지가 없습니다. �
 
 누가 바꾸는지는 두 방식이 있습니다. 소프트웨어가 돕는 방식(software-assisted)과 하드웨어가 스스로 하는 방식(hardware autonomous)입니다. 바꾸는 단위는 4 KB 페이지이고, 어느 쪽도 고르지 않으면 Host Bias입니다([Synopsys의 CXL 해설](https://www.synopsys.com/articles/compute-express-link-standard.html)). 컨소시엄의 2021년 소개 자료는 두 bias를 드라이버가 관리하는 모드로 설명합니다. 소프트웨어 버그나 투기적 접근이 Device Bias인 메모리를 건드려도 값의 일관성은 지켜진다고 적습니다([CXL 소개 자료](https://computeexpresslink.org/wp-content/uploads/2023/12/CXL_Overview_Presentation.pdf) 13쪽).
 
-누가 바꾸는지는 두 방식이 있습니다. 소프트웨어가 돕는 방식(software-assisted)과 하드웨어가 스스로 하는 방식(hardware autonomous)입니다. 바꾸는 단위는 4 KB 페이지이고, 어느 쪽도 고르지 않으면 Host Bias입니다([Synopsys의 CXL 해설](https://www.synopsys.com/articles/compute-express-link-standard.html)). 컨소시엄의 2021년 소개 자료는 두 bias를 드라이버가 관리하는 모드로 설명합니다. 소프트웨어 버그나 투기적 접근이 Device Bias인 메모리를 건드려도 값의 일관성은 지켜진다고 적습니다([CXL 소개 자료](https://computeexpresslink.org/wp-content/uploads/2023/12/CXL_Overview_Presentation.pdf) 13쪽).
-
 ### HDM-DB: 장치가 직접 돌려 달라고 합니다
 
 HDM-DB에서는 같은 일을 BISnp로 합니다. 이번 출력은 라인마다 적어 두는 snoop filter를 쓴 경우입니다.

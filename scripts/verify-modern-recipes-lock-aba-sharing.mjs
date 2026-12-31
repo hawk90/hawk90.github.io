@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 const work = resolve(process.env.RECIPES_REVIEW_WORK ?? '/tmp/recipes-lock-aba-sharing-review');
 mkdirSync(work, {recursive: true});
 const dir = 'src/content/blog/embedded/modern-recipes';
-for (const file of ['part9-07-spinlock-vs-mutex.md', 'part9-08-aba-problem.md', 'part9-09-false-sharing.md']) {
+for (const file of ['part9-08-aba-problem.md', 'part9-09-false-sharing.md']) {
   const source = readFileSync(join(dir, file), 'utf8');
   const head = spawnSync('git', ['show', `HEAD:${dir}/${file}`], {encoding: 'utf8'});
   assert.equal(head.status, 0);
@@ -51,20 +51,6 @@ for arch in llsc lse; do
 done
 echo PASS_GUEST_PREVIOUS_RCU_ATOMIC
 `);
-writeFileSync(join(work, 'lock-boundaries.cpp'), `#include "locks.h"
-#include <cassert>
-#include <climits>
-#include <cstdio>
-int main() {
-    ticket_lock t;
-    t.next.store(UINT_MAX-1); t.now.store(UINT_MAX-1);
-    for(int i=0;i<4;++i) { t.lock(); t.unlock(); }
-    assert(t.now.load()==2 && t.next.load()==2);
-    mcs_lock m; mcs_node n;
-    for(int i=0;i<1000;++i) { m.lock(&n); m.unlock(&n); assert(m.tail.load()==nullptr); }
-    std::puts("ticket wrap and MCS node reuse passed");
-}
-`);
 writeFileSync(join(work, 'run-guest.sh'), `#!/bin/sh
 set -eu
 cd /root/review
@@ -72,17 +58,15 @@ uname -a
 g++ --version | head -1
 getconf GNU_LIBC_VERSION
 getconf LEVEL1_DCACHE_LINESIZE
-for f in lockbench aba_steps aba_stress tagwrap fs probe lock-boundaries; do
+for f in aba_steps aba_stress tagwrap fs probe; do
   g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread -DABA_OPS=200000 -DFS_OPS=200000 "$f.cpp" -o "$f" -latomic
 done
 ./aba_steps
 ./aba_stress tagged
 ./tagwrap
-./lock-boundaries
-for k in tas ticket mcs mutex; do timeout 20 ./lockbench "$k" 4 10 10000; done
 for n in 1 4 8; do ./fs "$n"; done
 ./probe
-echo PASS_GUEST_LOCK_ABA_SHARING
+echo PASS_GUEST_ABA_SHARING
 `);
 if (process.argv.includes('--prepare-only')) { console.log(`Prepared guest inputs: ${work}`); process.exit(0); }
 const cxx = process.env.RECIPES_CXX ?? 'clang++';
@@ -102,13 +86,18 @@ function compile(name, san, extra = []) {
     `-fsanitize=${san}`, ...extra, `${name}.cpp`, '-o', exe]);
   return exe;
 }
+// 9-07: the shared pair with no lock, with the lock only, and with interrupts off first.
+const irqLock = readFileSync(join(dir, 'part9-07-spinlock-vs-mutex.md'), 'utf8').match(/^```c title="irq_lock\.c"\n([\s\S]*?)^```/m);
+writeFileSync(join(work, 'irq_lock.c'), irqLock[1]);
+[/bad pairs: [1-9]/, /^stuck: /, /completions: 10000 {2}bad pairs: 0/].forEach((match, mode) => {
+  run('arm-none-eabi-gcc', [`-DMODE=${mode}`, '-mcpu=cortex-m3', '-mthumb', '-O2', '-Wall', '-Wextra', '-Werror',
+    '-ffreestanding', '-nostdlib', '-Wl,-Ttext=0x100,-Tdata=0x20000000,--section-start=.vectors=0x0,-e,main',
+    '-o', 'irq_lock.elf', 'irq_lock.c']);
+  run('qemu-system-arm', ['-M', 'mps2-an385', '-display', 'none', '-semihosting', '-icount', 'shift=3',
+    '-kernel', 'irq_lock.elf'], {match});
+});
+console.log('PASS 9-07: no lock tears the pair, lock only gets stuck, interrupts off first is correct');
 for (const san of ['address,undefined', 'thread']) {
-  const bench = compile('lockbench', san);
-  for (const kind of ['tas', 'ticket', 'mcs', 'mutex'])
-    run(bench, [kind, '4', '10', '10000'], {match: /\sok\s*$/});
-  for (const args of [[], ['bad', '4', '0', '1'], ['mcs', '0', '0', '1'],
-    ['ticket', '4', '-1', '1'], ['mutex', '4', '0', '1x']]) run(bench, args, {fail: true});
-  run(compile('lock-boundaries', san), [], {match: /reuse passed/});
   run(compile('aba_steps', san), [], {match: /tagged CAS:\s+failed/});
   const stress = compile('aba_stress', san, ['-DABA_OPS=200000']);
   run(stress, ['tagged'], {match: /nodes reachable 64 of 64\s*$/});
@@ -117,7 +106,7 @@ for (const san of ['address,undefined', 'thread']) {
   const fs = compile('fs', san, ['-DFS_OPS=20000']);
   for (const n of ['1', '4', '8']) run(fs, [n], {match: /128 B apart/});
   for (const args of [[], ['0'], ['17'], ['2bad']]) run(fs, args, {fail: true});
-  console.log(`PASS ${san}: four locks, invalid inputs, ticket wrap, MCS reuse, deterministic ABA, tagged stress, tag wrap, sharing layouts/totals`);
+  console.log(`PASS ${san}: deterministic ABA, tagged stress, tag wrap, sharing layouts/totals`);
 }
 run(compile('probe', 'address,undefined'), [], {match: /address % 128 = 0/});
 console.log('PASS host alignment/interference/TLS probe; sanitizer timings excluded from performance claims');

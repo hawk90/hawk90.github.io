@@ -2,7 +2,7 @@
 title: "Spinlock vs Mutex — 인터럽트와 스레드가 같은 데이터를 쓸 때"
 slug: "embedded/modern-recipes/part9-07-spinlock-vs-mutex"
 date: 2026-04-18T09:06:00
-description: "Linux 드라이버의 완료 건수를 예로 인터럽트와 스레드가 공유할 잠금을 고르고, PREEMPT_RT에서 바뀌는 조건과 사용자 공간의 대기 비용을 구분합니다."
+description: "Linux 드라이버의 완료 건수를 예로 인터럽트와 스레드가 공유할 잠금을 고릅니다. 잠금만 잡은 코드가 멈추는 것을 QEMU에서 실행해 보고, 잘못 골랐을 때 커널이 남기는 경고와 PREEMPT_RT에서 바뀌는 조건을 확인합니다."
 series: "Modern Embedded Recipes"
 seriesOrder: 107
 tags: [recipes, concurrency, lock]
@@ -21,19 +21,19 @@ topics: ["embedded"]
 
 잠금을 얻지 못했을 때 스핀락(spinlock)은 풀렸는지 반복해서 확인합니다. mutex를 기다리는 스레드는 실행을 멈추고 다른 스레드에 CPU를 내줄 수 있습니다. 기다리던 스레드가 다시 실행되려면 스케줄러가 그 스레드를 골라야 합니다.
 
-그래서 “두 정수를 복사하는 데 몇 나노초가 걸리는가?”보다 먼저 물을 것이 있습니다. **완료 건수를 올리는 코드가 인터럽트를 직접 처리합니까, 아니면 알림을 받은 스레드에서 실행됩니까?**
+그래서 "두 정수를 복사하는 데 몇 나노초가 걸리는가?"보다 먼저 물을 것이 있습니다. **완료 건수를 올리는 코드가 인터럽트를 직접 처리합니까, 아니면 알림을 받은 스레드에서 실행됩니까?**
 
 | 같은 데이터에 접근하는 곳 | 먼저 검토할 방법 |
 |---|---|
 | 시스템 콜, 워크큐(workqueue), 인터럽트 전용 스레드처럼 잠들 수 있는 곳에서만 접근 | mutex로 한 쌍을 보호하고, 복사한 값은 잠금을 놓은 뒤 사용합니다. |
 | 일반 Linux 커널에서 하드웨어 인터럽트 처리기와 스레드가 공유 | 스핀락으로 짧게 보호하고, 스레드 쪽에서 같은 CPU의 인터럽트가 끼어들지 못하게 합니다. |
 | 일반 Linux 커널에서 타이머나 태스크릿(tasklet) 같은 소프트웨어 인터럽트와 스레드가 공유 | [mutex는 여기서도 쓸 수 없습니다](https://docs.kernel.org/6.12/locking/mutex-design.html). 스레드 쪽에서 `spin_lock_bh()`로 소프트웨어 인터럽트를 막고 짧게 보호합니다. |
-| 실시간 Linux 커널에서 하드웨어 인터럽트 처리기와 공유 | 처리기가 스레드로 옮겨졌는지 먼저 봅니다. 옮겨졌다면 `spinlock_t`를 그대로 씁니다. 하드웨어 인터럽트에 남는 작은 구간은 `raw_spinlock_t`를 검토합니다. |
+| 실시간 Linux 커널(PREEMPT_RT)에서 하드웨어 인터럽트 처리기와 공유 | 처리기가 스레드로 옮겨졌는지 먼저 봅니다. 옮겨졌다면 `spinlock_t`를 그대로 씁니다. 하드 IRQ(하드웨어 인터럽트를 직접 처리하는 곳)에 남는 작은 구간은 `raw_spinlock_t`를 검토합니다. |
 | 사용자 공간에서 스레드끼리 공유 | mutex로 시작합니다. 경합이 실제 병목일 때 같은 작업을 다른 방식으로 비교합니다. |
 
 ## 일반 커널에서 인터럽트와 공유하는 경우
 
-Linux v6.12에서 실시간 선점 설정인 `CONFIG_PREEMPT_RT`가 꺼진 경우부터 보겠습니다. 장치가 인터럽트 요청(IRQ, Interrupt Request)을 보내면 CPU가 실행 중인 코드를 멈추고 직접 처리기로 들어갑니다. 이곳을 하드 IRQ 문맥이라고 합니다.
+Linux v6.12에서 실시간 선점 설정인 `CONFIG_PREEMPT_RT`가 꺼진 경우부터 보겠습니다. 장치가 인터럽트 요청(IRQ, Interrupt Request)을 보내면 CPU가 실행 중인 코드를 멈추고 직접 처리기로 들어갑니다. 이곳을 하드 IRQ라고 합니다.
 
 스레드가 `spin_lock()`으로 잠금을 잡은 채 건수를 읽다가 같은 CPU에서 완료 인터럽트를 받았다고 합시다.
 
@@ -41,7 +41,133 @@ Linux v6.12에서 실시간 선점 설정인 `CONFIG_PREEMPT_RT`가 꺼진 경�
 2. 스레드가 다시 실행되어야 잠금을 풀 수 있습니다.
 3. 처리기가 돌아가야 스레드가 실행됩니다. 둘 다 진행할 수 없습니다.
 
-다음은 이 순서를 차단하는 드라이버의 일부입니다. `spin_lock_irqsave()`는 현재 CPU의 인터럽트 상태를 저장하고 일반 인터럽트를 막은 뒤 잠금을 얻습니다. 다른 CPU의 접근은 스핀락이 막습니다. 두 함수에서 각각 자기 호출의 `flags`를 보관합니다.
+![위쪽은 스레드가 잠금만 잡고 count를 읽은 직후 인터럽트가 들어와, 처리기는 같은 잠금을 기다리며 돌고 스레드는 풀 차례를 얻지 못하는 모습. 아래쪽은 인터럽트를 막고 잠금을 잡아, 두 값을 복사하고 푼 뒤에 처리기가 들어가는 모습](/images/blog/modern-recipes/diagrams/part9-07-irq-same-cpu.svg)
+
+### 멈추는 것을 직접 보기
+
+이 멈춤은 Linux가 없어도 볼 수 있습니다. 아래는 QEMU의 Cortex-M3 보드 모델에서 도는 작은 프로그램입니다. 타이머 인터럽트인 SysTick이 "전송 하나가 끝났다"를 대신해 두 값을 올리고, `main()`은 두 값을 계속 읽습니다. 여기서는 두 값이 늘 같이 오르므로, 다르면 짝이 틀린 것입니다. `MODE`로 아무 잠금도 없음(0), 잠금만 잡음(1), 인터럽트를 막고 잡음(2)을 고릅니다.
+
+<details>
+<summary><code>irq_lock.c</code></summary>
+
+```c title="irq_lock.c"
+/* The completion interrupt and main code share one pair of values. Cortex-M3, QEMU mps2-an385. */
+#include <stdint.h>
+
+#ifndef MODE
+#define MODE 2                   /* 0: no lock, 1: lock only, 2: interrupts off, then lock */
+#endif
+
+static struct { uint32_t count, last_id; } volatile stats;
+static volatile uint32_t lock;   /* one CPU, so a plain flag is enough for this experiment */
+
+static void put(const char *s) {
+    register int op __asm__("r0") = 4;                       /* SYS_WRITE0 */
+    register const char *arg __asm__("r1") = s;
+    __asm__ volatile("bkpt 0xAB" : "+r"(op) : "r"(arg) : "memory");
+}
+static void put_u32(const char *name, uint32_t v) {
+    char b[12], *p = b + 11;
+    *p = 0;
+    do { *--p = (char)('0' + v % 10); v /= 10; } while (v);
+    put(name); put(p);
+}
+static void quit(void) {
+    register int op __asm__("r0") = 0x18;                    /* SYS_EXIT */
+    register uint32_t arg __asm__("r1") = 0x20026;
+    __asm__ volatile("bkpt 0xAB" : : "r"(op), "r"(arg) : "memory");
+    for (;;) {}
+}
+
+void SysTick_Handler(void) {     /* stands for "a transfer finished" */
+#if MODE != 0
+    for (uint32_t spins = 0; lock; ) {
+        if (++spins == 1000000) {
+            put("stuck: handler waits for the lock, main cannot run to release it\n");
+            quit();
+        }
+    }
+    lock = 1;
+#endif
+    stats.count++;
+    stats.last_id++;             /* ids follow the count here, so a good pair is equal */
+#if MODE != 0
+    lock = 0;
+#endif
+}
+
+int main(void) {
+    *(volatile uint32_t *)0xE000E014 = 199;                  /* SysTick reload */
+    *(volatile uint32_t *)0xE000E018 = 0;
+    *(volatile uint32_t *)0xE000E010 = 7;                    /* enable, with interrupt */
+
+    uint32_t torn = 0;
+    while (stats.count < 10000) {
+        uint32_t count, id, primask;
+#if MODE == 2
+        __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask) : : "memory");
+#else
+        (void)primask;
+#endif
+#if MODE != 0
+        lock = 1;
+#endif
+        count = stats.count;
+        __asm__ volatile("b 1f\n1:");  /* QEMU delivers interrupts between blocks: end one here */
+        id = stats.last_id;
+#if MODE != 0
+        lock = 0;
+#endif
+#if MODE == 2
+        __asm__ volatile("msr primask, %0" : : "r"(primask) : "memory");
+#endif
+        if (count != id && torn++ == 0) {
+            put_u32("first bad pair: count=", count); put_u32(" last_id=", id); put("\n");
+        }
+    }
+    put_u32("completions: ", stats.count); put_u32("  bad pairs: ", torn); put("\n");
+    quit();
+    return 0;
+}
+
+__attribute__((section(".vectors"), used))
+static void (*const vectors[16])(void) = {
+    (void (*)(void))0x20008000, (void (*)(void))main, [15] = SysTick_Handler,
+};
+```
+
+</details>
+
+```bash
+for m in 0 1 2; do
+  arm-none-eabi-gcc -DMODE=$m -mcpu=cortex-m3 -mthumb -O2 -Wall -Wextra -ffreestanding -nostdlib \
+    -Wl,-Ttext=0x100,-Tdata=0x20000000,--section-start=.vectors=0x0,-e,main -o irq_lock$m.elf irq_lock.c
+  echo "MODE=$m"
+  qemu-system-arm -M mps2-an385 -display none -semihosting -icount shift=3 -kernel irq_lock$m.elf
+done
+```
+
+```text
+MODE=0
+first bad pair: count=0 last_id=1
+completions: 10000  bad pairs: 2
+MODE=1
+stuck: handler waits for the lock, main cannot run to release it
+MODE=2
+completions: 10000  bad pairs: 0
+```
+
+- **잠금이 없으면** 1만 번 가운데 두 번 짝이 틀렸습니다. 대부분은 멀쩡하므로 짧은 시험은 통과할 수 있습니다.
+- **잠금만 잡으면** 짝이 틀리기 전에 멈춥니다. 처리기에 넣어 둔 횟수 제한이 없었다면 아무 출력도 없이 끝나지 않습니다.
+- **인터럽트를 막고 잡으면** 짝도 맞고 멈추지도 않습니다.
+
+이 실험의 코어는 하나입니다. 이런 MCU에서 처리기와 `main()`만 데이터를 나눈다면 인터럽트를 막는 것으로 충분하고 `lock` 변수는 필요 없습니다. 잠금은 다른 코어의 접근까지 막을 때 씁니다.
+
+두 값을 읽는 사이의 `b 1f`는 이 실험에만 필요합니다. QEMU는 명령 묶음의 경계에서만 인터럽트를 넣는데, 두 읽기가 한 묶음이면 그 사이에 끼어들 수 없기 때문입니다. 실제 CPU는 이런 분기 없이도 두 읽기 사이에서 인터럽트를 받습니다. 횟수도 이 설정의 값이니 실제 보드의 빈도로 읽지 않습니다.
+
+### 드라이버 코드로 옮기기
+
+Linux에서는 `MODE=2`를 `spin_lock_irqsave()` 하나로 씁니다. `spin_lock_irqsave()`는 현재 CPU의 인터럽트 상태를 저장하고 일반 인터럽트를 막은 뒤 잠금을 얻습니다. 다른 CPU의 접근은 스핀락이 막습니다. 두 함수에서 각각 자기 호출의 `flags`를 보관합니다. 맨 아래 `xfer_irq()`가 하드 IRQ에서 실행되는 처리기이고, `read_stats()`는 스레드에서 부릅니다. 레지스터 이름은 예입니다.
 
 ```c
 struct completion_stats {
@@ -72,17 +198,69 @@ static struct completion_stats read_stats(void)
     spin_unlock_irqrestore(&stats_lock, flags);
     return snapshot;
 }
+
+static irqreturn_t xfer_irq(int irq, void *dev)
+{
+    struct xfer_dev *xd = dev;
+
+    if (!(readl(xd->base + XFER_STATUS) & XFER_DONE))
+        return IRQ_NONE;                            /* another device's interrupt */
+    writel(XFER_DONE, xd->base + XFER_STATUS);      /* acknowledge */
+    record_completion(readl(xd->base + XFER_LAST_ID));
+    return IRQ_HANDLED;
+}
 ```
+
+이 처리기는 장치가 `XFER_LAST_ID`를 다음 완료 전까지 붙잡아 준다고 가정했습니다. 상태를 지운 직후에 전송이 하나 더 끝나 번호가 바뀌는 장치라면 건수와 번호가 어긋나고, 잠금으로는 막지 못합니다. 그런 장치는 완료 목록에서 한 건씩 꺼냅니다.
 
 `read_stats()`가 복사본을 반환할 때는 이미 잠금을 놓았고 인터럽트 상태도 원래대로 돌아왔습니다. 그사이에 전송 한 건이 더 끝나더라도 복사본의 두 값은 서로 맞습니다. 이 구간에 가끔만 실행되는 긴 작업을 넣지 않습니다. 평소에는 짧더라도 그 한 번이 도는 동안 같은 잠금을 기다리는 CPU가 모두 돌며 기다리고, 잠금을 쥔 CPU는 일반 인터럽트를 받지 못합니다. 이 예제는 64비트 건수가 한 바퀴 돌지 않는 기간을 가정합니다. 첫 완료 전에는 `count`가 0이므로 `last_id`를 사용하지 않습니다.
 
-사용자에게 전달할 문자열을 만들거나 사용자 메모리에 복사하는 일은 반환 뒤에 합니다. 특히 `copy_to_user()`는 페이지를 준비하는 동안 잠들 수 있습니다. [커널의 사용자 메모리 접근 안내](https://docs.kernel.org/6.12/kernel-hacking/hacking.html)에서도 스핀락을 쥔 동안 이 함수를 부르지 않도록 설명합니다. 개발 중에는 `CONFIG_DEBUG_ATOMIC_SLEEP`을 켠 커널로 시험합니다. 잠들 수 없는 곳에서 `mutex_lock()`처럼 잠들 수 있는 함수를 부르면 커널 로그에 경고가 남습니다.
+사용자에게 전달할 문자열을 만들거나 사용자 메모리에 복사하는 일은 반환 뒤에 합니다. 특히 `copy_to_user()`는 페이지를 준비하는 동안 잠들 수 있습니다. [커널의 사용자 메모리 접근 안내](https://docs.kernel.org/6.12/kernel-hacking/hacking.html)에서도 스핀락을 쥔 동안 이 함수를 부르지 않도록 설명합니다.
+
+### 잘못 골랐을 때 커널이 알려 주는 말
+
+두 실수는 평소에 조용하다가 드물게 멈춥니다. 개발용 커널에 검사를 켜 두면 멈추기 전에 로그로 알려 줍니다.
+
+| 실수 | 켤 설정 | 로그의 첫 줄 |
+|---|---|---|
+| 스핀락을 쥔 채, 또는 하드 IRQ에서 `mutex_lock()`처럼 잠들 수 있는 함수를 부름 | `CONFIG_DEBUG_ATOMIC_SLEEP` | `BUG: sleeping function called from invalid context at 파일:줄` |
+| 하드 IRQ와 나누는 잠금을 스레드에서 `spin_lock()`으로 잡음 | `CONFIG_PROVE_LOCKING` | `WARNING: inconsistent lock state` |
+
+두 문구는 v6.12의 [`__might_resched()`](https://github.com/torvalds/linux/blob/v6.12/kernel/sched/core.c#L8633)와 [lockdep](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/lockdep.c#L4013)이 출력하는 문자열입니다.
+
+첫째 로그는 잠금이 비어 있어 실제로 잠들지 않았을 때도 나옵니다. `파일:줄`은 검사가 들어 있는 곳입니다. `mutex_lock()`이라면 `kernel/locking/mutex.c`가 나오므로, 고칠 곳은 이어지는 호출 경로에서 내 드라이버의 함수를 찾습니다. 다음 줄의 `in_atomic(): 1`은 선점이 막힌 상태였다는 뜻이고, `irqs_disabled(): 1`은 인터럽트가 막혀 있었다는 뜻입니다.
+
+둘째 로그에는 `inconsistent {HARDIRQ-ON-W} -> {IN-HARDIRQ-W} usage.`가 이어집니다. 인터럽트를 켠 채 잡았던 잠금을 하드 IRQ에서도 잡았다는 말입니다. 하드 IRQ 쪽이 먼저 실행됐다면 두 이름의 순서가 바뀝니다. 실제로 겹쳐서 멈추지 않아도, 두 경로가 따로 한 번씩 실행되면 찾아냅니다. 그래서 앞의 실험처럼 드물게 맞물리는 멈춤을 찾기에 좋습니다. 두 설정 모두 검사하는 만큼 느려지므로 제품 커널에서는 끕니다.
 
 ### 완료 갱신을 스레드로 옮긴다면
 
 장치의 인터럽트를 확인하고 필요한 응답만 한 뒤 [인터럽트 전용 스레드](https://github.com/torvalds/linux/blob/v6.12/kernel/irq/manage.c#L2107-L2147)를 깨울 수 있는 장치도 있습니다. 등록할 때 `request_irq()` 대신 `request_threaded_irq()`를 부르고 함수를 두 개 넘깁니다. 첫 함수는 하드 IRQ에서 자기 장치의 인터럽트인지 확인하고, 장치의 인터럽트를 끈 뒤 `IRQ_WAKE_THREAD`를 돌려줍니다. 둘째 함수는 깨어난 스레드에서 완료를 기록하고, 끝나면 장치의 인터럽트를 다시 켭니다. 하드 IRQ에서 통계에 손대지 않고 다른 모든 접근자도 잠들 수 있다면 두 함수 모두 mutex로 바꿀 수 있습니다.
 
-위의 `stats`를 그대로 두고 **두 함수와 잠금 선언을 함께** 바꾼 예입니다. 읽기만 mutex로 바꾸면 인터럽트 쪽의 스핀락과 서로를 막아 주지 못합니다.
+먼저 처리기를 둘로 나눕니다. 위의 `xfer_irq()`를 그대로 두고 잠금만 바꾸면 하드 IRQ에서 `mutex_lock()`을 부르게 됩니다. `XFER_IRQ_ENABLE`도 예로 붙인 이름입니다.
+
+```c
+static irqreturn_t xfer_irq(int irq, void *dev)     /* hard IRQ: does not touch stats */
+{
+    struct xfer_dev *xd = dev;
+
+    if (!(readl(xd->base + XFER_STATUS) & XFER_DONE))
+        return IRQ_NONE;
+    writel(0, xd->base + XFER_IRQ_ENABLE);          /* silent until the thread is done */
+    return IRQ_WAKE_THREAD;
+}
+
+static irqreturn_t xfer_thread(int irq, void *dev)  /* runs in a thread, may sleep */
+{
+    struct xfer_dev *xd = dev;
+
+    writel(XFER_DONE, xd->base + XFER_STATUS);
+    record_completion(readl(xd->base + XFER_LAST_ID));
+    writel(XFER_DONE, xd->base + XFER_IRQ_ENABLE);
+    return IRQ_HANDLED;
+}
+```
+
+그다음 위의 `stats`를 그대로 두고 **두 함수와 잠금 선언을 함께** 바꿉니다. 읽기만 mutex로 바꾸면 인터럽트 쪽의 스핀락과 서로를 막아 주지 못합니다.
 
 ```c
 static DEFINE_MUTEX(stats_mutex);
@@ -122,242 +300,29 @@ PREEMPT_RT는 보통의 인터럽트 처리기를 [자동으로 스레드에서 
 
 하드 IRQ에 남은 처리기와는 `spin_lock_irqsave()`로 공유할 수 없습니다. 그곳에 꼭 남겨야 하는 낮은 수준의 작업이라면 두 쪽 모두 `raw_spin_lock_irqsave()`와 `raw_spin_unlock_irqrestore()`를 사용하고 그 안에서는 잠들 수 있는 호출을 모두 뺍니다. 이 경우 잠금 선언도 `DEFINE_RAW_SPINLOCK`으로 바꿉니다. 대신 이 구간은 실시간 커널에서도 선점되지 않으므로 급한 스레드가 그만큼 기다립니다. [PREEMPT_RT가 줄이는 지연](/blog/embedded/rtos/practical-internals/part5-07-preempt-rt-linux)에서 두 잠금의 실행 순서를 비교합니다.
 
-반대로 일반 커널의 mutex는 경합이 생길 때마다 바로 잠들지는 않습니다. [mutex 구현 설명](https://docs.kernel.org/6.12/locking/mutex-design.html)에 따르면 `CONFIG_MUTEX_SPIN_ON_OWNER`가 켜진 경우 잠금을 쥔 태스크가 실행 중이고 다른 태스크로 넘어갈 필요가 없으면 잠시 돌며 기다릴 수 있습니다. 그래도 대기열에서 잠드는 경로가 있으므로 하드 IRQ에서 쓸 수 없습니다.
+일반 커널의 mutex도 경합이 생길 때마다 바로 잠들지는 않습니다. [mutex 구현 설명](https://docs.kernel.org/6.12/locking/mutex-design.html)에 따르면 `CONFIG_MUTEX_SPIN_ON_OWNER`가 켜진 경우 잠금을 쥔 태스크가 실행 중이고 다른 태스크로 넘어갈 필요가 없으면 잠시 돌며 기다릴 수 있습니다. 그래도 대기열에서 잠드는 경로가 있으므로 하드 IRQ에서 쓸 수 없습니다.
 
-## 사용자 공간에서 다음 차례가 실행되지 않는다면
+## 사용자 공간에서는 mutex로 시작합니다
 
-이제 같은 통계를 사용자 프로그램의 여러 스레드가 갱신한다고 합시다. 사용자 공간에서 직접 만든 스핀락은 잡는 순간에도, 잡고 있는 동안에도 운영체제의 선점을 막지 못합니다. 잠금을 쥔 스레드가 멈춘 동안 나머지 스레드는 CPU를 써 가며 기다릴 수 있습니다.
+같은 통계를 사용자 프로그램의 여러 스레드가 갱신한다면 인터럽트는 끼어들지 않습니다. 대신 스레드가 잠금을 쥔 채 CPU를 빼앗길 수 있습니다. 사용자 공간의 스핀락은 커널의 스핀락과 달리 운영체제의 선점을 막지 못합니다. 쥔 스레드가 멈춘 동안 나머지는 CPU를 쓰면서 기다립니다.
 
-대기 순서가 정해져 있으면 잠금을 놓은 뒤에도 같은 일이 생깁니다. 세 스핀락의 캐시 동작과 보유 시간별 성능은 [성능 엔지니어링의 스핀락 분석](/blog/embedded/performance-engineering/part4-04-spinlock)이 자세히 다룹니다. 여기서는 **다음 차례의 스레드가 CPU를 받지 못하면 누가 기다리는가**만 비교합니다.
+들어갈 순서를 정해 둔 스핀락(티켓 락, MCS(Mellor-Crummey와 Scott) 락)은 더 약합니다. 잠금이 비어 있어도 **다음 차례의 스레드가 CPU를 받지 못하면** 모두 기다립니다. 가상 CPU 8개인 Linux 가상 머신에서 스레드 8개가 잠금을 약 100 µs씩 쥐었을 때 mutex는 초당 약 4,900번, 순서가 없는 TTAS(Test-and-Test-and-Set) 스핀락은 9,200번을 처리했지만 MCS는 900번에 그쳤습니다. 스레드가 코어보다 많을 수 있는 프로그램은 mutex로 시작합니다.
 
-| 방식 | 기다리면서 읽는 값 | 잠금이 풀리면 |
-|---|---|---|
-| TTAS(Test-and-Test-and-Set) | 모두 같은 잠금 표시 | 실행 중인 대기자가 먼저 잡을 수 있습니다. |
-| 티켓 락(ticket lock) | 지금 불린 번호 | 자기 번호가 불린 스레드만 들어갑니다. |
-| MCS(Mellor-Crummey–Scott) 락 | 각자 자기 노드의 대기 표시 | 앞사람이 내 표시를 지워 주면 들어갑니다. |
+네 가지 스핀락과 mutex의 구현, 쥐는 시간별 처리량과 CPU 사용량, 내 보드에서 재는 프로그램은 [성능 엔지니어링의 스핀락 분석](/blog/embedded/performance-engineering/part4-04-spinlock)에 있습니다.
 
-![A가 B에게 MCS 잠금을 넘겨도 B가 실행되지 않으면 C는 자기 대기 표시가 바뀔 때까지 기다립니다.](/images/blog/modern-recipes/diagrams/part9-07-mcs-handoff.svg)
+## 마감 시간이 있는 작업에서 확인할 것
 
-A가 잠금을 쥐고 B와 C가 차례로 줄을 섰습니다. B가 CPU를 다른 스레드에 내준 사이 A가 B의 `locked`를 `false`로 바꿉니다. C가 읽는 것은 여전히 `true`인 **자기 노드**입니다. B가 실행돼 일을 끝내고 C에게 넘겨야 C가 들어갑니다.
-
-이것이 [티켓 락과 MCS 락](https://www.cs.rochester.edu/research/synchronization/pseudocode/ss.html)이 먼저 줄을 선 순서대로 잠금을 넘기면서도 대기 시간의 상한을 보장하지 못하는 이유입니다. Linux의 [큐 기반 스핀락](https://github.com/torvalds/linux/blob/v6.12/kernel/locking/qspinlock.c#L32-L62)은 MCS를 변형한 구현입니다. 아래에서 재는 대상은 사용자 프로그램이 직접 구현한 세 방식과 `pthread_mutex_t`입니다.
-
-## 처리량과 CPU 시간을 함께 읽기
-
-스레드마다 잠금을 잡고, `hold`번 반복한 뒤 공유 카운터를 하나 늘리고 잠금을 풉니다. 이 과정을 한 스레드가 `ops`번 수행합니다. `hold`는 반복 횟수라서 CPU마다 실제 보유 시간이 달라집니다. 0으로 두어도 카운터를 올리는 일은 남습니다.
-
-아래는 Apple M2 Pro(12코어, macOS 27.2.1, Apple Clang 21.0.0)에서 스레드 네 개로 잰 값입니다. `hold`가 0과 200일 때는 스레드당 20만 번, 20,000일 때는 2천 번 잠금을 잡았습니다. 측정한 뒤 아래 프로그램에 인자 검사와 오류 처리를 더했고, 잠금과 측정 구간은 같습니다. 단위는 초당 천 건이고, 괄호 안은 프로세스 전체가 쓴 CPU 시간을 실제 경과 시간으로 나눈 값입니다.
-
-| `hold` | TTAS | 티켓 | MCS | mutex |
-|---:|---:|---:|---:|---:|
-| 0 | 4,645 (3.9) | 8,266 (4.0) | 6,029 (4.0) | 39,878 (2.8) |
-| 200 | 3,459 (3.7) | 2,232 (4.0) | 2,397 (4.0) | 1,701 (2.7) |
-| 20,000 | 41 (3.5) | 37 (4.0) | 42 (4.0) | 55 (1.1) |
-
-먼저 볼 것은 괄호 안의 값입니다. `hold=20000`에서 티켓과 MCS는 평균 4.0개, TTAS는 3.5개 코어를 썼고 mutex는 1.1개를 썼습니다. 기다리는 스레드가 잠들면 그 CPU를 다른 일에 쓸 수 있습니다. 이 비율로 개별 스레드가 몇 번 잠들었는지는 알 수 없습니다.
-
-처리량의 순위는 결론으로 삼지 않습니다. 스레드가 하나뿐이라 경합이 없을 때도 `hold=20000`에서 TTAS와 MCS는 초당 14만 5천~14만 7천 건, 티켓과 mutex는 3만 7천~3만 8천 건으로 네 배 가까이 벌어졌습니다. 원인을 가르지 못했으므로 표의 차이도 잠금 방식 때문이라고 말할 수 없습니다. “구간이 짧으면 스핀락이 빠르다”는 말을 이 표로 확인할 수 없는 것도 같은 이유입니다.
-
-### 스레드가 코어보다 많을 때
-
-스레드를 코어 수의 두 배인 24개로 늘리고 실행마다 20초 제한을 걸었습니다. Mac에서는 `perl -e 'alarm 20; exec @ARGV' ./lockbench mcs 24 200 200000`처럼 실행하면 20초 뒤 `SIGALRM`으로 끝납니다. `hold`가 200과 20,000일 때 TTAS와 mutex는 끝났지만, 티켓과 MCS는 두 경우 모두 제한에 걸려 `SIGALRM`으로 종료됐습니다. 앞의 그림처럼 다음 차례의 스레드가 CPU를 받지 못해 나머지가 모두 기다리는 상황과 들어맞습니다. 다른 작업이 함께 돌던 Mac에서 한 번씩 확인한 결과라 처리량은 싣지 않습니다. 제한에 걸렸다는 사실만으로 영원히 멈췄다고 할 수도 없습니다.
-
-모두 끝난 측정에서도 이 두 방식이 크게 느려진 예가 있습니다. [성능 엔지니어링의 스핀락 분석](/blog/embedded/performance-engineering/part4-04-spinlock)에서는 가상 CPU 8개에서 스레드 8개가 잠금을 약 100 µs씩 쥐었을 때 mutex는 초당 약 4,900건을 처리했지만 티켓은 1,300건, MCS는 900건에 그쳤습니다. 순서를 정하지 않는 TTAS는 9,200건으로 가장 높았습니다. 느려진 원인은 스핀락 전체가 아니라 다음 차례를 정해 둔 방식에 있습니다. 대신 그 글의 측정에서 스핀락은 코어를 6~8개 썼고 mutex는 1.2~4.6개 썼습니다. 스레드가 4개일 때는 이런 붕괴가 없었습니다. 보유 시간과 스레드 수에 따른 자세한 비교는 그 글에 있습니다.
-
-### 마감 시간이 있는 작업에서 확인할 것
-
-전송 완료를 받은 뒤 1 ms 안에 통계를 전달해야 한다면 처리량만 비교해서는 답이 나오지 않습니다. 예를 들어 장치 처리와 전송에 최악의 경우 700 µs가 필요하면, 잠금을 기다리고 통계를 복사하며 중간에 선점되는 시간까지 합쳐 300 µs 안에 들어야 합니다. 이는 예산을 정하는 계산 예입니다.
+전송 완료를 받은 뒤 1 ms 안에 통계를 전달해야 한다면 처리량만 비교해서는 답이 나오지 않습니다. 예를 들어 장치 처리와 전송에 최악의 경우 700 µs가 필요하면, 잠금을 기다리고 통계를 복사하며 중간에 선점되는 시간까지 합쳐 300 µs 안에 들어야 합니다. 이 숫자는 예산을 나누는 방법을 보이려고 정한 값입니다.
 
 우선순위가 낮은 스레드가 잠금을 쥔 채 중간 우선순위 작업에 밀리면, 그 잠금을 기다리는 높은 우선순위 작업도 밀립니다. 이를 우선순위 역전이라 합니다. Linux의 [우선순위 상속](https://github.com/torvalds/linux/blob/v6.12/Documentation/locking/rt-mutex.rst)은 기다리는 쪽의 높은 우선순위를 잠금 소유자에게 잠시 빌려 줍니다. 사용자 프로그램이라면 `PTHREAD_PRIO_INHERIT` 설정과 초기화의 성공 여부를 확인합니다. 소유자가 실제로 수행할 일의 최대 시간은 별도로 계산해야 합니다.
 
-## 같은 조건으로 비교하는 코드
-
-아래 두 파일은 64비트 Arm(AArch64)용 C++17 예제입니다. 첫 파일의 `tas_lock`은 이름이 짧지만 획득에 실패하면 읽기만 하며 기다리는 TTAS입니다. `yield`는 프로세서에 주는 힌트입니다. 이 명령만으로 스케줄러가 다음 차례의 스레드를 실행하지는 않습니다.
-
-`locks.h`에서 그림의 A가 하는 일은 마지막 줄 부근의 `succ->locked.store(false, …)`입니다. B는 자기 `locked`를 읽습니다. `tail`은 마지막에 줄을 선 노드를 가리킵니다.
-
-```cpp
-#pragma once
-// locks.h — test-and-test-and-set, ticket and MCS spinlocks
-#include <atomic>
-
-static inline void cpu_relax() { __asm__ volatile("yield" ::: "memory"); }
-
-struct tas_lock {
-    std::atomic<int> v{0};
-    void lock() {
-        for (;;) {
-            int expected = 0;
-            if (v.compare_exchange_weak(expected, 1, std::memory_order_acquire,
-                                        std::memory_order_relaxed)) return;
-            while (v.load(std::memory_order_relaxed)) cpu_relax();   // spin on a read
-        }
-    }
-    void unlock() { v.store(0, std::memory_order_release); }
-};
-
-struct ticket_lock {
-    std::atomic<unsigned> next{0};
-    std::atomic<unsigned> now{0};
-    void lock() {
-        unsigned my = next.fetch_add(1, std::memory_order_relaxed);
-        while (now.load(std::memory_order_acquire) != my) cpu_relax();
-    }
-    void unlock() { now.store(now.load(std::memory_order_relaxed) + 1, std::memory_order_release); }
-};
-
-struct alignas(128) mcs_node {
-    std::atomic<mcs_node *> next{nullptr};
-    std::atomic<bool> locked{false};
-};
-
-struct mcs_lock {
-    std::atomic<mcs_node *> tail{nullptr};
-    void lock(mcs_node *me) {                       // Mellor-Crummey & Scott 1991, Fig. 5
-        me->next.store(nullptr, std::memory_order_relaxed);
-        me->locked.store(true, std::memory_order_relaxed);
-        mcs_node *prev = tail.exchange(me, std::memory_order_acq_rel);
-        if (prev) {
-            prev->next.store(me, std::memory_order_release);
-            while (me->locked.load(std::memory_order_acquire)) cpu_relax();   // spin on my own line
-        }
-    }
-    void unlock(mcs_node *me) {
-        mcs_node *succ = me->next.load(std::memory_order_acquire);
-        if (!succ) {
-            mcs_node *expected = me;
-            if (tail.compare_exchange_strong(expected, nullptr, std::memory_order_acq_rel)) return;
-            while (!(succ = me->next.load(std::memory_order_acquire))) cpu_relax();
-        }
-        succ->locked.store(false, std::memory_order_release);
-    }
-};
-```
-
-MCS 노드는 줄을 서기 전부터 `unlock()`이 돌아올 때까지 유효해야 합니다. 동시에 두 줄에 서려면 노드도 두 개 필요합니다. 노드를 재사용할 때는 먼저 `next`를 비웁니다. 이전 대기열의 다음 사람이 남아 있으면 잠금을 엉뚱한 곳에 넘기게 됩니다.
-
-티켓 번호는 언젠가 0으로 돌아옵니다. 아직 반환되지 않은 번호의 수가 `unsigned`로 표현할 수 있는 번호의 가짓수보다 작아야 두 스레드가 같은 번호를 받지 않습니다. 이 세 구현에는 재귀 획득이나 대기 취소 기능이 없습니다.
-
-### 네 방식으로 공유 카운터 올리기
-
-두 번째 파일 `lockbench.cpp`는 한 스레드에 MCS 노드를 하나씩 둡니다. 측정 구간은 스레드를 만들기 직전부터 마지막 스레드를 회수할 때까지입니다. `counter`가 `threads × ops`와 맞으면 `ok`, 틀리면 `COUNTER WRONG`을 출력합니다.
-
-```cpp
-// lockbench.cpp — throughput and CPU burn of four locks for a given hold time and thread count
-#include "locks.h"
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <pthread.h>
-#include <sys/resource.h>
-#include <thread>
-#include <vector>
-
-static volatile unsigned long sink;
-static long counter;                              // plain; the lock must protect it
-
-__attribute__((noinline)) static void critical(long n)   // identical critical section for every lock
-{
-    for (long i = 0; i < n; i++) sink = sink + 1;
-    counter++;
-}
-
-int main(int argc, char **argv)
-{
-    if (argc != 5 || (std::strcmp(argv[1], "tas") != 0 && std::strcmp(argv[1], "ticket") != 0 &&
-        std::strcmp(argv[1], "mcs") != 0 && std::strcmp(argv[1], "mutex") != 0)) return 1;
-    auto parse = [](const char *s, long low, long high, long &v) {
-        char *end;
-        v = std::strtol(s, &end, 10);
-        return end != s && *end == '\0' && v >= low && v <= high;
-    };
-    long count, hold, ops;
-    if (!parse(argv[2], 1, 256, count) || !parse(argv[3], 0, 1000000, hold) ||
-        !parse(argv[4], 1, 1000000000, ops)) return 1;
-    const char *kind = argv[1];
-    int threads = static_cast<int>(count);
-    tas_lock tas; ticket_lock tkt; mcs_lock mcs;
-    pthread_mutex_t mtx = PTHREAD_MUTEX_INITIALIZER;
-
-    auto body = [&](int) {
-        mcs_node node;
-        for (long i = 0; i < ops; i++) {
-            if (!std::strcmp(kind, "tas")) { tas.lock(); critical(hold); tas.unlock(); }
-            else if (!std::strcmp(kind, "ticket")) { tkt.lock(); critical(hold); tkt.unlock(); }
-            else if (!std::strcmp(kind, "mcs")) { mcs.lock(&node); critical(hold); mcs.unlock(&node); }
-            else { pthread_mutex_lock(&mtx); critical(hold); pthread_mutex_unlock(&mtx); }
-        }
-    };
-    struct rusage r0, r1;
-    getrusage(RUSAGE_SELF, &r0);
-    auto t0 = std::chrono::steady_clock::now();
-    std::vector<std::thread> t;
-    for (int i = 0; i < threads; i++) t.emplace_back(body, i);
-    for (auto &x : t) x.join();
-    std::chrono::duration<double> wall = std::chrono::steady_clock::now() - t0;
-    getrusage(RUSAGE_SELF, &r1);
-    double cpu = (r1.ru_utime.tv_sec - r0.ru_utime.tv_sec) + (r1.ru_utime.tv_usec - r0.ru_utime.tv_usec) / 1e6
-               + (r1.ru_stime.tv_sec - r0.ru_stime.tv_sec) + (r1.ru_stime.tv_usec - r0.ru_stime.tv_usec) / 1e6;
-    std::printf("%-6s threads=%2d hold=%6ld  %8.0f k ops/s  cpu/wall %4.1f  %s\n", kind, threads, hold,
-                threads * ops / wall.count() / 1e3, cpu / wall.count(),
-                counter == threads * ops ? "ok" : "COUNTER WRONG");
-    const bool ok = counter == threads * ops;
-    return pthread_mutex_destroy(&mtx) != 0 || !ok;
-}
-```
-
-### 먼저 합계를 확인합니다
-
-아래는 Debian 13 arm64 게스트(가상 CPU 4개, Linux 6.12.118, g++ 14.2.0, glibc 2.41)에서 위 두 파일을 사용한 기록입니다. `tas`, `ticket`, `mcs`, `mutex` 순으로 스레드 네 개가 각각 10,000번씩 카운터를 올립니다. 실패하면 `exit`로 끝나므로 터미널에 바로 붙여 넣지 말고 `run.sh`로 저장해 `bash run.sh`로 실행합니다. 뒤의 반복 실행도 같습니다.
-
-```bash
-g++ -std=c++17 -O2 -Wall -Wextra -Werror -pthread lockbench.cpp -o lockbench -latomic
-for k in tas ticket mcs mutex; do
-    timeout 20 ./lockbench "$k" 4 10 10000 || exit "$?"
-done
-```
-
-```text
-tas    threads= 4 hold=    10      7529 k ops/s  cpu/wall  3.7  ok
-ticket threads= 4 hold=    10      6807 k ops/s  cpu/wall  4.0  ok
-mcs    threads= 4 hold=    10      4829 k ops/s  cpu/wall  3.9  ok
-mutex  threads= 4 hold=    10     15429 k ops/s  cpu/wall  3.1  ok
-```
-
-네 방식 모두 카운터 값이 40,000이었습니다. 이 합계로 서로 다른 스케줄에서의 상호 배제나 최대 대기 시간을 증명할 수는 없습니다. 실행 환경과 반복 횟수가 다르므로 위의 Mac 표와 처리량을 바로 비교하지 않습니다.
-
-### 그다음 스레드 수를 바꿉니다
-
-Linux에서는 아래처럼 스레드 수와 `hold`를 바꿔 볼 수 있습니다. 각 조합이 끝날 때까지 무한히 기다리지 않도록 GNU `timeout`을 씁니다. 이 프로그램의 일반 입력 오류는 종료 코드 1입니다. 124는 시간 제한을 확인할 행으로 따로 남기고, 다른 실패는 그대로 중단합니다.
-
-```bash
-for hold in 0 200 20000; do
-    ops=$((hold == 20000 ? 2000 : 200000))
-    for threads in 1 4 8; do
-        for k in tas ticket mcs mutex; do
-            if timeout 30 ./lockbench "$k" "$threads" "$hold" "$ops"; then
-                continue
-            else
-                rc=$?
-            fi
-            if [ "$rc" -eq 124 ]; then
-                echo "$k threads=$threads hold=$hold timeout" >&2
-            else
-                exit "$rc"
-            fi
-        done
-    done
-done
-```
-
-가상 CPU 네 개를 기준으로 한 조합입니다. 다른 기기에서는 프로그램이 실제로 쓸 수 있는 코어 수를 기준으로 그보다 적을 때와 많을 때를 넣습니다. 같은 조합을 여러 번 반복해 처리량, CPU 시간과 실패한 횟수를 함께 기록합니다. 대기 시간이 중요한 프로그램이라면 별도로 잠금 요청과 획득 시각을 기록해 분포를 봅니다.
-
 ## 정리
 
-완료 건수와 마지막 번호를 일관되게 읽는 문제로 돌아가겠습니다. 하드 IRQ와 공유한다면 일반 커널에서는 두 값을 복사할 때까지만 인터럽트와 잠금을 관리합니다. 갱신을 스레드로 옮겼다면 장치가 그동안의 완료를 빠짐없이 보관하는지 확인하고 mutex를 검토합니다.
-
-사용자 공간에서는 실제 작업량과 스레드 수로 비교합니다. 먼저 줄을 선 사람이 먼저 들어가도, 그 사람이 언제 CPU를 받을지는 스케줄러에 달려 있습니다.
+- 완료 건수와 마지막 번호처럼 짝을 이루는 값은 고칠 때도 읽을 때도 **같은 잠금**으로 감쌉니다.
+- 하드 IRQ가 섞이면 스레드 쪽에서 인터럽트를 막고 잡습니다. 잠금만 잡으면 같은 CPU에서 서로를 기다리며 멈춥니다.
+- 모든 접근을 잠들 수 있는 스레드로 옮길 수 있으면 mutex를 씁니다. 그 전에 장치가 그동안의 완료를 빠짐없이 보관하는지 봅니다.
+- PREEMPT_RT에서는 `spinlock_t`의 `_irqsave`가 인터럽트를 막지 않습니다. 처리기가 스레드로 옮겨졌는지 등록 플래그로 확인합니다.
+- 개발용 커널에 `CONFIG_DEBUG_ATOMIC_SLEEP`과 `CONFIG_PROVE_LOCKING`을 켜 두면 두 실수를 멈추기 전에 찾습니다.
 
 다음 [9-08 ABA 문제 회피](/blog/embedded/modern-recipes/part9-08-aba-problem)에서는 잠금을 없애고 포인터만 비교할 때, 주소가 같아도 그사이 목록이 달라질 수 있는 경우를 따라갑니다.
 

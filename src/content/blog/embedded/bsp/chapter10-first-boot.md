@@ -194,13 +194,15 @@ localhost login:
 | 마지막으로 나온 줄 | 이미 된 것 | 먼저 볼 곳 |
 |---|---|---|
 | 아무것도 없음 | 없음 | 전원과 reset, 부트 스위치, 이미지 위치, UART 핀과 클록 |
-| `U-Boot SPL ...` | ROM, 콘솔 | PMIC 설정, DRAM([Ch 5](/blog/embedded/bsp/chapter05-ddr-params)) |
+| `U-Boot SPL ...` | ROM, 콘솔 | 전원 칩(PMIC) 설정, DRAM([Ch 5](/blog/embedded/bsp/chapter05-ddr-params)) |
 | `Trying to boot from BOOTROM` | DRAM 초기화 단계를 지나감 | `u-boot.itb`와 BL31([Ch 7](/blog/embedded/bsp/chapter07-tfa-trustzone)) |
 | `NOTICE:  BL31: ...` | SPL의 이미지 읽기 | U-Boot 주소와 콘솔 |
 | `U-Boot 2024.04 ...`와 그 아래 몇 줄 | DRAM, U-Boot 읽기 | `DRAM:`의 크기, 환경의 `bootcmd`, 커널과 DTB의 위치와 파일 이름 |
 | `Starting kernel ...` | U-Boot 전체, 커널 파일과 DTB의 형식 | [Ch 11의 첫 갈래](/blog/embedded/bsp/chapter11-bootlog-debugging) |
 | `psci: probing for conduit method from DT.` | DTB 읽기 | PSCI의 `method`([Ch 9](/blog/embedded/bsp/chapter09-smp-bringup)) |
 | `... bootconsole [...] disabled` | 커널 초기화의 앞부분 | `console=`의 이름, UART 드라이버 |
+| `Waiting for root device ...` | 커널 초기화의 대부분, 콘솔 | `root=`의 값, 저장 장치 드라이버와 디바이스 트리([Ch 8](/blog/embedded/bsp/chapter08-kernel-config)) |
+| `mmcblk1: p1 p2` | 저장 장치와 파티션 표 읽기 | `root=`의 값, 파일 시스템 드라이버 |
 | `Run /sbin/init as init process` | 저장 장치, root 파일 시스템 | rootfs 안의 init, 콘솔 이름 |
 | `Reached target multi-user.target` | 부팅 전체 | `serial-getty@<콘솔>.service` |
 

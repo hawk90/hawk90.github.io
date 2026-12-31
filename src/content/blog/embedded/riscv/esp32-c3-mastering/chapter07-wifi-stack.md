@@ -53,7 +53,7 @@ C3의 라디오는 2.4 GHz 802.11 b/g/n입니다. 공유기에 연결하는 쪽�
 | 2 | `AUTH_EXPIRE` | 인증이 시간 안에 끝나지 않음. 공유기가 보낼 때도 있음 | 거리, 공유기 상태 |
 | 202 | `AUTH_FAIL` | 공유기가 인증을 거절 | 비밀번호와 보안 방식 |
 | 210, 211 | `NO_AP_FOUND_W_COMPATIBLE_SECURITY`, `NO_AP_FOUND_IN_AUTHMODE_THRESHOLD` | 공유기는 있지만 보안 방식이 맞지 않음 | 공유기의 WPA2·WPA3 설정 |
-| 8 | `ASSOC_LEAVE` | `esp_wifi_disconnect()` 등으로 스스로 끊음. 공유기가 보낼 때도 있음 | 없음 |
+| 8 | `ASSOC_LEAVE` | `esp_wifi_disconnect()` 등으로 스스로 끊음. 아래 코드가 IP를 받지 못해 끊을 때도 이 값. 공유기가 보낼 때도 있음 | 설정 화면까지 왔다면 공유기의 DHCP 설정 |
 
 비밀번호가 틀리면 202가 아니라 204가 올 수 있습니다. 표준의 15번에 해당하는 상황을 ESP-IDF는 204로 바꿔 알린다고 가이드가 설명합니다. 다만 같은 가이드의 "wrong password" 표에는 15, 201, 204가 모두 있으므로 15도 같은 뜻으로 처리합니다. 비밀번호가 필요한 공유기에 비밀번호 없이 연결하려고 하면 201도 나온다고 적혀 있습니다. 반대로 204는 비밀번호가 맞아도 신호가 약할 때 나옵니다.
 
@@ -89,7 +89,7 @@ uint32_t c3_wifi_retry_delay_ms(unsigned failures) {
 
 간격을 늘려도 횟수에 끝이 있으면 그보다 오래 꺼진 공유기에는 돌아오지 못합니다. 가운데 방식은 약 76초에 포기합니다. 계속 시도하면 공유기가 켜진 뒤 늦어도 30초쯤 안에 다시 시도합니다.
 
-30초는 이 예제에서 고른 값입니다. 배터리 장치에는 이 규칙을 그대로 쓰지 않습니다. 한 번 찾는 데 약 1.56초 동안 84 mA를 쓴다고 하면, 30초를 쉬더라도 평균 4.2 mA입니다. 2000 mAh가 약 20일이면 바닥납니다. 배터리 장치는 몇 번 실패하면 Deep-sleep에 들어갔다가 다음에 깰 때 다시 시도합니다([Ch 12](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)). 같은 장치가 수십 대 있는 곳에서는 정전 뒤 한꺼번에 몰리지 않도록 기다리는 시간에 무작위 값을 조금 더합니다.
+30초는 이 예제에서 고른 값입니다. 배터리 장치에는 이 규칙을 그대로 쓰지 않습니다. 한 번 찾는 데 약 1.56초 동안 데이터시트의 수신 전류인 84 mA([Ch 12](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management))를 쓴다고 하면, 30초를 쉬더라도 평균 4.2 mA입니다. 2000 mAh가 약 20일이면 바닥납니다. 배터리 장치는 몇 번 실패하면 Deep-sleep에 들어갔다가 다음에 깰 때 다시 시도합니다([Ch 12](/blog/embedded/riscv/esp32-c3-mastering/chapter12-power-management)). 같은 장치가 수십 대 있는 곳에서는 정전 뒤 한꺼번에 몰리지 않도록 기다리는 시간에 무작위 값을 조금 더합니다.
 
 ## 전체 코드
 
@@ -112,10 +112,13 @@ uint32_t c3_wifi_retry_delay_ms(unsigned failures);
 void app_wifi_worked(void);
 void app_wifi_needs_setup(uint8_t reason);
 
+#define IP_WAIT_US UINT64_C(30000000)   /* 30 s from connected to an address */
+
 static const char *TAG = "wifi";
-static esp_timer_handle_t retry_timer;
+static esp_timer_handle_t retry_timer, ip_timer;
+static esp_netif_t *sta_netif;
 static atomic_bool stopping;
-static bool worked;         /* only the event task writes these two */
+static bool worked, connected;  /* only the event task writes these three */
 static unsigned failures;
 
 static void retry_connect(void *arg)
@@ -129,13 +132,33 @@ static void retry_connect(void *arg)
     }
 }
 
+/* Connected, but no address came. The disconnect event starts the retry. */
+static void no_ip(void *arg)
+{
+    (void)arg;
+    esp_netif_ip_info_t info;
+    if (stopping) return;
+    /* The same address after a loss raises no GOT_IP event, so look. */
+    if (esp_netif_get_ip_info(sta_netif, &info) == ESP_OK && info.ip.addr != 0) return;
+    ESP_LOGW(TAG, "no IP, reconnecting");
+    esp_wifi_disconnect();
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     (void)arg;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         retry_connect(NULL);
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        connected = true;
+        esp_timer_start_once(ip_timer, IP_WAIT_US);
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        /* It can be a late one from before this connection, so wait as usual. */
+        if (connected) esp_timer_start_once(ip_timer, IP_WAIT_US);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *event = data;
+        connected = false;
+        esp_timer_stop(ip_timer);   /* an error only means it was not running */
         if (stopping) return;
         ++failures;
         if (!c3_wifi_should_retry(worked, failures)) {
@@ -150,6 +173,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *event = data;
         ESP_LOGI(TAG, "got IP: " IPSTR, IP2STR(&event->ip_info.ip));
+        esp_timer_stop(ip_timer);
         failures = 0;
         if (!worked) {
             worked = true;
@@ -164,7 +188,7 @@ void wifi_init_sta(wifi_config_t *settings, bool worked_before)
     worked = worked_before;
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_sta();
+    sta_netif = esp_netif_create_default_wifi_sta();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -172,10 +196,14 @@ void wifi_init_sta(wifi_config_t *settings, bool worked_before)
         .callback = retry_connect, .name = "wifi_retry",
     };
     ESP_ERROR_CHECK(esp_timer_create(&timer, &retry_timer));
+    const esp_timer_create_args_t wait_ip = {
+        .callback = no_ip, .name = "wifi_ip",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&wait_ip, &ip_timer));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
         WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, NULL));
     ESP_ERROR_CHECK(esp_event_handler_instance_register(
-        IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL, NULL));
+        IP_EVENT, ESP_EVENT_ANY_ID, on_event, NULL, NULL));
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, settings));
@@ -185,16 +213,18 @@ void wifi_init_sta(wifi_config_t *settings, bool worked_before)
 void wifi_stop_sta(void)
 {
     stopping = true;
-    esp_timer_stop(retry_timer);    /* an error only means it was not running */
+    esp_timer_stop(retry_timer);
+    esp_timer_stop(ip_timer);
     ESP_ERROR_CHECK(esp_wifi_stop());
 }
 ```
 
-코드에서 확인할 곳은 네 가지입니다.
+코드에서 확인할 곳은 다섯 가지입니다.
 
 - **handler 안에서 기다리지 않습니다.** event는 한 task가 차례로 처리합니다. 여기서 `vTaskDelay()`로 30초를 기다리면 그동안 다른 event도 모두 밀립니다. 그래서 `esp_timer`를 걸고 바로 돌아옵니다.
 - **`esp_wifi_connect()`가 오류를 돌려주면 다시 timer를 겁니다.** 요청이 거절되면 `WIFI_EVENT_STA_DISCONNECTED`가 오지 않을 수 있습니다. 이 처리가 없으면 거기서 재시도가 끊깁니다.
 - **실패 횟수는 IP를 받았을 때 0으로 되돌립니다.** 공유기와 연결만 되고 IP를 받지 못한 상태는 성공으로 치지 않습니다.
+- **연결만 되고 IP가 없으면 스스로 끊습니다.** 공유기에서 IP 주소를 나눠 주는 DHCP가 응답하지 않아도 실패 event는 오지 않습니다. `ip_timer`가 30초를 기다린 뒤에도 주소가 없어 `esp_wifi_disconnect()`를 부르면, 끊김 event가 와서 같은 재시도로 이어집니다. 이때 reason은 8이고 실패로 셉니다.
 - **스스로 끊을 때는 `stopping`을 먼저 켭니다.** `esp_wifi_stop()`도 끊김 event를 만들기 때문에, 표시해 두지 않으면 끈 Wi-Fi에 다시 연결하려고 합니다.
 
 ### 설정을 새로 받으면 다시 시작합니다
@@ -286,9 +316,7 @@ Wi-Fi와 NVS를 흉내 낸 프로그램으로 부팅을 이어서 돌려 보면,
 
 연결이 끊기면 ESP-IDF의 네트워크 계층(lwIP)은 기본 설정에서 열려 있던 TCP 연결을 모두 끊습니다([Wi-Fi Driver 가이드](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32c3/api-guides/wifi.html#wifi-event-sta-disconnected)). 같은 IP를 다시 받아도 옛 socket은 쓸 수 없습니다. `IP_EVENT_STA_GOT_IP`를 받으면 socket을 닫고 새로 만듭니다. Wi-Fi는 연결됐는데 서버로 데이터가 가지 않는다면 이 부분을 먼저 봅니다. 끊긴 채 기본 120초가 지나면 `IP_EVENT_STA_LOST_IP`도 오지만, 이때는 `WIFI_EVENT_STA_DISCONNECTED`에서 이미 재시도하고 있습니다.
 
-연결은 그대로인데 DHCP로 받은 IP만 잃을 때도 같은 event가 옵니다([`esp_netif_lwip.c`](https://github.com/espressif/esp-idf/blob/v5.4.2/components/esp_netif/lwip/esp_netif_lwip.c#L1346)). 이때는 끊김 event가 없어 위 코드가 아무 일도 하지 않습니다. 이 event를 받았을 때 아직 연결되어 있다면 `esp_wifi_disconnect()`를 부릅니다. 그러면 끊김 event가 와서 같은 재시도로 이어집니다.
-
-`WIFI_EVENT_STA_CONNECTED` 뒤에 IP가 오지 않는 경우도 있습니다. 공유기에서 IP 주소를 나눠 주는 DHCP가 응답하지 않는 상황이고, 실패 event는 따로 없습니다. 연결된 뒤 30초처럼 정한 시간 안에 IP를 받지 못하면 `esp_wifi_disconnect()`를 불러 같은 재시도 길로 보냅니다.
+연결은 그대로인데 DHCP로 받은 IP만 잃을 때도 같은 event가 옵니다([`esp_netif_lwip.c`](https://github.com/espressif/esp-idf/blob/v5.4.2/components/esp_netif/lwip/esp_netif_lwip.c#L1346)). 이때는 끊김 event가 없습니다. 위 코드는 `connected`로 두 경우를 나누고, 아직 연결되어 있으면 `ip_timer`를 겁니다. 30초 뒤에 주소를 직접 확인해 있으면 그대로 쓰고, 없으면 끊고 다시 연결합니다. 잃었던 것과 같은 주소를 다시 받으면 `IP_EVENT_STA_GOT_IP`가 오지 않으므로, event만 기다리면 멀쩡한 연결을 끊게 됩니다. 이 event도 IP를 잃고 120초 뒤에 오므로, 다시 연결을 시작하기까지 약 150초가 걸립니다.
 
 ## 보안 방식이 맞지 않을 때
 

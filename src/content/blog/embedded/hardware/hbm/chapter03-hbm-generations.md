@@ -131,7 +131,7 @@ MI355X -> MI455X           2.91    1.50    2.00    0.97
 V100 16GB -> Rubin        21.33    2.00    2.00    5.33
 ```
 
-Node.js v24.23.0에서 실행했습니다. 넣은 값의 출처는 [글 끝](#참고-자료)에 있습니다. 이렇게 거꾸로 구한 pin rate에는 두 가지 오차가 있습니다.
+Node.js v24.23.0에서 실행했습니다. [`import.meta.main`은 v24.2.0에서 생겼으므로](https://nodejs.org/docs/latest-v24.x/api/esm.html#importmetamain) 그보다 낮은 버전에서는 오류 없이 아무것도 찍히지 않습니다. 넣은 값의 출처는 [글 끝](#참고-자료)에 있습니다. 이렇게 거꾸로 구한 pin rate에는 두 가지 오차가 있습니다.
 
 - **반올림.** 6 TB/s나 8 TB/s처럼 한 자리로 적힌 값에서 구하면 소수 첫째 자리도 달라집니다. MI325X는 5.86으로 나왔지만 제품 페이지의 값은 6이고, B200은 7.81로 나왔지만 AnandTech의 표에는 8 Gbps로 적혀 있습니다.
 - **쓰지 않는 용량.** H200은 달린 144 GB 가운데 141 GB만 씁니다. 용량을 막은 만큼 선도 덜 쓴다면 실제 pin rate는 `6.25 × 144 ÷ 141 ≈ 6.4 Gbps`입니다. AnandTech는 약 6.5 Gbps로 봤습니다.
@@ -254,7 +254,7 @@ pseudo channel과 온도 알림, on-die ECC, 전압, DRFM은 앞에서 링크한
 - **H100 SXM:** [Hopper 구조 설명](https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/)(stack 5개), [제품 페이지](https://www.nvidia.com/en-us/data-center/h100/)(3.35 TB/s)
 - **H200:** [제품 페이지](https://www.nvidia.com/en-us/data-center/h200/)(141 GB, 4.8 TB/s). stack 6개는 앞에서 링크한 AnandTech 기사
 - **B200:** DGX B200 제품 페이지(8로 나눔). stack 8개는 [AnandTech의 Blackwell 기사](https://web.archive.org/web/2024/https://www.anandtech.com/show/21310/nvidia-blackwell-architecture-and-b200b100-accelerators-announced-going-bigger-with-smaller-data)로, 출시 때 용량은 최대 192 GB로 발표됐습니다. NVIDIA의 [HGX B200 자료](https://images.nvidia.com/aem-dam/Solutions/documents/HGX-B200-PCF-Summary.pdf)에는 8장 합계가 최대 62 TB/s, 한 장에 약 7.75 TB/s로 적혀 있습니다.
-- **Rubin:** 앞에서 링크한 제품 페이지. stack 8개는 ServeTheHome 기사
+- **Rubin:** 앞에서 링크한 제품 페이지. stack 8개(8 × 36 GB)와 낮아진 19.2 TB/s는 [ServeTheHome 기사](https://www.servethehome.com/nvidia-updates-rubin-gpu-specs-as-first-production-hardware-arrives/)
 - **MI300X, MI325X:** [MI300X](https://www.amd.com/en/products/accelerators/instinct/mi300/mi300x.html)와 [MI325X](https://www.amd.com/en/products/accelerators/instinct/mi300/mi325x.html) 제품 페이지. 둘 다 8,192-bit이고, 페이지에는 memory clock이 5.2 GHz와 6 GHz로 적혀 있습니다. `8,192 × 5.2 ÷ 8 = 5,325 GB/s`로 대역폭과 맞으므로 이 값은 이미 pin rate이고, 두 배로 세면 안 됩니다. 위에서 구한 5.18과 5.86 Gbps가 이보다 조금 낮은 것은 대역폭을 5.3과 6 TB/s로 반올림했기 때문입니다.
 - **MI355X, MI455X:** [MI355X 제품 페이지](https://www.amd.com/en/products/accelerators/instinct/mi350/mi355x.html), [AMD CDNA 5 백서](https://www.amd.com/content/dam/amd/en/documents/products/technologies/cdna/amd-cdna5-whitepaper.pdf). 백서에 stack이 8개에서 12개로, stack당 1,024-bit에서 2,048-bit로 늘었다고 적혀 있습니다.
 

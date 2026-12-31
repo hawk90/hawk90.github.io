@@ -48,7 +48,9 @@ TrustZone이 있는 Cortex-M33은 Secure와 Non-secure의 두 상태로 돕니�
 | P-256 ECDSA(개인키로 서명하고 공개키로 확인) | **없음** | 있음 |
 | 격리 단계 | 1: SPE와 NSPE 사이 | 2: SPE 안의 두 무리 사이도 |
 
-2단계는 SPE 안을 PSA RoT와 Application RoT로 나눕니다. TF-M의 핵심과 Crypto, ITS, Attestation은 모두 PSA RoT이고 PS는 Application RoT입니다. 따라서 PS나 Application RoT로 추가한 서비스에 버그가 있어도 Crypto의 키까지 번지지 않게 하는 것이 2단계의 몫입니다. 애플리케이션이 넘어간 경우만 보면 두 단계는 같습니다. NSPE는 1단계에서도 SPE를 읽지 못하고, 2단계에서도 똑같이 부탁할 수 있습니다.
+2단계는 SPE 안을 PSA RoT(Root of Trust, 가장 먼저 믿는 핵심 부분)와 Application RoT(그 위에 얹는 서비스)로 나눕니다. TF-M의 핵심과 Crypto, ITS, Attestation은 모두 PSA RoT이고 PS는 Application RoT입니다. 따라서 PS나 Application RoT로 추가한 서비스에 버그가 있어도 Crypto의 키까지 번지지 않게 하는 것이 2단계의 몫입니다. 애플리케이션이 넘어간 경우만 보면 두 단계는 같습니다. NSPE는 1단계에서도 SPE를 읽지 못하고, 2단계에서도 똑같이 부탁할 수 있습니다.
+
+온도계처럼 PS를 쓰지 않는다면 [`profile_medium_arotless`](https://github.com/TrustedFirmware-M/trusted-firmware-m/blob/TF-Mv2.3.1/config/profile/profile_medium_arotless.conf)도 후보입니다. Medium과 같은 암호 설정을 쓰면서 PS를 끄고 격리는 1단계로 둡니다.
 
 서명이 필요한 이 제품에서 Small은 후보가 아닙니다. Small은 대칭 키만 씁니다. 크기만 보고 골랐다가 `psa_generate_key()`가 `PSA_ERROR_NOT_SUPPORTED`를 돌려주면 이 표로 돌아옵니다.
 

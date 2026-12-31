@@ -34,7 +34,7 @@ SoC 회사는 한 칩에 문서를 여러 개 냅니다. 이름이 비슷하지�
 | 정오표(errata) | 매뉴얼대로 해도 안 되는 것은 무엇인가 |
 | 애플리케이션 노트 | DDR 조정처럼 한 주제를 어떻게 하나 |
 
-BSP 작업에서는 회로도와 RM을 가장 많이 오갑니다. RM은 칩이 **할 수 있는** 것을 모두 적고, 회로도는 그 가운데 우리 보드가 **고른** 것을 보여 줍니다. PMIC나 이더넷 PHY처럼 작은 부품은 RM이 따로 없고 데이터시트 안에 레지스터 표가 있는 경우가 많습니다.
+BSP 작업에서는 회로도와 RM을 가장 많이 오갑니다. RM은 칩이 **할 수 있는** 것을 모두 적고, 회로도는 그 가운데 우리 보드가 **고른** 것을 보여 줍니다. 전원을 만드는 PMIC(Power Management IC)나 이더넷 PHY처럼 작은 부품은 RM이 따로 없고 데이터시트 안에 레지스터 표가 있는 경우가 많습니다.
 
 이제 콘솔에 필요한 질문을 순서대로 풉니다.
 
@@ -64,7 +64,9 @@ $ grep -E 'ECSPI1_(SCLK|MOSI)__UART3' imx8mp-pinfunc.h
 
 이름에서 `__` 앞은 pad, 뒤는 기능입니다. 두 pad 모두 UART3으로 쓸 수 있으니 회로도와 맞습니다. DCE(Data Communications Equipment)와 DTE(Data Terminal Equipment)는 UART의 두 역할이며, 역할이 바뀌면 같은 pad의 송신과 수신이 뒤바뀝니다. [i.MX UART의 기본은 DCE](https://github.com/torvalds/linux/blob/v6.12/Documentation/devicetree/bindings/serial/fsl-imx-uart.yaml#L75-L78)이므로 `ECSPI1_SCLK`가 수신, `ECSPI1_MOSI`가 송신입니다. 회로도에서 이 방향까지 확인합니다. 회로도의 "TX"가 칩에서 본 것인지 PC에서 본 것인지 헷갈리기 쉽습니다.
 
-USB-시리얼 어댑터를 꽂기 전에는 **신호의 전압**도 확인합니다. 회로도에서 두 pad가 속한 전원의 전압을 찾고, 중간에 전압을 바꿔 주는 부품이 있는지 봅니다. 어댑터의 전압을 헤더의 전압에 맞춥니다. 1.8 V 신호에 3.3 V 어댑터를 바로 꽂으면 SoC가 상할 수 있습니다.
+USB-시리얼 어댑터를 꽂기 전에는 **신호의 전압**도 확인합니다. 회로도에서 두 pad가 속한 전원의 전압을 찾고, 중간에 전압을 바꿔 주는 부품이 있는지 봅니다. 어댑터의 전압을 헤더의 전압에 맞춥니다.
+
+> ⚠️ 1.8 V 신호에 3.3 V 어댑터를 바로 꽂으면 SoC가 상할 수 있습니다.
 
 숫자 다섯 개는 파일 첫머리의 설명대로 `mux_reg`, `conf_reg`, `input_reg`, `mux_mode`, `input_val`입니다. 앞의 셋은 IOMUXC의 시작 주소에서 떨어진 거리입니다. 시작 주소는 `imx8mp.dtsi`의 `pinctrl@30330000`에 있으므로 `0x1E0`의 실제 주소는 `0x303301E0`입니다. 수신 pad를 예로 읽으면 다음과 같습니다.
 
@@ -86,7 +88,7 @@ pad의 기능만 바꾸고 이 값을 빠뜨리면 **글자는 나오는데 키�
 
 ## 2. 레지스터 주소는 표에서 읽습니다
 
-RM의 Memory Maps 장은 칩의 주소를 여러 표로 나눠 보여 줍니다. UART처럼 느린 주변장치는 AIPS 버스의 표에 있습니다. U-Boot의 [`imx-regs.h`](https://github.com/u-boot/u-boot/blob/v2024.04/arch/arm/include/asm/arch-imx8m/imx-regs.h#L40-L42)에 옮겨진 UART 주소를 보면 순서가 이상합니다.
+RM의 Memory Maps 장은 칩의 주소를 여러 표로 나눠 보여 줍니다. UART처럼 느린 주변장치는 AIPS의 표에 있습니다. AIPS는 이런 장치들을 칩 안의 주 버스에 이어 주는 브리지입니다. U-Boot의 [`imx-regs.h`](https://github.com/u-boot/u-boot/blob/v2024.04/arch/arm/include/asm/arch-imx8m/imx-regs.h#L40-L42)에 옮겨진 UART 주소를 보면 순서가 이상합니다.
 
 ```c
 #define UART1_BASE_ADDR		0x30860000
@@ -141,7 +143,7 @@ NAND, QSPI, ecSPI까지 담은 전체 표는 [NXP의 EVK 시작 안내서](https
 
 커널에는 디바이스 트리(device tree)로 알려 줍니다. 하드웨어 구성을 적어 커널에 넘기는 파일이며, 문법은 [Ch 3](/blog/embedded/bsp/chapter03-device-tree-design)에서 다룹니다. UART3의 주소와 클록은 SoC 공통 파일 `imx8mp.dtsi`에 이미 있으므로, 보드 파일에는 콘솔로 쓴다는 것과 핀만 적습니다.
 
-```text
+```dts
 / {
 	chosen {
 		stdout-path = "serial2:115200n8";
@@ -264,7 +266,7 @@ RM은 칩이 설계대로 동작한다고 보고 쓴 문서입니다. 실제 칩
 | Wi-Fi·BT 모듈의 이름과 연결된 버스 | 디바이스 트리, 커널 설정 |
 | 리셋 회로 (`POR_B`, 워치독) | 재부팅과 복구 동작 |
 
-예를 들어 BeagleBone Black은 PMIC가 I2C0의 주소 0x24에 연결돼 디바이스 트리에 `tps@24`로 적혀 있습니다.
+PMIC 줄을 예로 들면, BeagleBone Black은 PMIC가 I2C0의 주소 0x24에 연결돼 디바이스 트리에 `tps@24`로 적혀 있습니다.
 
 첫 부팅과 관계없는 장은 미룹니다. GPU, 비디오 코덱, 카메라 ISP, DSP, NPU는 Linux가 뜬 뒤에 봅니다. PCIe와 CAN은 보드에서 쓸 때만 봅니다. 반대로 IOMUXC, Memory Maps, CCM, System Boot는 장치를 하나 켤 때마다 돌아옵니다.
 

@@ -19,7 +19,7 @@ topics: ["embedded"]
 
 이 글은 IDE 없이 GDB를 STM32F407 보드에 붙이고, **이 변수에 쓴 명령을 찾는 데까지** 갑니다. 뒤쪽에는 붙인 다음에 더할 설정을 모았습니다. 프로브가 아예 붙지 않는다면 [10-02](/blog/embedded/modern-recipes/part10-02-jtag-swd)를 먼저 봅니다.
 
-범인을 찾는 과정은 QEMU에서 실행했습니다. QEMU도 OpenOCD처럼 GDB 서버 역할을 할 수 있습니다. 이 과정에서는 GDB 대신 LLDB를 붙였고 명령을 나란히 적었습니다. 프로브와 보드가 필요한 설정은 각 도구의 문서를 따랐습니다.
+범인을 찾는 과정은 보드 없이 따라 할 수 있습니다. QEMU도 OpenOCD처럼 GDB 서버 역할을 하므로, 접속하는 주소만 다르고 GDB의 명령은 보드에서와 같습니다. 아래 출력은 GDB 18.1을 QEMU 11.2.0에 붙여 얻은 것입니다. 프로브와 보드가 필요한 설정은 각 도구의 문서를 따랐습니다.
 
 ## 핵심 개념 — 누가 멈춰 주는가
 
@@ -40,8 +40,8 @@ openocd -f interface/stlink.cfg -f target/stm32f4x.cfg
 # Raspberry Pi Pico
 openocd -f interface/cmsis-dap.cfg -f target/rp2040.cfg
 
-# Nordic nRF52
-openocd -f interface/jlink.cfg -f target/nrf52.cfg
+# Nordic nRF52 (J-Link starts in JTAG mode, the chip has only SWD)
+openocd -f interface/jlink.cfg -c "transport select swd" -f target/nrf52.cfg
 ```
 
 `Listening on port 3333 for gdb connections`가 나오면 다른 터미널에서 붙입니다. 이 줄이 없으면 GDB가 아니라 OpenOCD의 오류부터 봅니다.
@@ -104,91 +104,109 @@ int main(void) {
 
 그냥 실행하면 `user_count = 1879048197 (0x70000005)`가 나옵니다. 배열의 끝을 넘어 쓰는 것은 C에서 정의되지 않은 동작입니다. 컴파일러나 최적화 수준이 달라지면 결과도 달라질 수 있습니다.
 
-부팅 코드와 출력 함수 `pr()`을 더해 `-O0`으로 빌드했습니다. 필요한 파일은 [이 절의 끝](#실험에-쓸-파일)에 있습니다. QEMU 11.1.3을 멈춘 채로 띄우고 LLDB(lldb-2103.0.34.407)를 붙여 `user_count`의 4바이트에 watchpoint를 겁니다.
+부팅 코드와 출력 함수 `pr()`을 더해 `-O0`으로 빌드합니다. 필요한 파일과 빌드 명령은 [이 절의 끝](#실험에-쓸-파일)에 있습니다. GDB에 줄 명령은 파일에 적어 둡니다.
+
+```text title="find.gdb"
+set pagination off
+target remote 127.0.0.1:3342
+break main
+continue
+watch g_sess.user_count
+continue
+info locals
+x/8i $pc-12
+backtrace
+```
+
+QEMU를 멈춘 채로 띄우고(`-S`) GDB를 붙입니다. 보드의 펌웨어라면 `target remote` 줄을 앞 절의 `target extended-remote :3333`과 `monitor reset halt`로 바꾸고 변수 이름만 고칩니다.
 
 ```bash
-qemu-system-arm -M netduinoplus2 -nographic -semihosting-config enable=on,target=native \
-  -kernel wp.elf -S -gdb tcp:127.0.0.1:3342 &
-lldb --batch -o "target create wp.elf" -o "gdb-remote 3342" \
-  -o "watchpoint set expression -w write -s 4 -- &g_sess.user_count" \
-  -o "continue" -o "continue" -o "frame variable i" -o "continue" -o "frame variable i" \
-  -o "continue" -o "frame variable i" -o "continue" -o "frame variable i" -o "bt"
+qemu-system-arm -M netduinoplus2 -display none -serial none -monitor none \
+  -semihosting-config enable=on,target=native -kernel wp.elf -S -gdb tcp:127.0.0.1:3342 &
+arm-none-eabi-gdb -nx -batch -x find.gdb wp.elf
+kill $!
 ```
 
-출력에서 값과 위치만 추렸습니다.
+앞뒤의 연결·종료 메시지를 뺀 출력입니다. GDB가 끝나며 연결을 끊으면 프로그램이 마저 실행되어 `user_count = 1879048197`도 찍힙니다. QEMU가 먼저 끝났다면 `kill`이 `No such process`라고 답하지만 문제는 아닙니다.
 
 ```text
-old value: 0x00000000
-new value: 0x00000005
-       frame #0: 0x08000060 wp.elf`Reset_Handler at startup.c:7:12
-old value: 0x00000005
-new value: 0x00000005
-       frame #0: 0x08000372 wp.elf`process_input(...len=12) at wp.c:12:31
-(int) i = 8
-old value: 0x00000005
-new value: 0x00000005
-(int) i = 9
-old value: 0x00000005
-new value: 0x00000005
-(int) i = 10
-old value: 0x00000005
-new value: 0x70000005
-(int) i = 11
+Breakpoint 1, main () at wp.c:18
+18	    process_input(pkt, 8);          /* fine */
+Hardware watchpoint 2: g_sess.user_count
+
+Hardware watchpoint 2: g_sess.user_count
+
+Old value = 5
+New value = 1879048197
+process_input (data=0x80003ac <pkt> "\001\002\003\004\005\006\a\b\005", len=12) at wp.c:12
+12	    for (int i = 0; i < len; i++)
+i = 11
+   0x800031a <process_input+22>:	ldrb	r1, [r3, #0]
+   0x800031c <process_input+24>:	ldr	r2, [pc, #32]	@ (0x8000340 <process_input+60>)
+   0x800031e <process_input+26>:	ldr	r3, [r7, #12]
+   0x8000320 <process_input+28>:	add	r3, r2
+   0x8000322 <process_input+30>:	mov	r2, r1
+   0x8000324 <process_input+32>:	strb	r2, [r3, #0]
+=> 0x8000326 <process_input+34>:	ldr	r3, [r7, #12]
+   0x8000328 <process_input+36>:	adds	r3, #1
+#0  process_input (data=0x80003ac <pkt> "\001\002\003\004\005\006\a\b\005", len=12) at wp.c:12
+#1  0x08000358 in main () at wp.c:19
 ```
 
-보드에서 GDB로 할 때는 다음 순서입니다. GDB 매뉴얼을 따라 적은 것이고, 이 순서로 실행한 출력은 아닙니다.
+한 번에 범인 앞까지 왔습니다. `process_input()`이 `len=12`로 불렸고, `i`가 11일 때 값이 5에서 1879048197로 바뀌었습니다. 이 출력에서 그냥 지나치기 쉬운 것이 세 가지 있습니다.
 
-```text
-(gdb) break main
-(gdb) continue
-(gdb) watch g_sess.user_count
-(gdb) continue
-(gdb) x/8i $pc-12
-(gdb) backtrace
-```
+### 리셋 직후의 첫 정지는 범인이 아닙니다
 
-### 첫 번째 정지는 범인이 아닙니다
-
-0이 5로 바뀐 것은 startup 코드가 전역 변수의 초깃값을 복사한 순간입니다. 리셋 직후에 watchpoint를 걸면 이런 정상적인 쓰기부터 잡힙니다. `main`에 breakpoint를 걸고 그곳까지 간 다음 watchpoint를 걸면 건너뜁니다.
+`break main`을 먼저 건 이유가 있습니다. 리셋 직후에 watchpoint를 걸면 startup 코드가 전역 변수의 초깃값을 복사하는 순간, 곧 0이 5로 바뀌는 정상적인 쓰기부터 잡힙니다. `main`까지 간 다음 걸면 이 정지를 건너뜁니다. `main` 전에 이미 값이 망가진다면 반대로 리셋 직후에 걸고 첫 정지를 넘깁니다.
 
 ### 값이 그대로인 쓰기가 세 번 있습니다
 
-두 번째부터는 `len=12`로 불린 `process_input()`입니다. `i`가 8, 9, 10일 때 쓴 바이트는 0x05, 0x00, 0x00입니다. 원래 값과 같아서 `user_count`는 5 그대로입니다. `i`가 11일 때 0x70이 들어가며 값이 튑니다. 값만 지켜봤다면 넘침이 11에서 시작된 것으로 보이지만, 실제로는 **8부터 이미 남의 자리에 쓰고 있었습니다.**
+GDB의 `watch`는 **값이 바뀌었을 때만** 멈춥니다. `watch`를 읽기와 쓰기에 모두 멈추는 `awatch`로 바꾸고, 멈출 때마다 `print i`로 값을 보면 같은 호출에서 네 번 멈춥니다.
 
-LLDB의 `-w write`는 값과 상관없이 쓸 때마다 멈춥니다. **GDB의 `watch`는 값이 바뀌었을 때만 멈춥니다.** LLDB의 `-w modify`가 이와 같고, 이것으로 다시 실행하니 초기화 다음 정지가 곧바로 `i = 11`이었습니다. GDB에서 값이 같은 쓰기까지 보려면 읽기와 쓰기에 모두 멈추는 `awatch`를 씁니다.
+| `i` | 쓴 바이트 | GDB가 보여 준 값 |
+| ---: | --- | --- |
+| 8 | 0x05 | `Value = 5` |
+| 9 | 0x00 | `Value = 5` |
+| 10 | 0x00 | `Value = 5` |
+| 11 | 0x70 | `Old value = 5`, `New value = 1879048197` |
+
+앞의 세 번은 원래 값과 같은 바이트를 써서 `user_count`가 5 그대로였습니다. `watch`만 보면 넘침이 11에서 시작된 것으로 보이지만, 실제로는 **8부터 이미 남의 자리에 쓰고 있었습니다.** 넘친 길이를 알고 싶을 때는 `awatch`로 처음부터 봅니다. LLDB는 `-w modify`가 GDB의 `watch`와 같고, `-w write`는 값이 같은 쓰기에도 멈춥니다.
 
 ### 멈춘 곳은 쓴 명령보다 뒤입니다
 
-출력에는 `wp.c:12:31`에서 멈췄다고 나옵니다. 12행 31열은 `for` 문의 `i++`입니다. 여기서 `user_count`에 쓸 리는 없습니다. 멈춘 주소 바로 앞의 명령을 보면 답이 나옵니다.
-
-```text
- 8000370:	strb	r2, [r3, #0]      # wp.c:13  g_sess.rx_buf[i] = data[i]
- 8000372:	ldr	r3, [r7, #12]     # wp.c:12  i++   <- stopped here
-```
+출력에는 `wp.c`의 12행에서 멈췄다고 나옵니다. 12행은 `for` 문이고, 여기서 `user_count`에 쓸 리는 없습니다. `x/8i` 출력에서 `=>` 바로 앞의 명령을 보면 답이 나옵니다. `strb r2, [r3, #0]`이 13행의 `g_sess.rx_buf[i] = data[i]`이고, 멈춘 곳은 이어지는 `i++`의 첫 명령입니다.
 
 watchpoint는 쓰기가 끝난 뒤에 걸립니다. ARMv7-M 구조는 멈춘 위치가 **쓴 명령보다 뒤**라고만 정하고, 몇 명령 뒤인지는 칩에 맡깁니다. 여기에 GDB가 멈춘 뒤 한 명령을 더 실행해서 [두 명령 뒤가 보이는 경우](https://interrupt.nordicsemi.com/blog/cortex-m-watchpoints)도 있습니다. 쓰기 바로 다음에 함수가 끝나면 호출한 쪽의 줄이 나올 수도 있습니다. 그래서 줄 번호를 믿기 전에 `x/8i $pc-12`로 앞의 명령들을 펼쳐 `str` 계열을 찾습니다. Thumb 명령은 2바이트와 4바이트가 섞여 있어 시작 주소가 어긋나면 첫 줄이 이상하게 풀립니다. 이때는 함수 전체를 `disassemble`로 봅니다.
 
 ### 부른 쪽까지 올라갑니다
 
-`bt`의 두 번째 줄은 `main()`의 19행, `process_input(pkt, 12)`였습니다. 버퍼는 8바이트인데 12를 넘겼습니다. 고칠 곳은 `user_count`가 아니라 길이를 확인하지 않은 복사입니다.
+`backtrace`의 `#1`은 `main()`의 19행, `process_input(pkt, 12)`입니다. 버퍼는 8바이트인데 12를 넘겼습니다. 고칠 곳은 `user_count`가 아니라 길이를 확인하지 않은 복사입니다.
 
 ```c
 #include <stdbool.h>
-#include <string.h>
 
 bool process_input(const uint8_t *data, size_t len)
 {
     if (len > sizeof g_sess.rx_buf || (data == NULL && len != 0)) return false;
-    if (len != 0) memcpy(g_sess.rx_buf, data, len);
+    for (size_t i = 0; i < len; i++) g_sess.rx_buf[i] = data[i];
     return true;
 }
 ```
 
-고친 뒤에는 같은 입력으로 watchpoint를 다시 겁니다. 초기화 말고는 멈추지 않아야 합니다.
+길이가 넘으면 아무것도 쓰지 않고 `false`를 돌려줍니다. 부르는 쪽은 이 값을 보고 패킷을 버립니다. 이 실험에는 C 라이브러리가 없어 반복문을 썼습니다. 라이브러리를 연결하는 펌웨어라면 검사 뒤에 `memcpy()`를 써도 됩니다.
+
+고친 함수로 바꿔 빌드하고 같은 입력으로 watchpoint를 다시 겁니다. 이번에는 한 번도 멈추지 않고 끝까지 가야 합니다.
+
+```text
+Hardware watchpoint 2: g_sess.user_count
+[Inferior 1 (process 1) exited normally]
+```
+
+QEMU 쪽에는 `user_count = 5 (0x00000005)`가 찍힙니다. 프로그램이 끝나 멈춘 자리가 없으므로, `find.gdb`는 다음 줄인 `info locals`에서 `No frame selected.`로 끝납니다. 여기서는 이것이 정상입니다.
 
 ### 실험에 쓸 파일
 
-`wp.c`를 QEMU에서 돌리려면 부팅 코드, 출력 함수, 링커 스크립트가 더 필요합니다. 아래 세 파일이면 빌드됩니다. 위 출력을 만든 파일과 똑같지는 않아서 주소와 `startup.c`의 줄 번호는 다르게 나옵니다. 이 묶음은 빌드까지만 확인했습니다.
+`wp.c`를 QEMU에서 돌리려면 부팅 코드, 출력 함수, 링커 스크립트가 더 필요합니다. 아래 세 파일이면 됩니다. 위의 출력도 이 파일을 arm-none-eabi-gcc 16.2.0으로 빌드해 얻었습니다. 컴파일러 버전이 다르면 주소가 조금 다르게 나옵니다.
 
 <details>
 <summary><code>startup.c</code>, <code>sh.c</code>, <code>link.ld</code> — 부팅, 출력, 메모리 배치</summary>
@@ -271,7 +289,7 @@ void pr(const char *f, ...)
 }
 ```
 
-```text
+```text title="link.ld"
 ENTRY(Reset_Handler)
 MEMORY
 {
@@ -317,6 +335,12 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O0 -g -ffreestanding -nostdlib -Wall 
 > end
 ```
 
+앞의 프로그램에서는 다음 한 줄이 찍히고 멈추지 않은 채 끝났습니다.
+
+```text
+pc=0x08000326 lr=0x08000359 count=1879048197
+```
+
 나온 `pc`는 `arm-none-eabi-addr2line -f -e firmware.elf <주소>`로 함수 이름을 찾습니다. `pc`는 쓴 명령보다 뒤이므로, 함수의 끝에서 썼다면 부른 쪽의 이름이 나올 수 있습니다. `lr`은 부른 쪽을 짐작하는 단서입니다. 그 함수가 다른 함수를 부른 뒤라면 `lr`이 바뀌어 있으므로, 정확히 보려면 `commands`에 `backtrace`를 넣습니다. 정상적인 쓰기와 다른 함수가 섞여 있는지 봅니다.
 
 두 방법 모두 **코어를 쓰기마다 멈췄다가 다시 돌립니다.** 비교기는 주소만 보고, 조건은 멈춘 뒤 GDB가 계산하기 때문입니다. 초당 수천 번 바뀌는 변수라면 실행이 눈에 띄게 느려지고, 타이밍에 따라 생기는 버그는 사라질 수도 있습니다. 그럴 때는 `watch` 대신 [10-08](/blog/embedded/modern-recipes/part10-08-memory-corruption)의 방법으로 **같은 구조체 안에서** 버퍼와 변수 사이에 감시값을 두고 어느 구간에서 깨지는지 좁힙니다.
@@ -327,7 +351,7 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O0 -g -ffreestanding -nostdlib -Wall 
 
 | 확인할 것 | 보는 방법 | 원인 |
 | --- | --- | --- |
-| 정말 하드웨어 watchpoint인가 | `watch`의 답이 `Hardware watchpoint 2:`인지 | `Hardware`가 없으면 GDB가 한 명령씩 실행하며 비교함. 수백 배 느림 |
+| 정말 하드웨어 watchpoint인가 | `watch`의 답이 `Hardware watchpoint 2:`인지 | `Hardware`가 없으면 GDB가 한 명령씩 실행하며 비교함. [GDB 매뉴얼](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html)은 수백 배 느리다고 설명 |
 | 등록에 성공했나 | `continue` 뒤 `Could not insert` 경고 | 비교기를 다 썼거나, 감시할 크기가 2의 거듭제곱이 아니거나, 주소가 그 크기로 정렬되지 않음 |
 | 주소가 맞나 | `compare-sections -r`, `print &g_sess.user_count` | 칩의 펌웨어와 ELF가 다름 |
 | 지역 변수인가 | `Watchpoint 2 deleted` 메시지 | 함수가 끝나며 함께 지워짐. `watch -l`로 주소에 검. 주소만 안다면 `watch *(unsigned int *)0x20001234` |
@@ -335,7 +359,7 @@ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O0 -g -ffreestanding -nostdlib -Wall 
 
 마지막 줄이 가장 헷갈립니다. DWT는 코어가 실행한 명령의 접근을 비교합니다. STM32F407의 DMA는 코어와 나란히 버스에 붙은 별도의 장치라서, DMA가 버퍼의 끝을 넘어 `user_count`를 덮으면 watchpoint는 조용한데 값만 바뀔 것입니다. 이것은 Arm의 DWT 설명과 STM32F407의 버스 구조를 합쳐 추론한 것이며, 보드에서 재 본 결과는 아닙니다.
 
-앞의 네 줄을 모두 확인했는데도 조용하다면 이것이 단서가 됩니다. **코어가 쓴 것이 아닐 가능성이 크므로** ELF의 심볼 표에서 바로 앞에 어떤 버퍼가 있는지 찾습니다. 심볼 표에는 구조체의 멤버가 나오지 않으므로 `user_count`가 아니라 구조체 변수 `g_sess`로 찾습니다. 구조체 안의 순서는 GDB의 `ptype /o struct session`으로 봅니다.
+앞의 네 줄을 모두 확인했는데도 조용하다면 이것이 단서가 됩니다. **코어가 쓴 것이 아닐 가능성이 크므로** ELF의 심벌 표에서 바로 앞에 어떤 버퍼가 있는지 찾습니다. 심벌 표에는 구조체의 멤버가 나오지 않으므로 `user_count`가 아니라 구조체 변수 `g_sess`로 찾습니다. 구조체 안의 순서는 GDB의 `ptype /o struct session`으로 봅니다.
 
 ```bash
 arm-none-eabi-nm -n firmware.elf | grep -B3 -A1 g_sess
@@ -365,13 +389,16 @@ unsigned compute(unsigned x) {
 ```
 
 ```text
-$ arm-none-eabi-objdump -d -l opt_O2.o
+$ arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -O2 -g -c opt.c -o opt_O2.o
+$ arm-none-eabi-objdump -d -l --no-show-raw-insn opt_O2.o
 opt.c:2
    0:	lsls	r0, r0, #1
 opt.c:5
    2:	adds	r0, #1
    4:	bx	lr
 ```
+
+앞의 머리말, 파일의 경로, 끝의 `nop`은 뺐습니다.
 
 `-O0`에서는 다섯 줄 모두 명령이 있지만 `-O2`에는 2행과 5행뿐입니다. `-Og`도 이 함수에서는 같았습니다. 3행에 breakpoint를 걸면 디버거마다 다르게 답합니다. GDB 15.2는 3행에 걸었다고 하지만 주소는 2행의 0x0입니다. LLDB는 명령이 있는 다음 줄인 5행으로 옮깁니다. 어느 쪽도 고장은 아니지만, 멈췄을 때 `b`가 계산된 뒤라고 믿으면 안 됩니다.
 
@@ -436,7 +463,7 @@ RTOS를 쓰면 `backtrace`는 지금 실행 중인 태스크만 보여 줍니다
 $_TARGETNAME configure -rtos auto
 ```
 
-`info threads`로 태스크를 보고, `thread 3`과 `backtrace`로 그 태스크가 어디서 기다리는지 봅니다. FreeRTOS라면 정해진 심볼이 ELF에 있어야 합니다. 필요한 심볼과 안 될 때 볼 곳은 [Embedded Debugging 7장](/blog/tools/debugging/embedded/chapter07-rtos-troubleshooting)에 있습니다.
+`info threads`로 태스크를 보고, `thread 3`과 `backtrace`로 그 태스크가 어디서 기다리는지 봅니다. FreeRTOS라면 정해진 심벌이 ELF에 있어야 합니다. 필요한 심벌과 안 될 때 볼 곳은 [Embedded Debugging 7장](/blog/tools/debugging/embedded/chapter07-rtos-troubleshooting)에 있습니다.
 
 ### 주변장치 레지스터를 이름으로
 
@@ -601,7 +628,7 @@ python3 flash_and_test.py --port /dev/ttyUSB0 --elf build/firmware.elf
 
 - [GDB: Setting Watchpoints](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Set-Watchpoints.html) — `watch`가 멈추는 조건, 소프트웨어 watchpoint, 지역 변수
 - [OpenOCD User's Guide](https://openocd.org/doc/html/GDB-and-OpenOCD.html) 0.12.0 — GDB와 연결, 비교기 개수, RTOS 지원
-- [Armv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/latest/) DDI 0403E.b C1.8.1 — watchpoint에서 멈추는 위치
+- [Armv7-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0403/latest/) DDI 0403E.e C1.8.1 — watchpoint에서 멈추는 위치
 - [Cortex-M4 Technical Reference Manual](https://developer.arm.com/documentation/ddi0439/latest/) DDI 0439 8장 — breakpoint와 watchpoint의 개수
 
 ## 관련 항목

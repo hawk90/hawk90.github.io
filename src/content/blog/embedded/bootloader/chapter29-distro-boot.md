@@ -147,7 +147,7 @@ Starting kernel ...
 
 막는 방법은 두 가지입니다. 환경을 체인 안으로 들이거나, 환경 쓰기를 막습니다. v2024.04 `env/Kconfig:759`의 `ENV_WRITEABLE_LIST`는 "only environment variables which explicitly set the 'w' writeable flag can be written and modified at runtime"이고 "No variables can be otherwise created, written or imported"라고 설명합니다. 하지만 코드는 도움말보다 좁게 막습니다. [`env/flags.c:561`](https://github.com/u-boot/u-boot/blob/v2024.04/env/flags.c#L553-L564)이 `w` 플래그를 확인하는 때는 `H_EXTERNAL`이 붙은 요청, 곧 **저장 장치에서 환경을 읽어 올 때**뿐입니다. 그래서 `w`를 주지 않은 `verify`는 공격자가 저장해 두어도 들어오지 않습니다. 반면 콘솔이나 스크립트에서 실행한 `setenv verify n`과 `env import`에는 이 표시가 없어 그대로 통과합니다. 이 설정을 켜더라도 부팅을 중단하고 콘솔에 들어오는 길과 서명하지 않은 스크립트는 따로 막아야 합니다.
 
-`CONFIG_ENV_IS_NOWHERE`는 환경을 저장장치에 보관하지 않는 선택지입니다. **런타임 변경을 막는 설정은 아닙니다.** v2024.04 QEMU 빌드에서 flash 환경을 끄고 이 설정만 켜자 `setenv review_marker transient`와 `printenv`는 정상 동작했습니다. 이 빌드에는 `saveenv`가 없었고, `reset` 뒤에는 변수가 사라졌습니다. 따라서 저장된 환경 주입을 없애는 것과 콘솔·스크립트의 변수 변경을 막는 것은 별도로 확인해야 합니다. `ENV_WRITEABLE_LIST`를 적용한 C·D 재시험은 이 장에서 수행하지 않았습니다.
+`CONFIG_ENV_IS_NOWHERE`는 환경을 저장장치에 보관하지 않는 선택지입니다. **런타임 변경을 막는 설정은 아닙니다.** v2024.04 QEMU 빌드에서 flash 환경을 끄고 이 설정만 켜자 `setenv review_marker transient`와 `printenv`는 정상 동작했습니다. 이 빌드에는 `saveenv`가 없었고, `reset` 뒤에는 변수가 사라졌습니다. 따라서 저장된 환경 주입을 없애는 것과 콘솔·스크립트의 변수 변경을 막는 것은 별도로 확인해야 합니다. `ENV_WRITEABLE_LIST`를 켜고 C·D를 다시 시험하지는 않았습니다. `bootm`으로 커널을 부팅할 때 저장된 `verify=n`이 막히는 것은 [Ch 30](/blog/embedded/bootloader/chapter30-bootloader-ci#네-번째-시험이-찾은-구멍을-막습니다)의 부팅 시험에서 확인했습니다.
 
 ## 어떤 형식을 고를까
 

@@ -128,6 +128,7 @@ int main(void){
 `);
 put('watch-test.c',`#include "watch_fixed.c"
 #include <assert.h>
+#include <string.h>
 int main(void){uint8_t b[9]={1,2,3,4,5,6,7,8,9};
  assert(process_input(NULL,0)); assert(!process_input(NULL,1));
  assert(!process_input(b,SIZE_MAX));assert(!process_input(b,9));
@@ -242,6 +243,11 @@ put('an386.ld',readFileSync(join(work,'link.ld'),'utf8').replace(/ORIGIN = 0x080
 assert.match(readFileSync(join(work,'an386.ld'),'utf8'),/FLASH[^\n]*ORIGIN = 0x00000000/);
 const harness=['-mcpu=cortex-m4','-mthumb','-g','-ffreestanding','-nostdlib','-Wall','-Wextra','-Werror'];
 run(arm,[...harness,'-O0','-T','link.ld','startup.c','sh.c','wp.c','-lgcc','-o','wp.elf']);
+// 10-03: the fixed process_input() must link in the same harness and keep user_count at 5.
+put('wp_fixed.c',readFileSync(join(work,'watch_fixed.c'),'utf8')+'void pr(const char *, ...);\n'+wp.slice(wp.indexOf('int main(void)')));
+run(arm,[...harness,'-O0','-T','link.ld','startup.c','sh.c','wp_fixed.c','-lgcc','-o','wp_fixed.elf']);
+if(qemu) for(const [elf,match] of [['wp.elf',/user_count = 1879048197/],['wp_fixed.elf',/user_count = 5 /]])
+ run('qemu-system-arm',['-M','netduinoplus2','-display','none','-semihosting-config','enable=on,target=native','-kernel',elf],{match});
 run(arm,[...harness,'-O1','-T','an386.ld','startup.c','sh.c','dump.c','-lgcc','-o','dump.elf']);
 const hfLines={3:['read_unmapped',40],4:['write_null_next',35],5:['divide',48]}; // printed addr2line output of 10-04
 for(let i=1;i<=5;++i){

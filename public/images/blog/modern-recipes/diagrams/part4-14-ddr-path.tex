@@ -7,31 +7,26 @@
 \begin{document}
 \input{../../_design.tex}
 \begin{tikzpicture}[blog, x=1cm, y=1cm,
-  blk/.style={cls, align=center, font=\footnotesize, minimum width=26mm, minimum height=13mm},
-  chip/.style={cls, align=center, font=\footnotesize, minimum width=18mm, minimum height=12mm, draw=okbord, fill=okfill!40},
-  lab/.style={font=\scriptsize, text=mutec},
-  arr/.style={-{Stealth[length=2mm]}, draw=mutec},
-  fly/.style={-{Stealth[length=2mm]}, draw=warnbord, thick},
-  dqs/.style={{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, draw=conbord}
+  blk/.style={cls, align=center, font=\footnotesize, minimum width=26mm, minimum height=15mm},
+  chip/.style={cls, align=center, font=\footnotesize, minimum width=30mm, minimum height=15mm, draw=okbord, fill=okfill!40},
+  lab/.style={font=\scriptsize, text=mutec, align=center},
+  arr/.style={-{Stealth[length=2mm]}, draw=mutec}
 ]
-\node[blk, draw=neutbord, fill=white] (cpu) at (0, 0) {CPU};
-\node[blk, draw=impbord, fill=impfill] (ctl) at (3.6, 0) {Memory\\[2pt]Controller};
-\node[blk, draw=prpbord, fill=prpfill!50, minimum height=17mm] (phy) at (7.2, 0) {DDR PHY\\[3pt]\scriptsize DRAM init·ZQ\\[1pt]\scriptsize leveling·training};
-\draw[arr] (cpu) -- node[lab, above] {AXI} (ctl);
+\node[blk, draw=neutbord, fill=white] (cpu) at (0, 0) {CPU\\[2pt]데이터 캐시};
+\node[blk, draw=impbord, fill=impfill] (ctl) at (4.0, 0) {컨트롤러\\[2pt]ADDRMAP};
+\node[blk, draw=prpbord, fill=prpfill!50] (phy) at (8.0, 0) {PHY\\[2pt]training};
+\draw[arr] (cpu) -- (ctl);
 \draw[arr] (ctl) -- (phy);
-\node[lab, align=center, below=1mm of ctl] {timing 레지스터\\[1pt]refresh·scheduling};
-
-\foreach \i/\x in {0/10.6, 1/12.8, 2/15.0, 3/17.2} {
-  \node[chip] (c\i) at (\x, 0) {DRAM\\[2pt]chip \i};
-}
-% fly-by: one CK/command/address bus passes the chips in turn
-\draw[draw=warnbord, thick] (phy.north) -- ++(0, 0.8) coordinate (t0) -- (c3.north |- t0);
-\foreach \i in {0,1,2,3} { \draw[fly] (c\i.north |- t0) -- (c\i.north); }
-\node[lab, text=warnbord, anchor=south] at (13.9, 1.65) {CK·command·address: 한 선이 칩을 차례로 지나감(fly-by), 칩마다 도착 시점이 다름};
-% DQ/DQS: one lane per chip, point to point
-\foreach \i/\d in {0/0.7, 1/1.05, 2/1.4, 3/1.75} {
-  \draw[dqs, draw=tealbord] ($(phy.south)+(0.45*\i-0.675,0)$) |- ($(c\i.south)+(0,-\d)$) -- (c\i.south);
-}
-\node[lab, text=tealbord, anchor=north] at (13.9, -2.65) {DQ·DQS: 칩마다 따로 연결(byte lane)};
+\node[lab, below=2mm of cpu] {켜져 있으면\\[1pt]고장을 가림};
+\node[lab, below=2mm of ctl] {값이 틀리면\\[1pt]주소가 겹침};
+\node[lab, below=2mm of phy] {실패하면\\[1pt]상태 레지스터에 남음};
+\node[chip] (c0) at (13.0, 0) {DRAM 칩 0\\[2pt]DQ0--DQ15};
+\node[chip] (c1) at (17.4, 0) {DRAM 칩 1\\[2pt]DQ16--DQ31};
+\draw[draw=warnbord, thick] (phy.north) -- ++(0, 0.9) coordinate (t0) -- (c1.north |- t0);
+\foreach \i in {0,1} { \draw[-{Stealth[length=2mm]}, draw=warnbord, thick] (c\i.north |- t0) -- (c\i.north); }
+\node[lab, text=warnbord, anchor=south] at (13.6, 1.85) {주소 핀 A0--A13, BA0--BA2: 두 칩이 함께 씀\\[2pt]끊기면 데이터는 멀쩡하고 주소가 겹침};
+\draw[{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, draw=tealbord, thick] ($(phy.south east)+(0,0.35)$) -- ++(1.0,0) |- ($(c0.south)+(0,-0.6)$) -- (c0.south);
+\draw[{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, draw=tealbord, thick] ($(phy.south east)+(0,0.12)$) -- ++(0.75,0) |- ($(c1.south)+(0,-1.0)$) -- (c1.south);
+\node[lab, text=tealbord, anchor=north] at (13.8, -1.95) {데이터선 DQ와 DQS: 칩마다 따로\\[2pt]끊기면 모든 주소에서 그 비트만 틀림};
 \end{tikzpicture}
 \end{document}
