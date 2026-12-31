@@ -166,7 +166,7 @@ OpenOCD는 ST-Link가 잰 값을 `Target voltage:` 줄로 출력하고, J-Link C
 
 ### 2. DPIDR이 나오는가
 
-타깃 전압이 정상이면 연결만 시도하고 끝내는 명령으로 확인합니다. OpenOCD 0.12.0의 `stlink.cfg`는 ST-Link의 상위 명령을 써서 DPIDR 줄이 나오지 않으므로, DP를 직접 다루는 `stlink-dap.cfg`를 씁니다.
+타깃 전압이 정상이면 연결만 시도하고 끝내는 명령으로 확인합니다. 먼저 `openocd --version`으로 버전을 봅니다. 0.12.0의 `stlink.cfg`는 ST-Link의 상위 명령을 써서 DPIDR 줄이 나오지 않으므로, DP를 직접 다루는 `stlink-dap.cfg`를 씁니다. 0.12.0 이후의 개발 버전이라면 아래 명령들의 `stlink-dap.cfg`를 모두 `stlink.cfg`로 바꿉니다.
 
 다른 프로브는 이 파일 이름만 바꿉니다. CMSIS-DAP는 `interface/cmsis-dap.cfg`이고, J-Link는 `interface/jlink.cfg` 바로 뒤에 `-c "transport select swd"`를 더합니다. 0.12.0의 J-Link 드라이버는 정해 주지 않으면 JTAG을 고르기 때문입니다.
 
@@ -174,7 +174,7 @@ OpenOCD는 ST-Link가 잰 값을 `Target voltage:` 줄로 출력하고, J-Link C
 openocd -f interface/stlink-dap.cfg -f target/stm32f4x.cfg -c "init; shutdown"
 ```
 
-개발 버전으로 모델에 정상으로 붙었을 때의 출력은 다음과 같습니다. 0.12.0에서는 `DPv1`과 마지막 줄이 나오지 않습니다. 개발 버전을 쓴다면 `stlink-dap.cfg` 대신 `stlink.cfg`를 줍니다.
+개발 버전으로 모델에 정상으로 붙었을 때의 출력은 다음과 같습니다. 0.12.0에서는 `DPv1`과 마지막 줄이 나오지 않습니다.
 
 ```text
 Info : SWD DPIDR 0x2ba01477 DPv1
@@ -348,7 +348,7 @@ SWD 접속은 설정 파일이 틀려도 성공합니다. DPIDR은 Arm이 만든
 - DPIDR이 나오면 케이블이 아니라 읽기 보호, 저전력, 설정 파일을 봅니다.
 - 리셋을 잡고 접속하려면 nRESET 선이 필요합니다. 보드를 설계할 때 디버그 커넥터에 넣어 둡니다.
 
-다음 편은 **GDB 원격 디버깅**입니다.
+다음 편은 [GDB 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug)입니다.
 
 ## 관련 항목
 
