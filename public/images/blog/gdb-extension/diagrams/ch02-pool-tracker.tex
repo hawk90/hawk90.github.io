@@ -1,0 +1,30 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+  bp/.style={draw=absbord, fill=absfill, rounded corners=2pt, minimum width=4.6cm, minimum height=1.15cm, align=center, font=\small},
+  rec/.style={draw=black!55, fill=clifill, rounded corners=2pt, minimum width=3.2cm, minimum height=2.2cm, align=center, font=\small},
+  use/.style={draw=impbord, fill=impfill, rounded corners=2pt, minimum width=5.4cm, minimum height=0.95cm, align=center, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, draw=black!65}]
+\node[font=\small\bfseries] at (0,1.0) {멈추지 않고 적는다};
+\node[font=\small\bfseries] at (5.4,1.0) {기억한다};
+\node[font=\small\bfseries] at (11.4,1.0) {꺼내 쓴다};
+\node[bp] (e) at (0,-0.2) {\texttt{pool\_get()} 입구\\호출 수를 센다};
+\node[bp] (t) at (0,-1.8) {\texttt{pool\_get()} 반환 줄\\주소와 부른 함수를 넣는다};
+\node[bp] (g) at (0,-3.4) {\texttt{pool\_put()} 입구\\주소를 뺀다};
+\node[rec] (h) at (5.4,-1.8) {\texttt{held}\\[3pt]주소 $\rightarrow$ 빌린 곳};
+\node[use] (a) at (11.4,0) {\texttt{pool-held}: 지금 누가 갖고 있나};
+\node[use] (b) at (11.4,-1.2) {\texttt{pool-limit}: 몇 개면 멈추나};
+\node[use] (c) at (11.4,-2.4) {\texttt{\$held(b)}: breakpoint 조건};
+\node[use] (d) at (11.4,-3.6) {\texttt{check\_pool.py}: 종료 코드};
+\foreach \x in {e,t,g} \draw[arr] (\x.east) -- (h.west);
+\foreach \x in {a,b,c,d} \draw[arr] (h.east) -- (\x.west);
+\end{tikzpicture}
+\end{document}

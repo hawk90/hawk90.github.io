@@ -1,0 +1,32 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+  w/.style={draw=black!55, fill=clifill, minimum width=1.5cm, minimum height=0.8cm, align=center, font=\small},
+  by/.style={draw=impbord, fill=impfill, minimum width=1.5cm, minimum height=1.1cm, align=center, font=\small}]
+\node[w] at (0.00,0) {\texttt{words[7]}};
+\node[w] at (1.55,0) {\texttt{words[6]}};
+\node[w] at (3.10,0) {\texttt{words[5]}};
+\node[w] at (4.65,0) {\texttt{words[4]}};
+\node[w] at (6.20,0) {\texttt{words[3]}};
+\node[w] at (7.75,0) {\texttt{words[2]}};
+\node[w] at (9.30,0) {\texttt{words[1]}};
+\node[w, fill=impfill, draw=impbord] at (10.85,0) {\texttt{words[0]}};
+\node[font=\small, anchor=west] at (-0.8,0.75) {bit 255};
+\node[font=\small, anchor=east] at (11.65,0.75) {bit 0};
+\node[by] at (5.60,-2.2) {byte 3\\[2pt]\texttt{0xcc}};
+\node[by] at (7.20,-2.2) {byte 2\\[2pt]\texttt{0xdd}};
+\node[by] at (8.80,-2.2) {byte 1\\[2pt]\texttt{0xee}};
+\node[by] at (10.40,-2.2) {byte 0\\[2pt]\texttt{0xff}};
+\draw[draw=black!50, dashed] (10.13,-0.4) -- (4.85,-1.65);
+\draw[draw=black!50, dashed] (11.57,-0.4) -- (11.2,-1.65);
+\node[font=\small, anchor=east] at (4.6,-2.2) {\texttt{words[0]} = \texttt{0xccddeeff}};
+\end{tikzpicture}
+\end{document}

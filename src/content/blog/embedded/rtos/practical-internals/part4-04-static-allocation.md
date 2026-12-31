@@ -2,7 +2,7 @@
 title: "Static Allocation — 정적 storage와 초기화·heap 경계"
 slug: "embedded/rtos/practical-internals/part4-04-static-allocation"
 date: 2026-05-07T09:36:00
-description: "FreeRTOS V11.2.0의 static API와 idle·timer storage 조건을 확인하고, 정적 저장소·객체 초기화·NOLOAD·전체 heap 사용 검증을 구분합니다."
+description: "FreeRTOS 객체를 모두 정적으로 바꿨는데도 이미지에는 malloc이 남아 있습니다. 누가 끌고 왔는지 찾아 없애고, 다시 들어오면 링크가 실패하게 만듭니다. 정적 할당이 없애 주는 고장과 그대로 남는 고장도 나눕니다."
 series: "Practical RTOS Internals"
 seriesOrder: 36
 tags: [static, deterministic, misra, do-178c, linker]
@@ -11,277 +11,427 @@ topics: ["embedded", "embedded/rtos"]
 
 ## 한 줄 요약
 
-정적 storage를 사용하면 RTOS 객체의 저장소 크기와 수명을 link 때 정할 수 있습니다. **storage 확보와 객체 초기화 시점, 전체 프로그램의 heap 사용 여부는 서로 다른 문제입니다.** 이 글은 FreeRTOS V11.2.0(commit `0adc196d`)을 heap 파일 없이 빌드해 QEMU 11.1.3 `mps2-an385`에서 돌리고(`arm-none-eabi-gcc` 16.2.0), 같은 툴체인으로 size·nm·`-fstack-usage`·C++ constructor를 직접 확인합니다.
+> **정적 할당은 "메모리가 모자라다"는 고장을 실행 중에서 링크할 때로 옮깁니다.** 다만 커널의 heap을 끈 것이 heap이 없다는 뜻은 아닙니다. C 라이브러리까지 확인하고, 링커가 대신 지키게 합니다. 스택 크기는 여전히 내가 정해야 합니다.
 
 ## 어떤 문제를 푸는가
 
-극장 좌석을 공연 전에 모두 지정석으로 팔아 두는 것과 같습니다. 당일 현장 판매(heap)가 없으니 "자리가 없어 입장 실패"는 공연 중에 일어나지 않고, 대신 좌석 수는 표를 찍을 때 정해집니다. task·queue처럼 개수가 정해져 있고 끝까지 사는 객체를 미리 정한 storage에 만들면, 실행 중 할당 실패와 heap 탐색 경로가 사라집니다. 그래도 stack 부족, 배열 범위, 초기화 순서 문제는 남습니다.
-
-## FreeRTOS Static API
-
-사용자가 control block(`StaticQueue_t` 등)과 payload/stack storage를 제공하면 RTOS가 그 memory에서 객체를 초기화합니다. 다음 함수는 객체를 쓰기 전에 **한 번만** 호출하며 buffer는 객체보다 오래 살아 있어야 합니다.
-
-```c title="static-ipc.c"
-#include <stdbool.h>
-#include <stdint.h>
-#include "FreeRTOS.h"
-#include "queue.h"
-#include "semphr.h"
-#include "event_groups.h"
-static StaticQueue_t queue_control;
-static uint8_t queue_bytes[4 * sizeof(uint32_t)];
-static StaticSemaphore_t mutex_control;
-static StaticEventGroup_t event_control;
-QueueHandle_t static_queue;
-SemaphoreHandle_t static_mutex;
-EventGroupHandle_t static_events;
-bool create_static_ipc(void) {
-    static_queue = xQueueCreateStatic(4, sizeof(uint32_t),
-                                       queue_bytes, &queue_control);
-    static_mutex = xSemaphoreCreateMutexStatic(&mutex_control);
-    static_events = xEventGroupCreateStatic(&event_control);
-    return static_queue != NULL && static_mutex != NULL && static_events != NULL;
-}
-```
-
-이 함수를 `configSUPPORT_STATIC_ALLOCATION=1`, `configSUPPORT_DYNAMIC_ALLOCATION=0`, `configKERNEL_PROVIDED_STATIC_MEMORY=1`로 빌드하고, `heap_N.c`는 아예 링크하지 않았습니다. link가 성공했고 그대로 돌았습니다.
+센서 값을 읽는 task와 로그를 만드는 task가 있는 펌웨어입니다. 오래 돌리는 제품이라 heap을 쓰지 않기로 했습니다. task, queue, 스택을 모두 배열로 바꾸고 `configSUPPORT_DYNAMIC_ALLOCATION`을 0으로 두었습니다. `heap_4.c`도 빌드에서 뺐습니다. 경고 없이 링크됩니다. 그런데 이미지를 들여다보면 이렇습니다.
 
 ```text
-create_static_ipc() -> 1
-static task ran: queue round-trip 7, mutex take=1, eventbits=0x1
-stack high water mark: 139 words
+$ arm-none-eabi-nm app.elf | grep -E " (_malloc_r|_dtoa_r|_sbrk)$"
+08002530 T _dtoa_r
+080033fc T _malloc_r
+08004f90 T _sbrk
 ```
 
-ELF에 heap 관련 심볼이 남았는지 `nm`으로 세면 0입니다.
+heap을 없앤 줄 알았는데 `malloc`이 들어 있습니다. 범인은 로그의 한 줄이었습니다.
+
+```c
+snprintf( line, sizeof line, "%.1f C", (double) r.celsius );
+```
+
+이 글은 이 펌웨어를 정말로 heap 없이 만들고, 다음에 누가 다시 넣으면 빌드가 막도록 합니다. FreeRTOS V11.2.0의 Cortex-M4F 포트와 Arm GNU Toolchain 14.2.Rel1로 빌드했습니다. 전체 파일은 [글 끝](#직접-돌려-보기)에 있습니다. 링크한 결과를 읽는 글이며, 보드에서 실행하지는 않았습니다.
+
+## 자리를 내가 줍니다
+
+동적 할당과 정적 할당은 같은 객체를 만듭니다. 다른 것은 메모리를 누가 주느냐입니다. `xQueueCreate()`는 커널의 heap에서 가져오고, `xQueueCreateStatic()`은 내가 준 배열을 씁니다.
+
+```c
+static StaticQueue_t readings_control;                          /* the kernel's bookkeeping */
+static uint8_t readings_storage[ 16 * sizeof( Reading ) ];      /* the items themselves */
+
+readings = xQueueCreateStatic( 16, sizeof( Reading ), readings_storage, &readings_control );
+```
+
+mutex와 semaphore는 담을 데이터가 없으므로 관리용 구조체 하나만 줍니다. event group의 `xEventGroupCreateStatic()`도 같습니다.
+
+```c
+static StaticSemaphore_t bus_control;
+
+bus = xSemaphoreCreateMutexStatic( &bus_control );
+```
+
+task에는 둘을 줍니다. TCB(Task Control Block, task의 상태를 적은 구조체)가 될 `StaticTask_t` 하나와 스택 배열 하나입니다. 스택 크기의 단위는 바이트가 아니라 **word**입니다. Cortex-M에서는 4바이트이므로 512는 2 KB입니다. Zephyr의 `K_THREAD_DEFINE()`은 [바이트로 받으므로](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/kernel.h#L767) 숫자를 그대로 옮기면 4배가 틀립니다.
+
+```c
+static StaticTask_t log_tcb;
+static StackType_t log_stack[ STACK ];                          /* words, not bytes */
+
+xTaskCreateStatic( log_task, "log", STACK, NULL, 1, log_stack, &log_tcb );
+```
+
+얻는 것은 두 가지입니다.
+
+**모자라면 링크가 실패합니다.** 스택을 두 배, 다섯 배로 키우다가 RAM 20 KB를 넘기면 이미지가 만들어지지 않습니다. `noheap.ld`와 `-DNO_HEAP`은 뒤에서 heap을 없앤 판이고, 여기서는 `STACK`만 봅니다.
 
 ```text
-$ arm-none-eabi-nm build/staticonly.elf | grep -c -i "pvPortMalloc\|vPortFree\|ucHeap"
-0
+$ sh build.sh noheap.ld -DNO_HEAP -DSTACK=2560
+ld: app.elf section `.bss' will not fit in region `RAM'
+ld: region `RAM' overflowed by 3437 bytes
 ```
 
-이 0은 커널과 이 테스트 코드가 heap을 부르지 않는다는 증거입니다. 다만 다른 library(libc의 `printf()` 계열 등)가 자기 `malloc()`을 쓰는지는 따로 `nm`으로 봐야 합니다. 이 harness는 libc를 링크하지 않아 그 확인이 필요 없었습니다.
+heap을 쓸 때는 같은 실수가 빌드를 통과합니다. heap 배열의 크기는 그대로이기 때문입니다. 대신 보드에서 `xTaskCreate()`가 실패를 돌려주고, 그 반환값을 보지 않으면 task 하나가 없는 채로 돕니다.
+
+**어디에 얼마를 쓰는지 이름으로 보입니다.** 큰 것 다섯 개입니다. 둘째 칸이 16진수 바이트 수입니다.
+
+```text
+$ arm-none-eabi-nm -S --size-sort app.elf | grep " b " | tail -5
+2000184c 00000064 b pxReadyTasksLists
+20001594 00000200 b uxIdleTaskStack.2
+20001148 00000400 b uxTimerTaskStack.0
+200000b0 00000800 b log_stack
+200008b0 00000800 b sensor_stack
+```
 
 ## Idle·Timer Task의 Storage
 
-static allocation을 켜면 idle task와 timer task의 storage도 어딘가에서 와야 합니다. V11.2.0에는 두 길이 있습니다.
+위의 목록에는 만든 적 없는 스택이 둘 있습니다. 커널이 스스로 만드는 idle task와 timer task의 것입니다. 이들도 정적이어야 하므로 자리를 정해야 합니다. 정하지 않으면 `vApplicationGetIdleTaskMemory`가 없다는 링크 오류가 납니다.
 
-- **application이 제공.** `vApplicationGetIdleTaskMemory()`와(timer를 쓰면) `vApplicationGetTimerTaskMemory()`를 직접 정의합니다. 기본값 `configKERNEL_PROVIDED_STATIC_MEMORY 0`(`include/FreeRTOS.h:2824-2825`)일 때입니다.
-- **kernel이 제공.** `configKERNEL_PROVIDED_STATIC_MEMORY 1`이면 `tasks.c:8740-8778`과 `:8781-`이 두 함수를 kernel 안에 static 배열로 정의합니다. MPU port에서는 이 설정이 `#error`입니다(`tasks.c:47-48`).
+| 방법 | 설정 | 고를 때 |
+|---|---|---|
+| 커널에 맡김 | [`configKERNEL_PROVIDED_STATIC_MEMORY`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L8740-L8778)를 1로 | 보통은 이쪽. MPU 포트에서는 [쓸 수 없음](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c#L47-L49) |
+| 함수 두 개를 직접 작성 | 기본값(0) | 스택을 특정 RAM에 두거나 V11 이전 커널을 쓸 때 |
 
-위 빌드는 두 번째 길을 썼고, `nm --size-sort`의 마지막 줄들에 kernel이 만든 1 KiB짜리 stack 두 개가 보입니다.
-
-```text
-$ arm-none-eabi-nm --size-sort -S build/staticonly.elf | tail -6
-00004924 00000334 T __udivmoddi4
-2000013c 00000400 b stack
-200006c8 00000400 b uxIdleTaskStack.2
-20000b2c 00000400 b uxTimerTaskStack.0
-00000296 00000476 T vsnprintf
-20400000 dfc05a58 T _estack
-```
-
-`_estack`의 크기 칸은 linker 심볼이라 의미가 없습니다. hook을 직접 쓸 때 stack 크기 인자는 `configSTACK_DEPTH_TYPE *` 이고 단위는 byte가 아니라 `StackType_t` 원소 수입니다.
-
-## Zephyr 매크로 패턴
-
-Zephyr는 같은 일을 선언 매크로로 합니다. 아래 매크로는 모두 v3.7.0 `include/zephyr/kernel.h`에 있습니다(`K_THREAD_DEFINE` `:767`, `K_TIMER_DEFINE` `:1542`, `K_MUTEX_DEFINE` `:2960`, `K_SEM_DEFINE` `:3247`, `K_MSGQ_DEFINE` `:4513`). 이 코드는 빌드하지 않았습니다.
+직접 쓰는 함수는 이런 모양입니다. timer용 `vApplicationGetTimerTaskMemory()`도 같습니다.
 
 ```c
-K_THREAD_DEFINE(sensor_tid, 2048,
-                sensor_thread_fn, NULL, NULL, NULL,
-                5, 0, 0);
-
-K_SEM_DEFINE(data_sem, 0, 1);
-
-K_MUTEX_DEFINE(bus_mtx);
-
-K_MSGQ_DEFINE(cmd_q, sizeof(cmd_t), 10, 4);
-
-K_TIMER_DEFINE(heartbeat, hb_handler, NULL);
-```
-
-두 커널의 단위가 다릅니다. `K_THREAD_DEFINE`의 doc comment는 `stack_size`를 "Stack size in bytes"로, 마지막 `delay`를 ms 단위 시작 지연(0이면 바로 시작)으로 정의합니다. FreeRTOS `xTaskCreateStatic()`의 stack 크기는 `StackType_t` 원소 수라 Cortex-M에서는 4 byte 단위입니다. 위 예의 2048은 Zephyr에서 2 KiB지만, 같은 숫자를 FreeRTOS에 넘기면 8 KiB가 됩니다.
-
-## Linker Section으로 메모리 영역 분리
-
-TCM, 내부 SRAM, 외부 SDRAM이 함께 있는 MCU에서는 *어떤 객체를 어디에 둘지*를 section 이름으로 지정합니다. 아래 section 이름과 linker script는 예시이고 실행하지 않았습니다.
-
-```c
-__attribute__((section(".dtcm")))  static StaticTask_t  critical_tcb;
-__attribute__((section(".dtcm")))  static StackType_t   critical_stack[1024];
-__attribute__((section(".sdram"))) static uint8_t       frame_buffer[1024 * 1024];
-__attribute__((section(".sram")))  static StaticQueue_t cmd_q_buf;
-```
-
-어느 영역이 빠른지, DMA가 볼 수 있는지는 그 칩의 reference manual이 정합니다. linker script가 이 section을 메모리 영역에 매핑합니다.
-
-```text
-/* device.ld */
-SECTIONS
+void vApplicationGetIdleTaskMemory( StaticTask_t **tcb, StackType_t **stack,
+                                    configSTACK_DEPTH_TYPE *words )
 {
-    .dtcm  (NOLOAD) : { *(.dtcm)  } > DTCM
-    .sram  (NOLOAD) : { *(.sram)  } > SRAM
-    .sdram (NOLOAD) : { *(.sdram) } > SDRAM
+    static StaticTask_t idle_tcb;
+    static StackType_t idle_stack[ configMINIMAL_STACK_SIZE ];
+    *tcb = &idle_tcb;
+    *stack = idle_stack;
+    *words = configMINIMAL_STACK_SIZE;
 }
 ```
 
-GNU ld 매뉴얼의 "Output Section Type"은 NOLOAD를 "not loadable, so that it will not be loaded into memory when the program is run"으로 정의합니다. 즉 이미지에 초기값이 들어가지 않을 뿐이고, **zero-fill도 하지 않습니다.** 이 harness의 `Reset_Handler`는 `_sbss`~`_ebss`만 0으로 채우므로, 위 `.dtcm`·`.sram`·`.sdram`에 놓인 변수는 startup이 따로 지우지 않는 한 부팅 직후 쓰레기 값을 가집니다. 외부 SDRAM은 컨트롤러 초기화가 끝나기 전에 건드리면 안 되므로, 그 영역의 zero-fill도 SDRAM 초기화 뒤에 둡니다.
+셋째 인자의 형은 커널 버전마다 다릅니다. [V10.4.3](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V10.4.3/include/task.h#L1644-L1646)은 `uint32_t *`라서 위의 코드가 `conflicting types` 오류를 냅니다. 쓰는 커널의 `task.h`에 있는 선언을 베낍니다.
 
-## 메모리 Footprint 분석
+timer task의 스택은 `configTIMER_TASK_STACK_DEPTH`로 정합니다. timer 콜백이 모두 이 스택에서 돌기 때문에 콜백이 깊어지면 여기를 키웁니다.
 
-size·nm·map은 link된 section과 symbol의 크기·배치를 보여 줍니다. 앞의 static-only ELF에 돌린 결과입니다.
+## 남은 heap을 찾습니다
 
-```bash
-arm-none-eabi-size firmware.elf
-arm-none-eabi-nm --size-sort firmware.elf
-```
+`configSUPPORT_DYNAMIC_ALLOCATION`을 0으로 두면 `xTaskCreate()`의 선언이 사라집니다. 부르면 컴파일이 멈추므로 커널 쪽은 확실합니다. C 라이브러리는 이 설정을 모릅니다.
+
+누가 `malloc`을 끌고 왔는지는 map 파일의 앞부분에 있습니다. 여기에는 파일마다 처음 끌고 온 쪽 하나만 나옵니다. 부르는 함수를 모두 뽑으려면 [Embedded C++ 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc#누가-할당하는지-링커에게-묻기)의 스크립트를 씁니다. 위는 들어온 파일이고, 아래는 그것을 필요로 한 파일입니다. 경로는 줄였습니다.
 
 ```text
-$ arm-none-eabi-size build/staticonly.elf
-   text	   data	    bss	    dec	    hex	filename
-  23136	      4	   4192	  27332	   6ac4	build/staticonly.elf
+$ grep -A1 "^/.*mallocr.o)$" app.map
+.../libc_nano.a(libc_a-mallocr.o)
+        .../libc_nano.a(libc_a-nano-svfprintf.o) (_malloc_r)
 ```
 
-bss 4192 byte 안에 task stack 1 KiB, idle·timer stack 각 1 KiB, control block들이 모두 들어 있습니다. heap을 쓰는 빌드라면 `ucHeap` 배열(`configTOTAL_HEAP_SIZE`)도 bss에 잡히므로, static-only 빌드의 bss는 "실제로 쓸 RAM 전부"에 가깝습니다. 그래도 이 숫자에는 main stack(MSP)과 실행 중 쌓이는 stack 깊이가 없습니다.
+`svfprintf`는 `snprintf()`의 속입니다. 여기서 두 가지를 구분해야 합니다.
+
+- **들어 있다고 해서 꼭 불리는 것은 아닙니다.** newlib-nano의 `snprintf()`에는 `asprintf()`와 함께 쓰는 할당 코드가 있어서, 정수만 찍어도 `_malloc_r`이 이미지에 들어옵니다.
+- **이 경우는 불립니다.** `%.1f`는 실수를 십진수로 바꾸는 `_dtoa_r()`을 지나는데, 이 함수가 계산에 쓸 큰 정수를 heap에서 가져옵니다.
+
+불리면 어떻게 될까요? newlib은 `_sbrk()`를 불러 메모리를 얻습니다. 예제처럼 `nosys.specs`가 주는 `_sbrk()`는 링커 스크립트의 `end`부터 주소를 늘려 줄 뿐, **RAM이 끝났는지 확인하지 않습니다.** 역어셈블하면 더하고 저장하고 돌아가는 명령뿐입니다. 정적으로 배치를 마친 RAM 뒤쪽을 아무도 모르게 쓰는 셈입니다. 보드 제조사가 준 `_sbrk()`는 다를 수 있으니 읽어 봅니다.
+
+게다가 `malloc()`은 여러 task가 함께 부르면 잠금이 필요합니다. 기본 `__malloc_lock()`은 FreeRTOS를 모릅니다([4-02](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap)).
+
+### 없애고, 다시 못 들어오게 합니다
+
+온도는 소수 한 자리면 충분하므로 10배 한 정수로 바꿔 직접 찍습니다. `205`를 `20.5 C`로 쓰는 열 줄 남짓한 함수입니다. 반올림하지 않고 버리므로 `%.1f`와 마지막 자리가 0.1 다를 수 있습니다. 결과를 비교합니다.
+
+| | `snprintf`와 `%.1f` | 직접 만든 함수 |
+|---|---:|---:|
+| Flash | 20,884바이트 | 5,604바이트 |
+| RAM | 8,328바이트 | 7,533바이트 |
+| `malloc`, `sbrk`가 든 심벌 | 11개 | **0개** |
+
+한 번 없앤 것은 다시 들어옵니다. 다음 사람이 디버그용 `printf()` 한 줄을 더하면 끝입니다. 그래서 링커 스크립트에 한 줄을 넣습니다.
+
+```text
+ASSERT( !DEFINED( _malloc_r ) && !DEFINED( pvPortMalloc ), "something in this image uses a heap" )
+```
+
+`snprintf`를 쓴 원래 코드를 이 스크립트로 빌드하면 이미지가 나오지 않습니다.
+
+```text
+$ sh build.sh noheap.ld -u _printf_float
+ld: something in this image uses a heap
+collect2: error: ld returned 1 exit status
+```
+
+`_malloc_r`은 newlib의 이름입니다. 다른 C 라이브러리라면 `nm`으로 이름을 먼저 확인합니다. 초기화할 때만 heap을 허용하는 정책이라면 이 줄은 너무 엄격합니다. 그때는 [호출을 가로채 초기화 뒤에만 막는 방법](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc#초기화-때만-허용한다면)을 씁니다. C++의 `new`와 컨테이너를 바꾸는 방법도 그 글에 있습니다.
+
+## 같은 자리를 두 번 주면
+
+정적 할당에는 heap에 없던 실수가 하나 있습니다. UART가 두 개라서 task를 만드는 함수를 하나 두었습니다.
+
+```c
+static TaskHandle_t start_uart( const char *name, int priority )
+{
+    static StaticTask_t tcb;              /* one pair for every call: this is the bug */
+    static StackType_t stack[ 128 ];
+    return xTaskCreateStatic( body, name, 128, NULL, priority, stack, &tcb );
+}
+```
+
+`static` 지역 변수는 부를 때마다 새로 생기지 않습니다. 두 번 부르면 두 task가 같은 TCB와 스택을 씁니다. `xTaskCreateStatic()`은 배열이 비어 있는지 알 방법이 없어 두 번 다 성공합니다. 실제 커널 코드를 PC에서 돌린 결과입니다.
+
+```text
+$ ./shared
+same task: yes
+uart1 is called uart2, priority 2
+tasks counted by the kernel: 2
+first item of ready list 3 says it is in list 2
+```
+
+커널은 task가 둘이라고 세지만 실제로는 하나입니다. 게다가 우선순위 3의 list에는 아직 이 TCB가 걸려 있는데, TCB는 자기가 2의 list에 있다고 합니다. list가 깨진 것이고, 증상은 나중에 엉뚱한 곳에서 HardFault나 멈춤으로 나옵니다. `configASSERT()`도 이 실행에서는 걸리지 않았습니다.
+
+여러 개를 만들 함수라면 자리를 밖에서 받습니다. 만든 뒤에 핸들이 서로 다른지 `configASSERT()`로 한 번 확인하는 것도 쌉니다.
+
+```c
+typedef struct { StaticTask_t tcb; StackType_t stack[ 128 ]; } UartTask;
+static UartTask uart1_task, uart2_task;
+
+TaskHandle_t start_uart( UartTask *t, const char *name, int priority );
+```
+
+같은 이유로 함수 안의 `static`이 아닌 지역 배열을 넘기면 안 됩니다. 함수가 끝나면 그 자리는 다른 호출의 스택이 됩니다. **자리는 객체보다 오래 살아야 합니다.** 지운 task의 자리를 다시 쓰는 경우도 조심합니다. 자기 자신을 지운 task의 TCB는 idle task가 정리를 마칠 때까지 커널이 쓰고 있습니다.
 
 ## Stack Size 계산 — -fstack-usage
 
-GCC 매뉴얼(Developer Options의 `-fstack-usage`)에 따르면 `.su` 파일은 함수마다 위치, byte 수, qualifier를 적습니다. `static`은 진입 때 고정 크기 frame만 잡는다는 뜻이고, `dynamic`은 함수 안에서 stack을 더 조정한다는 뜻입니다. `dynamic`에 `bounded`가 붙으면 그 수가 상한이고, 없으면 고정 부분만 센 값입니다. 함수 하나의 frame이므로, task의 최대 stack은 call graph를 따라 더해야 합니다.
+정적으로 바꿔도 스택의 크기는 맞혀야 합니다. 스택 배열은 링크할 때 자리가 정해질 뿐, 넘치면 바로 옆의 변수를 덮는 것은 똑같습니다. 앞의 `log_stack`은 512 word, 곧 2 KB입니다. 근거 없이 넣은 값이니 계산해 봅니다.
 
-```bash
-gcc -fstack-usage -c source.c
-cat source.su
-```
-
-3-10의 deadlock 데모와 이 harness의 `libc.c`에 돌린 결과입니다.
+`-fstack-usage`를 붙여 컴파일하면 파일마다 `.su`가 생기고, 함수가 쓰는 바이트가 적힙니다. 가장 깊은 호출 길을 따라 더합니다.
 
 ```text
-$ cat deadlock.su
-../demo/deadlock.c:22:13:holdB	8	static
-../demo/deadlock.c:16:13:worker	32	static
-../demo/deadlock.c:30:13:ctl	376	static
-../demo/deadlock.c:51:5:main	16	static
-$ grep -E "vsnprintf|printf" libc.su
-../libc.c:18:5:vsnprintf	96	static
-../libc.c:45:5:snprintf	16	static
-../libc.c:46:5:printf	272	static
+$ sh build.sh noheap.ld -DNO_HEAP -fstack-usage
+$ grep log_task app.elf-app.su
+app.c:39:13:log_task	32	static
+$ grep xQueueReceive app.elf-queue.su | head -1
+FreeRTOS-Kernel/queue.c:1505:12:xQueueReceive	40	static
+$ grep -E "(xTaskResumeAll|xTaskIncrementTick).part" app.elf-tasks.su
+FreeRTOS-Kernel/tasks.c:4725:12:xTaskIncrementTick.part.0	48	static
+FreeRTOS-Kernel/tasks.c:4011:12:xTaskResumeAll.part.0	48	static
 ```
 
-`ctl`이 376 byte인 것은 `-O1`에서 `ctl`에 inline된 `report()`의 `TaskStatus_t ts[8]` 배열 때문이고, `ctl`이 `printf()`를 부르면 272, 그 안의 `vsnprintf()`가 96을 더 씁니다. 이 경로만 해도 744 byte입니다. 여기에 커널 API 호출과 Cortex-M이 exception 진입 때 쌓는 frame이 더해집니다. 실행 중에 잰 watermark와 함께 봅니다. watermark는 task 생성 때 stack을 채워 둔 패턴(`tskSTACK_FILL_BYTE 0xa5`, `tasks.c:120`)이 지워지지 않은 깊이라, 실행해 보지 않은 경로는 반영하지 않습니다.
+| 몫 | 바이트 |
+|---|---:|
+| `log_task` → `xQueueReceive` → `xTaskResumeAll` → `xTaskIncrementTick` | 32 + 40 + 48 + 48 = 168 |
+| task를 바꿀 때 저장하는 레지스터. 실수를 쓰는 task라 51 word | 204 |
+| 합계 | **372바이트 = 93 word** |
 
-```c
-UBaseType_t high_water = uxTaskGetStackHighWaterMark(task);
-/* FreeRTOS V11.2.0: units are StackType_t entries, not universally bytes. */
-```
+512 word 가운데 93 word입니다. 이 값은 빌드 옵션에 따라 달라집니다. `-fdata-sections` 하나만 빼도 48이 32와 28로 줄었으니, 제품에 쓸 옵션 그대로 잽니다. 여기에는 맨 끝의 작은 함수들이 빠져 있습니다. 67 word를 여유로 더해 160 word로 시작하면 task 하나에서 1.4 KB가 남습니다. 160이 충분한지는 실행해서 남은 양을 재고 정합니다. 원래의 `snprintf`를 썼다면 `_printf_float()`와 `_dtoa_r()` 두 함수만으로 224바이트가 더 듭니다(역어셈블해서 센 값).
 
-앞의 static-only 실행에서 256 word stack의 high water mark는 139 word였습니다. 즉 117 word(468 byte)까지 썼습니다.
+`.su`의 셋째 칸도 봅니다. `static`이면 적힌 값이 전부이고, `dynamic`이면 실행할 때 더 늘어날 수 있습니다. `dynamic,bounded`는 적힌 값이 상한입니다. 함수 포인터, 재귀, 이미 컴파일된 라이브러리는 `.su`에 나오지 않으므로 따로 더합니다. 계산한 값을 실행해서 확인하고 넘침을 잡는 방법은 [4-06](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow)에 있습니다.
 
-## C++ 객체의 static 할당
+## 자리가 있어도 초기화는 따로입니다
 
-C++ 전역 객체는 storage가 link 때 잡히지만, constructor는 부팅 때 누군가 불러야 돕니다. 컴파일러는 constructor를 부르는 함수 포인터를 `.init_array` section에 넣고, 그 배열을 도는 것은 startup 코드의 몫입니다. 이 harness의 `Reset_Handler`는 `.data` 복사와 `.bss` 지우기만 하므로, 아래 작은 C++ 프로그램으로 차이를 확인했습니다.
+정적 변수의 자리는 링크할 때 정해지지만, 값은 부팅할 때 startup 코드가 채웁니다. startup이 모르는 곳에 두면 채워지지 않습니다.
 
-```cpp
-struct Counter { int v; Counter() : v(42) {} };
-static Counter g;           /* needs a constructor call at boot */
-/* main() 앞부분, RUN_INIT_ARRAY일 때만 */
-for (void (**f)(void) = __init_array_start; f < __init_array_end; ++f) (*f)();
-```
+| 둔 것 | 빠지기 쉬운 것 | 증상 |
+|---|---|---|
+| `NOLOAD` section의 변수(빠른 RAM, 외부 SDRAM) | 0으로 채우기. startup은 보통 `.bss`만 지움 | 전원을 켤 때마다 다른 값 |
+| C++ 전역 객체 | `.init_array`의 생성자 부르기 | 멤버가 모두 0 |
+| 외부 SDRAM의 배열 | 메모리 컨트롤러를 먼저 켜기 | 첫 접근에서 fault 또는 쓰레기 값 |
 
-```text
-== -Dnone
-g.v = 0 (42 means the constructor ran)
-table at 0xc08, rw_table at 0x20000000
-== -DRUN_INIT_ARRAY
-g.v = 42 (42 means the constructor ran)
-table at 0xc28, rw_table at 0x20000000
-```
+FreeRTOS에 넘기는 TCB와 스택은 커널이 만들 때 초기화하므로 첫째 줄의 영향을 받지 않습니다. 직접 읽는 버퍼와 상태 변수가 문제입니다. section을 나누는 법은 [Embedded C++ 1-07](/blog/embedded/embedded-cpp/part1-07-linker-scripts), 생성자 순서는 [1-06](/blog/embedded/embedded-cpp/part1-06-startup-code)에서 다룹니다.
 
-startup이 `.init_array`를 돌지 않으면 `g.v`는 `.bss`의 0으로 남고, 컴파일러도 linker도 경고하지 않습니다. 직접 만든 startup 코드를 쓴다면 이 루프가 있는지부터 확인합니다. 아래 FreeRTOS 예의 `controller`도 같은 조건입니다.
+## 무엇이 없어지고 무엇이 남나
 
-```cpp
-class SensorController {
-public:
-    void run();
-private:
-    int state_;
-    Filter filter_;
-};
+| 고장 | 정적으로 바꾸면 |
+|---|---|
+| 실행 중에 메모리가 모자람 | 없어짐. 링크가 실패함 |
+| 조각나서 할당 실패 | 없어짐 |
+| 할당에 걸리는 시간이 들쭉날쭉함 | 없어짐 |
+| 스택 넘침 | **그대로** |
+| 배열 범위를 벗어난 쓰기 | **그대로** |
+| 같은 자리를 두 번 쓰기 | **새로 생김** |
 
-/* 전역 — BSS + constructor */
-static SensorController controller;
+치르는 값은 RAM입니다. 가끔만 쓰는 것도 늘 자리를 차지합니다. 이렇게 정합니다.
 
-static StaticTask_t  task_tcb;
-static StackType_t   task_stack[2048];
+- **개수가 정해져 있고 끝까지 사는 것**(task, queue, mutex)은 정적으로 둡니다.
+- **크기는 같은데 개수가 오르내리는 것**(패킷, 메시지)은 정적 배열을 나눠 쓰는 [memory pool](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)로 둡니다. 바닥났을 때 할 일을 정해야 합니다.
+- **크기도 개수도 미리 알 수 없는 것**만 heap에 둡니다. 어떤 heap을 쓸지는 [4-02](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap)에 있습니다. 이때는 위의 `ASSERT`를 쓸 수 없습니다.
 
-extern "C" void task_entry(void *p) {
-    static_cast<SensorController*>(p)->run();
-}
-
-int main() {
-    xTaskCreateStatic(task_entry, "ctrl", 2048,
-                      &controller, 5, task_stack, &task_tcb);
-    vTaskStartScheduler();
-}
-```
-
-정적 storage를 갖는 객체도 constructor·멤버·library 안에서 동적 할당할 수 있습니다. `Filter`가 `std::vector`를 멤버로 가진다면 `operator new`가 링크되므로, 앞에서처럼 `nm`으로 `_Znwj`(32-bit `operator new`) 같은 심볼이 있는지 봅니다. 이 FreeRTOS C++ 예는 실행하지 않았습니다.
-
-## 안전 정책과 제품 증거
-
-DO-178C·ISO 26262 같은 안전 표준이 static allocation을 어떻게 요구하는지는 이 글에서 다루지 않습니다. 원문을 확인하지 않았습니다. 이 글에서 보여 줄 수 있는 증거는 위에서 만든 종류입니다. heap 심볼이 없는 ELF(`nm`), section별 크기(`size`), 함수별 stack(`.su`), 실행 중 watermark, 그리고 startup이 `.init_array`를 도는지의 실행 결과입니다.
-
-## 정적 할당의 한계
-
-만능은 아닙니다. *peak 메모리가 항상 점유*된다는 단점이 있습니다. 한 task가 가끔만 큰 buffer를 쓰더라도 *항상 그 크기를 잡고* 있어야 합니다. 큰 buffer를 서로 다른 시점에 쓰는 task가 여럿이면, 각자 static으로 잡는 대신 하나를 공유하는 편이 RAM을 덜 씁니다.
-
-이 경계가 모호한 경우 *static 기반 + 작은 memory pool*로 절충합니다. RTOS 객체와 task stack은 static으로 두고, 동적 buffer는 [4-05의 fixed-size pool](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)로 처리합니다. pool도 link 때 잡힌 배열 위에서 돌므로 `size`에 그대로 잡힙니다.
-
-## 자주 보는 함정과 안티패턴
-
-> ⚠️ Stack size를 감으로 정함
-
-`xTaskCreateStatic(..., 512, ...)`처럼 근거 없는 숫자를 넣지 말고, 앞의 `.su` 합산과 watermark를 *모든 task에* 적용합니다. 4-06편에서 overflow 검출을 다룹니다.
-
-> ⚠️ static과 dynamic API 혼용
-
-한 시스템에 `xTaskCreate`와 `xTaskCreateStatic`이 섞이면 heap을 쓰게 됩니다. `configSUPPORT_DYNAMIC_ALLOCATION = 0`이면 `xTaskCreate()` 같은 동적 API의 선언이 조건부 컴파일에서 빠지므로(`include/task.h:384`), 누가 부르면 implicit declaration compile 오류로 드러납니다(이 GCC 16.2에서는 오류). 앞의 빌드는 heap 파일 없이 link가 성공했으니 커널 쪽 동적 호출이 없었다는 뜻입니다.
-
-> ⚠️ const 데이터를 RAM에
-
-```c
-const uint8_t lookup_table[1024 * 1024] = { ... };
-```
-
-`const`는 C/C++에서 수정 금지라는 뜻이고, 어느 메모리에 놓을지는 컴파일러와 linker script가 정합니다. 앞의 C++ 실행에서 `static const unsigned char table[1024]`는 `.rodata`로 가서 flash 주소 `0xc08`에, 같은 초기값의 non-const `rw_table`은 `.data`로 가서 RAM `0x20000000`에 놓였습니다. 이 linker script는 `.rodata`를 FLASH에 두기 때문입니다. map이나 `nm`에서 큰 테이블의 주소를 확인합니다.
-
-> ⚠️ 전역 객체 초기화 순서 가정
-
-translation unit이 다른 전역 객체끼리의 생성 순서는 C++ 표준이 정하지 않습니다. working draft의 [basic.start.dynamic]/3.3은 앞의 순서 조건에 해당하지 않는 두 변수의 초기화를 "indeterminately sequenced"라고 적습니다. 한 전역 객체의 constructor가 다른 파일의 전역 객체를 쓰면, 그 객체가 아직 0일 수 있습니다. task가 시작되기 전에 준비돼야 하는 객체는 `main()` 안에서 명시적인 init 함수로 초기화합니다.
+MISRA나 DO-178C 같은 규격에 맞춰야 한다면 무엇을 증거로 낼지는 해당 문서와 심사 기관에 확인합니다. 이 글의 `ASSERT`, `nm` 출력, `.su`는 "heap을 쓰지 않는다"와 "스택이 충분하다"를 보일 때 쓸 수 있는 자료입니다.
 
 ## 정리
 
-- `configSUPPORT_DYNAMIC_ALLOCATION 0` + `configKERNEL_PROVIDED_STATIC_MEMORY 1`이면 heap 파일 없이 link되고, ELF에 heap 심볼이 0개였습니다.
-- idle·timer storage는 application hook이나 kernel 제공(MPU port 제외) 중 하나로 옵니다.
-- Zephyr `K_THREAD_DEFINE`의 stack은 byte, FreeRTOS는 `StackType_t` 원소 수입니다.
-- NOLOAD section은 load도 zero-fill도 되지 않으니 startup이 직접 지웁니다.
-- `.su`는 함수 하나의 frame입니다. 이 harness의 `ctl → printf → vsnprintf` 경로만 744 byte였습니다.
-- startup이 `.init_array`를 돌지 않으면 C++ 전역 constructor는 실행되지 않고 경고도 없습니다.
-- 평균 대비 peak가 큰 워크로드는 *static + 작은 pool*로 절충합니다.
+- 커널의 heap을 끄는 것과 이미지에 heap이 없는 것은 다릅니다. `nm`과 map 파일로 확인하고 `ASSERT`로 지킵니다.
+- 정적 할당은 메모리 부족을 링크할 때 알려 줍니다. 스택이 모자란 것은 알려 주지 않습니다.
+- 만드는 함수 안에 `static` 자리를 두고 두 번 부르면 두 task가 같은 자리를 씁니다.
 
-다음 편은 [4-05 Memory Pool](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)에서는 고정 크기 block을 돌려 쓰면서 반납을 빠뜨리거나 두 번 한 곳을 찾습니다.
+[다음 편](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)에서는 고정 크기 block을 돌려 쓰면서 반납을 빠뜨리거나 두 번 한 곳을 찾습니다.
+
+## 직접 돌려 보기
+
+`app.c`는 task 두 개짜리 펌웨어입니다. startup과 벡터 테이블이 없어서 보드에 올릴 수는 없고, 링크 결과를 보는 데 씁니다.
+
+```c title="app.c"
+#include <stdio.h>
+#include "FreeRTOS.h"
+#include "task.h"
+#include "queue.h"
+
+#ifndef STACK
+#define STACK 512                                       /* words, not bytes */
+#endif
+typedef struct { float celsius; } Reading;
+
+static StaticTask_t sensor_tcb, log_tcb;
+static StackType_t sensor_stack[ STACK ], log_stack[ STACK ];
+static StaticQueue_t readings_control;
+static uint8_t readings_storage[ 16 * sizeof( Reading ) ];
+static QueueHandle_t readings;
+char line[ 32 ];                                        /* a UART driver would send this */
+
+static void sensor( void *arg )
+{
+    (void) arg;
+    for( Reading r = { 20.5f };; r.celsius += 0.5f )
+    {
+        xQueueSend( readings, &r, portMAX_DELAY );
+        vTaskDelay( 100 );
+    }
+}
+#ifdef NO_HEAP
+static void format_tenths( char *out, int tenths )      /* 205 -> "20.5 C" */
+{
+    char digits[ 12 ];
+    int n = 0;
+    unsigned v = tenths < 0 ? 0u - (unsigned) tenths : (unsigned) tenths;
+    do { digits[ n++ ] = (char) ( '0' + v % 10 ); v /= 10; } while( v || n < 2 );
+    if( tenths < 0 ) *out++ = '-';
+    while( n > 1 ) *out++ = digits[ --n ];
+    *out++ = '.'; *out++ = digits[ 0 ]; *out++ = ' '; *out++ = 'C'; *out = 0;
+}
+#endif
+static void log_task( void *arg )
+{
+    (void) arg;
+    for( Reading r;; )
+    {
+        xQueueReceive( readings, &r, portMAX_DELAY );
+#ifdef NO_HEAP
+        format_tenths( line, (int) ( r.celsius * 10.0f ) );
+#else
+        snprintf( line, sizeof line, "%.1f C", (double) r.celsius );
+#endif
+    }
+}
+
+int main( void )
+{
+    readings = xQueueCreateStatic( 16, sizeof( Reading ), readings_storage, &readings_control );
+    xTaskCreateStatic( sensor, "sensor", STACK, NULL, 2, sensor_stack, &sensor_tcb );
+    xTaskCreateStatic( log_task, "log", STACK, NULL, 1, log_stack, &log_tcb );
+    vTaskStartScheduler();
+    for( ;; ) { }
+}
+```
+
+```c title="FreeRTOSConfig.h"
+#include <assert.h>
+#define configUSE_PREEMPTION                    1
+#define configUSE_IDLE_HOOK                     0
+#define configUSE_TICK_HOOK                     0
+#define configUSE_TIMERS                        1
+#define configTIMER_TASK_PRIORITY               3
+#define configTIMER_QUEUE_LENGTH                4
+#define configTIMER_TASK_STACK_DEPTH            256
+#define configCPU_CLOCK_HZ                      100000000
+#define configTICK_RATE_HZ                      1000
+#define configTICK_TYPE_WIDTH_IN_BITS           TICK_TYPE_WIDTH_32_BITS
+#define configMAX_PRIORITIES                    5
+#define configMINIMAL_STACK_SIZE                128
+#define configKERNEL_INTERRUPT_PRIORITY         0xf0
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY    0x50
+#define configASSERT( x )                       do { if( !( x ) ) for( ;; ) { } } while( 0 )
+#define INCLUDE_vTaskDelay                      1
+
+#define configSUPPORT_STATIC_ALLOCATION         1
+#define configSUPPORT_DYNAMIC_ALLOCATION        0
+#define configKERNEL_PROVIDED_STATIC_MEMORY     1
+```
+
+```text title="board.ld"
+MEMORY
+{
+    FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 128K
+    RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 20K
+}
+ENTRY( main )
+SECTIONS
+{
+    .text  : { *(.text* .rodata*) } > FLASH
+    .ARM.exidx : { *(.ARM.exidx*) } > FLASH
+    .data  : { *(.data*) } > RAM AT > FLASH
+    .bss   : { *(.bss* COMMON) } > RAM
+    .main_stack (NOLOAD) : { . = . + 1K; } > RAM        /* main() and interrupts */
+    end = .;                                            /* newlib's _sbrk() starts its heap here */
+}
+```
+
+```bash title="build.sh"
+# usage: sh build.sh LINKER_SCRIPT [extra flags]
+A=${A:-arm-none-eabi-}
+K=FreeRTOS-Kernel
+SCRIPT=$1; shift
+${A}gcc -mcpu=cortex-m4 -mthumb -mfloat-abi=hard -mfpu=fpv4-sp-d16 -O2 -ffunction-sections -fdata-sections \
+    -I. -I$K/include -I$K/portable/GCC/ARM_CM4F "$@" \
+    app.c $K/tasks.c $K/queue.c $K/list.c $K/timers.c $K/portable/GCC/ARM_CM4F/port.c \
+    -specs=nano.specs -specs=nosys.specs -nostartfiles -T $SCRIPT -Wl,--gc-sections \
+    -Wl,--print-memory-usage -Wl,-Map=app.map -o app.elf
+```
+
+`noheap.ld`는 `board.ld` 끝에 `ASSERT` 한 줄을 더한 것입니다. newlib-nano는 `-u _printf_float`를 줘야 `%f`를 찍습니다.
+
+```bash
+git clone --depth 1 -b V11.2.0 https://github.com/FreeRTOS/FreeRTOS-Kernel.git
+cp board.ld noheap.ld
+echo 'ASSERT( !DEFINED( _malloc_r ) && !DEFINED( pvPortMalloc ), "something in this image uses a heap" )' >> noheap.ld
+
+sh build.sh board.ld -u _printf_float      # links, with malloc inside
+sh build.sh noheap.ld -u _printf_float     # refused
+sh build.sh noheap.ld -DNO_HEAP            # links, no heap
+sh build.sh noheap.ld -DNO_HEAP -DSTACK=2560   # refused: RAM overflow
+```
+
+`nosys.specs`를 쓰면 `_write is not implemented` 같은 경고가 함께 나옵니다. 화면에 찍을 장치가 없다는 뜻이고, 예제에는 상관없습니다.
+
+같은 자리를 두 번 주는 예제는 PC에서 돌립니다. [2-02](/blog/embedded/rtos/practical-internals/part2-02-blocked-list#직접-돌려-보기)의 `host.h`와 [2-01](/blog/embedded/rtos/practical-internals/part2-01-ready-list#재현-커널을-pc에서-돌리기)의 `FreeRTOSConfig.h`를 다른 디렉터리에 두고 씁니다.
+
+```c title="shared.c"
+#include "host.h"
+
+static TaskHandle_t start_uart( const char *name, int priority )
+{
+    static StaticTask_t tcb;              /* one pair for every call: this is the bug */
+    static StackType_t stack[ 128 ];
+    return xTaskCreateStatic( body, name, 128, NULL, priority, stack, &tcb );
+}
+
+int main( void )
+{
+    TaskHandle_t uart1 = start_uart( "uart1", 3 );
+    TaskHandle_t uart2 = start_uart( "uart2", 2 );
+    printf( "same task: %s\n", uart1 == uart2 ? "yes" : "no" );
+    printf( "uart1 is called %s, priority %lu\n", pcTaskGetName( uart1 ), uart1->uxPriority );
+    printf( "tasks counted by the kernel: %lu\n", uxTaskGetNumberOfTasks() );
+    ListItem_t *first = listGET_HEAD_ENTRY( &pxReadyTasksLists[ 3 ] );
+    printf( "first item of ready list 3 says it is in list %d\n", (int) ( ( List_t * ) first->pxContainer - pxReadyTasksLists ) );
+}
+```
+
+```bash
+clang -std=c11 -DconfigSUPPORT_STATIC_ALLOCATION=1 -DconfigKERNEL_PROVIDED_STATIC_MEMORY=1 \
+    -I. -IFreeRTOS-Kernel/include -IFreeRTOS-Kernel shared.c FreeRTOS-Kernel/list.c -o shared && ./shared
+```
 
 ## 근거 자료
 
-- [FreeRTOS V11.2.0 tasks.c](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c), [FreeRTOS.h](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/FreeRTOS.h): static API와 kernel-provided storage 조건.
-- [GNU ld output section type](https://sourceware.org/binutils/docs/ld/Output-Section-Type.html): NOLOAD.
-- [GCC developer options](https://gcc.gnu.org/onlinedocs/gcc/Developer-Options.html): stack-usage 보고.
-- [Zephyr v3.7.0 kernel.h](https://github.com/zephyrproject-rtos/zephyr/blob/v3.7.0/include/zephyr/kernel.h): `K_*_DEFINE` 매크로.
-- [C++ working draft basic.start.dynamic](https://eel.is/c++draft/basic.start.dynamic): 동적 초기화 순서.
+- [FreeRTOS V11.2.0 `tasks.c`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/tasks.c): 정적 생성(L1331), 커널이 주는 자리(L8740). [`task.h`](https://github.com/FreeRTOS/FreeRTOS-Kernel/blob/V11.2.0/include/task.h#L384): 동적 API의 조건부 선언
+- [GNU ld: `ASSERT`](https://sourceware.org/binutils/docs/ld/Miscellaneous-Commands.html), [`DEFINED`](https://sourceware.org/binutils/docs/ld/Builtin-Functions.html), [`NOLOAD`](https://sourceware.org/binutils/docs/ld/Output-Section-Type.html)
+- [GCC 14.2: `-fstack-usage`](https://gcc.gnu.org/onlinedocs/gcc-14.2.0/gcc/Developer-Options.html)
 
 ## 관련 항목
 
-- [4-01: 실시간 메모리 요구사항](/blog/embedded/rtos/practical-internals/part4-01-realtime-memory)
-- [4-02: FreeRTOS Heap_1~5](/blog/embedded/rtos/practical-internals/part4-02-freertos-heap)
-- [4-03: TLSF — O(1) bounded allocator](/blog/embedded/rtos/practical-internals/part4-03-tlsf)
-- [4-05: Memory Pool](/blog/embedded/rtos/practical-internals/part4-05-memory-pool)
-- [4-06: Stack Overflow 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow)
+- [4-01: 실시간 메모리 요구사항](/blog/embedded/rtos/practical-internals/part4-01-realtime-memory) — heap의 할당 시간이 얼마나 길어질 수 있는지
+- [4-06: Stack Overflow 탐지](/blog/embedded/rtos/practical-internals/part4-06-stack-overflow) — 계산한 스택 크기를 실행해서 확인하기
+- [Embedded C++ 3-01](/blog/embedded/embedded-cpp/part3-01-no-dynamic-alloc) — `new`, `vector`, `std::function`이 숨긴 할당 찾기

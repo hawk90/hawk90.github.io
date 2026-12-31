@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+
+\begin{document}
+\input{../../_design.tex}
+
+\begin{tikzpicture}[blog,
+  slot/.style={draw=black!55, fill=clifill, minimum width=4.6cm, minimum height=0.85cm, align=center, font=\small},
+  own/.style={draw=black!40, fill=black!5, minimum width=4.6cm, minimum height=0.85cm, align=center, font=\small},
+  addr/.style={font=\small\ttfamily, anchor=east},
+  rule/.style={font=\small, anchor=west}]
+\node[own]  (m) at (0,0)     {\texttt{main}의 스택};
+\node[slot] (l) at (0,-0.85) {돌아갈 주소 (\texttt{lr})};
+\node[slot] (e) at (0,-1.70) {\texttt{main}의 \texttt{r5}};
+\node[slot] (d) at (0,-2.55) {\texttt{main}의 \texttt{r4}};
+\node[slot] (c) at (0,-3.40) {\texttt{main}의 \texttt{r3}};
+\node[addr] at (-2.5,-0.85) {0x20003ff4};
+\node[addr] at (-2.5,-1.70) {0x20003ff0};
+\node[addr] at (-2.5,-2.55) {0x20003fec};
+\node[addr] at (-2.5,-3.40) {0x20003fe8};
+\node[rule] at (2.5,-0.85) {CFA $-$ 4};
+\node[rule] at (2.5,-1.70) {CFA $-$ 8};
+\node[rule] at (2.5,-2.55) {CFA $-$ 12};
+\node[rule] at (2.5,-3.40) {CFA $-$ 16};
+\draw[draw=impbord, line width=1.1pt] (-2.45,-0.425) -- (4.3,-0.425);
+\node[font=\small\bfseries, anchor=west] at (4.4,-0.425) {CFA = \texttt{0x20003ff8}};
+\draw[draw=absbord, line width=1.1pt] (-2.45,-3.825) -- (4.3,-3.825);
+\node[font=\small\bfseries, anchor=west] at (4.4,-3.825) {SP = \texttt{0x20003fe8}};
+\draw[<->, draw=black!65] (5.6,-0.8) -- node[right, font=\small] {16바이트} (5.6,-3.45);
+\end{tikzpicture}
+\end{document}

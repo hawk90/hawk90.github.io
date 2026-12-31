@@ -9,10 +9,27 @@ const dir='src/content/blog/tools/debugging/gdb-lldb';
 const article=n=>readFileSync(join(dir,n),'utf8');
 const blocks=s=>[...s.matchAll(/^```([^\n]*)\n([\s\S]*?)^```/gm)];
 const named=(s,name)=>{const b=blocks(s).find(b=>b[1].includes(`title="${name}"`));assert.ok(b,name);return b[2];};
-const tips=article('chapter11-practical-tips.md'),dwarf=article('chapter12-dwarf.md'),front=article('chapter10-tui-frontends.md');
+const tips=article('chapter11-practical-tips.md'),front=article('chapter10-tui-frontends.md');
 const write=(n,s)=>writeFileSync(join(lab,n),s);
 write('hello.c',named(article('chapter01-intro-and-install.md'),'hello.c'));
-write('main.c',named(dwarf,'main.c'));write('sq.cpp',named(dwarf,'sq.cpp'));
+// Chapter 12 now works on a Cortex-M program (pump.c); the Linux DWARF checks below keep their own small inputs.
+write('main.c',`int global_counter = 3;
+
+static inline int square(int x) { return x * x; }
+
+int compute(int a, int b) {
+    int local = a + b;
+    return square(local) + global_counter;
+}
+
+int main(void) {
+    return compute(2, 3) & 0xff;
+}
+`);
+write('sq.cpp',`inline int square(int x) { return x * x; }
+inline int sum_of_squares(int a, int b) { return square(a) + square(b); }
+int main(int argc, char**) { return sum_of_squares(argc, argc + 1); }
+`);
 // The chapter prints the whole program; the lab adds a stop where every local is live.
 const bumpCall='    bump(5);\n';
 const tipsSource=named(tips,'tips.cpp');assert.ok(tipsSource.includes(bumpCall)&&tipsSource.includes('int main() {\n'),'tips.cpp main');
@@ -21,7 +38,17 @@ write('tips.cpp',tipsSource.replace(bumpCall,'    checkpoint();\n'+bumpCall)
 const init=blocks(tips).find(b=>b[1]==='gdb');assert.ok(init);write('recommended.gdbinit',init[2]+'\necho RECOMMENDED_INIT_PASS\\n\n');
 assert.ok(tips.includes('(lldb) settings set target.skip-prologue false'));write('recommended.lldbinit','settings set target.skip-prologue false\n');
 const cfg=blocks(front).find(b=>b[2].startsWith('set winminheight'));assert.ok(cfg);mkdirSync(join(lab,'cgdb-config'));write('cgdb-config/cgdbrc',cfg[2]);
-write('parse-functions.py',blocks(dwarf).find(b=>b[1]==='python'&&b[2].includes('iter_CUs')).at(2).replace("'/root/ch12/main-O0'","'main-O0'"));
+write('parse-functions.py',`from elftools.elf.elffile import ELFFile
+
+with open('main-O0', 'rb') as f:
+    for cu in ELFFile(f).get_dwarf_info().iter_CUs():
+        print(f"CU @ {cu.cu_offset:#x}, version {cu['version']}")
+        for child in cu.get_top_DIE().iter_children():
+            name = child.attributes.get('DW_AT_name')
+            low_pc = child.attributes.get('DW_AT_low_pc')
+            if child.tag == 'DW_TAG_subprogram' and name is not None and low_pc is not None:
+                print(f"  {name.value.decode()} @ {low_pc.value:#x}")
+`);
 write('reverse.c',`int counter=0;__attribute__((noinline)) void bump(int step){for(int i=0;i<step;i++)counter+=i;}int main(void){bump(5);bump(3);return counter!=13;}\n`);
 write('dap-client.py',String.raw`import os,sys,json,threading,queue,subprocess,pathlib,time,base64,re,resource
 root=pathlib.Path.cwd();kind=sys.argv[1];argv=['gdb','-q','-nx','-i=dap']if kind=='gdb'else['lldb-dap-19']

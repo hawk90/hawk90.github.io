@@ -238,7 +238,7 @@ rcu_read_unlock();
 - RCU는 read 100%에서 mutex의 16배였지만 write마다 grace period를 기다리면 read 99%에서 이미 이점이 사라졌습니다.
 - 버퍼 두 개 + index 패턴은 측정에서 read의 0.64%가 찢어졌습니다.
 
-다음 편은 **Lock-Free 기초** — CAS와 ABA 문제를 살펴봅니다.
+다음 편은 **Lock-Free 자료구조**입니다. 한 스레드가 멈췄을 때 얻는 것과, 꺼낸 노드를 언제 해제할지를 다룹니다.
 
 ## 관련 항목
 

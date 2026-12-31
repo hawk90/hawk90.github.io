@@ -352,7 +352,7 @@ Wi-Fi를 넣기 전에 flash와 RAM도 확인합니다. ESP-IDF의 station 예�
 | DRAM (IRAM 코드 포함) | 55872 byte | 108656 byte |
 | 그중 IRAM 코드 | 47304 byte | 80000 byte |
 
-station 예제만으로 1 MB app 파티션의 70%를 씁니다. Ch 3처럼 OTA 슬롯을 1 MB로 나눴다면 자기 코드가 들어갈 자리는 약 300 KB입니다. 위 DRAM은 빌드할 때 정해지는 양이고, Wi-Fi driver가 실행 중에 쓰는 buffer는 heap에서 따로 나갑니다.
+station 예제만으로 1 MB app 파티션의 70%를 씁니다. Ch 3처럼 OTA 자리를 1.5 MB로 나눴다면 47%이고, 자기 코드가 들어갈 자리는 약 810 KB입니다. 위 DRAM은 빌드할 때 정해지는 양이고, Wi-Fi driver가 실행 중에 쓰는 buffer는 heap에서 따로 나갑니다.
 
 ## 연결을 유지하며 전류 줄이기
 

@@ -1,0 +1,35 @@
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../_design.tex}
+\begin{tikzpicture}[blog, x=10mm, y=10mm,
+  txt/.style={font=\sffamily\footnotesize, text=inkc, align=center},
+  hd/.style={font=\sffamily\bfseries\footnotesize, text=inkc, align=center},
+  ad/.style={font=\ttfamily\footnotesize, text=inkc, align=center},
+  ln/.style={-{Stealth[length=1.8mm]}, draw=edgesc, line width=0.7pt}
+]
+\node[hd] at (1.6,5.6) {데이터 버스 주소};
+\node[hd] at (7.0,5.6) {실제 메모리};
+\node[hd] at (12.4,5.6) {명령 버스 주소};
+% left
+\node[draw=absbord, fill=absfill, minimum width=32mm, minimum height=9mm, ad] (dl) at (1.6,4.4) {0x3FC80000};
+\node[draw=absbord, fill=absfill, minimum width=32mm, minimum height=9mm, ad] (fl) at (1.6,1.4) {0x3C000000};
+\node[draw=absbord, fill=absfill, minimum width=32mm, minimum height=9mm, ad] (rl) at (1.6,-0.4) {0x50000000};
+% middle
+\node[draw=impbord, fill=impfill, minimum width=40mm, minimum height=11mm, txt] (s1) at (7.0,4.4) {SRAM 1, 384 KB\\변수, heap, IRAM 코드};
+\node[draw=impbord, fill=impfill, minimum width=40mm, minimum height=9mm, txt] (s0) at (7.0,3.0) {SRAM 0, 16 KB (cache)};
+\node[draw=clibord, fill=clifill, minimum width=40mm, minimum height=11mm, txt] (f) at (7.0,1.4) {SPI flash\\앱, 설정, 파일};
+\node[draw=impbord, fill=impfill, minimum width=40mm, minimum height=9mm, txt] (r) at (7.0,-0.4) {RTC 메모리, 8 KB};
+% right
+\node[draw=absbord, fill=absfill, minimum width=32mm, minimum height=9mm, ad] (dr) at (12.4,4.4) {0x40380000};
+\node[draw=absbord, fill=absfill, minimum width=32mm, minimum height=9mm, ad] (fr) at (12.4,1.4) {0x42000000};
+\draw[ln] (dl) -- (s1); \draw[ln] (dr) -- (s1);
+\draw[ln] (fl) -- node[above, txt] {8 MB 창} (f); \draw[ln] (fr) -- node[above, txt] {8 MB 창} (f);
+\draw[ln] (rl) -- (r);
+\draw[ln, dashed] (f) -- (s0);
+\end{tikzpicture}
+\end{document}

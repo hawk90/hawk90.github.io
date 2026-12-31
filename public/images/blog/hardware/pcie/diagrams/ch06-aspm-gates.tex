@@ -1,0 +1,29 @@
+% From the ASPM policy to the two Link Control registers (Ch 6). Linux v6.12 aspm.c:269-285, 546-611, 908-962.
+\documentclass[border=10pt,tikz]{standalone}
+\usepackage{fontspec}
+\setmainfont{Apple SD Gothic Neo}
+\setsansfont{Apple SD Gothic Neo}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes,fit,backgrounds,calc}
+\begin{document}
+\input{../../../_design.tex}
+\begin{tikzpicture}[blog,
+  box/.style={rectangle, rounded corners=3pt, draw=nodebord, fill=nodefill, minimum width=3.1cm, minimum height=1.6cm, align=center, font=\sffamily\small, text=inkc},
+  gate/.style={box, draw=clibord, fill=clifill},
+  reg/.style={box, draw=okbord, fill=okfill, minimum width=3.9cm},
+  go/.style={-{Stealth[length=2.6mm]}, draw=okbord, line width=1.4pt},
+  lab/.style={font=\sffamily\footnotesize, align=center, inner sep=2pt}]
+\node[box]  (p)  at (0,0)    {\textbf{요청}\\[2pt]policy};
+\node[gate] (g1) at (4.1,0)  {\textbf{양쪽이 지원?}\\[2pt]LnkCap};
+\node[gate] (g2) at (8.2,0)  {\textbf{깨는 시간 허용?}\\[2pt]LnkCap과 DevCap};
+\node[gate] (g3) at (12.3,0) {\textbf{끈 적 없음?}\\[2pt]사용자와 드라이버};
+\node[reg]  (r)  at (17,1.3) {\textbf{LnkCtl 레지스터}\\[2pt]lspci로 확인};
+\node[box, minimum width=3.9cm] (k) at (17,-1.3) {\textbf{커널의 기록}\\[2pt]link/l1\_aspm};
+\draw[go] (p) -- (g1);
+\draw[go] (g1) -- (g2);
+\draw[go] (g2) -- (g3);
+\draw[go] (g3.east) -- (14.45,0) |- (r.west);
+\draw[go] (14.45,0) |- (k.west);
+\node[lab, text=warnbord] at (8.2,-1.35) {한 곳이라도 아니면 그 상태는 요청에서 빠짐};
+\end{tikzpicture}
+\end{document}

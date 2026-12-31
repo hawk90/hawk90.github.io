@@ -2,7 +2,7 @@
 title: "GDB Remote Serial Protocol 분석 — 디버거-타겟 통신 메커니즘"
 slug: "tools/debugging/embedded/chapter01-rsp-protocol"
 date: 2026-05-26T09:01:00
-description: "GDB와 원격 스텁의 packet framing·ACK·qSupported 협상, 메모리·실행·스레드 명령과 RLE를 설명합니다."
+description: "브레이크포인트를 걸었는데 오류 없이 지나갑니다. GDB와 스텁이 주고받는 RSP 패킷을 읽어 GDB·스텁·칩 중 누가 원인인지 가리고, PC에서 도는 작은 스텁으로 그 실패와 해결을 재현합니다."
 tags: [gdb, rsp, embedded, protocol]
 series: "Embedded Debugging"
 seriesOrder: 1
@@ -10,86 +10,49 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-임베디드 디버깅이 *왜 가능한가*의 답은 **RSP**(Remote Serial Protocol)에 있습니다. 호스트의 GDB와 타깃의 *스텁*(gdbserver, QEMU의 gdbstub, OpenOCD, J-Link GDB Server 등) 사이를 흐르는 텍스트 프로토콜입니다. 이 프로토콜을 한 번 들여다보면 `break main` 한 줄이 칩 쪽에서 어떤 요청으로 바뀌는지가 또렷해집니다.
+보드에 GDB를 붙이고 flash에 있는 함수에 브레이크포인트를 걸었습니다. GDB는 `Breakpoint 1 at 0x8000004`라고 답했고, `continue`를 했더니 멈추지 않습니다. 오류도 없습니다. 코드가 그곳을 안 지나갔을까요, GDB가 잘못 걸었을까요, 아니면 칩이 거절했을까요?
 
-이 장은 RSP를 *실제 패킷 로그*로 읽습니다. 패킷 형식·체크섬·ACK, feature 협상, 메모리·레지스터·브레이크포인트·실행 제어, 그리고 RLE와 escape까지 다룹니다. 이후 장(JTAG/SWD, OpenOCD, J-Link)은 모두 이 패킷 아래쪽에서 일어나는 일입니다.
+GDB는 칩을 직접 만지지 않습니다. 가운데에 *스텁*(stub)이라는 프로그램이 있고(OpenOCD, J-Link GDB Server, gdbserver, QEMU의 gdbstub), GDB는 스텁에게 **RSP**(Remote Serial Protocol)라는 짧은 글자 패킷으로 부탁합니다. 그래서 위의 질문은 패킷 로그에서 답이 나옵니다. 이 장은 로그를 읽는 법을 익히고, 브레이크포인트가 조용히 지나가는 상황을 PC에서 재현해 고칩니다. 다음 장부터 나오는 JTAG·SWD, OpenOCD, J-Link는 모두 이 패킷의 아래쪽에서 일어나는 일입니다.
 
 :::tldr
-GDB와 원격 스텁은 `$payload#checksum` 형태의 패킷을 주고받으며 메모리·레지스터·브레이크포인트·실행 제어를 수행합니다. 무엇을 쓸 수 있는지는 연결 직후 `qSupported` 응답이 정합니다.
+`set debug remote 1`을 켜고 마지막 요청과 그 답을 봅니다. 답은 내용, 빈 응답, `E`로 시작하는 오류, 침묵의 네 가지입니다. `OK`는 스텁이 요청을 처리했다는 뜻이고, 칩이 원하는 대로 되었다는 보장은 아닙니다.
 :::
 
 ## 실험 환경
 
-이 장의 로그는 모두 아래 환경에서 직접 받았습니다. 스텁이 두 종류인 이유는 *같은 GDB라도 상대 스텁에 따라 협상 결과가 크게 다르다*는 점을 보이기 위해서입니다.
+보드 없이 따라 할 수 있도록, 명령 네 개만 아는 장난감 Cortex-M과 그 앞의 스텁을 Python으로 만들었습니다. [글 끝의 `stub.py`](#실험-코드) 하나이고, GDB는 진짜입니다. 진짜 스텁의 로그도 두 가지를 함께 봅니다.
 
-| 항목 | 값 |
-|------|-----|
-| 호스트 GDB | GNU gdb (Debian 16.3-1) 16.3, `gdb-multiarch`와 `gdb` |
-| 베어메탈 스텁 | QEMU 11.1.3 `qemu-system-arm -M netduinoplus2 -s -S` (Cortex-M4, STM32F405 모델) |
-| Linux 스텁 | GNU gdbserver (Debian 16.3-1) 16.3, `gdbserver --multi :2345` |
-| 펌웨어 | arm-none-eabi-gcc 16.2.0로 빌드한 `fw.elf` (5장에서 소스와 링커 스크립트를 다룹니다) |
-| 게스트 OS | Debian 13.7 arm64 (QEMU `virt`, HVF) |
+| 스텁 | 붙인 GDB | 대상 |
+|------|------|------|
+| `stub.py` (Python 3.15.3) | GDB 18.1 | 장난감 칩. flash 1 KB, RAM 1 KB |
+| QEMU 11.1.3 `qemu-system-arm -M netduinoplus2 -s -S` | GDB 16.3 | Cortex-M4 펌웨어 `fw.elf`([5장](/blog/tools/debugging/embedded/chapter05-elf-map)의 예제) |
+| gdbserver 16.3 `gdbserver --multi :2345` | GDB 16.3 | Debian 13 arm64의 프로세스 |
 
-GDB 쪽 트래픽은 `set debug remote 1`로 봤습니다. 긴 패킷은 GDB가 `[457 bytes omitted]`처럼 잘라 보여 줍니다. gdbserver 세션에서는 `set debug remote-packet-max-chars unlimited`를 함께 켜 전체를 받았고, QEMU 세션의 target description XML은 잘린 채로 두었습니다.
+장난감 칩의 flash는 보통의 쓰기를 받아도 내용이 바뀌지 않습니다. 실제 flash도 지우기와 프로그램 절차를 거쳐야 바뀌기 때문입니다. 타이밍, 인터럽트, 실제 칩의 버스 오류는 이 실험으로 알 수 없습니다.
 
-## 왜 알아야 하나
+두 터미널에서 이렇게 띄웁니다. GDB는 ARM을 지원하면 되므로 `arm-none-eabi-gdb`도 됩니다. 스텁은 연결 하나를 받고 끝나니 실험마다 다시 띄웁니다.
 
-- 디버거가 멈춘 것처럼 보이거나 `Cannot access memory at address ...` 같은 오류가 날 때, 어느 요청에 스텁이 무엇을 답했는지는 RSP 로그에만 남습니다.
-- 자체 스텁을 만들 때(예: RISC-V softcore, FPGA 디버그 모듈) RSP가 곧 인터페이스 명세입니다.
-- OpenOCD·J-Link·Black Magic Probe가 모두 GDB와 붙는 이유가 이 공통 프로토콜입니다.
-
-## 연결 매체
-
-RSP는 시리얼선과 TCP 위에서 모두 씁니다. 이 장의 두 스텁은 모두 TCP로 열려 있었고, `lsof`·`ss`로 보니 둘 다 *모든 인터페이스*에서 기다렸습니다.
-
-```text
-qemu-syst 73810 hawk   12u  IPv6 0xfa1374180c716c1b      0t0  TCP *:1234 (LISTEN)
-LISTEN 0      1                  *:2345            *:*    users:(("gdbserver",pid=2457,fd=3))
+```bash
+LACK=map python3 stub.py        # terminal 1: a stub that does not describe its memory
 ```
 
-이 점은 뒤의 보안 절에서 다시 다룹니다.
-
-## 패킷 형식
-
-![RSP 패킷 구조](/images/blog/tools/diagrams/rsp-packet-format.svg)
-
-[GDB 매뉴얼 E.1 Overview](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Overview.html)가 정한 형식은 `$packet-data#checksum`입니다.
-
-- `$` — 시작 문자.
-- `packet-data` — 명령 또는 응답 본문.
-- `#` — 종료 문자.
-- `checksum` — `$`와 `#` 사이 모든 문자의 합을 256으로 나눈 나머지, 16진 두 자리.
-
-### 체크섬 계산
-
-```c
-uint8_t cksum = 0;
-for (size_t i = 0; i < payload_len; i++)
-    cksum += payload[i];   // 8-bit overflow가 곧 % 256
+```bash
+gdb-multiarch -q -ex 'target remote :3334'    # terminal 2
 ```
 
-`g`의 ASCII 값은 `0x67`이므로 와이어 위 패킷은 `$g#67`입니다. 실제 로그에도 `Sending packet: $g#67`이 그대로 찍힙니다.
+## 패킷 하나 읽기
 
-### ACK 핸드셰이크
+모든 요청과 응답은 [`$내용#체크섬`](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Overview.html) 모양입니다. 체크섬은 `$`와 `#` 사이의 글자를 모두 더해 256으로 나눈 나머지이고, 16진수 두 자리로 적습니다.
 
-![RSP ACK / NACK 핸드셰이크](/images/blog/tools/diagrams/rsp-handshake.svg)
+![RSP 패킷은 시작 문자 $, 내용, 끝 문자 #, 체크섬 두 자리로 이루어진다](/images/blog/tools/diagrams/rsp-packet-format.svg)
 
-패킷을 받은 쪽은 먼저 `+`(정상 수신) 또는 `-`(재전송 요청)로 답합니다. 매뉴얼은 이 장치를 *시리얼선 같은 신뢰할 수 없는 전송*을 위한 것이라고 설명합니다([E.12 Packet Acknowledgment](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Packet-Acknowledgment.html)).
+레지스터를 모두 달라는 요청은 `g` 한 글자입니다. `g`의 ASCII 값이 `0x67`이므로 선 위에는 `$g#67`이 지나갑니다.
 
-GDB와 gdbserver 사이에 TCP 프록시를 끼워 와이어 바이트를 그대로 떠 보면, 패킷마다 `+`가 붙어 오가는 모습이 보입니다(`->`는 GDB가 보낸 바이트, `<-`는 받은 바이트).
+받은 쪽은 먼저 `+`(잘 받음)나 `-`(다시 보내 달라)로 확인해 줍니다. 아래 그림의 위쪽은 정상이고, 가운데는 체크섬이 틀려 `-`를 받고 다시 보내는 경우입니다.
 
-```text
--> +$vCont?#49
-<- +$vCont;c;C;t;s;S;r#be
--> +$vMustReplyEmpty#3a
-<- +$#00
-```
+![GDB가 qSupported를 보내면 스텁이 +와 응답을 보내고 GDB도 +로 확인한다. 체크섬이 틀린 $g#67에는 -가 돌아오고 GDB가 같은 패킷을 다시 보낸다. QStartNoAckMode에 합의하면 +와 -를 생략한다](/images/blog/tools/diagrams/rsp-handshake.svg)
 
-GDB 쪽 디버그 로그에서는 같은 장면이 `Received Ack` 한 줄로 보입니다.
-
-### NoAck 모드
-
-TCP처럼 전송 자체가 신뢰할 수 있으면 `+`/`-`는 중복입니다. 스텁이 `qSupported` 응답에 `QStartNoAckMode+`를 넣으면 GDB가 `QStartNoAckMode`를 보내고, 스텁이 `OK`로 답한 뒤부터 양쪽 모두 ACK를 생략합니다. 매뉴얼은 GDB가 그 `OK`에 마지막 `+`를 하나 더 보낸다고 적고 있는데, 와이어 로그가 정확히 그렇습니다.
+이 확인은 시리얼선처럼 글자가 깨질 수 있는 통로를 위한 것입니다. TCP에서는 필요가 없으므로, 스텁이 제안하면 끌 수 있습니다. gdbserver와의 통신을 중간에서 그대로 떠 보면 마지막 `+` 다음부터 사라집니다. `->`가 GDB가 보낸 것입니다.
 
 ```text
 -> +$QStartNoAckMode#b0
@@ -98,184 +61,243 @@ TCP처럼 전송 자체가 신뢰할 수 있으면 `+`/`-`는 중복입니다. �
 <- $OK#9a
 ```
 
-`$!#21` 앞의 `+`가 그 마지막 ACK이고, 그 다음 응답 `$OK#9a`부터는 `+`가 붙지 않습니다. 체크섬은 NoAck 모드에서도 계속 붙습니다(수신 측이 무시해도 됩니다).
+QEMU 11.1.3은 제안하지 않아서 끝까지 `+`를 주고받았습니다. GDB 쪽에서 협상을 막으려면 연결하기 *전에* `set remote noack-packet off`를 줍니다.
 
-다만 NoAck는 스텁이 제안해야 켜집니다. QEMU 11.1.3의 `qSupported` 응답에는 `QStartNoAckMode+`가 없어서, QEMU와의 세션은 끝까지 패킷마다 ACK를 주고받았습니다. 반대로 GDB 쪽에서 협상을 끄려면 `set remote noack-packet off`를 쓰며, 이 설정은 *다음 연결부터* 적용됩니다.
+로그는 GDB에서 `set debug remote 1`로 켭니다. LLDB라면 `log enable -f <파일> gdb-remote packets`입니다. GDB는 긴 패킷을 `[457 bytes omitted]`처럼 자르므로, 전체가 필요하면 `set debug remote-packet-max-chars unlimited`를 더합니다.
 
-## 첫 번째 트래픽 보기
+## 답은 네 가지입니다
 
-QEMU를 `-s -S`(gdbstub을 1234에 열고 첫 명령 전에 정지)로 띄우고 `target remote`로 붙었을 때 GDB가 보낸 첫 요청들입니다. 출력은 일부 줄만 골랐고, 줄 자체는 고치지 않았습니다.
+요청이 수십 가지여도 답의 종류는 [몇 개뿐](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Standard-Replies.html)입니다.
+
+| 답 | 뜻 | 로그의 모습 |
+|------|------|------|
+| `OK`나 내용 | 스텁이 처리함 | `Packet received: 0860` |
+| 빈 응답(`$#00`) | 스텁이 이 요청을 모름 | `Packet received: ` 뒤에 아무것도 없고, 이어서 `is NOT supported` |
+| `E`와 숫자 | 알지만 실패함 | `Packet received: E14` |
+| 침묵 | 스텁이나 연결이 멈춤 | `Ignoring packet error, continuing...` |
+
+`E` 뒤의 숫자는 대부분 뜻이 정해져 있지 않습니다. QEMU의 `E14`와 OpenOCD의 `E0E`를 숫자로 비교해도 얻는 것이 없습니다. OpenOCD 0.12.0은 메모리 접근이나 브레이크포인트가 실패하면 이유와 관계없이 `E0E`를 보냅니다([`gdb_error()`](https://github.com/openocd-org/openocd/blob/v0.12.0/src/server/gdb_server.c#L1481-L1486)). 이유는 GDB가 아니라 **OpenOCD의 화면**에 있습니다.
+
+### 같은 문장, 세 가지 원인
+
+GDB의 화면만으로는 네 가지가 구별되지 않습니다. 다음은 모두 `Cannot access memory at address ...`로 끝난 경우입니다.
+
+| 한 일 | 패킷 로그 | 거절한 쪽 |
+|------|------|------|
+| `LACK=map`으로 띄우고 `x/x 0x60000000` | `m60000000,4`에 `E14` | 스텁(또는 칩) |
+| `LACK` 없이 띄우고 `x/x 0x60000000` | **`m` 요청이 없음** | GDB |
+| 스텁의 터미널에서 Ctrl-Z를 누르고 `x/x 0x20000000` | `m`을 보냈으나 답이 없음. 화면에 `Ignoring packet error, continuing...`이 먼저 나옴 | 연결 |
+
+두 번째가 뜻밖입니다. 스텁이 메모리 배치를 적은 memory map을 알려 주면, GDB는 거기에 없는 주소를 **묻지도 않고** 거절합니다. `info mem`으로 memory map을 보고, 실제로 있는 주소라면 `set mem inaccessible-by-default off`로 묻게 할 수 있습니다.
+
+반대로 실패가 숨는 경우도 있습니다. OpenOCD 0.12.0은 `m`이 실패하면 기본으로 오류 대신 **0으로 채운 내용**을 보냅니다([`gdb_read_memory_packet()`](https://github.com/openocd-org/openocd/blob/v0.12.0/src/server/gdb_server.c#L1532-L1548)). 주변장치가 온통 0으로 읽혀 의심스럽다면 OpenOCD를 띄우는 명령의 끝에 `-c "gdb_report_data_abort enable"`을 붙입니다. 그러면 읽지 못한 것은 오류로 나옵니다. 이 설정은 시작할 때만 받으므로 `monitor`로는 바꿀 수 없습니다.
+
+## 브레이크포인트가 조용히 지나간 이유
+
+이제 처음의 상황입니다. `LACK=map`으로 띄운 스텁에 붙어 세 번째 명령에 브레이크포인트를 겁니다. 장난감 칩의 프로그램은 `r0`을 하나씩 늘려 RAM에 쓰는 무한 반복이라 `0x08000004`를 반드시 지납니다.
 
 ```text
-(gdb) set debug remote 1
-(gdb) target remote 10.0.2.2:1234
-  [remote] Sending packet: $qSupported:multiprocess+;swbreak+;hwbreak+;qRelocInsn+;fork-events+;vfork-events+;exec-events+;vContSupported+;QThreadEvents+;QThreadOptions+;no-resumed+;memory-tagging+;xmlRegisters=i386;error-message+#14
-  [remote] Received Ack
-  [remote] Packet received: PacketSize=20020;qXfer:features:read+;vContSupported+;multiprocess+
-  [remote] Sending packet: $vCont?#49
-  [remote] Packet received: vCont;c;C;s;S
-  [remote] Sending packet: $vMustReplyEmpty#3a
-  [remote] Packet received: 
-  [remote] Sending packet: $Hgp0.0#ad
-  [remote] Packet received: OK
-  [remote] Sending packet: $qXfer:features:read:target.xml:0,1000#0c
-  ...
-  [remote] Sending packet: $?#3f
-  [remote] Packet received: T05core:01;
-  [remote] Sending packet: $qfThreadInfo#bb
-  [remote] Packet received: mp01.01
-  [remote] Sending packet: $qsThreadInfo#c8
-  [remote] Packet received: l
-  [remote] Sending packet: $qAttached:1#fa
-  [remote] Packet received: 1
-  [remote] Sending packet: $Hc-1#09
-  [remote] Packet received: OK
-  [remote] Sending packet: $qC#b4
-  [remote] Packet received: QCp01.01
+(gdb) break *0x08000004
+Breakpoint 1 at 0x8000004
+(gdb) continue
+
+Program received signal SIGINT, Interrupt.
+0x08000006 in ?? ()
+(gdb) info registers pc r0
+pc             0x8000006           134217734
+r0             0x11046d            1115245
 ```
 
-흐름은 이렇습니다. 먼저 `qSupported`로 서로의 기능을 맞추고, `vCont?`로 지원하는 실행 제어 동작을 묻고, `qXfer:features:read`로 레지스터 정의(target description)를 받습니다. 그 다음 `?`로 *지금 왜 멈춰 있는지*, `qfThreadInfo`/`qsThreadInfo`로 스레드 목록, `qC`로 현재 스레드를 확인합니다. `vMustReplyEmpty`는 스텁이 모르는 패킷에 빈 응답을 돌려주는지 확인하는 시험 요청이고, 실제로 빈 응답이 왔습니다.
+멈추지 않아 4초 뒤에 Ctrl-C를 눌렀습니다. 그사이 그 주소를 백만 번 넘게 지났습니다. 스텁이 찍은 로그에서 `continue` 직후를 봅니다. 왼쪽이 요청, 오른쪽이 답입니다.
 
-LLDB에서 같은 로그를 보려면 `log enable -f <파일> gdb-remote packets`를 씁니다. GDB의 `set logging`은 GDB 명령이라 LLDB에서는 쓰지 않습니다.
+```text
+-> Z0,8000004,2                       <- (empty)
+-> m8000004,2                         <- 0860
+-> X8000004,0:                        <- (empty)
+-> M8000004,2:bebe                    <- OK
+-> Hc0                                <- (empty)
+-> c                                  <- S02
+```
 
-## 자주 쓰이는 패킷 카탈로그
+1. `break`를 친 순간에는 브레이크포인트에 관한 패킷이 없었습니다. `Breakpoint 1 at ...`은 GDB가 자기 목록에 적었다는 뜻입니다. 거는 것은 `continue`할 때입니다.
+2. `Z0`은 "소프트웨어 브레이크포인트를 걸어 달라"입니다. 스텁이 모른다고 답했습니다.
+3. 그러자 GDB가 직접 합니다. 원래 명령(`0860`)을 읽어 두고 그 자리에 `bkpt` 명령(`bebe`)을 씁니다. 패킷은 낮은 주소의 바이트부터 적으므로 `0860`은 명령으로 읽으면 `0x6008`이고, 아래 그림의 6008과 같은 값입니다. 이것이 소프트웨어 브레이크포인트의 원리입니다.
+4. 스텁은 쓰기를 칩에 넘기고 `OK`라고 답했습니다. 그런데 그곳은 flash라 바뀌지 않았습니다. GDB는 **다시 읽어 보지 않습니다.**
+5. `c`로 달렸고, 돌아온 것은 Ctrl-C의 `S02`(SIGINT)뿐입니다.
 
-### 1. 정지 사유 보고 — `?`
+![왼쪽은 memory map이 없어 GDB가 flash의 명령을 bkpt로 덮어쓰려 하고 OK를 받았지만 내용이 그대로라 멈추지 않는 과정. 오른쪽은 memory map을 받아 flash임을 알고 Z1로 비교기를 요청해 멈추는 과정](/images/blog/debugging/embedded/diagrams/ch01-silent-breakpoint.svg)
 
-`?`에 대한 응답이 *stop reply*입니다. 형식은 [E.4 Stop Reply Packets](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Stop-Reply-Packets.html)에 정의돼 있습니다.
+### 정말 걸렸는지 확인합니다
 
-| 응답 | 의미 (매뉴얼 기준) |
-|------|------|
-| `S AA` | 시그널 AA로 정지. `n:r` 쌍이 없는 `T`와 같음 |
-| `T AA n1:r1;n2:r2;...` | 시그널 AA로 정지, 추가 정보를 키:값으로 붙임 |
-| `W AA` | 프로세스가 종료 코드 AA로 끝남 |
-| `X AA` | 프로세스가 시그널 AA로 끝남 |
-| `N` | 프로세스는 살아 있지만 *재개된 스레드가 하나도 남지 않음* |
+`break` 대신 `x`로 읽어 보는 것은 소용이 없습니다. GDB는 자기가 쓴 `bkpt`를 가리고 원래 명령을 보여 줍니다. 브레이크포인트를 바로 걸게 한 다음, `maint packet`으로 GDB를 거치지 않고 묻습니다.
 
-이번 세션에서 실제로 받은 응답은 다음과 같습니다.
+```text
+(gdb) set breakpoint always-inserted on
+(gdb) break *0x08000004
+Breakpoint 1 at 0x8000004
+(gdb) maint packet m8000004,2
+sending: m8000004,2
+received: "0860"
+```
 
-| 상황 | 받은 응답 |
+원래 명령이 그대로이니 걸리지 않았습니다. 같은 일을 RAM 주소 `0x20000004`에 하면 `received: "bebe"`가 나옵니다. 확인이 끝나면 `set breakpoint always-inserted off`로 되돌립니다. 하드웨어 브레이크포인트는 메모리를 바꾸지 않으므로 이 방법으로 볼 수 없습니다.
+
+### 고칩니다
+
+flash에서는 명령을 바꾸는 대신 코어 옆의 주소 비교기를 씁니다. 하드웨어 브레이크포인트이고, 패킷으로는 `Z1`입니다. 지금 당장은 `break`를 `hbreak`로 바꾸면 됩니다.
+
+```text
+(gdb) hbreak *0x08000004
+Hardware assisted breakpoint 1 at 0x8000004
+(gdb) continue
+
+Breakpoint 1, 0x08000004 in ?? ()
+```
+
+매번 기억하기는 어렵습니다. 스텁이 memory map으로 "여기는 flash"라고 알려 주면 GDB가 알아서 고릅니다. `LACK` 없이 띄운 스텁에 처음과 똑같이 `break`를 칩니다.
+
+```text
+(gdb) break *0x08000004
+Breakpoint 1 at 0x8000004
+Note: automatically using hardware breakpoints for read-only addresses.
+(gdb) continue
+
+Breakpoint 1, 0x08000004 in ?? ()
+```
+
+`Note:` 한 줄이 정상의 표시입니다. flash에 건 첫 브레이크포인트에 이 줄이 없었다면 memory map부터 봅니다. memory map을 못 주는 스텁이라면 GDB에 직접 적을 수도 있습니다.
+
+```text
+(gdb) set mem inaccessible-by-default off
+(gdb) mem 0x08000000 0x08000400 ro
+```
+
+첫 줄을 빼면 적지 않은 RAM까지 읽을 수 없게 됩니다. `ro`는 GDB의 쓰기도 막으므로 `load`를 하기 전에 `delete mem`으로 지웁니다.
+
+비교기는 수가 정해져 있습니다. 장난감 칩은 두 개라, 세 번째를 걸고 `continue`하면 이번에는 크게 실패합니다.
+
+```text
+Warning:
+Cannot insert hardware breakpoint 3:Remote failure reply: 01.
+```
+
+비교기를 아예 지원하지 않는 스텁(`LACK=Z1`)은 빈 응답을 하고, GDB는 `You may have requested too many hardware breakpoints/watchpoints.`라고 적습니다. **개수를 말하는 문장이지만 원인은 개수가 아닙니다.** 하나만 걸었는데 이 문장이 나오면 로그에서 `Z1`의 답이 비었는지 봅니다.
+
+### OpenOCD에서는
+
+OpenOCD는 `Z0`을 압니다. 그래서 `bkpt`를 쓰는 것도 GDB가 아니라 OpenOCD입니다. 하지만 결과는 같습니다. 0.12.0의 `cortex_m_set_breakpoint()`는 [쓰기가 오류 없이 끝나면 걸린 것으로 적고](https://github.com/openocd-org/openocd/blob/v0.12.0/src/target/cortex_m.c#L1644-L1665), 다시 읽어 확인하지 않습니다. 쓰기에 버스 오류를 내는 칩이면 `E0E`가 오고, 조용히 버리는 칩이면 `OK`가 옵니다.
+
+OpenOCD가 memory map을 주는 것은 **flash bank가 하나 이상 등록되고 `gdb_memory_map`이 켜져 있을 때**입니다. 보드 설정에 `target create`만 있고 `flash bank`가 없으면 주지 않습니다. 접속이 거절됐을 때 OpenOCD가 찍는 다음 문장도 함정입니다.
+
+```text
+Connect failed. Consider setting up a gdb-attach event for the target to prepare target for GDB connect, or use 'gdb_memory_map disable'.
+```
+
+뒤쪽 권고를 따르면 접속은 되지만 GDB는 flash를 모르게 됩니다. 앞쪽을 먼저 시도하고, 꼭 꺼야 한다면 `monitor gdb_breakpoint_override hard`로 모든 브레이크포인트를 하드웨어로 돌립니다. 이때는 비교기 수만큼만 걸 수 있고, 비교기가 옛 버전(FPB rev.1)인 코어에서는 RAM(`0x20000000`부터)에 올린 코드에 걸 수 없습니다. 끝나면 `monitor gdb_breakpoint_override disable`로 되돌립니다. OpenOCD의 이 절 내용은 0.12.0의 소스를 읽은 것이고 보드에서 실행하지는 않았습니다.
+
+**QEMU에서는 이 문제가 드러나지 않습니다.** QEMU도 memory map을 주지 않지만, [`Z0`과 `Z1`을 똑같이](https://github.com/qemu/qemu/blob/v11.1.3/accel/tcg/tcg-accel-ops.c#L135-L144) 에뮬레이터 안의 목록에 넣습니다. 메모리를 고치지 않으니 flash에서도 멈춥니다. QEMU에서 되던 `break`가 보드에서 안 되는 이유가 될 수 있습니다.
+
+## 연결할 때 오가는 것
+
+스텁이 무엇을 할 수 있는지는 연결 직후에 정해집니다. QEMU에 붙었을 때 GDB 16.3이 보낸 첫 요청들에서 고른 줄입니다.
+
+```text
+[remote] Sending packet: $qSupported:multiprocess+;swbreak+;hwbreak+;qRelocInsn+;fork-events+;vfork-events+;exec-events+;vContSupported+;QThreadEvents+;QThreadOptions+;no-resumed+;memory-tagging+;xmlRegisters=i386;error-message+#14
+[remote] Packet received: PacketSize=20020;qXfer:features:read+;vContSupported+;multiprocess+
+[remote] Sending packet: $vCont?#49
+[remote] Packet received: vCont;c;C;s;S
+[remote] Sending packet: $vMustReplyEmpty#3a
+[remote] Packet received: 
+[remote] Sending packet: $qXfer:features:read:target.xml:0,1000#0c
+...
+[remote] Sending packet: $?#3f
+[remote] Packet received: T05core:01;
+[remote] Sending packet: $qfThreadInfo#bb
+[remote] Packet received: mp01.01
+```
+
+`qSupported`로 서로의 기능을 맞추고, `vCont?`로 실행 제어의 종류를 묻고, `qXfer:features:read`로 레지스터의 이름과 순서를 받습니다. 그다음 `?`로 지금 왜 멈춰 있는지, `qfThreadInfo`로 스레드의 목록을 묻습니다. `vMustReplyEmpty`는 스텁이 모르는 요청에 정말 빈 응답을 하는지 보는 시험입니다.
+
+두 번째 줄이 **그 스텁으로 할 수 있는 일의 목록**입니다. 여기에 `qXfer:memory-map:read+`가 없습니다. 같은 GDB에 gdbserver 16.3은 훨씬 길게 답했습니다. 앞부분만 옮깁니다.
+
+```text
+PacketSize=2001f;QPassSignals+;QProgramSignals+;QStartupWithShell+;QEnvironmentHexEncoded+;QEnvironmentReset+;QEnvironmentUnset+;QSetWorkingDir+;binary-upload+;QCatchSyscalls+;qXfer:libraries-svr4:read+;...
+```
+
+자주 보는 이름과, 없을 때 생기는 일입니다. 뜻은 [E.5 General Query Packets](https://sourceware.org/gdb/current/onlinedocs/gdb.html/General-Query-Packets.html)를 따랐습니다.
+
+| 이름 | 뜻 | QEMU | gdbserver |
+|---------|------|:---:|:---:|
+| `PacketSize=<16진수>` | 스텁이 받을 수 있는 내용의 최대 길이. `$`, `#`, 체크섬은 빼고 셈 | 131104 | 131103 |
+| `qXfer:features:read+` | 레지스터 정의. 없으면 GDB가 기본 배치로 읽음 | O | O |
+| `qXfer:memory-map:read+` | flash와 RAM의 위치. 없으면 앞 절의 문제, 그리고 `load`가 flash 절차를 쓰지 않음 | X | X |
+| `swbreak+`, `hwbreak+` | 멈춘 이유가 브레이크포인트임을 답에 적음 | X | O |
+| `QStartNoAckMode+` | `+`, `-` 생략 | X | O |
+| `qXfer:threads:read+` | 스레드 목록을 XML 하나로 받음 | X | O |
+| `fork-events+` | 자식 프로세스가 생긴 것을 알림. 없으면 `catch fork`를 못 씀 | X | O |
+| `binary-upload+` | 메모리를 16진 글자 대신 바이트로 읽음(`x`) | X | O |
+| `vContSupported+` | `vCont?`에 답함 | O | O |
+
+gdbserver에도 memory map이 없지만 문제가 되지 않습니다. Linux 프로세스의 코드는 RAM에 있어 `bkpt`를 쓸 수 있기 때문입니다.
+
+## 자주 보는 패킷
+
+로그에서 모르는 글자를 만났을 때 찾아보는 절입니다. 전체 목록은 [E.3 Packets](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Packets.html)에 있습니다.
+
+### 멈춘 이유 — `S`, `T`, `W`, `X`
+
+`?`나 실행 요청의 답입니다. [정지 응답](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Stop-Reply-Packets.html)이라고 합니다. 앞의 두 자리는 시그널 번호이고, 05가 SIGTRAP, 02가 SIGINT입니다.
+
+| 상황 | 실제로 받은 답 |
 |------|-----------|
-| QEMU에 처음 붙음 | `T05core:01;` |
-| QEMU에서 브레이크포인트 도달 | `T05thread:p01.01;` |
-| QEMU에서 쓰기 watchpoint 도달 | `T05thread:p01.01;watch:20000000;` |
+| `stub.py`에서 브레이크포인트 | `S05` |
+| QEMU에서 브레이크포인트 | `T05thread:p01.01;` |
+| QEMU에서 쓰기 watchpoint(그 주소에 값을 쓰면 멈춤) | `T05thread:p01.01;watch:20000000;` |
+| gdbserver에서 브레이크포인트 | `T05swbreak:;1d:f0f7ffffffff0000;1f:f0f7ffffffff0000;20:2005fcf7ffff0000;thread:p93a.93a;core:1;` |
 | gdbserver `--multi`, 아직 프로세스 없음 | `W00` |
-| gdbserver에서 브레이크포인트 도달 | `T05swbreak:;1d:f0f7ffffffff0000;1f:f0f7ffffffff0000;20:2005fcf7ffff0000;thread:p93a.93a;core:1;` |
 
-gdbserver의 응답에는 `1d`·`1f`·`20` 같은 *레지스터 번호:값* 쌍이 섞여 있습니다. AArch64에서는 x29, sp, pc입니다. 매뉴얼은 이런 쌍을 실어 보내는 목적을 왕복 지연을 줄이는 것이라고 적지만, 이 세션에서 GDB는 정지 직후 `g`를 다시 보냈습니다. 또 gdbserver는 `swbreak:`를 붙였고 QEMU는 붙이지 않았습니다. 이 차이는 협상에서 나옵니다. GDB가 `swbreak+;hwbreak+`를 제안했을 때 gdbserver는 응답에 `swbreak+;hwbreak+`를 넣었고, QEMU 응답에는 없었습니다.
+`T`는 `S`에 `이름:값;`을 덧붙인 것입니다. `watch`는 걸린 주소, `core`는 그 스레드가 돌던 코어입니다. `1d`, `1f`, `20`처럼 16진수인 이름은 레지스터 번호이고 AArch64에서는 x29, sp, pc입니다. `W`는 프로세스가 종료 코드와 함께 끝났다는 뜻, `X`는 시그널로 죽었다는 뜻입니다. `N`은 다시 돌릴 스레드가 하나도 남지 않았다는 뜻입니다. `library`, `fork`, `vfork`, `exec`는 라이브러리 목록의 변화와 새 프로세스를, `replaylog`는 기록 재생의 끝을 알립니다.
 
-`T` 응답에 붙을 수 있는 키 가운데 자주 보는 것들입니다(모두 E.4에 정의).
+### 레지스터 — `g`, `G`, `p`, `P`
 
-| 키 | 의미 |
-|----|------|
-| `thread:<id>` | 정지한 스레드 ID |
-| `core:<n>` | 그 스레드가 돌던 코어 |
-| `watch:<addr>` / `rwatch:<addr>` / `awatch:<addr>` | 쓰기·읽기·접근 watchpoint가 걸린 주소 |
-| `swbreak:` / `hwbreak:` | 소프트웨어·하드웨어 브레이크포인트로 정지 |
-| `library:` | 공유 라이브러리 목록이 바뀜 |
-| `fork:<id>` / `vfork:<id>` / `exec:<file>` | 자식 프로세스·exec 이벤트 |
-| `replaylog:begin` / `replaylog:end` | 기록된 실행을 재생하다 로그의 처음·끝에 닿음 |
-
-### 2. 모든 레지스터 — `g` / `G`
-
-`g` 응답은 레지스터 값을 *타깃 바이트 순서대로* 16진으로 늘어놓은 것입니다. QEMU Cortex-M4에서 리셋 직후 받은 응답입니다.
+`g`의 답은 레지스터 값을 칩의 바이트 순서 그대로 이어 붙인 것입니다. QEMU의 Cortex-M4가 리셋 직후 보낸 답의 끝부분입니다.
 
 ```text
-[remote] Sending packet: $g#67
-[remote] Packet received: 0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008240020ffffffff4400000800000041
+...08240020ffffffff4400000800000041
 ```
 
-리틀 엔디언이므로 끝부분을 4바이트씩 뒤집어 읽습니다. `08240020`은 SP `0x20002408`, `ffffffff`는 LR, `44000008`은 PC `0x08000044`(`Reset_Handler`), `00000041`은 xPSR `0x41000000`입니다. 같은 시점에 `info registers pc sp`가 `pc 0x8000044 <Reset_Handler>`, `sp 0x20002408`을 보여 줬으니 해석이 맞습니다.
+여덟 글자씩 끊어 바이트를 뒤집습니다. `08240020`은 SP `0x20002408`, `ffffffff`는 LR, `44000008`은 PC `0x08000044`, `00000041`은 xPSR `0x41000000`입니다. 어떤 레지스터가 몇 번째인지는 앞에서 받은 `target.xml`이 정합니다.
 
-이 바이트열의 레지스터 순서와 크기는 `qXfer:features:read`로 받은 target description이 정합니다. QEMU가 보낸 XML에는 `org.gnu.gdb.arm.m-system` feature 안에 `<reg name="msp" bitsize="32" regnum="43" type="int"/>` 같은 정의가 있었습니다. `G`는 같은 형식으로 전체를 쓰는 요청입니다.
+`p`는 하나만 읽습니다. `$p2b`에 `f8230020`이 왔다면 43번(0x2b) 레지스터가 `0x200023f8`입니다. 이 QEMU에서 43번은 MSP(Main Stack Pointer), 44번은 PSP(Process Stack Pointer)였습니다. Cortex-M은 스택 포인터가 둘이라 GDB가 멈출 때마다 따로 읽습니다. `G`와 `P`는 쓰기입니다.
 
-### 3. 한 레지스터 — `p` / `P`
+### 메모리 — `m`, `M`, `x`, `X`
 
-`p n`은 레지스터 번호 n 하나를 읽습니다. 위 target description에서 MSP가 `regnum="43"`(0x2b), PSP가 44(0x2c)였는데, 브레이크포인트에서 멈춘 직후 GDB가 정확히 그 둘을 따로 읽었습니다.
+`m주소,길이`는 읽기, `M주소,길이:내용`은 쓰기이고 한 바이트를 두 글자로 적습니다. 대문자 `X`는 바이트를 그대로 보내는 쓰기입니다. 길이가 절반쯤이라 큰 파일을 올릴 때 GDB가 먼저 시도합니다. 앞의 로그에서 `X8000004,0:`은 0바이트를 써 보며 `X`를 아는지 물은 것입니다. 소문자 `x`는 같은 방식의 읽기이고, 스텁이 `binary-upload+`를 알렸을 때 씁니다.
+
+### 실행 — `c`, `s`, `vCont`
+
+`c`는 계속, `s`는 한 명령 실행입니다. 스레드가 여럿이면 `vCont`로 스레드마다 정합니다.
 
 ```text
-[remote] Sending packet: $p2b#04
-[remote] Packet received: f8230020
-[remote] Sending packet: $p2c#05
-[remote] Packet received: 00000000
+[remote] Sending packet: $vCont;c:p1.-1#0f
+[remote] Sending packet: $vCont;s:p1.1#f2
 ```
 
-MSP는 `0x200023f8`, PSP는 0입니다. 이 펌웨어는 PSP를 쓰지 않으니 맞는 값입니다. 레지스터 번호는 아키텍처마다 고정된 표가 아니라 target description의 `regnum`(생략하면 앞 레지스터 번호 + 1)을 따릅니다.
+위는 프로세스 1의 모든 스레드를 계속, 아래는 스레드 1.1만 한 명령입니다. gdbserver의 `vCont?` 답에는 `t`(정지)와 `r`(주소 범위를 벗어날 때까지 실행)도 있었습니다. **이 요청들의 답은 멈출 때까지 오지 않습니다.** 앞의 표에서 침묵은 고장이었지만 여기서는 정상입니다. Ctrl-C는 패킷이 아니라 바이트 `0x03` 하나로 갑니다.
 
-### 4. 메모리 — `m` / `M` / `x` / `X`
+### 브레이크포인트 — `Z`, `z`
 
-`m addr,length`는 메모리를 16진으로 읽습니다. 리셋 직후 `.data` 변수 `counter`(0x20000000)를 읽으면 아직 startup 코드가 초기값을 복사하기 전이라 0이 나옵니다.
+`Z종류,주소,kind`가 걸기, `z`가 풀기입니다.
 
-```text
-[remote] Sending packet: $m20000000,4#4f
-[remote] Packet received: 00000000
-```
+| 종류 | 뜻 | GDB 명령 |
+|:---:|------|------|
+| 0 | 소프트웨어. 명령을 바꿔 씀 | `break` |
+| 1 | 하드웨어. 비교기 | `hbreak`, memory map이 flash라고 한 곳의 `break` |
+| 2, 3, 4 | 쓰기, 읽기, 둘 다를 지켜봄 | `watch`, `rwatch`, `awatch` |
 
-브레이크포인트를 지나 `Reset_Handler`가 복사를 마친 뒤에는 `2a000000`, 즉 42가 읽혔습니다.
+QEMU에 붙은 GDB는 `Z0,80000a8,3`과 `Z1,8000128,2`를 보냈습니다. ARM에서 [kind](https://sourceware.org/gdb/current/onlinedocs/gdb.html/ARM-Breakpoint-Kinds.html) 2는 16비트 Thumb 명령, 3은 32비트 Thumb 명령, 4는 32비트 ARM 명령의 자리입니다. 바이트 수가 아니므로 스텁을 만들 때 3을 3바이트로 읽으면 안 됩니다.
 
-읽을 수 없는 주소면 오류 응답이 옵니다. netduinoplus2 모델에서 매핑되지 않은 0x60000000을 읽었을 때입니다.
-
-```text
-0x60000000:	[remote] Sending packet: $m60000000,4#53
-[remote] Packet received: E14
-Cannot access memory at address 0x60000000
-```
-
-`E14`의 숫자는 프로토콜이 의미를 정하지 않습니다. 매뉴얼은 "거의 모든 경우 오류 번호의 의미를 정하지 않으며 GDB는 대개 무시하거나 해석 없이 사용자에게 보여 준다"고 적고 있습니다([E.2 Standard Replies](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Standard-Replies.html)). 같은 절에 텍스트 오류 응답 `E.errtext`도 정의돼 있고, GDB 16.3은 `qSupported`에 `error-message+`를 실어 이를 받을 수 있다고 알립니다.
-
-#### 바이너리 형식 — `X`와 `x`
-
-`M`은 데이터 1바이트를 16진 두 글자로 보냅니다. `X addr,length:XX…`는 같은 쓰기를 *바이너리*로 보내므로 와이어 위 길이가 약 절반입니다. 읽기 쪽에도 바이너리 형식 `x addr,length`가 있으며, 스텁이 `qSupported`에 `binary-upload+`를 넣었을 때만 GDB가 씁니다. gdbserver 16.3은 `binary-upload+`를 광고했고, 실제로 GDB는 `$xfffff7ec924c,4#d7`처럼 `x`로 메모리를 읽었습니다. 응답은 `b` 뒤에 원시 바이트가 오는 형식입니다.
-
-바이너리 데이터 안의 `#`·`$`·`}`(그리고 스텁이 보내는 응답에서는 `*`까지)는 escape해야 합니다. 규칙은 아래 escape 절에서 다룹니다.
-
-### 5. 실행 제어 — `c` / `s` / `vCont`
-
-`c`(continue)와 `s`(step)는 단일 스레드 타깃을 위한 단순 명령입니다. 매뉴얼은 멀티스레드 타깃을 다루는 스텁이라면 `vCont`를 지원해야 한다고 적고 있고, GDB 16.3은 두 스텁 모두에서 `vCont`를 썼습니다.
-
-```text
-[remote] Sending packet: $vCont;c:p1.-1#0f      ← 프로세스 1의 모든 스레드 continue
-[remote] Sending packet: $vCont;s:p1.1#f2       ← 스레드 1.1만 한 명령 step
-```
-
-스레드 ID는 `p<pid>.<tid>` 형식이고 `-1`은 "전부"입니다. 스텁이 어떤 동작을 지원하는지는 `vCont?`로 묻습니다. 두 스텁의 답이 달랐습니다.
-
-| 스텁 | `vCont?` 응답 |
-|------|---------------|
-| QEMU 11.1.3 | `vCont;c;C;s;S` |
-| gdbserver 16.3 | `vCont;c;C;t;s;S;r` |
-
-`t`는 스레드 정지, `r start,end`는 PC가 그 범위를 벗어날 때까지 step하는 *range step*입니다([E.3 Packets](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Packets.html)의 `vCont` 항목). QEMU 11.1.3은 둘 다 광고하지 않았습니다.
-
-### 6. 브레이크포인트 — `Z` / `z`
-
-`Z type,addr,kind`에서 type 0은 소프트웨어 BP, 1은 하드웨어 BP, 2·3·4는 쓰기·읽기·접근 watchpoint입니다. `kind`는 아키텍처가 정하는데, ARM은 [ARM Breakpoint Kinds](https://sourceware.org/gdb/current/onlinedocs/gdb.html/ARM-Breakpoint-Kinds.html)에서 다음과 같이 정의합니다.
-
-| kind | 의미 |
-|------|------|
-| 2 | 16-bit Thumb 명령 위치 |
-| 3 | 32-bit Thumb(Thumb-2) 명령 위치 |
-| 4 | 32-bit ARM 명령 위치 |
-
-실제 세션에서 두 kind가 모두 나왔습니다.
-
-```text
-Breakpoint 1 at 0x80000a8: file main.c, line 7.
-[remote] Sending packet: $Z0,80000a8,3#a6
-[remote] Packet received: OK
-...
-Hardware assisted breakpoint 2 at 0x8000128: file sensor.c, line 5.
-[remote] Sending packet: $Z1,8000128,2#78
-[remote] Packet received: OK
-...
-Hardware watchpoint 3: counter
-[remote] Sending packet: $Z2,20000000,4#9a
-[remote] Packet received: OK
-```
-
-`worker`의 첫 명령은 `push.w`라 4바이트(`2de9f041`)여서 kind 3이 갔고, `sensor_read`의 첫 명령은 16비트(`044b`)라 kind 2가 갔습니다. GDB는 `Z0`을 보내기 직전에 `$m80000a8,2`로 그 위치의 명령을 먼저 읽어 길이를 판단했습니다.
-
-로그에는 한 가지 흥미로운 순서도 남았습니다. `worker`의 BP에 멈춘 상태에서 `continue`하면 GDB는 곧바로 `vCont;c`를 보내지 않고 *먼저 BP를 빼고 한 명령 step한 뒤 다시 넣고* continue합니다.
+브레이크포인트에 멈춘 뒤 `continue`하면 GDB는 곧바로 달리지 않습니다. 브레이크포인트를 뺀 채 한 명령을 지나가고, 다시 건 다음 달립니다.
 
 ```text
 [remote] Sending packet: $vCont;s:p1.1#f2
@@ -285,291 +307,241 @@ Hardware watchpoint 3: counter
 [remote] Sending packet: $vCont;c:p1.-1#0f
 ```
 
-BP가 걸린 명령 위에서 그대로 재개하면 같은 BP에 즉시 다시 걸리기 때문입니다. 정지할 때마다 GDB는 `z0`·`z1`로 BP를 모두 빼고, 재개할 때 다시 넣었습니다.
+같은 자리에서 또 멈추지 않으려는 것입니다. 자주 지나는 곳에 걸면 한 번마다 왕복이 여러 번 생기는 이유이기도 합니다. `Z1` 하나가 실제 칩에서 어떤 레지스터 쓰기가 되는지는 [2장](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에서 끝까지 따라갑니다.
 
-QEMU에서 `Z1`이 `OK`를 받은 것은 QEMU가 하드웨어 BP를 에뮬레이터 안에서 흉내 내기 때문입니다. 실제 Cortex-M에서는 같은 `Z1`이 스텁 쪽에서 FPB 비교기 하나로 바뀝니다. OpenOCD의 `cortex_m_set_breakpoint()`(`src/target/cortex_m.c`)는 빈 비교기가 없으면 `Can not find free FPB Comparator!`를 남기고 `ERROR_TARGET_RESOURCE_NOT_AVAILABLE`을 돌려주며, `gdb_breakpoint_watchpoint_packet()`(`src/server/gdb_server.c`)이 이를 오류 응답으로 GDB에 보냅니다. FPB는 다음 장에서 다룹니다. 매뉴얼은 스텁이 모르는 `Z` type에는 빈 응답을 돌려줘야 한다고 정합니다.
+### 스레드 — `H`, `T`, `qfThreadInfo`
 
-### 7. 스레드 — `H` / `T` / `qfThreadInfo` / `qXfer:threads`
+`Hg`는 이후의 `g`가 볼 스레드를, `Hc`는 `c`가 움직일 스레드를 고릅니다. `T`는 그 스레드가 살아 있는지, `qC`는 지금 스레드가 누구인지 묻습니다. 목록은 `qfThreadInfo`로 시작해 `qsThreadInfo`로 이어 받고, 답이 `l`(소문자 L)이면 끝입니다. ID는 `p프로세스.스레드`이고 16진수입니다. QEMU는 CPU 하나를 스레드 하나로 보여 줍니다. 그래서 `info threads`에 RTOS의 태스크가 나오지 않아도 고장이 아닙니다. 태스크를 스레드로 바꿔 주는 것은 스텁의 일이고, [Modern Recipes 10-03](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug#rtos의-태스크를-스레드로)에서 다룹니다.
 
-| 요청 → 응답 (실제 로그) | 동작 |
-|-------------|------|
-| `$Hgp0.0` → `OK` | 이후 `g`/`p`가 읽을 스레드 선택(`0`은 아무 스레드) |
-| `$Hc-1` → `OK` | 이후 `c`/`s`가 다룰 스레드 선택(`-1`은 전부) |
-| `$qfThreadInfo` → `mp01.01` | 스레드 목록 첫 페이지 |
-| `$qsThreadInfo` → `l` | 다음 페이지 없음(소문자 L) |
-| `$qC` → `QCp01.01` | 현재 스레드 |
-| `$Tp93a.93b` → `OK` | 그 스레드가 살아 있는지 확인 |
+### 그 밖의 요청
 
-QEMU는 CPU 하나를 스레드 하나로 보여 주므로 `info threads`가 `Thread 1.1 (CPU#0 [running])` 한 줄입니다.
+| 패킷 | 하는 일 |
+|------|------|
+| `qXfer:종류:read:이름:위치,길이` | 큰 자료를 나눠 받음. 답이 `m`으로 시작하면 뒤가 더 있고 `l`이면 끝. 종류는 `features`, `memory-map`, `threads`, `libraries-svr4`, `auxv`, `siginfo` 등 |
+| `qRcmd,<16진수>` | GDB의 `monitor`. 문장을 그대로 넘기고, 출력은 `O<16진수>`로 여러 번 돌아옴 |
+| `!`, `vRun;…`, `vKill;…` | `target extended-remote`에서 연결을 둔 채 프로그램을 다시 띄우고 끝냄 |
+| `D` | `detach` |
+| `vFlashErase`, `vFlashWrite`, `vFlashDone` | `load`가 flash에 쓰는 방법. memory map이 flash라고 한 곳에만 씀 |
+| `F…` | 거꾸로 **스텁이 GDB에게** 파일 입출력을 부탁함 |
 
-gdbserver에서는 GDB 16.3이 `qfThreadInfo` 대신 `qXfer:threads:read`로 스레드 목록을 XML로 한 번에 받았습니다. 스레드 두 개를 만든 Linux 프로그램에서 받은 응답입니다.
-
-```text
-[remote] Sending packet: $qXfer:threads:read::0,1000#92
-[remote] Packet received: l<threads>\n<thread id="p93a.93a" core="1" name="thr" handle="2000fff7ffff0000"/>\n<thread id="p93a.93b" core="0" name="thr" handle="80f1def7ffff0000"/>\n<thread id="p93a.93c" core="3" name="thr" handle="80f15df7ffff0000"/>\n</threads>\n
-```
-
-`info threads`의 세 줄(`Thread 2362.2362`, `.2363`, `.2364`)이 이 XML에서 나옵니다. 0x93a는 10진 2362입니다. 이후 스레드마다 `Hgp93a.93b`로 문맥을 바꾸고 `g`로 레지스터를 읽어 각 스레드의 현재 프레임을 찍었습니다.
-
-### 8. 능력 협상 — `qSupported`
-
-연결 직후 첫 패킷이 `qSupported`입니다. GDB가 자기 기능을 나열하면 스텁이 자기 기능을 답합니다. 같은 GDB 16.3에 대해 두 스텁이 돌려준 응답 전체입니다.
-
-QEMU 11.1.3:
-
-```text
-PacketSize=20020;qXfer:features:read+;vContSupported+;multiprocess+
-```
-
-gdbserver 16.3:
-
-```text
-PacketSize=2001f;QPassSignals+;QProgramSignals+;QStartupWithShell+;QEnvironmentHexEncoded+;QEnvironmentReset+;QEnvironmentUnset+;QSetWorkingDir+;binary-upload+;QCatchSyscalls+;qXfer:libraries-svr4:read+;augmented-libraries-svr4-read+;qXfer:auxv:read+;qXfer:siginfo:read+;qXfer:siginfo:write+;qXfer:features:read+;QStartNoAckMode+;qXfer:osdata:read+;multiprocess+;fork-events+;vfork-events+;exec-events+;QNonStop+;QDisableRandomization+;qXfer:threads:read+;ConditionalTracepoints+;TraceStateVariables+;TracepointSource+;DisconnectedTracing+;FastTracepoints+;StaticTracepoints+;InstallInTrace+;qXfer:statictrace:read+;qXfer:traceframe-info:read+;EnableDisableTracepoints+;QTBuffer:size+;tracenz+;ConditionalBreakpoints+;BreakpointCommands+;QAgent+;swbreak+;hwbreak+;qXfer:exec-file:read+;vContSupported+;QThreadOptions=3;QThreadEvents+;no-resumed+
-```
-
-`name+`는 지원, `name-`는 미지원, `name=value`는 값이 있는 feature입니다. 베어메탈 에뮬레이터는 레지스터 정의와 기본 실행 제어만 광고했고, Linux 프로세스용 gdbserver는 공유 라이브러리 목록·시그널 전달·fork 추적·tracepoint까지 광고했습니다. **이 한 줄이 그 스텁으로 할 수 있는 디버깅의 범위**입니다. QEMU에 `fork-events+`가 없으니 `catch fork`가 의미 없고, `QStartNoAckMode+`가 없으니 ACK 왕복이 끝까지 남습니다.
-
-자주 보는 feature를 [E.5 General Query Packets](https://sourceware.org/gdb/current/onlinedocs/gdb.html/General-Query-Packets.html)의 `qSupported` 설명에 맞춰 정리하면 다음과 같습니다.
-
-| feature | 의미 |
-|---------|------|
-| `PacketSize=<hex>` | 스텁이 받을 수 있는 packet-data 최대 바이트(프레임·체크섬 제외) |
-| `multiprocess+` | `p<pid>.<tid>` 형식의 스레드 ID 사용 |
-| `swbreak+` / `hwbreak+` | 정지 응답에 `swbreak:`/`hwbreak:` 사유 표시 |
-| `vContSupported+` | 스텁이 `vCont?` 응답에 지원 동작을 보고 |
-| `qXfer:features:read+` | target description XML 제공 |
-| `qXfer:libraries-svr4:read+` | 로드된 공유 라이브러리 목록 제공 |
-| `qXfer:memory-map:read+` | flash/RAM 영역 정의 제공 |
-| `qXfer:threads:read+` | 스레드 목록을 XML로 제공 |
-| `QStartNoAckMode+` | ACK 생략 모드 지원 |
-| `QNonStop+` | non-stop 모드 지원 |
-| `binary-upload+` | 바이너리 메모리 읽기 `x` 지원 |
-| `fork-events+` / `vfork-events+` / `exec-events+` | 자식 프로세스·exec 이벤트 보고 |
-| `ConditionalBreakpoints+` | 브레이크포인트 조건을 스텁이 평가 |
-| `tracenz+` | tracepoint bytecode `tracenz`(문자열 수집) 지원 |
-| `memory-tagging+` | 메모리 태그 접근 지원(GDB가 보내는 쪽 이름도 같음) |
-
-### 9. 청크 전송 — `qXfer`
-
-`qXfer:object:read:annex:offset,length`는 큰 XML을 조각으로 받습니다. 응답이 `m`으로 시작하면 *뒤에 더 있음*, `l`로 시작하면 *마지막 조각*입니다. gdbserver에서 AArch64 target description을 받을 때 실제로 세 번에 나눠 받았습니다(와이어 로그에서 발췌).
-
-```text
--> $qXfer:features:read:target.xml:0,1000#0c
-<- $m<?xml version="1.0"?>\n<!DOCTYPE target SYSTEM "gdb-target.dtd">\n<target>\n  <architecture>aarch64</architecture>...
--> $qXfer:features:read:target.xml:1000,1000#9d
-<- $m>\n *"<field name="s" type="v2i"/>...
--> $qXfer:features:read:target.xml:2000,1000#9e
-<- $l="v25" bitsize="128" type="aarch64v" regnum="59"/>...
-```
-
-QEMU는 반대로 `target.xml`이 다른 파일을 `xi:include`하는 구조라 `arm-m-profile.xml`, `arm-vfp.xml`, `system-registers.xml`, `arm-m-system.xml`을 차례로 따로 요청받았고, 모두 한 번에 `l`로 끝났습니다.
-
-매뉴얼이 정의한 `qXfer` object 가운데 임베디드에서 중요한 것은 다음과 같습니다.
-
-- `features` — target description(레지스터 정의).
-- `memory-map` — flash/RAM/ROM 영역 정의.
-- `threads` — 스레드 목록.
-- `libraries-svr4` — 로드된 공유 라이브러리(Linux).
-- `auxv`, `siginfo`, `exec-file` — Linux 프로세스 정보.
-
-#### memory-map — flash가 어디 있는지 알려 주는 정보
-
-[E.17 Memory Map Format](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Memory-Map-Format.html)이 정한 형식은 다음과 같습니다. 아래 주소와 크기는 STM32F405 같은 부품을 가정한 예입니다.
-
-```xml
-<memory-map>
-  <memory type="flash" start="0x08000000" length="0x100000">
-    <property name="blocksize">0x4000</property>
-  </memory>
-  <memory type="ram" start="0x20000000" length="0x20000"/>
-</memory-map>
-```
-
-매뉴얼은 *flash에 쓰려면 GDB가 타깃의 memory map을 받아야 한다*고 적고, memory map에 없는 영역은 RAM으로 보고 일반 `M`/`X`로 쓴다고 설명합니다. 즉 GDB의 `load`가 flash 영역에 대해 `vFlashErase`·`vFlashWrite`를 쓰려면 스텁이 memory map을 제공해야 합니다. QEMU 11.1.3은 `qXfer:memory-map:read+`를 광고하지 않았고, `-kernel`로 이미 이미지를 올려 두므로 이 장에서 flash 쓰기는 다루지 않았습니다.
-
-### 10. monitor — `qRcmd`
-
-`monitor <cmd>`는 `qRcmd,<hex>` 패킷 하나로 바뀝니다. 명령 문자열은 16진으로 인코딩되고, 스텁은 최종 응답 전에 `O<hex>` 패킷으로 콘솔 출력을 여러 번 보낼 수 있습니다. QEMU에서 `monitor info registers`를 보냈을 때입니다.
-
-```text
-[remote] Sending packet: $qRcmd,696e666f20726567697374657273#5a
-[remote] Packet received: O0d0a
-[remote] Packet received: O43505523300d0a
-[remote] Packet received: O5230303d3030303030303030205230313d3030303030303030205230323d3030303030303030205230333d30303030303030300d0a
-...
-[remote] Packet received: OK
-```
-
-`696e666f20726567697374657273`는 `info registers`, `43505523300d0a`는 `CPU#0\r\n`입니다. GDB 화면에는 디코딩된 `R00=00000000 R01=00000000 ...` 줄이 찍혔습니다. QEMU는 이렇게 받은 문자열을 자기 HMP 모니터 명령으로 처리했습니다. OpenOCD는 같은 경로로 Tcl 명령을, J-Link GDB Server는 자기 monitor 명령을 받습니다. 매뉴얼은 이 기능이 스텁의 인터프리터를 열어 주므로 *보안 영향이 있을 수 있다*고 따로 적어 두었습니다.
-
-### 11. extended-remote — `!` / `vRun` / `vKill` / `D`
-
-`target extended-remote`로 붙으면 GDB가 `!`로 extended 모드를 켜고, `run`이 `vRun`이 됩니다. 인자(실행 파일 경로)는 16진입니다.
-
-```text
-[remote] Sending packet: $vRun;2f726f6f742f636830312f746872#9a
-[remote] Packet received: T051d:0000000000000000;1f:50fcffffffff0000;20:c092fdf7ffff0000;thread:p93a.93a;core:1;
-...
-[remote] Sending packet: $vKill;93a#0a
-[remote] Packet received: OK
-```
-
-`2f726f6f742f...`은 `/root/ch01/thr`입니다. `detach`는 `D`가 되며, QEMU 세션 끝에서 `$D;1#b0` → `OK`를 받았습니다.
-
-## 와이어 위의 RLE
-
-RSP 응답은 반복 문자를 *run-length encoding*으로 줄일 수 있습니다. 반복할 문자 뒤에 `*`와 *반복 횟수 + 29*에 해당하는 문자 하나를 붙이는 방식입니다. 매뉴얼의 예로 `0* `는 `0000`입니다. 공백(32)에서 29를 빼면 3이므로 앞의 `0`을 3번 더 붙입니다. 매뉴얼은 `#`(6회)과 `$`(7회)은 count 문자로 쓰면 안 되고, 126보다 큰 값도 쓰지 않는다고 정합니다.
-
-GDB의 `set debug remote` 로그는 RLE를 *이미 푼 뒤의* 내용을 보여 줍니다. 그래서 와이어를 직접 떠야 RLE가 보입니다. gdbserver가 `$g#67`에 답한 실제 바이트입니다.
-
-```text
-<- $0*}0*}0*}0*}0*}0*'50fcf*"ff0* c092fdf7f* 0*"10*}0*}0*}0*}0*}0*}0*}0*}0*}0*}0*s7f0**7f0*>#25
-```
-
-`}`는 125이므로 `0*}`는 `0` 뒤에 96개를 더 붙인 `0` 97개입니다. 이 패킷을 Node로 풀어 체크섬을 검증하면 다음과 같습니다.
-
-```text
-wire chars 88 -> decoded hex chars 1640 = 820 bytes
-```
-
-와이어 위 88글자가 레지스터 820바이트(16진 1640글자)를 실어 나른 셈입니다. 체크섬은 RLE를 *풀기 전* 와이어 문자로 계산하며, 위 패킷의 `#25`가 그 값과 일치했습니다.
-
-## escape — `}` 메타바이트
-
-`X`나 `x`처럼 바이너리 데이터를 싣는 패킷에서는 프로토콜 메타 바이트를 escape합니다. 규칙은 E.1에 있습니다.
-
-- escape 문자는 `}`(0x7d)이고, 원래 바이트를 0x20과 XOR해 뒤에 붙입니다.
-- `#`(0x23), `$`(0x24), `}`(0x7d)는 항상 escape합니다.
-- 스텁이 보내는 응답은 RLE 시작으로 오해되지 않게 `*`(0x2a)도 escape합니다.
-
-예를 들어 0x7d는 `0x7d 0x5d`, 0x23은 `0x7d 0x03`으로 나갑니다. 자체 스텁을 만들 때 가장 자주 빠뜨리는 부분이 이 디코더입니다.
-
-## PacketSize 해석
-
-`PacketSize`는 *스텁이 받을 수 있는* packet-data 크기이며, 프레임(`$`, `#`, 체크섬)은 포함하지 않습니다. 매뉴얼은 GDB가 이보다 큰 패킷을 *보내지 않는다*고 정하고, 스텁이 이 feature를 주지 않으면 GDB가 `g` 응답 크기로 추정한다고 설명합니다. 값은 16진이므로 QEMU의 `20020`은 131104, gdbserver의 `2001f`는 131103바이트입니다.
-
-hex로 메모리를 쓰는 `M`은 데이터 1바이트에 두 글자가 들므로, 한 패킷에 실을 수 있는 데이터는 `PacketSize`의 절반보다 조금 적습니다(`M`, 주소, 쉼표, 길이, 콜론이 앞에 붙습니다).
-
-## File-I/O — `F` 패킷
-
-RSP에는 스텁이 *GDB에게* 호스트 시스템 콜을 부탁하는 방향의 확장도 있습니다([E.14 File-I/O Remote Protocol Extension](https://sourceware.org/gdb/current/onlinedocs/gdb.html/File_002dI_002fO-Remote-Protocol-Extension.html)). 요청 형식은 `Fcall-id,parameter…`이고, `write`라면 `Fwrite,fd,bufptr,count`입니다.
-
-QEMU는 Arm semihosting 호출을 이 경로로 넘길 수 있습니다. 같은 펌웨어를 `-semihosting-config enable=on,target=gdb`로 띄우자, 펌웨어의 `SYS_WRITE0`(`"boot\n"` 출력)가 정지 응답 자리에 `F` 요청으로 나타났습니다.
+`F`는 semihosting(칩의 `printf`를 디버거가 대신 찍어 주는 기능)에서 볼 수 있습니다. QEMU를 `-semihosting-config enable=on,target=gdb`로 띄웠을 때입니다. 정지 응답이 올 자리에 부탁이 왔고, GDB가 메모리를 읽어 화면에 찍은 다음 "5바이트 썼다"고 답합니다.
 
 ```text
 [remote] Sending packet: $vCont;c:p1.-1#0f
   [remote] Packet received: Fwrite,2,8000150,5
-  [remote] Sending packet: $Hgp0.0#ad
-  [remote] Packet received: OK
   [remote] Sending packet: $m8000150,5#2c
   [remote] Packet received: 626f6f740a
 boot
   [remote] Sending packet: $F5#7b
 ```
 
-스텁이 "fd 2에 0x08000150부터 5바이트를 써 달라"고 부탁하면, GDB가 `m`으로 그 5바이트(`626f6f740a` = `boot\n`)를 읽어 자기 쪽에 출력하고 `F5`(5바이트 씀)로 답합니다. `target=native`로 띄우면 QEMU가 직접 호스트에 출력하므로 이 패킷은 나오지 않습니다. 즉 semihosting이 `F` 패킷이 되는지는 *스텁 구현과 설정*에 달린 문제입니다. OpenOCD는 기본으로 자체 처리하고, `arm semihosting_fileio enable`을 주면 GDB File-I/O(`F` 패킷)로 넘깁니다(`src/target/semihosting_common.c`의 `is_fileio`, 기본 false).
+OpenOCD는 기본으로 자기 화면에 찍고, `arm semihosting_fileio enable`을 주면 이 방법을 씁니다.
 
-## 자체 스텁을 만들기 — 최소 구현
+## 스텁을 직접 만든다면
 
-E.1 Overview는 스텁의 최소 요구를 직접 정해 둡니다. `?`, `g`/`G`, `m`/`M`은 필수이고, 단일 스레드 타깃은 `c`와(하드웨어 single-step이 있으면) `s`로 실행 제어를 할 수 있으며, 멀티스레드 타깃을 다루는 스텁은 `vCont`를 지원해야 합니다. 나머지는 모두 선택입니다.
+FPGA의 소프트코어나 새 시뮬레이터에 GDB를 붙이려면 스텁이 필요합니다. 매뉴얼이 정한 최소는 `?`, `g`/`G`, `m`/`M`이고, 스레드가 하나면 실행 제어는 `c`와 `s`로 됩니다. 나머지는 모르면 **빈 응답**을 합니다. 그러면 GDB는 다른 방법을 찾거나, 할 수 없다고 알려 줍니다. `stub.py`가 그 최소에 두 가지만 더한 것입니다.
 
-| 패킷 | 매뉴얼상 위치 | 비고 |
-|------|-------|------|
-| `?` | 필수 | 정지 사유 |
-| `g` / `G` | 필수 | 레지스터 |
-| `m` / `M` | 필수 | 메모리 |
-| `c` / `s` | 단일 스레드 타깃의 실행 제어 | `s`는 하드웨어 single-step이 있을 때 |
-| `vCont` | 멀티스레드 타깃이면 지원 | `vCont?`로 지원 동작 광고 |
-| `Z0` / `z0` | 선택 | 모르는 type이면 빈 응답 |
-| `qSupported` | 선택 | 안 주면 GDB는 feature마다 정해진 기본값을 씀 |
-| `qXfer:features:read` | 선택 | 레지스터 정의(target description) |
-| `qXfer:memory-map:read` | 선택 | flash `load`에 필요 |
-| `qRcmd` | 선택 | `monitor` 명령 |
+| 더한 것 | 없으면 |
+|------|------|
+| `qXfer:features:read` | GDB가 옛 ARM의 레지스터 배치로 읽어 `Truncated register 16 in remote 'g' packet`으로 끝남 |
+| `Z1`과 `qXfer:memory-map:read` | flash의 브레이크포인트가 조용히 지나감 |
 
-QEMU 11.1.3의 짧은 `qSupported` 응답이 이 최소 구성의 좋은 실례입니다. 그 정도만으로도 위 세션의 BP·watchpoint·step이 모두 동작했습니다.
+이 실험에서 얻는 규칙은 하나입니다. **하지 못한 일에 `OK`라고 답하지 않습니다.** flash에 온 `M`이라면 `E`로 답하는 편이 낫습니다. `write()`가 flash에서 `ValueError`를 내게 고치고 처음의 실험을 다시 하면, `continue`가 달리지 않고 이렇게 끝납니다.
+
+```text
+Warning:
+Cannot insert breakpoint 1.
+Cannot access memory at address 0x8000004
+```
+
+직접 만들 때 자주 빠뜨리는 것이 이스케이프입니다. 바이트를 그대로 싣는 패킷(`X`, `x`, `qXfer`의 답)에서는 `#`, `$`, `}`가 `}` 다음에 0x20과 XOR한 값으로 옵니다. 0x7d는 `7d 5d`, 0x23은 `7d 03`입니다. 스텁이 보내는 답에서는 `*`도 바꿔야 합니다. 체크섬은 바꾼 **뒤의** 바이트로 셉니다.
+
+`*`가 특별한 이유는 RLE(Run-Length Encoding) 때문입니다. 답에서 같은 글자가 이어지면 `글자*개수`로 줄일 수 있습니다. 개수에는 29를 더해 글자로 적습니다. `0* `는 공백이 32이므로 `0`을 3개 더 붙인 `0000`입니다. GDB의 로그는 이미 푼 것을 보여 주므로 선을 직접 떠야 보입니다. gdbserver가 AArch64의 `$g#67`에 답한 실제 바이트를 풀어 봅니다.
+
+```python title="rle.py"
+"""rle.py: check the checksum of one reply, then undo the run-length encoding."""
+import re
+
+wire = "$0*}0*}0*}0*}0*}0*'50fcf*\"ff0* c092fdf7f* 0*\"10*}0*}0*}0*}0*}0*}0*}0*}0*}0*}0*s7f0**7f0*>#25"
+body, given = wire[1:].rsplit("#", 1)
+assert sum(body.encode()) % 256 == int(given, 16)             # over the bytes as sent
+plain = re.sub(r"(.)\*(.)", lambda m: m[1] * (1 + ord(m[2]) - 29), body)
+print(len(body), "characters on the wire,", len(plain) // 2, "bytes of registers")
+```
+
+```text
+88 characters on the wire, 820 bytes of registers
+```
+
+스텁은 RLE를 쓰지 않아도 됩니다. 쓴다면 개수 글자가 `#`이나 `$`가 되는 6개와 7개, 126을 넘는 값은 피합니다.
 
 ## 보안
 
-RSP에는 인증이 없습니다. 연결만 되면 임의 메모리 읽기·쓰기와 실행 제어가 가능하고, `qRcmd`는 스텁의 인터프리터까지 엽니다. 위 실험에서 QEMU의 `-s`와 `gdbserver --multi :2345`는 둘 다 `*:포트`, 즉 모든 인터페이스에서 기다렸습니다.
+RSP에는 비밀번호가 없습니다. 포트에 닿는 사람은 메모리를 읽고 쓰고 코어를 멈출 수 있고, `monitor`로 스텁의 명령까지 씁니다.
 
-- 외부에서 닿는 네트워크라면 방화벽으로 막습니다. OpenOCD의 기본 GDB 포트는 3333(`src/server/gdb_server.c`의 `gdb_port = strdup("3333")`)이고, 이 장의 gdbserver는 2345에 열었습니다.
-- 원격 보드는 SSH 터널로만 붙습니다.
-- QEMU는 `-gdb tcp:127.0.0.1:1234`처럼 주소를 지정하면 루프백에만 엽니다. 같은 펌웨어로 띄워 보니 `lsof`에 `TCP 127.0.0.1:1234 (LISTEN)`으로 나왔습니다.
+> ⚠️ QEMU의 `-s`와 `gdbserver --multi :2345`는 둘 다 *모든 인터페이스*에서 접속을 받았습니다(`lsof`, `ss`로 확인).
 
-## 실전 디버깅 — RSP 로그로 원인 찾기
+QEMU는 `-gdb tcp:127.0.0.1:1234`로 띄우면 자기 PC에서만 받습니다. gdbserver는 주소를 적어도 무시하므로 [SSH로 잇습니다](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging#네트워크로-연결할-때). OpenOCD의 GDB 포트는 3333부터입니다.
 
-### 사례 1. `Cannot access memory at address ...`
+## 증상에서 시작하기
 
-위 4절의 0x60000000처럼 스텁이 `E14`를 돌려준 경우입니다. 로그에서 *어떤 `m` 요청*이 실패했는지 보면, 주소 자체가 틀렸는지(심볼 해석 오류, 잘못된 포인터), 스텁이 그 영역에 접근할 수 없는지(전원이 꺼진 주변장치, 접근 권한)를 나눌 수 있습니다.
+| 화면 | 로그에서 볼 것 | 그러면 |
+|------|------|------|
+| `break`가 그냥 지나감 | `continue` 직후에 `Z1`이 있는지, `Z0`이나 `M`인지 | flash인데 `Z1`이 아니면 `hbreak`. 그래도 안 멈추면 그곳을 지나지 않거나 ELF가 다른 것([GDB and LLDB 8장](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging#breakpoint를-그냥-지나칠-때)) |
+| `Cannot insert hardware breakpoint` | `Z1`의 답이 `E`인지 비었는지 | `E`면 비교기가 모자라거나 칩이 거절. 스텁의 화면을 봄. 비었으면 스텁이 지원하지 않음 |
+| `Cannot access memory` | `m` 요청이 있는지, 답이 `E`인지 | 요청이 없으면 `info mem`. `E`면 주소, 전원, 클록 |
+| `continue`가 돌아오지 않음 | `c`나 `vCont;c`가 마지막인지 | 정상일 수 있음. Ctrl-C에 `S02`나 `T02`가 오면 스텁은 살아 있고, 멈출 조건이 안 생긴 것 |
+| Ctrl-C에도 답이 없음 | `0x03` 뒤로 아무것도 없음 | 스텁이나 프로브가 멈춤. 스텁의 화면을 봄 |
+| `load` 뒤에도 옛 펌웨어 | `vFlashErase`가 있는지, `M`이나 `X`뿐인지 | 뒤쪽이면 memory map이 없음. `compare-sections`로 확인 |
+| `catch fork`, 스레드 목록이 안 됨 | `qSupported`의 답 | 이름이 없으면 GDB의 설정이 아니라 스텁의 범위 |
 
-### 사례 2. 기능이 조용히 빠짐
+네 번째 줄에는 함정이 하나 있습니다. `watch counter`를 걸고 기다려도 안 멈출 때, 컴파일러가 그 변수에 접근하지 않게 만들었을 수 있습니다. 예제 펌웨어의 `for (;;) { counter++; }`는 `-O1`에서 제자리 분기 한 명령(`e7fe`)이 됐습니다. `objdump`로 그 반복에 읽기나 쓰기가 있는지 봅니다.
 
-`catch fork`가 반응하지 않거나 `info threads`가 한 줄만 나온다면, 먼저 `qSupported` 응답을 봅니다. QEMU 세션처럼 `fork-events+`나 `qXfer:threads:read+`가 아예 없다면 GDB 설정이 아니라 스텁의 범위 문제입니다.
+## 실험 코드
 
-### 사례 3. `continue`가 돌아오지 않음
+<details>
+<summary><code>stub.py</code> — 장난감 Cortex-M과 GDB 스텁</summary>
 
-`vCont;c` 뒤로 정지 응답이 오지 않으면, 스텁 문제를 의심하기 전에 타깃이 멈출 이유가 있는지부터 봅니다. 예제 `main()`의 마지막 `for (;;) { counter++; }`는 `-O1` 빌드에서 `8000114: e7fe b.n 8000114`, 즉 제자리 분기 한 명령으로 컴파일됐습니다(`objdump`). 이 루프는 `counter`에 전혀 접근하지 않으므로, 여기서 `watch counter`를 걸고 `continue`하면 watchpoint가 걸릴 일이 없습니다.
+```python title="stub.py"
+"""stub.py: a GDB stub in front of a toy Cortex-M that knows four instructions."""
+import os, select, socket, struct, sys
 
-### 사례 4. flash 주소에 `load`가 실패
+PORT = 3334
+FLASH, RAM = 0x08000000, 0x20000000
+LACK = os.environ.get("LACK", "").split(",")      # features to switch off
+CODE = struct.pack("<4H", 0x2000, 0x3001, 0x6008, 0xE7FC)  # movs, adds, str, b
 
-memory map이 없으면 GDB는 flash 영역도 RAM으로 보고 `M`/`X`로 씁니다. flash 컨트롤러를 거치지 않은 쓰기는 반영되지 않습니다. 스텁의 `qSupported`에 `qXfer:memory-map:read+`가 있는지, OpenOCD라면 `flash banks`에 해당 영역이 등록돼 있는지 확인합니다.
+XML = {"target.xml": """<?xml version="1.0"?><!DOCTYPE target SYSTEM "gdb-target.dtd">
+<target><architecture>arm</architecture><feature name="org.gnu.gdb.arm.m-profile">"""
+       + "".join(f'<reg name="{n}" bitsize="32"/>' for n in
+                 [f"r{i}" for i in range(13)] + ["sp", "lr", "pc", "xpsr"])
+       + "</feature></target>",
+       "map": f"""<?xml version="1.0"?><!DOCTYPE memory-map PUBLIC
+"+//IDN gnu.org//DTD GDB Memory Map V1.0//EN" "http://sourceware.org/gdb/gdb-memory-map.dtd">
+<memory-map><memory type="flash" start="{FLASH:#x}" length="0x400">
+<property name="blocksize">0x400</property></memory>
+<memory type="ram" start="{RAM:#x}" length="0x400"/></memory-map>"""}
 
-## 작은 예제 — 와이어 바이트 검사
 
-다음은 실제 GDB 세션이 아닌 로컬 인코딩 검사입니다. 바이너리 escaping은 wire payload에 적용하고 checksum도 wire payload로 계산합니다.
+class Chip:
+    def __init__(self):
+        self.mem = {FLASH: bytearray(CODE.ljust(0x400, b"\xff")), RAM: bytearray(0x400)}
+        self.reg = [0] * 17
+        self.reg[1], self.reg[13], self.reg[15], self.reg[16] = RAM, RAM + 0x400, FLASH, 1 << 24
+        self.comparators = set()                  # hardware breakpoints, two at most
 
-```js title="rsp-check.mjs"
-import assert from 'node:assert/strict';
-const sum = data => [...data].reduce((n,b)=>(n+b)&255,0);
-function frame(data) {
-    const body=Buffer.from(data);
-    return Buffer.concat([Buffer.from('$'),body,Buffer.from('#'+sum(body).toString(16).padStart(2,'0'))]);
-}
-function verify(packet) {
-    const end=packet.length-3;
-    assert(packet[0]===36 && packet[end]===35);
-    const body=packet.subarray(1,end);
-    assert.equal(sum(body),parseInt(packet.subarray(end+1).toString(),16));
-    return body;
-}
-function escape(data) {
-    const out=[];
-    for(const b of data) { if([35,36,42,125].includes(b)) out.push(125,b^32); else out.push(b); }
-    return Buffer.from(out);
-}
-function unescape(data) {
-    const out=[];
-    for(let i=0;i<data.length;i++) {
-        if(data[i]===125) { assert(i+1<data.length); out.push(data[++i]^32); }
-        else out.push(data[i]);
-    }
-    return Buffer.from(out);
-}
-function rle(text) {
-    let out='';
-    for(let i=0;i<text.length;i++) {
-        if(text[i]!=='*') out+=text[i];
-        else {
-            assert(out.length && i+1<text.length);
-            const count=text.charCodeAt(++i)-29;
-            assert(count>=3 && count<=97);
-            out+=out.at(-1).repeat(count);
-        }
-    }
-    return out;
-}
-assert.equal(frame('g').toString(),'$g#67');
-assert.equal(frame('!').toString(),'$!#21');
-assert.equal(frame('').toString(),'$#00');
-const raw=Buffer.from([35,36,42,125,0,255]);
-assert.deepEqual(unescape(verify(frame(escape(raw)))),raw);
-assert.equal(rle('0* '),'0000');
-assert.throws(()=>verify(Buffer.from('$g#00')));
-assert.throws(()=>unescape(Buffer.from([125])));
-assert.throws(()=>rle('* '));
-console.log('PASS checksum, escaping, RLE, corrupt and truncated inputs');
+    def find(self, addr, size):
+        for base, data in self.mem.items():
+            if base <= addr and addr + size <= base + len(data):
+                return data, addr - base
+        raise ValueError("nothing at this address")
+
+    def read(self, addr, size):
+        data, at = self.find(addr, size)
+        return bytes(data[at:at + size])
+
+    def write(self, addr, new):
+        data, at = self.find(addr, len(new))
+        if data is not self.mem[FLASH]:           # a plain write does not program flash
+            data[at:at + len(new)] = new
+
+    def step(self):
+        r, pc = self.reg, self.reg[15]
+        op = struct.unpack("<H", self.read(pc, 2))[0]
+        if op >> 8 == 0xBE:                       # bkpt: stay here and stop
+            return False
+        r[15] = pc + 2
+        if op == 0x2000: r[0] = 0
+        elif op == 0x3001: r[0] = (r[0] + 1) & 0xFFFFFFFF
+        elif op == 0x6008: self.write(r[1], struct.pack("<I", r[0]))
+        elif op == 0xE7FC: r[15] = pc - 4
+        else: raise SystemExit(f"unknown instruction {op:#06x} at {pc:#x}")
+        return True
+
+    def run(self, stop_asked):
+        while self.step():
+            if self.reg[15] in self.comparators: return "S05"
+            if stop_asked(): return "S02"
+        return "S05"
+
+
+def answer(chip, p, stop_asked):
+    """One request in, one reply out. An empty reply means "I do not know this request"."""
+    if p == "?": return "S05"
+    if p == "g": return struct.pack("<17I", *chip.reg).hex()
+    if p[0] == "G":
+        chip.reg[:] = struct.unpack("<17I", bytes.fromhex(p[1:])); return "OK"
+    if p[0] == "m":
+        addr, size = (int(x, 16) for x in p[1:].split(","))
+        return chip.read(addr, size).hex()
+    if p[0] == "M":
+        where, data = p[1:].split(":")
+        chip.write(int(where.split(",")[0], 16), bytes.fromhex(data)); return "OK"
+    if p == "c": return chip.run(stop_asked)
+    if p == "s": chip.step(); return "S05"
+    if p[:2] in ("Z1", "z1") and "Z1" not in LACK:
+        addr = int(p.split(",")[1], 16)
+        if p[0] == "z": chip.comparators.discard(addr); return "OK"
+        if addr not in chip.comparators and len(chip.comparators) == 2: return "E01"
+        chip.comparators.add(addr); return "OK"
+    if p.startswith("qSupported"):
+        return "PacketSize=400;qXfer:features:read+" + (
+            "" if "map" in LACK else ";qXfer:memory-map:read+")
+    if p.startswith("qXfer:"):
+        _, kind, _, name, span = p.split(":")
+        at, size = (int(x, 16) for x in span.split(","))
+        text = XML["map" if kind == "memory-map" else name]
+        return ("m" if at + size < len(text) else "l") + text[at:at + size]
+    return ""
+
+
+def serve(conn, chip):
+    buf = b""
+    def stop_asked():                             # Ctrl-C arrives as one bare byte, 0x03
+        return bool(select.select([conn], [], [], 0)[0]) and conn.recv(1, socket.MSG_PEEK) == b"\x03"
+    while data := conn.recv(4096):
+        buf += data
+        while buf:
+            if buf[:1] != b"$":                   # "+", or a late 0x03
+                buf = buf[1:]; continue
+            end = buf.find(b"#")
+            if end < 0 or len(buf) < end + 3: break
+            body, given, buf = buf[1:end], int(buf[end + 1:end + 3], 16), buf[end + 3:]
+            if sum(body) % 256 != given:
+                conn.sendall(b"-"); continue
+            conn.sendall(b"+")
+            text = body.decode("latin-1")
+            try: reply = answer(chip, text, stop_asked)
+            except ValueError: reply = "E14"
+            print(f"-> {text[:60]:<34} <- {reply[:60] or '(empty)'}", flush=True)
+            raw = reply.encode("latin-1")
+            conn.sendall(b"$" + raw + b"#%02x" % (sum(raw) % 256))
+
+
+with socket.create_server(("127.0.0.1", PORT)) as server:
+    print(f"port {PORT}, without: {LACK}", flush=True)
+    conn, _ = server.accept()
+    with conn: serve(conn, Chip())
 ```
 
-Node 24.21.0에서 `node rsp-check.mjs`를 실행하면 `PASS checksum, escaping, RLE, corrupt and truncated inputs`가 출력됩니다. `$g#67`·`$!#21`·`$#00`은 위 실제 로그에 나온 패킷과 같은 바이트입니다. 이 코드는 설명한 경계 검사용이며 production RSP parser가 아닙니다.
+</details>
 
-RSP가 프로브를 거쳐 타깃의 디버그 회로로 이어지는 과정은 다음 장 [JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)에서 다룹니다.
+`LACK`에 `map`이나 `Z1`을 쉼표로 이어 주면 그 기능이 빠집니다. 포트는 자기 PC에서만 열립니다. GDB에서 `quit`하면 스텁도 끝납니다.
+
+## 정리
+
+- `Breakpoint 1 at ...`은 GDB의 목록에 적혔다는 뜻입니다. flash에 걸었다면 `continue` 직후 `Z1`이 나가고 `OK`를 받았는지 봅니다. 예외는 flash의 코드를 직접 고쳐 쓰는 스텁이고, [4장](/blog/tools/debugging/embedded/chapter04-jlink)의 J-Link가 그렇습니다.
+- `OK`를 받고도 안 되는 일이 있습니다. flash에 쓴 `bkpt`가 그랬고, 0으로 채워 온 OpenOCD의 읽기도 그렇습니다.
+- `qSupported`의 답에 `qXfer:memory-map:read+`가 있는지 한 번 봐 두면 브레이크포인트와 `load`의 문제가 함께 풀립니다.
+- `E`를 받았다면 이유는 GDB가 아니라 스텁의 화면에 있습니다.
+
+## 다음 장 예고
+
+`Z1`에 `OK`라고 답하려면 스텁은 칩의 비교기에 주소를 써야 합니다. [2장: JTAG·SWD·CoreSight](/blog/tools/debugging/embedded/chapter02-jtag-swd-coresight)는 그 쓰기가 두 가닥의 선을 지나 칩 안까지 가는 길을 따라갑니다.
+
+## 관련 항목
+
+- [Ch 3: OpenOCD](/blog/tools/debugging/embedded/chapter03-openocd) — flash bank를 등록하는 설정과 굽기
+- [GDB and LLDB Ch 8: 원격 디버깅](/blog/tools/debugging/gdb-lldb/chapter08-remote-debugging) — 연결하는 절차와 PC 쪽 파일이 틀렸을 때
+- [Modern Recipes 10-03: GDB로 원격 디버깅](/blog/embedded/modern-recipes/part10-03-gdb-remote-debug) — 보드에 붙여 버그 하나를 잡는 과정
+- [GDB 매뉴얼 부록 E: Remote Serial Protocol](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Remote-Protocol.html) — 패킷 전체. memory map의 형식은 E.17

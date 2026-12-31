@@ -664,7 +664,7 @@ usage: findstr START LENGTH "TEXT"
 
 ## 다음 장 예고
 
-[Ch 2](/blog/tools/debugging/gdb-extension/chapter02-commands-events) — 커스텀 명령, Parameter, Convenience function, Event hook, Breakpoint subclass.
+[Ch 2](/blog/tools/debugging/gdb-extension/chapter02-commands-events) — 버퍼를 돌려주지 않는 곳을 찾는 도구를 만들며 커스텀 명령, Parameter, Convenience function, Event hook, Breakpoint subclass를 씁니다.
 
 ## 관련 항목
 

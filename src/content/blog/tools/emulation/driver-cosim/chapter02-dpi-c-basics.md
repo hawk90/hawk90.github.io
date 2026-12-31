@@ -2,7 +2,7 @@
 title: "SystemVerilog DPI-C 기초 — C와 RTL을 잇는 표준 인터페이스"
 slug: "tools/emulation/driver-cosim/chapter02-dpi-c-basics"
 date: 2026-05-22T09:02:00
-description: "Import·export·data type — SV와 C 사이의 다리."
+description: "SystemVerilog 테스트벤치에서 C 드라이버를 부르자 시뮬레이션이 12 ns에서 멈췄습니다. DPI-C 호출이 시간을 쓰지 않는다는 규칙에서 출발해 드라이버를 나누는 법, context, 자료형 대응, 주소가 값으로 찍히는 선언 실수를 Verilator로 확인합니다."
 series: "Driver-RTL Co-simulation"
 seriesOrder: 2
 tags: [dpi-c, systemverilog, import-dpi, export-dpi, ffi]
@@ -10,332 +10,375 @@ draft: false
 topics: ["tools", "tools/emulation"]
 ---
 
-cosim에서 driver의 C 함수와 RTL의 SystemVerilog 사이를 이어 주는 표준 인터페이스가 **DPI-C**(Direct Programming Interface for C)입니다. SystemVerilog 표준 IEEE 1800의 일부이며, Verilator가 배포하는 C 쪽 헤더 `svdpi.h`는 첫머리에 "IEEE 1800-2023 Annex I"에서 가져왔다고 적습니다. 다만 "표준에 있다"와 "내 simulator가 지원한다"는 다른 문제입니다. 이 장에서 돌려 본 Icarus Verilog 13.0은 `import "DPI-C"` 줄을 syntax error로 거부했고, Verilator 5.054는 시간을 소모하는 export task를 거부했습니다.
+팀에 이미 SystemVerilog(SV)로 짠 테스트벤치가 있습니다. 클록도 회로도 그 안에 있으니, 보드에서 쓰던 C 드라이버만 불러서 돌려 보고 싶습니다. 드라이버는 흔한 모양입니다. 시작 명령을 쓰고, 끝날 때까지 상태를 읽고, 결과를 가져옵니다.
 
-이 장에서는 DPI-C를 *언어 차원*에서 보고, 각 규칙을 Verilator 5.054에서 직접 돌린 결과로 확인합니다. `import`/`export`의 의미, data type이 SV ↔ C에서 어떻게 매핑되는지, `context` 선언이 왜 필요한지, simulator별 차이를 차례로 다룹니다.
+붙여서 돌리니 시뮬레이션이 끝나지 않습니다. CPU는 100%로 도는데 시뮬레이션 시각은 12 ns에서 한 걸음도 나가지 않습니다. 드라이버도 회로도 고장 나지 않았습니다. 둘을 잇는 방법의 규칙을 어긴 것입니다.
 
-## DPI-C는 무엇이고 왜 표준에 들어갔나
+그 방법이 **DPI-C**(Direct Programming Interface for C)입니다. SystemVerilog 표준인 IEEE 1800에 들어 있고, SV와 C가 서로의 함수를 부르게 합니다. 이 글은 멈춘 시뮬레이션을 고치면서 꼭 알아야 할 규칙 네 가지를 확인합니다. 모든 결과는 Verilator 5.054에서 얻었습니다.
 
-C가 simulator에 닿는 또 하나의 표준 경로는 **VPI**(Verilog Procedural Interface)입니다. Verilator가 배포하는 `vpi_user.h`(첫머리에 "IEEE 1800-2023 Annex K"에서 왔다고 적음)를 보면, C 쪽은 `vpi_handle_by_name`(`:889`)·`vpi_handle`(`:896`)로 simulator object의 handle을 얻은 뒤 `vpi_get_value`(`:924`)로 값을 읽습니다. 값 하나를 넘기는 데에도 handle 조회와 값 조회를 거치는 구조입니다.
+[1장](/blog/tools/emulation/driver-cosim/chapter01-why-cosim)에서는 C++가 회로의 핀을 직접 움직였습니다. 여기서는 반대로 SV가 주인이고 C가 불려 갑니다.
 
-DPI-C는 그보다 *훨씬 좁은* foreign interface를 정의해 다음 셋만 다룹니다.
+## 회로, 테스트벤치, 드라이버
 
-- SV에서 C 함수를 부르는 방법(**`import`**)
-- C에서 SV task/function을 부르는 방법(**`export`**)
-- 두 언어 사이의 *기본 data type 매핑*
+회로는 256비트 블록에 든 32비트 word 여덟 개를 클록마다 하나씩 더합니다. 다 더하면 `done`이 1이 됩니다.
 
-비유하면 VPI가 "건물 도면을 받아 직접 방을 찾아가는 방식"이라면 DPI는 "정해진 창구에 서류를 내미는 방식"입니다. C 함수는 평범한 C 인자로 값을 받고, simulator 내부 구조는 몰라도 됩니다. 그래서 driver C 코드를 거의 그대로 RTL simulation에 붙이는 cosim의 다리로 쓰입니다.
+```systemverilog title="adder.sv"
+// adder.sv - add the eight words of a block, one word per clock
+module adder (
+  input  logic         clk, start,
+  input  logic [255:0] block,
+  output logic [31:0]  sum,
+  output logic         done = 0
+);
+  logic [255:0] left;
+  logic [3:0]   count = 0;
 
-## Import — SV가 C를 호출
+  always_ff @(posedge clk)
+    if (start) begin
+      left <= block; sum <= 0; count <= 8; done <= 0;
+    end else if (count != 0) begin
+      sum   <= sum + left[31:0];
+      left  <= left >> 32;
+      count <= count - 1;
+      if (count == 1) done <= 1;
+    end
+endmodule
+```
 
-RTL이나 testbench가 어떤 이벤트 시점에 C 함수를 부르고 싶을 때 씁니다. 아래는 이 장의 실행 예제 `top.sv`의 일부로, clock edge마다 write 요청이 있으면 C의 MMIO 함수를 부릅니다. C가 시간을 알 수 있도록 `$time`을 인자로 넘겼습니다.
+테스트벤치입니다. 두 언어가 만나는 곳은 위쪽의 선언 일곱 줄입니다. C에 없는 기호는 네 가지만 알면 됩니다. `#5`는 시뮬레이션 시간을 5 ns 보내고, `@(posedge clk)`는 클록이 0에서 1로 오를 때까지 기다립니다. `<=`는 클록에 맞춰 값을 한꺼번에 바꾸는 대입이고, `adder dut (.*)`는 이름이 같은 신호끼리 이어 회로 하나를 놓습니다.
 
-```systemverilog
-`timescale 1ns/1ps
-module top;
-  logic clk = 0;
+```systemverilog title="tb.sv"
+`timescale 1ns/1ns
+module tb;
+  import "DPI-C" context function int  drv_run(input bit [255:0] block);
+  import "DPI-C" context function void drv_start(input bit [255:0] block);
+  import "DPI-C" context function int  drv_finish();
+  export "DPI-C" function dev_start;
+  export "DPI-C" function dev_done;
+  export "DPI-C" function dev_sum;
+  export "DPI-C" function dev_time;
+
+  logic         clk = 0, start = 0, done;
+  logic [255:0] block;
+  logic [31:0]  sum;
+  adder dut (.*);
   always #5 clk = ~clk;
-  import "DPI-C" function void c_write_mmio(input int addr, input int data, input longint t);
-  import "DPI-C" function int  c_read_mmio(input int addr);
+  always @(negedge clk) start = 0;       // one clock is enough to start
 
-  logic wr_req = 0;
-  int   rdata;
-  always @(posedge clk) if (wr_req) begin
-    c_write_mmio(32'h10, 32'hCAFE, $time);
-    rdata = c_read_mmio(32'h10);
-    $display("[%0t] SV saw rdata=%h in the same time step", $time, rdata);
-  end
+  function void dev_start(input bit [255:0] value);
+    block = value; start = 1;
+  endfunction
+  function int dev_done(); return {31'b0, done}; endfunction
+  function int dev_sum();  return sum;           endfunction
+  function longint dev_time(); return $time;     endfunction
+
+  localparam bit [255:0] DATA =
+    256'h00000008_00000007_00000006_00000005_00000004_00000003_00000002_00000001;
+
   initial begin
-    #12 wr_req = 1;
-    #10 wr_req = 0;
+    #12;
+`ifdef WAIT_IN_C
+    $display("[%0t] result %0d", $time, drv_run(DATA));
+`else
+    drv_start(DATA);
+    @(posedge done);
+    $display("[%0t] result %0d", $time, drv_finish());
+`endif
+    $finish;
   end
 endmodule
 ```
 
-C 쪽은 Verilator가 만든 `Vtop__Dpi.h`의 prototype에 맞춰 함수를 정의합니다. 여기서는 register 64개짜리 배열을 MMIO 대상으로 씁니다.
+- `import "DPI-C"`는 **SV가 부를 C 함수**입니다. 이름과 인자를 SV 쪽 문법으로 적습니다.
+- `export "DPI-C"`는 **C가 부를 SV 함수**입니다. 본문은 같은 모듈 안에 있습니다. 여기서는 드라이버의 레지스터 접근 자리에 이 함수들이 들어갑니다.
+- `context`는 C 함수가 안에서 export한 함수를 다시 부를 때 필요합니다. 아래에서 빼 봅니다.
 
-```c
-#include "Vtop__Dpi.h"
+드라이버입니다. `drv_run()`이 보드에서 쓰던 모양이고, 나머지 둘은 뒤에서 씁니다.
+
+```c title="drv.c"
+#include "Vtb__Dpi.h"
 #include <stdint.h>
 #include <stdio.h>
-static uint32_t regs[64];
-void c_write_mmio(int addr, int data, long long t) {
-    printf("[%lld] C c_write_mmio addr=0x%x data=0x%x\n", t, addr, data);
-    regs[(unsigned)addr / 4 % 64] = (uint32_t)data;
+
+static uint32_t expected;
+
+/* The model: the same sum, computed at once. */
+static uint32_t model_sum(const svBitVecVal *words)
+{
+    uint32_t sum = 0;
+    for (int i = 0; i < 8; i++)
+        sum += words[i];
+    return sum;
 }
-int c_read_mmio(int addr) { return (int)regs[(unsigned)addr / 4 % 64]; }
+
+void drv_start(const svBitVecVal *block)
+{
+    expected = model_sum(block);
+    dev_start(block);
+    printf("[%lld] C: started, expect %u\n", dev_time(), expected);
+}
+
+int drv_finish(void)
+{
+    uint32_t sum = (uint32_t)dev_sum();
+    printf("[%lld] C: finished, %s\n", dev_time(), sum == expected ? "match" : "MISMATCH");
+    return (int)sum;
+}
+
+/* The driver as it was written for the board: start, wait, read. */
+int drv_run(const svBitVecVal *block)
+{
+    long polls = 0;
+
+    drv_start(block);
+    while (!dev_done())
+        if (++polls == 100000000) {
+            printf("[%lld] C: still not done after %ld polls\n", dev_time(), polls);
+            return -1;
+        }
+    return drv_finish();
+}
 ```
 
-`verilator --cc --exe --build -j 0 --timing top.sv harness.c main.cpp`로 빌드해 실행한 출력의 첫 두 줄입니다.
+`Vtb__Dpi.h`는 Verilator가 `tb.sv`의 선언을 읽고 만드는 헤더입니다. 무한히 도는 것을 보여 주려고 `drv_run()`에 1억 번의 한도를 넣었습니다. 한도가 없는 드라이버라면 여기서 돌아오지 않습니다.
+
+## 규칙 1. C가 도는 동안 시뮬레이션 시간은 멈춘다
+
+드라이버를 그대로 부르는 쪽으로 빌드합니다.
+
+```bash
+verilator --binary -j 2 --timing --top-module tb --Mdir hang -DWAIT_IN_C tb.sv adder.sv drv.c
+./hang/Vtb
+```
 
 ```text
-[15] C c_write_mmio addr=0x10 data=0xcafe
-[15000] SV saw rdata=0000cafe in the same time step
+[12] C: started, expect 36
+[12] C: still not done after 100000000 polls
+[12] result -1
 ```
 
-C가 받은 `$time`은 module 시간 단위(1 ns)로 15이고, SV의 `%0t`는 precision(1 ps)으로 찍어 15000입니다. 둘은 같은 시각입니다. 12 ns에 올라간 `wr_req`를 15 ns의 rising edge가 보고, 그 always 블록 안에서 C write와 C read가 끝난 뒤 SV가 결과를 출력했습니다. 22 ns에 `wr_req`가 내려가서 25 ns edge에서는 호출이 없습니다. **import function 호출은 simulation 시간을 쓰지 않고 그 자리에서 끝난다**는 것이 cosim의 출발점입니다.
+대괄호 안은 시뮬레이션 시각(ns)입니다. 1억 번을 읽는 동안 시각은 12 그대로입니다. **`import … function`으로 부른 C 함수는 시간을 쓰지 않습니다.** 함수가 돌아올 때까지 시뮬레이터는 다음 일을 하지 못하고, 그 "다음 일"에 클록을 올리는 것도 들어 있습니다. 클록이 안 올라가니 회로는 더하지 못하고, `done`은 영원히 0입니다.
 
-### `function` vs `task`
+C 쪽에서 오래 걸리게 해도 소용없습니다. `sleep(1)`은 내 PC의 시간을 1초 쓸 뿐 시뮬레이션 시각은 바꾸지 않습니다.
 
-`import "DPI-C"` 뒤에 올 수 있는 것은 두 가지입니다.
+![위는 C 함수가 done을 계속 읽는 동안 회로가 12 ns에 멈춰 끝나지 않는 경우. 아래는 drv_start()가 12 ns에 돌아간 뒤 회로가 클록 여덟 번 동안 계산하고, 95 ns에 drv_finish()가 불리는 경우.](/images/blog/driver-cosim/diagrams/ch02-time-stands-still.svg)
 
-| 형태 | 시간 소모 | 이 장에서 확인한 것 |
-|------|----------|-------------------|
-| `function` | 없음 (0-time) | 위 실행에서 C 호출 전후의 SV 시각이 같음 |
-| `task` | Verilator 5.054에서는 시간 제어가 있는 export task가 컴파일되지 않아 확인 못 함 | 아래 `%Error-UNSUPPORTED` 출력 |
+### 기다리는 자리에서 나눈다
 
-이 시리즈는 driver의 `writel`을 `function`으로 둡니다. register write를 0-time event로 모델링하기 때문입니다. C 계산에 host 시간이 오래 걸린다고 task가 필요한 것은 아닙니다. host의 `sleep`이나 별도 thread는 simulation clock을 한 tick도 진행시키지 않습니다.
+고치는 방법은 기다리는 일을 C에서 빼는 것입니다. `drv_start()`는 시작시키고 바로 돌아갑니다. 기다림은 시간을 움직일 수 있는 SV가 맡고, `done`이 오르면 `drv_finish()`를 부릅니다. `tb.sv`의 `else` 쪽이 이 모양입니다.
 
-## Export — C가 SV를 호출
+```bash
+verilator --binary -j 2 --timing --top-module tb --Mdir good tb.sv adder.sv drv.c
+./good/Vtb
+```
 
-반대 방향도 필요합니다. driver 코드가 simulation 상태를 읽거나, C로 쓴 test가 RTL을 몇 cycle 진행시키고 싶을 때입니다. 교과서적인 예는 다음과 같은 "clock 진행" task입니다.
+```text
+[12] C: started, expect 36
+[95] C: finished, match
+[95] result 36
+```
+
+12 ns에 시작해 15 ns의 클록에 회로가 블록을 받았고, 25 ns부터 여덟 번 더해 95 ns에 끝났습니다. 1부터 8까지의 합 36도 맞습니다.
+
+인터럽트로 도는 드라이버라면 이미 이렇게 나뉘어 있습니다. 시작 함수와 인터럽트 핸들러가 `drv_start()`와 `drv_finish()` 자리에 그대로 들어갑니다. `while`로 기다리는 드라이버라면 Verilator에서는 셋 중에서 고릅니다.
+
+| 드라이버의 모양 | 방법 | 대가 |
+|------|------|------|
+| 기다리는 곳이 한두 군데 | 이 글처럼 그 자리에서 함수를 나눔 | 보드용과 구조가 달라짐 |
+| 기다리는 곳이 많고 고치고 싶지 않음 | C++가 클록을 쥐고, 레지스터를 읽을 때마다 한 사이클을 돌림([3장](/blog/tools/emulation/driver-cosim/chapter03-verilator#하네스-클록을-쥔-c-코드)) | SV 테스트벤치가 주인이 아니게 됨 |
+| 기다리지 않고 계산만 함 | 그대로 부름 | 없음 |
+
+셋째가 DPI-C에 가장 잘 맞는 일입니다. `drv.c`의 `model_sum()`이 그 예로, 회로가 여덟 클록에 걸쳐 내는 답을 C가 한 번에 계산해 비교 기준을 만듭니다.
+
+### 두 번째 작업에서만 틀리는 기다림
+
+기다리는 줄을 `wait (done);`으로 쓰고 싶을 수 있습니다. 첫 작업에서는 똑같이 돕니다. `$finish` 앞에 두 번째 작업을 더하면 달라집니다. 값을 한 칸씩 민 블록이라 합은 28입니다.
 
 ```systemverilog
-export "DPI-C" task sv_advance_clock;
+    #18 drv_start(DATA << 32);
+    wait (done);
+    $display("[%0t] result %0d", $time, drv_finish());
+```
 
-task sv_advance_clock(input int cycles);
-  repeat (cycles) @(posedge clk);
+```text
+[95] result 36
+[113] C: started, expect 28
+[113] C: finished, MISMATCH
+[113] result 36
+```
+
+`done`은 앞 작업에서 켜진 채 남아 있고, 다음 클록이 와야 지워집니다. `wait (done)`은 이미 1이므로 그 자리에서 지나가 앞 작업의 답을 읽었습니다. 두 곳 모두 `@(posedge done);`으로 두면 0에서 1로 바뀌는 순간을 기다리므로 두 번째도 195 ns에 28로 맞았습니다. 시험은 **같은 작업을 두 번 이어서** 돌려야 이런 것이 보입니다.
+
+## 규칙 2. Verilator에서는 C가 부르는 SV도 기다리지 못한다
+
+"그러면 클록을 기다리는 SV task를 만들어 C에서 부르면 되지 않을까?" 자연스러운 생각입니다. SV에서 `function`은 시간을 쓸 수 없지만, `task`는 `@`나 `#`로 기다릴 수 있기 때문입니다.
+
+```systemverilog
+export "DPI-C" task dev_wait_clock;
+
+task dev_wait_clock();
+  @(posedge clk);
 endtask
 ```
 
-C 쪽은 `Vtop__Dpi.h`에 생성된 `extern void sv_advance_clock(int cycles);`를 부릅니다. 그런데 이 task를 Verilator 5.054에 넣으면 빌드가 멈춥니다.
+Verilator는 빌드에서 거절합니다.
 
 ```text
-$ verilator --cc --exe --build -j 0 --timing top.sv harness.c main.cpp
-%Error-UNSUPPORTED: top.sv:19:21: Unsupported: Timing controls inside DPI-exported tasks
-%Error: Exiting due to 1 error(s)
+%Error-UNSUPPORTED: task.sv:27:5: Unsupported: Timing controls inside DPI-exported tasks
 ```
 
-이 메시지는 Verilator 소스 `src/V3Timing.cpp:954`에 있습니다. 그래서 Verilator 기반 cosim에서는 C가 시간을 진행시키지 않고, C++ main loop가 clock을 돌리면서 C에 "다음 일"을 묻는 구조로 뒤집어야 합니다. 3장과 8장에서는 C++ 하네스가 클록을 쥐고, 드라이버가 레지스터에 접근할 때마다 사이클을 진행합니다. 상용 simulator(VCS·Questa·Xcelium)는 실행하지 않았고, 그쪽 지원 여부를 확인한 1차 문서도 없어서 적지 않습니다.
+이것은 DPI-C가 아니라 Verilator 5.054의 제한입니다. DPI-C에서는 C가 부른 SV task가 클록을 기다릴 수 있고, 그동안 C 코드도 멈춰 있습니다([Sutherland, SNUG 2004](https://rfsoc.mit.edu/6S965/_static/F24/lectures/2004-SNUG-paper_Verilog_PLI_versus_SystemVerilog_DPI.pdf) 6절). 이때는 C 함수도 `import "DPI-C" context task`로 선언합니다. 이를 지원하는 시뮬레이터라면 드라이버를 나누지 않고, `while` 안에서 한 클록을 기다리는 task를 부르면 됩니다. 쓰는 제품의 문서에서 "DPI export task"를 찾아 확인합니다. Verilator에서도 돌려야 하는 코드라면 export는 시간을 쓰지 않는 `function`으로 둡니다.
 
-시간을 쓰지 않는 export **function**은 Verilator에서도 동작합니다. 아래는 SV의 cycle counter를 C에 보여 주는 export와, 그것을 부르는 C 함수입니다.
+DPI-C 자체를 모르는 도구도 있습니다. Icarus Verilog 13.0은 `import "DPI-C"` 줄에서 `syntax error`를 내고 끝납니다.
 
-```systemverilog
-int cycle = 0;
-always @(posedge clk) cycle <= cycle + 1;
-import "DPI-C" context function int c_run_test();
-export "DPI-C" function sv_cycle;
-function int sv_cycle(); return cycle; endfunction
-// 실행 예제의 initial 블록은 #12, #10 뒤에 #1000을 더 기다려 1022 ns에 호출
-// #1000 void'(c_run_test());
-```
+## 규칙 3. export를 부를 C 함수에는 `context`를 붙인다
 
-```c
-int c_run_test(void) {
-    printf("C: c_run_test start, cycle=%d\n", sv_cycle());
-    return 0;
-}
-```
+`tb.sv`의 `drv_start` 선언에서 `context` 한 단어를 지우고 돌립니다. 빌드는 됩니다.
 
 ```text
-C: c_run_test start, cycle=102
-[1022000] back in SV, cycle=102
-```
-
-## `context` — export를 부를 자격
-
-export된 SV 함수는 어느 module instance의 것인지(scope)를 알아야 실행됩니다. import 선언에 `context`를 붙이면 그 C 함수가 실행되는 동안 import를 선언한 instance의 scope가 활성 scope가 되고, 그 안에서 export를 부르거나 `svGetScope()`로 scope를 얻을 수 있습니다. `svSetScope`로 바꾸지 않았다면 이 scope는 호출 위치가 아니라 선언 위치 기준입니다(`svdpi.h:294-298`). `svdpi.h:296-300`의 주석은 `svGetScope`가 "imported function이 아닌 C 코드에서 불리면 NULL을 반환한다"고 적고 있습니다.
-
-`context`를 빼면 어떻게 되는지 같은 설계에서 한 단어만 지우고 돌렸습니다(`import "DPI-C" function int c_run_test();`).
-
-```text
-c_get_name() = aristos-bfm
-%Error: unknown:0: Testbench C called 'sv_cycle' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope (IEEE 1800-2023 35.5.3)
+%Error: unknown:0: Testbench C called 'dev_start' but scope wasn't set, perhaps due to dpi import call without 'context', or missing svSetScope (IEEE 1800-2023 35.5.3)
 Aborting...
 ```
 
-C++ `main()`에서 `svSetScope` 없이 `sv_cycle()`을 바로 불러도 같은 메시지로 멈춥니다. 정리하면 다음과 같습니다.
+같은 모듈이 여러 개 들어 있는 설계를 생각하면 이유가 보입니다. C가 `dev_start()`를 불렀을 때 **어느 모듈의** `dev_start`인지 정해져 있어야 합니다. 그 위치를 scope라고 합니다. `context`를 붙인 import는 자기가 선언된 모듈을 scope로 넘겨주므로, C는 그 모듈의 함수를 부르게 됩니다.
 
-| 선언 | export 호출 | 이 장의 근거 |
-|------|------------|------------|
-| `context` | 가능 | 위 실행에서 `cycle=102` 반환 |
-| 표시 없음 | scope가 없어 Verilator가 중단 | 위 `%Error` 출력 |
-| `pure` | Verilator는 `--threads` 빌드에서 pure import를 thread-safe로 간주(`--threads-dpi pure`가 기본) | Verilator manual `--threads-dpi` 항목 |
+C++의 `main()`처럼 SV가 부르지 않은 코드에서 export 함수를 부를 때도 같은 오류가 납니다. 그때는 `svSetScope()`로 직접 정합니다.
 
-## Data type 매핑
+반대쪽 선언이 `pure`입니다. 결과가 인자로만 정해지고 다른 것을 건드리지 않는다는 약속입니다. 여러 스레드로 도는 `--threads` 빌드에서 Verilator는 `pure`인 함수만 동시에 불러도 안전하다고 봅니다. 파일에 쓰거나 전역 변수를 고치는 함수에는 붙이지 않습니다.
 
-DPI-C가 *좁다*는 이유 중 하나가 data type 집합을 제한한다는 점입니다. 아래 표는 각 SV 타입을 인자로 받는 import를 하나씩 선언하고 `verilator --cc -Wno-SHORTREAL top.sv`가 만든 `obj_dir/Vtop__Dpi.h`의 prototype을 그대로 옮긴 것입니다.
+## 규칙 4. 자료형은 생성된 헤더에 맞춘다
 
-| SystemVerilog 인자 | 생성된 C prototype | 비고 |
-|----------------|---|------|
-| `input byte` | `char` | |
-| `input shortint` | `short` | |
-| `input int` | `int` | |
-| `input longint` | `long long` | |
-| `input bit` | `svBit` | `svdpi.h`에서 `uint8_t` |
-| `input logic` | `svLogic` | `uint8_t`, 값은 `sv_0`·`sv_1`·`sv_z`·`sv_x`(0~3) |
-| `input real` | `double` | |
-| `input shortreal` | `double` | Verilator가 `%Warning-SHORTREAL: Unsupported: shortreal being promoted to real`를 내고 double로 올림 |
-| `input string` | `const char*` | |
-| `input bit [255:0]` | `const svBitVecVal*` | `svBitVecVal`은 `uint32_t` |
-| `input logic [127:0]` | `const svLogicVecVal*` | `aval`/`bval` 두 `uint32_t` |
-| `input int v[]` (open array) | `const svOpenArrayHandle` | 런타임 핸들 |
-| `output int` | `int*` | |
-| `function string` 반환 | `const char*` | |
+SV와 C의 자료형이 어떻게 이어지는지는 외우지 않아도 됩니다. 생성된 헤더가 답을 줍니다. `good/Vtb__Dpi.h`의 앞부분입니다.
 
-packed vector가 쓰는 word 수는 `svdpi.h:103`의 `SV_PACKED_DATA_NELEMS(WIDTH)`가 `((WIDTH) + 31) >> 5`로 정의합니다. 256-bit는 8 word, 127-bit도 4 word입니다. 4-state 값의 bit 하나를 다룰 때는 `svdpi.h:161`·`:165`의 `svGetBitselLogic`·`svPutBitselLogic`을 씁니다.
-
-### Packed array 예시
-
-256-bit 벡터를 DMA data로 넘기는 import입니다.
-
-```systemverilog
-import "DPI-C" function void c_dma_write(input bit [255:0] data, input int len);
-initial c_dma_write(256'h0123456789ABCDEF_FEDCBA9876543210_00112233445566778899AABBCCDDEEFF, 8);
+```text
+extern int dev_done();
+extern void dev_start(const svBitVecVal* value);
+extern int dev_sum();
+extern long long dev_time();
 ```
 
-C 쪽은 32-bit word 배열을 byte로 풀어 driver에 넘깁니다. 낮은 bit를 낮은 byte 주소에 두는 little-endian byte 계약을 shift로 명시했기 때문에, host CPU의 endian과 무관하게 같은 byte 순서가 나옵니다. `len` 범위와 출력 buffer 길이를 먼저 검사합니다.
+이 헤더를 C 파일에 넣지 않으면 어떻게 되는지 봅니다. 32비트 값 둘을 C에 넘기는데, 하나는 `bit [31:0]`이고 하나는 `int`입니다.
+
+```systemverilog title="width.sv"
+module width;
+  import "DPI-C" function void show(input bit [31:0] a, input int b);
+  initial begin show(32'd100, 32'd100); $finish; end
+endmodule
+```
+
+```c title="show_bad.c"
+#include <stdint.h>
+#include <stdio.h>
+void show(uint32_t a, uint32_t b) { printf("a=%u b=%u\n", a, b); }
+```
+
+```bash
+cc -Wall -Wextra -c show_bad.c -o show_bad.o
+verilator --binary -j 2 --top-module width --Mdir bad width.sv "$PWD/show_bad.o"
+./bad/Vwidth
+```
+
+```text
+a=1794138108 b=100
+```
+
+경고도 오류도 없이 `a`에 엉뚱한 수가 나왔고, 다시 돌리면 또 다른 수가 나옵니다. 둘 다 32비트지만 SV에서 `int`는 값으로 넘어가고, `[31:0]`처럼 폭을 적은 벡터는 **포인터로** 넘어갑니다. C는 주소를 숫자로 읽은 것입니다.
+
+C 파일 첫 줄에 `#include "Vwidth__Dpi.h"`를 넣고, 헤더가 있는 두 디렉터리를 알려 주며 다시 컴파일합니다. 앞의 빌드가 `bad/`에 헤더를 만들어 두었습니다.
+
+```bash
+cc -Wall -Wextra -Ibad -I"$(verilator --getenv VERILATOR_ROOT)/include/vltstd" -c show_bad.c -o show_bad.o
+```
+
+이번에는 컴파일러가 잡아냅니다.
+
+```text
+show_bad.c:4:6: error: conflicting types for 'show'
+```
+
+고치는 방법은 둘입니다. 32비트 값이면 SV 쪽을 `int`나 `int unsigned`로 선언합니다. 벡터로 두어야 하면 C 쪽을 `const svBitVecVal *a`로 받아 `*a`를 읽습니다. 어느 쪽이든 **DPI 함수를 정의하는 C 파일은 모두 생성된 헤더를 포함합니다.**
+
+자주 쓰는 자료형입니다. 오른쪽은 Verilator가 만든 헤더에서 옮겼습니다.
+
+| SV 인자 | C 인자 | 주의할 것 |
+|------|------|------|
+| `input byte`, `shortint`, `int`, `longint` | `char`, `short`, `int`, `long long` | SV에서는 모두 부호가 있음. C의 `char`에 부호가 없는 PC(arm64 Linux 등)에서는 `(signed char)`로 바꿔 읽음. `int unsigned`는 `unsigned int` |
+| `input bit`, `logic` (1비트) | `svBit`, `svLogic` | `uint8_t`와 같음 |
+| `input bit [N:0]` | `const svBitVecVal*` | 폭이 32비트 이하여도 포인터 |
+| `input logic [N:0]` | `const svLogicVecVal*` | X(정해지지 않은 값)와 Z(아무도 신호를 내지 않음)까지 담으려고 32비트마다 `aval`, `bval` 두 칸 |
+| `input real`, `shortreal` | `double`, `double` | Verilator는 경고를 내고 `shortreal`을 `double`로 바꿈 |
+| `input string` | `const char*` | C가 돌려주는 문자열은 지역 배열이면 안 됨 |
+| `input int v[]` | `const svOpenArrayHandle` | 포인터가 아님. [7장](/blog/tools/emulation/driver-cosim/chapter07-uvm-c-model)에서 다룸 |
+| `output int` | `int*` | C가 채워서 돌려줌 |
+
+`aval`과 `bval`은 비트마다 한 쌍입니다. `bval`이 0이면 `aval`이 그 비트의 값이고, `bval`이 1이면 X나 Z입니다. `aval`만 읽는 C 코드는 X를 1로, Z를 0으로 받아들입니다.
+
+### 긴 벡터에서 바이트 꺼내기
+
+256비트 벡터는 32비트 word 여덟 개로 옵니다. `words[0]`이 맨 아래 32비트입니다. SV 코드에서는 큰 자리가 왼쪽에 적히므로 순서가 뒤집혀 보입니다. 아래는 `256'h01234567…CCDDEEFF`를 넘긴 경우입니다.
+
+![256비트 벡터가 왼쪽 bit 255부터 words[7], words[6] 순서로 놓이고 오른쪽 끝 bit 0 쪽이 words[0]이다. words[0]의 값 0xccddeeff를 펼치면 가장 아래 byte 0이 0xff, byte 3이 0xcc다.](/images/blog/driver-cosim/diagrams/ch02-packed-words.svg)
+
+드라이버가 바이트 버퍼를 원한다면 변환 함수를 하나 둡니다. 포인터를 `uint8_t *`로 바꿔 읽으면 PC의 바이트 순서에 따라 결과가 달라지므로, shift로 꺼냅니다.
 
 ```c title="unpack-words.c"
-#include <stdint.h>
 #include <stddef.h>
-int unpack_words(const uint32_t words[8], int len, uint8_t out[32]) {
-    if (!words || !out || len < 0 || len > 32) return 0;
-    for (int i = 0; i < len; ++i)
-        out[i] = (uint8_t)(words[(unsigned)i / 4] >> (8 * ((unsigned)i % 4)));
+#include <stdint.h>
+
+/* Byte 0 is bits 7:0 of the vector, on any host. */
+int unpack_words(const uint32_t words[8], int len, uint8_t out[32])
+{
+    if (words == NULL || out == NULL || len < 0 || len > 32)
+        return 0;
+    for (int i = 0; i < len; i++)
+        out[i] = (uint8_t)(words[i / 4] >> (8 * (i % 4)));
     return 1;
 }
 ```
 
-```c
-void c_dma_write(const svBitVecVal* data, int len) {
-    uint8_t b[32];
-    printf("words[0]=%08x words[1]=%08x words[7]=%08x\n", data[0], data[1], data[7]);
-    if (!unpack_words(data, len, b)) return;
-    printf("bytes[0..7]=");
-    for (int i = 0; i < len; ++i) printf(" %02x", b[i]);
-    printf("\n");
-}
-```
-
-Verilator 실행 결과는 `words[0]`이 bit 31:0, `words[7]`이 bit 255:224라는 것을 보여 줍니다.
+SV에서 `input bit [255:0] data`로 선언해 넘기고, 받은 C 함수가 `unpack_words(data, 32, bytes)`를 부른 뒤 `data[0]`, `data[7]`과 바이트를 찍게 했습니다. 위의 벡터를 넘긴 결과입니다.
 
 ```text
-words[0]=ccddeeff words[1]=8899aabb words[7]=01234567
-bytes[0..7]= ff ee dd cc bb aa 99 88
+words[0]=ccddeeff words[7]=01234567
+bytes ff ee dd cc ... 01
 ```
 
-helper 자체의 경계 처리는 simulator 없이 host에서 따로 검사했습니다.
+폭이 32의 배수가 아니면 마지막 word의 윗비트는 쓰지 않는 자리입니다. word 수는 `svdpi.h`의 `SV_PACKED_DATA_NELEMS(폭)`으로 구합니다.
 
-```c title="unpack-check.c"
-#include <stdint.h>
-#include <assert.h>
-#include <stdio.h>
-int unpack_words(const uint32_t words[8], int len, uint8_t out[32]);
-int main(void) {
-    uint32_t words[8] = {0x78563412U, 0xEFCDAB90U}; uint8_t out[32] = {0};
-    assert(unpack_words(words, 8, out));
-    assert(out[0] == 0x12 && out[3] == 0x78 && out[4] == 0x90 && out[7] == 0xEF);
-    assert(!unpack_words(words, 33, out) && !unpack_words(words, -1, out));
-    assert(!unpack_words(0, 4, out) && !unpack_words(words, 4, 0));
-    puts("packed word byte-order and bounds checks passed");
-}
-```
+## 막혔을 때
 
-```text
-$ clang -std=c11 -Wall -Wextra -g -fsanitize=address,undefined unpack-words.c unpack-check.c -o unpack-check && ./unpack-check
-packed word byte-order and bounds checks passed
-```
+| 증상 | 먼저 볼 것 | 고칠 곳 |
+|------|------|------|
+| 시뮬레이션 시각이 멈추고 CPU만 바쁨 | C 함수 안에 기다리는 루프가 있는가 | 기다리는 자리에서 나누거나 C++가 클록을 쥐게 함 |
+| `scope wasn't set` | 그 C 함수의 import에 `context`가 있는가 | `context`를 붙임. SV가 부른 코드가 아니면 `svSetScope()` |
+| 값이 돌릴 때마다 다른 큰 수 | SV 쪽이 `[N:0]` 벡터인가 | 생성된 헤더를 포함하고 포인터로 받음 |
+| 음수가 나옴 | SV 쪽이 `int`인가 | `int unsigned`로 선언하거나 C에서 `uint32_t`로 바꿈 |
+| `Timing controls inside DPI-exported tasks` | export한 task에 `@`나 `#`가 있는가 | 시간을 쓰지 않는 function으로 바꿈 |
+| 첫 작업은 맞고 다음 작업부터 틀림 | 앞 작업의 `done`이 남아 있는가 | 바뀌는 순간을 기다림 |
 
-이 변환을 BFM 안에 캡슐화해 두면 driver 쪽은 byte buffer만 보면 됩니다.
-
-## Lifecycle — 언제 호출되는가
-
-DPI 함수는 SV 코드의 *어디서든* 부를 수 있습니다. 이 시리즈는 다음 세 자리에서 부릅니다. 아래 조각은 구조를 보여 주는 스케치이고, 함수들(`c_inject_irq` 등)의 C 구현이 없어 그대로 빌드되지는 않습니다.
-
-```systemverilog
-// 패턴 1 — clock edge에서 호출 (RTL이 driver 알림)
-always @(posedge clk) begin
-  if (irq_pending) begin
-    c_inject_irq();
-  end
-end
-
-// 패턴 2 — initial 블록 (test setup)
-initial begin
-  c_driver_init();
-  #100ns;
-  c_driver_send_packet();
-end
-
-// 패턴 3 — SV task가 시간을 진행하고 C는 0-time으로만 호출
-task run_scenario;
-  begin
-    c_set_config(MODE_FAST);
-    @(posedge clk);
-    c_kick_dma();
-    @(posedge done);
-    c_check_result();
-  end
-endtask
-```
-
-이 시리즈의 배치는 다음과 같습니다.
-
-- *MMIO write/read*는 패턴 1(clock-driven). 위 실행 예제가 이 형태입니다.
-- *IRQ injection*은 패턴 1. C 쪽 thread에서 SV를 부르는 방식은 쓰지 않습니다(아래 함정 참고).
-- *Test scenario*는 패턴 3. 시간 진행은 SV 쪽이 맡고, C는 0-time 함수로만 불립니다. Verilator가 시간 제어 있는 export task를 거부하기 때문입니다.
-
-## Simulator별 차이
-
-표준은 하나지만 이 장에서 돌려 본 두 simulator만 해도 지원 범위가 다릅니다.
-
-| 대상 | 이 장에서 확인한 것 |
-| --- | --- |
-| Verilator 5.054 | import/export function, `context`, packed·open array 모두 빌드·실행. 시간 제어 있는 export task는 `%Error-UNSUPPORTED`. `shortreal`은 `double`로 승격 |
-| Icarus Verilog 13.0 | `iverilog -g2012 -o top.vvp top.sv`가 DPI `import`/`export` 선언 줄마다 `syntax error` / `error: Invalid module item.`을 내고 rc=12로 끝남. DPI-C를 쓰는 cosim에는 쓸 수 없음 |
-| VCS/Questa/Xcelium | 실행하지 않았고 vendor 문서도 대조하지 않아 적지 않음 |
-
-Verilator로 DPI가 있는 RTL을 빌드하면 `obj_dir/`에 다음 파일이 생깁니다.
-
-- `Vtop.h`, `Vtop.cpp` — RTL의 C++ 클래스
-- `Vtop__Dpi.h` — DPI import/export prototype. DPI 선언이 하나도 없는 설계(3장의 `timer.sv`)에서는 생기지 않습니다
-- `Vtop.mk` — make 빌드 파일
-
-C 쪽 파일은 그 헤더를 include해서 시그니처를 맞춥니다. prototype이 다르면 C 컴파일러가 바로 잡아 줍니다.
-
-```c
-#include "Vtop__Dpi.h"
-#include "svdpi.h"
-
-void c_write_mmio(int addr, int data, long long t) {
-    // ... implementation
-}
-```
-
-## 흔히 빠지는 함정
-
-DPI-C를 처음 쓰면 자주 막히는 지점들입니다.
-
-- **context 누락** — `context` 없이 import한 C 함수에서 export를 부르면 Verilator 5.054는 위의 `scope wasn't set` 메시지로 중단합니다. 반대로 vector bit helper(`svGetBitselLogic` 등)는 scope와 무관해서 context가 필요 없습니다.
-- **packed array stride** — `bit [127:0]`은 C에서 32-bit word 4개입니다. 폭이 32의 배수가 아니면 마지막 word의 상위 bit는 쓰지 않는 bit입니다.
-- **string 반환의 수명** — `function string c_get_name()`이 돌려주는 `const char*`는 C가 가진 메모리입니다. 이 장의 예제는 `static const char name[]`을 돌려줘서 수명 문제가 없습니다. 지역 배열을 돌려주면 반환 즉시 무효가 됩니다.
-- **thread** — Verilator manual은 `--threads` 빌드에서 pure가 아닌 DPI import를 직렬화하고(`--threads-dpi pure`, 기본값), `--threads-dpi all`이면 "DPI libraries need appropriate mutexes"라고 적습니다. 별도 host thread에서 model eval이나 export를 부르는 구조는 이 계약 밖입니다. 이 시리즈는 simulator를 돌리는 thread 하나에서만 DPI를 부르고, 다른 thread는 요청 queue로만 넘깁니다.
+DPI 함수는 시뮬레이터를 돌리는 스레드에서만 부릅니다. 소켓이나 GUI 때문에 다른 스레드가 필요하면, 그 스레드는 요청을 큐에 넣기만 하고 SV가 부른 C 함수가 꺼내 처리합니다.
 
 ## 정리
 
-- **DPI-C는 IEEE 1800 표준**이지만 지원 범위는 simulator마다 다릅니다. Icarus 13.0은 문법부터 거부하고, Verilator 5.054는 시간 제어 있는 export task를 거부합니다.
-- import function은 0-time입니다. 실행 예제에서 C 호출 전후의 SV 시각이 같았습니다.
-- export를 부르는 C 함수는 `context`로 import해야 합니다. 빼면 Verilator가 scope 오류로 중단합니다.
-- Data type 매핑은 생성된 `Vtop__Dpi.h`가 정답지입니다. packed vector는 `svBitVecVal`/`svLogicVecVal` word 배열이고 `words[0]`이 최하위 32 bit입니다.
-- Lifecycle은 clock-driven · initial setup · task-driven scenario 세 자리이고, Verilator에서는 시간 진행을 SV나 C++ main loop가 맡습니다.
+- `function`으로 import한 C 함수는 시뮬레이션 시간을 쓰지 않습니다. 그 안에서 회로를 기다리면 끝나지 않습니다.
+- 기다리는 드라이버는 시작과 마무리로 나누고, 기다림은 SV에 맡깁니다. 나누기 어려우면 C++가 클록을 쥐는 방식으로 갑니다.
+- C가 다시 SV 함수를 부르면 `context`가 필요합니다.
+- 폭을 적은 벡터는 32비트여도 포인터입니다. 생성된 헤더를 포함해야 컴파일러가 실수를 잡습니다.
+- 같은 작업을 두 번 이어서 돌려, 앞 작업의 상태가 남아 있는지 확인합니다.
 
 ## 다음 장 예고
 
-다음 장에서는 이 표준을 *실제로 돌리는* 가장 가벼운 도구인 **Verilator**를 다룹니다. RTL을 C++ 클래스로 변환해 host의 native 코드로 simulation을 돌리고, C 드라이버를 같은 프로그램에 묶을 때 클록과 시간을 누가 움직이는지 봅니다.
+다음 장은 표의 둘째 방법입니다. **Verilator**가 회로를 C++ 클래스로 바꿔 주면, 드라이버의 `while` 문이 클록을 움직이게 만들 수 있습니다. 드라이버를 나누지 않고 그대로 돌리는 방법입니다.
 
-## 1차 자료와 검증 범위
+## 1차 자료와 실행 환경
 
-- [Verilator Connecting/DPI](https://verilator.org/guide/latest/connecting.html) — export scope(`svSetScope`)·context import
-- Verilator 5.054 `docs/guide/exe_verilator.rst`의 `--threads-dpi` 항목, `src/V3Timing.cpp:954`
-- Verilator 5.054 `include/vltstd/vpi_user.h` — IEEE 1800-2023 Annex K 헤더. `:889`, `:896`, `:924`
-- Verilator 5.054 `include/vltstd/svdpi.h` — IEEE 1800-2023 Annex I 헤더. `:80-103` 타입, `:161`·`:165` bit helper, `:296-300` `svGetScope`
-- [AMD UG900: open arrays](https://docs.amd.com/r/en-US/ug900-vivado-logic-simulation/Open-Arrays-in-DPI) — raw pointer와 open-array handle 구분
+- Verilator 5.054: [`docs/guide/connecting.rst`](https://github.com/verilator/verilator/blob/v5.054/docs/guide/connecting.rst)의 DPI Context Functions, [`docs/guide/exe_verilator.rst`](https://github.com/verilator/verilator/blob/v5.054/docs/guide/exe_verilator.rst)의 `--threads-dpi`, [`src/V3Timing.cpp`](https://github.com/verilator/verilator/blob/v5.054/src/V3Timing.cpp#L954)의 export task 제한
+- Verilator 5.054가 배포하는 `include/vltstd/svdpi.h`(IEEE 1800-2023 Annex I)와 `vpi_user.h`(Annex K): 자료형, scope, `aval`과 `bval`의 뜻
 
-실행 환경은 macOS 27.2.1(Apple M2 Pro), Homebrew Verilator 5.054, Icarus Verilog 13.0, helper 검사용 Homebrew clang 23.1.5입니다(2026-11-16). 위 출력은 모두 이 환경에서 나온 것입니다. IEEE 1800 본문은 이 작업 환경에서 열 수 없어(IEEE GET Program 접근 불가) 표준 쪽은 Verilator가 배포하는 Annex I·K 헤더(`svdpi.h`·`vpi_user.h`)만 대조했습니다. 상용 simulator는 실행하지 않았습니다.
+macOS(Apple Silicon)의 Verilator 5.054, Icarus Verilog 13.0, Apple clang으로 돌렸습니다. `drv.c`는 Verilator가 만든 Makefile이 C++로 컴파일합니다. C로 컴파일해야 하는 드라이버는 [3장](/blog/tools/emulation/driver-cosim/chapter03-verilator)의 `build.sh`처럼 `cc -c`로 먼저 만들어 `.o`를 넘깁니다.
 
 ## 관련 항목
 
-- [Ch 1: Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — 같은 드라이버를 C 모델과 RTL에 붙여 본 비교
-- [Ch 3: Verilator — Open Source SV Simulator](/blog/tools/emulation/driver-cosim/chapter03-verilator)
-- [Ch 7: Reference Model 공유](/blog/tools/emulation/driver-cosim/chapter07-uvm-c-model) — open-array adapter와 C API를 분리
+- [Ch 1: Pre-Silicon Driver Verification](/blog/tools/emulation/driver-cosim/chapter01-why-cosim) — 드라이버를 회로에 붙이면 무엇이 더 보이는지
+- [Ch 7: UVM + C Reference Model](/blog/tools/emulation/driver-cosim/chapter07-uvm-c-model) — C로 만든 비교 기준을 길이가 변하는 배열로 부르는 예
+- [Ch 8: End-to-End](/blog/tools/emulation/driver-cosim/chapter08-end-to-end#핸들러는-언제-부르나) — 인터럽트 핸들러를 부르는 때

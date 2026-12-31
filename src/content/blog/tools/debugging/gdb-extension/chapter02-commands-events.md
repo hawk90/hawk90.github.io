@@ -2,7 +2,7 @@
 title: "GDB 커스텀 명령·Convenience Function·Event 훅·Breakpoint"
 slug: "tools/debugging/gdb-extension/chapter02-commands-events"
 date: 2026-05-27T09:02:00
-description: "사용자 정의 명령, $name(...) 함수, stop hook, 자동 BP 액션 패턴."
+description: "버퍼를 빌려 가고 돌려주지 않는 곳을 찾는 도구를 GDB Python으로 만듭니다. 멈추지 않고 기록하는 breakpoint에서 시작해 명령, 설정, 조건 함수, 종료 코드를 붙이고, 도구가 호출을 놓쳤는지 확인하는 법까지 다룹니다."
 tags: [gdb, python, command, event, breakpoint]
 series: "GDB Extension and IDE"
 seriesOrder: 2
@@ -10,519 +10,507 @@ draft: false
 topics: ["tools", "tools/debugging"]
 ---
 
-GDB 명령을 *직접 만든다*는 것이 Python API의 두 번째 재미입니다. 단순한 매크로부터 자동 breakpoint 액션, 정지할 때마다 찍히는 통계까지 모두 네 가지 틀(`gdb.Command`, `gdb.Function`, `gdb.Breakpoint`, 이벤트 hook) 위에서 만들어집니다. 공구함에 비유하면 GDB가 기본 공구 세트를 주고, Python API는 그 손잡이에 끼울 내 비트를 깎게 해 주는 셈입니다.
+장비를 켜면 한동안 잘 돌다가 어느 순간부터 아무것도 보내지 않습니다. 메모리를 보니 버퍼 네 개가 모두 사용 중입니다. 누군가 버퍼를 빌려 가고 돌려주지 않은 것입니다. 누구일까요?
 
-이 장의 코드는 모두 Debian 13 arm64 VM의 GDB 16.3(Debian 16.3-1)에서 실습 프로그램 `server.c`로 돌렸습니다. `main()`이 `malloc(64)`과 `malloc(2 MiB)`를 한 번씩 부르고, `process_request()` → `handle_packet()` → `send_response()`를 세 번 호출한 뒤 공유 라이브러리 `libmylib.so`의 함수를 부릅니다.
+빌리는 함수에 breakpoint를 걸면 매번 멈춥니다. 정상으로 돌려주는 호출이 대부분이라, 멈출 때마다 `bt`를 적어 두고 나중에 반납과 짝을 맞춰야 합니다. 열 번이면 하겠지만 수백 번이면 못 합니다. 이 짝 맞추기를 GDB 안의 Python에게 시킵니다.
 
-```c title="server.c (발췌)"
-int g_counter = 0;
-int counter = 0;
-int state = 0;
-char msg[32] = "héllo, gdb";
+[Ch 1](/blog/tools/debugging/gdb-extension/chapter01-python-api-basics)에서는 멈춘 자리의 값을 읽는 명령 `whereami`를 만들었습니다. 이 글의 도구는 프로그램이 **도는 동안** 일어난 일을 기억합니다. 만들면서 사용자 명령, 설정, 조건 함수, 이벤트를 하나씩 붙입니다.
 
-int send_response(int id) { g_counter += id; return id * 10; }        /* 13행 */
-int handle_packet(int id) { state = id % 3; return send_response(id); } /* 14행 */
-int process_request(int id) {
-    counter++;
-    return handle_packet(id);
+:::tldr
+빌릴 때와 돌려줄 때 멈추지 않는 breakpoint를 걸어 목록을 만들면, 끝까지 남은 것이 돌아오지 않은 버퍼입니다. 도구가 호출을 놓칠 수 있으므로 입구에서 센 횟수와 기록한 횟수를 항상 비교합니다.
+:::
+
+## 실습 준비
+
+버퍼 네 개를 돌려 쓰는 수신 프로그램입니다. 프레임 40개를 처리하고, 다섯 번마다 상태를 보고합니다.
+
+```c title="pool.c"
+/* pool.c: a receiver whose pool of four buffers slowly runs dry */
+#include <stddef.h>
+#include <stdint.h>
+
+struct buf { uint8_t used, len, data[30]; };
+struct buf bufs[4];
+volatile uint32_t sent, dropped;
+
+__attribute__((noinline)) struct buf *pool_get(void)
+{
+    struct buf *b = NULL;
+    for (int i = 0; i < 4 && b == NULL; i++)
+        if (!bufs[i].used) b = &bufs[i];
+    if (b) b->used = 1;
+    return b;
 }
 
-int main(void) {
-    char *small = malloc(64);                 /* 21행 */
-    char *big = malloc(2 * 1024 * 1024);
-    int total = 0;
-    for (int i = 1; i <= 3; i++)
-        total += process_request(i);
-    snprintf(small, 64, "total=%d lib=%d", total, mylib_version());
-    puts(small);
-    ...
+__attribute__((noinline)) void pool_put(struct buf *b) { b->used = 0; }
+
+__attribute__((noinline)) void send(const struct buf *b) { sent += b->len; }
+
+__attribute__((noinline)) void handle_frame(int n)
+{
+    struct buf *b = pool_get();
+    if (b == NULL) { dropped++; return; }
+    b->len = 1;
+    if (n % 7 == 0) return;                /* bad checksum: ignore the frame */
+    send(b);
+    pool_put(b);
+}
+
+__attribute__((noinline)) void report_status(int n)
+{
+    struct buf *b = pool_get();
+    if (b == NULL) { dropped++; return; }
+    b->len = (uint8_t)n;
+    pool_put(b);
+}
+
+__attribute__((noreturn)) void finish(void)   /* semihosting: end the emulator run */
+{
+    register uint32_t r0 __asm__("r0") = 0x18, r1 __asm__("r1") = 0x20026;
+    __asm__ volatile("bkpt 0xab" : : "r"(r0), "r"(r1));
+    for (;;) { }
+}
+
+int main(void)
+{
+    for (int n = 1; n <= 40; n++) {
+        handle_frame(n);
+        if (n % 5 == 0) report_status(n);
+    }
+    finish();
+}
+
+extern uint32_t stack_top[];
+__attribute__((section(".vectors"), used))
+void *const vectors[2] = { stack_top, (void *)main };
+```
+
+주소 0에 벡터 표를, RAM에 변수를 두는 링커 스크립트입니다.
+
+```ld title="pool.ld"
+SECTIONS {
+  . = 0;          .text : { KEEP(*(.vectors)) *(.text*) *(.rodata*) }
+  . = 0x20000000; .data : { *(.data*) } .bss : { *(.bss*) }
+  stack_top = 0x20004000;
 }
 ```
 
-## gdb.Command — 사용자 명령
+보드 대신 QEMU의 Cortex-M4 보드 모델에서 돌립니다. `finish()`는 semihosting으로 에뮬레이터를 끝내는 함수이고, GDB에는 프로그램이 정상 종료한 것으로 보입니다.
 
-`gdb.Command`를 상속하고 `invoke()`를 정의하면 새 명령이 생깁니다. 클래스 docstring이 `help` 문구가 됩니다.
+```bash title="sim.sh"
+# sim.sh ELF GDB-ARGS...: start the board under GDB, then run the given commands
+gdb=${GDB:-gdb-multiarch}; elf=$1; shift
+"$gdb" -q -nx -batch "$elf" \
+  -ex "target remote | exec qemu-system-arm -M mps2-an386 -display none -monitor none -serial none -semihosting -kernel $elf -S -gdb stdio" \
+  "$@"
+```
 
-```python title="ext2.py (발췌)"
+```bash
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -g -Og -Wall -Wextra -ffreestanding -nostdlib -T pool.ld pool.c -o pool.elf
+```
+
+먼저 쓰려는 GDB에 Python이 들어 있는지 확인합니다. Arm GNU Toolchain 14.2.Rel1의 macOS용 `arm-none-eabi-gdb`에는 없었습니다.
+
+```text
+$ arm-none-eabi-gdb -nx -batch -ex 'python print(1)'
+Python scripting is not supported in this copy of GDB.
+```
+
+Debian과 Ubuntu에서는 `gdb-multiarch`를 설치합니다. 다른 GDB를 쓰려면 `GDB=경로`를 앞에 붙입니다. 이 글의 출력은 따로 적지 않으면 GDB 18.1과 QEMU 11.2.0에서 얻었습니다. PC에서 도는 Linux 프로그램이라면 `sim.sh` 대신 `gdb`로 열고 `continue` 대신 `run`을 칩니다. Python 부분은 같습니다.
+
+## 1. 멈추지 않고 적는다
+
+빌린 버퍼의 목록은 두 사건으로 만들 수 있습니다. `pool_get()`이 주소를 돌려줄 때 넣고, `pool_put()`이 주소를 받을 때 뺍니다. 끝까지 남은 것이 돌아오지 않은 버퍼입니다.
+
+![왼쪽 breakpoint 세 개, 곧 pool_get()의 입구와 반환 줄, pool_put()의 입구가 멈추지 않고 가운데 목록 held를 고친다. 오른쪽의 pool-held 명령, pool-limit 설정, $held(b) 조건, check_pool.py가 이 목록을 읽는다.](/images/blog/gdb-extension/diagrams/ch02-pool-tracker.svg)
+
+`gdb.Breakpoint`를 상속하고 `stop()`을 정의하면, breakpoint에 걸릴 때마다 GDB가 이 함수를 부릅니다. `True`를 돌려주면 멈추고 `False`면 계속 달립니다. 기록만 할 때는 언제나 `False`입니다.
+
+```python title="pool.py"
+"""pool.py: remember who holds each buffer of pool.c."""
 import gdb
 
-class HelloCmd(gdb.Command):
-    """간단한 인사 명령."""
+for point in globals().get("points", []):     # sourced again: drop the old breakpoints
+    if point.is_valid():
+        point.delete()
+
+held = {}                                     # buffer address -> who took it
+entered = returned = 0
+
+def describe(frame):
+    """Return 'function(arg=value) file:line' for a frame."""
+    args, block = [], frame.block()
+    while block.function is None:
+        block = block.superblock
+    for symbol in block:
+        if symbol.is_argument:
+            args.append(f"{symbol.name}={symbol.value(frame)}")
+    sal = frame.find_sal()
+    return f"{frame.name()}({', '.join(args)}) {sal.symtab.filename}:{sal.line}"
+
+class Enter(gdb.Breakpoint):
+    """The entry of pool_get(): count it, to know that Take misses nothing."""
+    def stop(self):
+        global entered
+        entered += 1
+        return False
+
+class Take(gdb.Breakpoint):
+    """The return line of pool_get()."""
+    result = "b"                              # where the returned pointer is
+
+    def stop(self):
+        global returned
+        returned += 1
+        buf = int(gdb.parse_and_eval(self.result))
+        if buf != 0:
+            held[buf] = f"#{returned} {describe(gdb.newest_frame().older())}"
+        return False
+
+class Give(gdb.Breakpoint):
+    """The entry of pool_put(b)."""
+    def stop(self):
+        held.pop(int(gdb.parse_and_eval("b")), None)
+        return False
+
+class PoolHeld(gdb.Command):
+    """pool-held [FUNCTION]: list the buffers that are still taken, oldest first."""
     def __init__(self):
-        super().__init__("hello", gdb.COMMAND_USER)
+        super().__init__("pool-held", gdb.COMMAND_STATUS)
+
     def invoke(self, arg, from_tty):
-        argv = gdb.string_to_argv(arg)
         self.dont_repeat()
+        argv = gdb.string_to_argv(arg)
         if len(argv) > 1:
-            raise gdb.GdbError('usage: hello ["NAME"]')
-        name = argv[0] if argv else "world"
-        gdb.write(f"hello, {name}\n")
+            raise gdb.GdbError("usage: pool-held [FUNCTION]")
+        for buf, who in held.items():
+            if not argv or f" {argv[0]}(" in who:
+                gdb.write(f"{buf:#x}  {who}\n")
+        gdb.write(f"{len(held)} held, {returned} of {entered} calls recorded\n")
 
-HelloCmd()
-```
-
-`gdb.string_to_argv(arg)`가 따옴표와 escape를 셸처럼 풀어 줍니다. `"Mr. Smith"`가 인자 하나로 들어오는 것을 볼 수 있습니다.
-
-```text
-(gdb) hello
-hello, world
-(gdb) hello "Mr. Smith"
-hello, Mr. Smith
-(gdb) hello a b
-usage: hello ["NAME"]
-```
-
-`dont_repeat()`는 빈 줄 Enter로 같은 명령이 반복되지 않게 합니다. `gdb.GdbError`는 traceback 없이 문구만 보여 줍니다.
-
-### COMMAND_* 카테고리
-
-두 번째 인자는 `help`에서 명령이 들어갈 분류입니다. GDB 16.3에 있는 이름을 그대로 찍었습니다.
-
-```text
-(gdb) python print([c for c in dir(gdb) if c.startswith("COMMAND_")])
-['COMMAND_BREAKPOINTS', 'COMMAND_DATA', 'COMMAND_FILES', 'COMMAND_MAINTENANCE', 'COMMAND_NONE', 'COMMAND_OBSCURE', 'COMMAND_RUNNING', 'COMMAND_STACK', 'COMMAND_STATUS', 'COMMAND_SUPPORT', 'COMMAND_TRACEPOINTS', 'COMMAND_TUI', 'COMMAND_USER']
-```
-
-`COMMAND_USER`로 만든 명령은 `help user-defined`에 모입니다. 이 장의 `ext2.py`를 source한 뒤의 목록입니다.
-
-```text
-(gdb) help user-defined
-User-defined commands.
-The commands in this class are those defined by the user.
-Use the "define" command to define a command.
-
-List of commands:
-
-hello -- 간단한 인사 명령.
-my -- my 도구 모음.
-my list -- my 목록 출력.
-my stop -- my 정지.
-svc -- svc start|stop|status
-symcmd -- 심볼 이름 자동 완성 예.
-```
-
-진단 명령은 `COMMAND_STATUS`, breakpoint 관련 도구는 `COMMAND_BREAKPOINTS`처럼 성격에 맞는 분류에 넣으면 `help status`·`help breakpoints`에서 같이 보입니다.
-
-### Completion
-
-세 번째 인자로 `COMPLETE_*` 상수를 주면 GDB 내장 완성기가 붙습니다.
-
-```text
-(gdb) python print([c for c in dir(gdb) if c.startswith("COMPLETE_")])
-['COMPLETE_COMMAND', 'COMPLETE_EXPRESSION', 'COMPLETE_FILENAME', 'COMPLETE_LOCATION', 'COMPLETE_NONE', 'COMPLETE_SYMBOL']
-```
-
-| 상수 | 완성 대상 |
-|------|-----------|
-| `COMPLETE_NONE` | 없음 |
-| `COMPLETE_FILENAME` | 파일명 |
-| `COMPLETE_LOCATION` | 위치 (`function`, `file:line`) |
-| `COMPLETE_COMMAND` | GDB 명령 |
-| `COMPLETE_SYMBOL` | 심볼 이름 |
-| `COMPLETE_EXPRESSION` | 표현식 |
-
-`COMPLETE_SYMBOL`로 만든 `symcmd`에 `complete` 명령을 쓰면 Tab을 누른 것과 같은 결과를 볼 수 있습니다.
-
-```python
-class SymCmd(gdb.Command):
-    """심볼 이름 자동 완성 예."""
-    def __init__(self):
-        super().__init__("symcmd", gdb.COMMAND_USER, gdb.COMPLETE_SYMBOL)
-```
-
-```text
-(gdb) complete symcmd process_
-symcmd process_request
-```
-
-### Custom completion
-
-선택지가 정해진 명령(`svc start | stop | status`)은 `complete(text, word)` 메서드로 후보를 직접 돌려줍니다. 여기서 두 번 넘어졌습니다.
-
-첫째, 생성자에 `completer_class`를 주면 `complete()`는 불리지 않습니다. GDB 16.3 매뉴얼 CLI Commands In Python 절은 `completer_class`가 *주어지지 않았을 때만* `complete` 메서드로 완성한다고 적습니다. `gdb.COMPLETE_NONE`을 같이 넘긴 판에서는 `complete svc st`가 아무것도 내지 않았습니다.
-
-둘째, `word`가 `None`으로 들어오는 호출이 있습니다. 매뉴얼은 두 인자가 모두 문자열이라고 적지만, 단어 경계를 정하는 brkchars 단계(`gdb/python/py-cmd.c`의 진입점 `cmdpy_completer_handle_brkchars`, 228행)에서는 `word`가 `NULL`로 들어오고, `cmdpy_completer_helper`(191~194행)가 이를 Python `None`으로 바꿉니다. 가드 없이 `c.startswith(word)`를 쓰면 다음처럼 됩니다.
-
-```text
-(gdb) complete svc st
-Python Exception <class 'TypeError'>: startswith first arg must be str or a tuple of str, not NoneType
-```
-
-두 가지를 고친 판입니다.
-
-```python
-class SvcCmd(gdb.Command):
-    """svc start|stop|status"""
-    def __init__(self):
-        super().__init__("svc", gdb.COMMAND_USER)      # completer_class 없음
     def complete(self, text, word):
-        if word is None:        # 단어 경계 계산 단계 (py-cmd.c)
+        if word is None:                      # GDB is only looking for the word start
             return None
-        return [c for c in ['start', 'stop', 'status'] if c.startswith(word)]
-    def invoke(self, arg, from_tty):
-        gdb.write(f"svc: {arg}\n")
+        names = {who.split()[1].split("(")[0] for who in held.values()}
+        return [name for name in names if name.startswith(word)]
+
+points = [Take("pool.c:15"), Give("pool_put"), Enter("pool_get")]
+PoolHeld()
+```
+
+`Take`는 `pool_get()`의 마지막 줄인 15행에 겁니다. 그 자리에서는 결과가 지역 변수 `b`에 있습니다. `gdb.newest_frame().older()`는 `pool_get()`을 부른 프레임이고, `describe()`가 그 함수의 이름과 인자, 줄을 글자로 만듭니다. 멈춘 자리가 `for`나 중괄호 안이면 `frame.block()`은 그 안쪽 범위를 돌려주므로, `while`로 함수 전체의 범위까지 올라간 다음 인자를 고릅니다. 값을 그 자리에서 글자로 바꿔 두어야 합니다. 프레임은 함수가 돌아가면 사라지기 때문입니다.
+
+`Enter`가 왜 필요한지는 3절에서 봅니다.
+
+## 2. 물어보는 명령을 만든다
+
+위 파일의 `PoolHeld`가 사용자 명령입니다. `gdb.Command`를 상속하고 이름을 주면, 그 이름을 쳤을 때 `invoke()`가 불립니다. 클래스의 docstring은 `help pool-held`에 나옵니다. 인자가 틀렸을 때 `gdb.GdbError`를 던지면 traceback 없이 문구만 보입니다.
+
+프로그램이 끝나는 자리에서 물어봅니다.
+
+```bash
+bash sim.sh pool.elf -x pool.py -ex 'break finish' -ex continue -ex 'print dropped' -ex pool-held -ex kill
 ```
 
 ```text
-(gdb) complete svc st
-svc start
-svc status
-svc stop
+Breakpoint 4, finish () at pool.c:42
+42	    register uint32_t r0 __asm__("r0") = 0x18, r1 __asm__("r1") = 0x20026;
+$1 = 15
+0x20000000  #8 handle_frame(n=7) pool.c:24
+0x20000020  #16 handle_frame(n=14) pool.c:24
+0x20000040  #25 handle_frame(n=21) pool.c:24
+0x20000060  #33 handle_frame(n=28) pool.c:24
+4 held, 48 of 48 calls recorded
 ```
 
-### Prefix 명령 — 서브 명령 트리
+`pool_get()`은 48번 불렸고 돌아오지 않은 것은 네 번입니다. 빌린 곳은 모두 `handle_frame()`의 24행이고, 인자 `n`은 7, 14, 21, 28입니다. `n`이 7의 배수일 때만 다른 길로 간다는 뜻입니다. 코드를 보면 `n % 7 == 0`에서 `pool_put()`을 부르지 않고 돌아갑니다. 네 번째인 28번 프레임 뒤로는 빌릴 버퍼가 없어 15번을 버렸습니다.
 
-`prefix=True`로 만든 명령 아래에 `"my list"`처럼 이름을 붙이면 서브 명령이 됩니다. 파일 탐색기의 폴더처럼 도구를 한 이름 아래에 정리하는 방법입니다.
+**빌린 줄만 적었다면 답이 나오지 않았습니다.** 정상인 프레임도 같은 24행에서 빌리기 때문입니다. 무엇이 다른 호출이었는지는 인자가 알려 줍니다. 자기 프로그램에 맞출 때는 `describe()`에 태스크 이름이나 메시지 번호처럼 호출을 구별하는 값을 넣습니다.
 
-```python
-class MyTop(gdb.Command):
-    """my 도구 모음."""
-    def __init__(self):
-        super().__init__("my", gdb.COMMAND_USER, prefix=True)
+### 자동 완성에서 걸리는 것
 
-class MyList(gdb.Command):
-    """my 목록 출력."""
-    def __init__(self):
-        super().__init__("my list", gdb.COMMAND_USER)
-    def invoke(self, arg, from_tty):
-        gdb.write("listing...\n")
+`pool-held han` 뒤에 Tab을 누르면 `complete()`가 후보를 냅니다. 직접 만들 때 두 가지에 걸리기 쉽습니다.
 
-class MyStop(gdb.Command):
-    """my 정지."""
-    def __init__(self):
-        super().__init__("my stop", gdb.COMMAND_USER)
-    def invoke(self, arg, from_tty):
-        gdb.write("stopping...\n")
+- 생성자의 셋째 인자로 `gdb.COMPLETE_NONE` 같은 상수를 주면 `complete()`는 불리지 않습니다. 이 메서드는 그 인자가 없을 때만 쓰입니다.
+- `word`가 `None`인 호출이 먼저 옵니다. GDB가 단어의 시작을 찾는 단계입니다. 확인하지 않으면 `startswith first arg must be str or a tuple of str, not NoneType`이라는 `TypeError`가 나고 후보가 나오지 않습니다.
 
-MyTop(); MyList(); MyStop()
-```
+Tab을 누르지 않아도 `complete pool-held han`이라는 명령으로 결과를 볼 수 있습니다. 파일 이름이나 심볼 이름을 완성할 때는 메서드를 만들지 않고 `gdb.COMPLETE_FILENAME`, `gdb.COMPLETE_SYMBOL`을 줍니다.
 
-```text
-(gdb) my list
-listing...
-(gdb) help my
-my 도구 모음.
+## 3. 도구가 놓친 호출이 없는지 센다
 
-List of my subcommands:
+같은 프로그램을 제품처럼 `-O2`로 빌드해 봅니다. 버그는 그대로입니다.
 
-my list -- my 목록 출력.
-my stop -- my 정지.
-(gdb) my
-"my" must be followed by the name of a subcommand.
-List of my subcommands:
-...
-```
-
-prefix 명령에 `invoke()`를 정의하지 않으면 GDB가 알아서 서브 명령 목록을 보여 줍니다. 따로 `gdb.execute("help my")`를 부를 필요가 없습니다.
-
-## Parameter — 사용자 설정 가능 옵션
-
-도구에 `set`/`show`로 바꿀 수 있는 옵션을 두려면 `gdb.Parameter`를 상속합니다. GDB 16.3의 `PARAM_*` 종류는 다음과 같습니다.
-
-```text
-(gdb) python print([c for c in dir(gdb) if c.startswith("PARAM_")])
-['PARAM_AUTO_BOOLEAN', 'PARAM_BOOLEAN', 'PARAM_ENUM', 'PARAM_FILENAME', 'PARAM_INTEGER', 'PARAM_OPTIONAL_FILENAME', 'PARAM_STRING', 'PARAM_STRING_NOESCAPE', 'PARAM_UINTEGER', 'PARAM_ZINTEGER', 'PARAM_ZUINTEGER', 'PARAM_ZUINTEGER_UNLIMITED']
-```
-
-매뉴얼 Parameters In Python 절에 따르면 `PARAM_INTEGER`·`PARAM_UINTEGER`는 `None`(또는 `unlimited`)이 "무제한"이고 0은 예약된 값입니다. 상세도처럼 0도 평범한 값으로 쓰고 싶다면 `PARAM_ZINTEGER`가 맞습니다.
-
-```python title="ext2.py (발췌)"
-class MyVerbosity(gdb.Parameter):
-    """my-verbose: 도구의 출력 상세도."""
-    set_doc = "Set my-verbose."
-    show_doc = "Show my-verbose."
-    def __init__(self):
-        super().__init__("my-verbose", gdb.COMMAND_SUPPORT, gdb.PARAM_ZINTEGER)
-        self.value = 1
-    def get_set_string(self):
-        return f"my-verbose set to {self.value}"
-    def get_show_string(self, svalue):
-        return f"my-verbose is currently {svalue}"
-
-MyVerbosity()
+```bash
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -g -O2 -Wall -Wextra -ffreestanding -nostdlib -T pool.ld pool.c -o o2.elf
+bash sim.sh o2.elf -x pool.py -ex 'break finish' -ex continue -ex pool-held -ex kill
 ```
 
 ```text
-(gdb) set my-verbose 3
-my-verbose set to 3
-(gdb) show my-verbose
-my-verbose is currently 3
-(gdb) python print(gdb.parameter("my-verbose"), type(gdb.parameter("my-verbose")))
-3 <class 'int'>
-(gdb) help set my-verbose
-Set my-verbose.
-my-verbose: 도구의 출력 상세도.
+0 held, 15 of 48 calls recorded
 ```
 
-`gdb.parameter()`는 Python `int`를 돌려주므로 다른 명령 안에서 `if gdb.parameter("my-verbose") > 1:`처럼 바로 비교합니다. 매뉴얼은 `get_set_string()`이 `gdb.GdbError`를 던지면 `set`이 실패하지만 `value`는 이미 바뀐 채 남는다고 경고합니다. 값을 검증하려면 이전 값을 따로 저장해 두고 되돌려야 합니다.
+남은 버퍼가 0개라고 나옵니다. 사실이 아닙니다. 컴파일러가 `pool_get()`의 반환을 두 갈래로 나눴고, 15행으로 남은 것은 버퍼가 없을 때 가는 쪽뿐이었습니다. 도구는 실패한 15번만 보고 빌려 간 33번을 모두 놓쳤습니다.
 
-## gdb.Function — Convenience function
+처음에 `Enter`를 만든 이유가 이것입니다. 입구에서 센 48번과 기록한 15번이 다르므로 이 결과를 믿으면 안 된다는 것을 바로 알 수 있습니다. **기록하는 도구는 자기가 놓친 호출도 알 수 있어야 합니다.** `info breakpoints`의 횟수로는 확인할 수 없습니다. `stop()`이 `False`를 돌려준 breakpoint에는 `already hit` 줄이 나오지 않았습니다.
 
-`gdb.Function`을 상속하면 `$이름(...)` 형태로 *표현식 안*에서 부를 수 있는 함수가 생깁니다. `print`, breakpoint 조건, `x` 명령 어디든 들어갑니다.
+해결은 둘 중 하나입니다. `-Og`로 빌드해도 문제가 재현되면 그쪽에서 찾습니다. `-O2`에서만 재현되면 반환 명령에 직접 겁니다. `arm-none-eabi-objdump -d o2.elf`로 `pool_get`을 보면 `bx lr`이 `0x1a`와 `0x22`에 있습니다. 포인터 반환값은 `r0`에 있으므로 변수 `b` 대신 `$r0`을 읽습니다.
 
-아래 `$strlen2`는 C의 `strlen`(바이트 수)과 다르게 UTF-8로 풀어 *문자 수*를 셉니다. 길이를 인자로 받아 읽을 범위를 고정하고, 4096바이트를 넘으면 거부합니다.
+```python title="pool_o2.py"
+"""pool_o2.py: watch both return instructions of an -O2 build of pool.c."""
+class TakeR0(Take):
+    result = "$r0"                            # AAPCS32: a pointer is returned in r0
 
-```python title="ext2.py (발췌)"
-class StrLen(gdb.Function):
-    """$strlen2(arr, n): 앞 n바이트를 UTF-8로 풀어 NUL 앞까지의 문자 수."""
-    def __init__(self):
-        super().__init__("strlen2")
-    def invoke(self, str_arg, byte_length):
-        n = int(byte_length)
-        if not 0 <= n <= 4096:
-            raise gdb.GdbError("length must be 0..4096 bytes")
-        s = str_arg.string(encoding="utf-8", errors="strict", length=n)
-        return len(s.split("\0", 1)[0])
-
-StrLen()
+points[0].delete()
+points[0:1] = [TakeR0("*0x1a"), TakeR0("*0x22")]
 ```
 
-`msg`는 `"héllo, gdb"`입니다. `é`가 UTF-8로 2바이트라서 바이트로는 11, 문자로는 10입니다.
-
-```text
-(gdb) print $strlen2(msg, sizeof(msg))
-$1 = 10
-(gdb) print sizeof(msg)
-$2 = 32
-(gdb) print $strlen2(msg, 5000)
-length must be 0..4096 bytes
-(gdb) tbreak handle_packet if $strlen2(msg, sizeof(msg)) > 5
-Temporary breakpoint 2 at 0xaaaaaaaa0938: file server.c, line 14.
-(gdb) info breakpoints
-Num     Type           Disp Enb Address            What
-1       breakpoint     keep y   0x0000aaaaaaaa098c in process_request at server.c:16
-	breakpoint already hit 1 time
-2       breakpoint     del  y   0x0000aaaaaaaa0938 in handle_packet at server.c:14
-	stop only if $strlen2(msg, sizeof(msg)) > 5
+```bash
+bash sim.sh o2.elf -x pool.py -x pool_o2.py -ex 'break finish' -ex continue -ex pool-held -ex kill
 ```
 
-조건부 breakpoint의 조건 안에 Python 함수를 넣을 수 있다는 점이 핵심입니다. C 표현식으로 쓰기 어려운 판정을 Python으로 짜서 조건으로 씁니다.
+이번에는 `-Og` 때와 같은 네 줄과 `4 held, 48 of 48 calls recorded`가 나옵니다. 주소 두 개는 이 빌드의 것이므로, 다시 빌드하면 디스어셈블리부터 다시 봅니다. `pool_get()`이 부른 자리에 펼쳐진(inline) 빌드에서는 이 방법도 쓸 수 없습니다. 그때는 그 함수에 `noinline`을 붙여 빌드합니다.
 
-## 이벤트 훅
+`pool.py`의 `pool.c:15`도 소스를 고치면 어긋날 수 있습니다. 이때는 횟수로 걸러지지 않습니다. 줄을 12로 바꿔 돌리니 `b`가 아직 0일 때 읽어, 48번을 모두 기록하고도 남은 것이 없다고 답했습니다. 소스를 고친 뒤에는 15행이 여전히 `return b;`인지 보고, **새는 프로그램에서 네 개를 찾아내는지 먼저 확인합니다.**
 
-`gdb.events.*`는 GDB 안에서 일이 생길 때 호출될 콜백을 붙이는 게시판입니다. GDB 16.3에 있는 registry 목록입니다.
+## 4. 멈출 때를 정한다
 
-```text
-['before_prompt', 'breakpoint_created', 'breakpoint_deleted', 'breakpoint_modified', 'clear_objfiles', 'connection_removed', 'cont', 'executable_changed', 'exited', 'free_objfile', 'free_progspace', 'gdb_exiting', 'inferior_call', 'inferior_deleted', 'memory_changed', 'new_inferior', 'new_objfile', 'new_progspace', 'new_thread', 'register_changed', 'stop', 'thread_exited', 'tui_enabled']
-```
+목록은 끝난 뒤에 보는 것이고, 새기 시작한 순간에 멈추고 싶을 때도 있습니다. 기준이 되는 개수는 상황마다 다르므로 `set`으로 바꿀 수 있는 설정으로 만듭니다. 조건에 쓸 함수도 함께 만듭니다.
 
-아래 `SessionHooks`는 `stop`과 `exited`에 연결하고, 같은 파일을 다시 source하면 이전 연결을 끊습니다. 스크립트를 고쳐 가며 여러 번 source해도 콜백이 쌓이지 않습니다.
-
-```python title="hooks.py"
+```python title="pool_more.py"
+"""pool_more.py: options and conditions on top of pool.py (source pool.py first)."""
 import gdb
 
-class SessionHooks:
+class PoolLimit(gdb.Parameter):
+    """Stop when a buffer is taken while at least this many are held (0: never stop)."""
+    set_doc = "Set how many held buffers make GDB stop."
+    show_doc = "Show how many held buffers make GDB stop."
+
     def __init__(self):
-        self.count = 0
-        self.connections = []
-        for registry, callback in ((gdb.events.stop, self.on_stop),
-                                   (gdb.events.exited, self.on_exited)):
-            registry.connect(callback)
-            self.connections.append((registry, callback))
+        super().__init__("pool-limit", gdb.COMMAND_BREAKPOINTS, gdb.PARAM_ZUINTEGER)
+        self.value = 0
 
-    def on_stop(self, event):
-        self.count += 1
-        if isinstance(event, gdb.SignalEvent):
-            reason = f"signal {event.stop_signal}"
-        elif isinstance(event, gdb.BreakpointEvent):
-            reason = "breakpoints " + ",".join(str(bp.number) for bp in event.breakpoints)
-        else:
-            reason = "stop"
-        gdb.write(f"stop {self.count}: {reason}\n")
+    def get_show_string(self, text):
+        return f"GDB stops at {text} held buffers (0: never)."
 
-    def on_exited(self, event):
-        code = getattr(event, "exit_code", None)
-        gdb.write(f"inferior {event.inferior.num} exited: {code}\n")
+class TakeOrStop(Take):
+    def stop(self):
+        before = len(held)
+        super().stop()
+        limit = gdb.parameter("pool-limit")
+        return limit > 0 and before >= limit
 
-    def close(self):
-        for registry, callback in self.connections:
-            registry.disconnect(callback)
-        self.connections.clear()
+class Held(gdb.Function):
+    """$held(PTR): 1 if PTR is a buffer that is still taken, otherwise 0."""
+    def __init__(self):
+        super().__init__("held")
 
-old_hooks = globals().get("article_session_hooks")
-if old_hooks is not None:
-    old_hooks.close()
-article_session_hooks = SessionHooks()
+    def invoke(self, ptr):
+        return int(int(ptr) in held)
+
+points[0].delete()                            # TakeOrStop replaces Take
+points[0] = TakeOrStop("pool.c:15")
+PoolLimit()
+Held()
 ```
 
-`hooks.py`를 두 번 source하고 `handle_packet`에 breakpoint를 걸어 실행했습니다. 정지마다 줄이 하나씩만 찍히므로 첫 번째 연결이 제대로 끊긴 것입니다.
+`gdb.Parameter`는 `set pool-limit 1`과 `show pool-limit`를 만듭니다. 종류를 고를 때 0의 뜻을 확인합니다. `PARAM_UINTEGER`에서는 0이 예약된 값이라 쓰지 않고, `PARAM_ZUINTEGER`에서는 0도 보통 값입니다. 여기서는 0을 "멈추지 않음"으로 쓰므로 뒤의 것을 골랐습니다.
+
+```bash
+bash sim.sh pool.elf -x pool.py -x pool_more.py -ex 'set pool-limit 1' -ex continue -ex bt -ex pool-held -ex kill
+```
 
 ```text
-(gdb) source /root/ext/ch02/hooks.py
-(gdb) source /root/ext/ch02/hooks.py
-(gdb) break handle_packet
-(gdb) run
-Breakpoint 1, handle_packet (id=1) at server.c:14
-stop 1: breakpoints 1
-(gdb) continue
-Breakpoint 1, handle_packet (id=2) at server.c:14
-stop 2: breakpoints 1
-(gdb) delete
-(gdb) continue
-total=60 lib=3
-[Inferior 1 (process 3255) exited normally]
-inferior 1 exited: 0
+Breakpoint 4, pool_get () at pool.c:15
+15	    return b;
+#0  pool_get () at pool.c:15
+#1  0x00000058 in handle_frame (n=n@entry=8) at pool.c:24
+#2  0x000000de in main () at pool.c:50
+0x20000000  #8 handle_frame(n=7) pool.c:24
+0x20000020  #9 handle_frame(n=8) pool.c:24
+2 held, 9 of 9 calls recorded
 ```
 
-`exit_code`가 늘 있는 것은 아닙니다. 널 포인터를 따라가다 죽는 `buggy.c`에서 SIGSEGV로 멈춘 뒤 `quit`으로 프로세스를 죽이자 `exit_code` 속성이 없어 `None`이 찍혔습니다. `getattr(..., None)`을 쓴 이유입니다.
+이 프로그램은 버퍼를 한 번에 하나만 쓰므로 1로 정했습니다. 멈춘 곳은 8번 프레임이지만 범인은 목록에 먼저 있던 7번입니다. 버퍼를 여러 개 함께 쓰는 프로그램이라면 정상일 때 가장 많이 쓰는 개수를 기준으로 잡습니다. 낮게 잡으면 정상인 곳에서 멈춥니다.
+
+`gdb.Function`은 식 안에서 `$이름(...)`으로 부르는 함수를 만듭니다. `print`에도 쓰지만 breakpoint 조건에 넣을 때 쓸모가 큽니다. 아래 조건은 **이미 돌려준 버퍼를 보내는** 다른 버그를 잡습니다.
 
 ```text
-Program received signal SIGSEGV, Segmentation fault.
-0x0000aaaaaaaa07bc in sum (n=0x10) at buggy.c:3
-stop 1: signal SIGSEGV
-(gdb) quit
-...
-inferior 1 exited: None
+(gdb) break send if !$held(b)
 ```
 
-### 활용 — 특정 라이브러리 로드 시 자동 셋업
+`pool_put(b)`과 `send(b)`의 순서를 바꾼 프로그램에서 돌리자 첫 프레임에서 바로 멈췄습니다.
 
-`new_objfile`은 실행 파일이나 공유 라이브러리가 로드될 때마다 불립니다. 특정 라이브러리가 올라올 때만 그 라이브러리용 도우미 스크립트를 source합니다.
+```text
+Breakpoint 5, send (b=b@entry=0x20000000 <bufs>) at pool.c:20
+20	__attribute__((noinline)) void send(const struct buf *b) { sent += b->len; }
+```
 
-```python title="objhook.py"
+조건을 거는 자리는 `Give`와 겹치지 않게 합니다. `break pool_put if $held(b)`는 한 번도 멈추지 않았습니다. 같은 주소의 `Give`가 먼저 불려 목록에서 뺀 뒤에 조건을 계산했기 때문입니다.
+
+### `stop()`에서 하지 않는 것
+
+[GDB 매뉴얼](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Breakpoints-In-Python.html)은 `stop()` 안에서 프로그램을 진행시키거나, 선택한 프레임을 바꾸거나, breakpoint를 만들고 지우지 말라고 합니다. `Take`가 `older()`로 프레임을 **읽기만** 하고 `up`을 실행하지 않는 이유입니다.
+
+`False`를 돌려줘도 그때마다 프로그램은 멈췄다가 다시 달립니다. 실제 보드에서는 프로브를 거치므로 시간이 더 걸리고, 통신 시간 제한이 있는 코드는 그 때문에 다르게 움직일 수 있습니다. 플래시에서 도는 코드에는 하드웨어 breakpoint가 필요한데 그 수도 정해져 있습니다. 이 도구는 `-Og`에서 세 개, 반환 명령이 둘인 `-O2`에서는 네 개를 쓰고, 직접 거는 breakpoint가 여기에 더해집니다.
+
+## 5. 고친 뒤 자동으로 확인한다
+
+버그를 고칩니다. 체크섬이 틀리면 보내지 않되, 버퍼는 언제나 돌려줍니다.
+
+```bash
+mkdir -p fixed
+awk '/bad checksum/ { print "    if (n % 7 != 0) send(b);               /* bad checksum: do not send */"; getline; next } { print }' pool.c > fixed/pool.c
+diff pool.c fixed/pool.c
+arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -g -Og -Wall -Wextra -ffreestanding -nostdlib -T pool.ld fixed/pool.c -o fixed.elf
+```
+
+```text
+27,28c27
+<     if (n % 7 == 0) return;                /* bad checksum: ignore the frame */
+<     send(b);
+---
+>     if (n % 7 != 0) send(b);               /* bad checksum: do not send */
+```
+
+같은 확인을 사람이 읽지 않아도 되게 종료 코드로 바꿉니다. 프로그램이 끝난 것은 `exited` 이벤트로 압니다. 이벤트는 GDB에서 일이 생길 때 부를 함수를 등록해 두는 곳입니다.
+
+```python title="check_pool.py"
+"""check_pool.py: run to the end and fail if a buffer is still taken."""
 import gdb
 
-def on_new_obj(event):
-    name = event.new_objfile.filename
-    if name is not None and name.endswith("/libmylib.so"):
-        gdb.execute("source /root/ext/ch02/mylib-helpers.py")
-        gdb.write(f"loaded mylib helpers for {name}\n")
+ended = []
+gdb.events.exited.connect(lambda event: ended.append(getattr(event, "exit_code", None)))
+gdb.execute("continue")
 
-gdb.events.new_objfile.connect(on_new_obj)
+if ended != [0]:
+    raise gdb.GdbError(f"CHECK FAILED: no normal end, exit codes {ended}")
+if entered == 0 or returned != entered:
+    raise gdb.GdbError(f"CHECK FAILED: recorded {returned} of {entered} calls")
+if held:
+    gdb.execute("pool-held")
+    raise gdb.GdbError("CHECK FAILED: buffers were not returned")
+print(f"CHECK PASSED: {returned} calls, nothing held")
 ```
+
+```bash
+bash sim.sh pool.elf -x pool.py -x check_pool.py; echo "exit code $?"
+bash sim.sh fixed.elf -x pool.py -x check_pool.py; echo "exit code $?"
+bash sim.sh o2.elf -x pool.py -x check_pool.py; echo "exit code $?"
+```
+
+세 실행의 마지막 두 줄만 옮겼습니다.
 
 ```text
-(gdb) source /root/ext/ch02/objhook.py
-(gdb) run
-Starting program: /root/ext/ch02/server
-mylib-helpers.py: registering...
-loaded mylib helpers for /root/ext/ch02/libmylib.so
-[Thread debugging using libthread_db enabled]
-...
-total=60 lib=3
+CHECK FAILED: buffers were not returned
+exit code 1
+CHECK PASSED: 48 calls, nothing held
+exit code 0
+CHECK FAILED: recorded 15 of 48 calls
+exit code 1
 ```
 
-`mylib-helpers.py`는 한 줄을 찍기만 하는 자리표시 스크립트입니다. 같은 일을 GDB의 auto-load(`libmylib.so-gdb.py`)로도 할 수 있으며, 그 방식은 [Ch 3](/blog/tools/debugging/gdb-extension/chapter03-pretty-printers)에서 다룹니다.
+버그가 있는 것은 실패, 고친 것은 통과입니다. 셋째는 도구가 호출을 놓친 `-O2` 빌드입니다. 횟수를 비교하지 않았다면 버그가 있는데도 통과했을 것입니다.
 
-### 활용 — 매 정지마다 표현식 추적 (display의 자동화)
+`-batch`로 돌린 GDB는 프로그램이 죽어도 그것만으로는 실패로 끝나지 않습니다. 그래서 스크립트가 직접 판정하고 `gdb.GdbError`를 던집니다. `exit_code`는 속성이 아예 없을 때도 있어 `getattr()`로 읽었습니다. 프로세스를 GDB가 강제로 끝낸 경우가 그렇습니다. 검사 스크립트 뒤에 다른 명령을 붙이면 종료 코드가 그 명령의 결과로 바뀌므로 맨 뒤에 둡니다. 판정 스크립트를 더 단단하게 만드는 법은 [GDB and LLDB Ch 9](/blog/tools/debugging/gdb-lldb/chapter09-python-scripting)에 있습니다.
 
-`display`처럼 정지할 때마다 표현식 몇 개를 찍되, 실패한 표현식은 `<error>`로 표시하고 계속 갑니다. 필요 없어지면 `close()`로 연결을 끊습니다.
+## 이벤트를 쓸 때 주의할 것
 
-```python title="bps.py (발췌)"
-class Tracer:
-    def __init__(self, exprs):
-        self.exprs = exprs
-        gdb.events.stop.connect(self.on_stop)
-    def on_stop(self, _evt):
-        for e in self.exprs:
-            try:
-                v = gdb.parse_and_eval(e)
-                gdb.write(f"  {e} = {v}\n")
-            except gdb.error:
-                gdb.write(f"  {e} = <error>\n")
-    def close(self):
-        gdb.events.stop.disconnect(self.on_stop)
+### 두 번 읽으면 두 번 연결된다
+
+스크립트를 고치며 `source`를 되풀이하면 breakpoint와 연결이 쌓입니다. `pool.py`는 첫머리에서 예전 breakpoint를 지웁니다. 이벤트는 예전 함수를 들고 있다가 끊습니다. 멈출 때마다 목록을 찍는 다음 스크립트가 그 예입니다.
+
+```python title="pool_watch.py"
+"""pool_watch.py: print the list at every stop."""
+import gdb
+
+def show(event):
+    gdb.execute("pool-held")
+
+if "shown" in globals():                      # sourced again: drop the old connection
+    gdb.events.stop.disconnect(shown)
+gdb.events.stop.connect(show)
+shown = show
 ```
+
+`-x`를 두 번 주어 다시 읽힌 상황을 만들고 `report_status`에서 멈춥니다.
+
+```bash
+bash sim.sh pool.elf -x pool.py -x pool_watch.py -x pool_watch.py \
+  -ex 'break report_status' -ex continue -ex continue -ex kill
+```
+
+목록은 멈출 때마다 한 번만 나왔습니다. 두 번째로 멈춘 자리입니다.
 
 ```text
-(gdb) python tracer = Tracer(['counter', 'state', 'no_such_var'])
-(gdb) break handle_packet
-(gdb) run
-Breakpoint 1, handle_packet (id=1) at server.c:14
-  counter = 1
-  state = 0
-  no_such_var = <error>
-(gdb) continue
-Breakpoint 1, handle_packet (id=2) at server.c:14
-  counter = 2
-  state = 1
-  no_such_var = <error>
-(gdb) python tracer.close()
-(gdb) continue
-Breakpoint 1, handle_packet (id=3) at server.c:14
+Breakpoint 4, report_status (n=n@entry=10) at pool.c:33
+33	{
+0x20000000  #8 handle_frame(n=7) pool.c:24
+1 held, 11 of 11 calls recorded
 ```
 
-`state`가 아직 이전 값인 것은 14행의 `state = id % 3;`이 실행되기 전에 멈췄기 때문입니다. 표현식에 `queue.size()` 같은 함수 호출을 넣으면 정지할 때마다 디버기 안에서 그 함수가 실제로 실행되므로, 관찰용 목록에는 부작용 없는 변수만 넣습니다.
+### 다른 스레드에서는 `gdb.post_event()`만 부른다
 
-### 다른 스레드에서 GDB에 일 맡기기 — post_event
+기록을 서버로 보내려고 Python 스레드를 띄웠다면, 그 스레드에서 `gdb.execute()` 같은 함수를 직접 부르지 않습니다. 매뉴얼이 스레드에서 불러도 안전하다고 적은 것은 `gdb.post_event()`와 `gdb.interrupt()`입니다. 할 일을 함수로 만들어 넘기면 GDB가 자기 스레드에서 부릅니다.
 
-GDB 16.3 매뉴얼 Basic Python 절은 `gdb.post_event()`가 대부분의 GDB Python API와 달리 thread-safe하다고 적습니다. 다른 스레드는 GDB API를 직접 부르지 말고, 할 일을 callable로 만들어 이 큐에 넣습니다. 매뉴얼은 넣은 순서대로 실행되지만 *언제* 실행될지는 알 수 없다고도 적습니다.
-
-```python title="postevent.py"
+```python title="post.py"
 import gdb, threading
 
-class Writer:
-    def __init__(self, message):
-        self.message = message
-    def __call__(self):
-        gdb.write(f"[main thread? {threading.current_thread() is threading.main_thread()}] {self.message}\n")
-
 def worker():
-    gdb.post_event(Writer("posted from worker"))
+    gdb.post_event(lambda: gdb.write(f"in {threading.current_thread().name}\n"))
 
-t = threading.Thread(target=worker)
-t.start()
-t.join()
+thread = threading.Thread(target=worker)
+thread.start()
+thread.join()
 gdb.write("worker joined\n")
 ```
 
 ```text
-(gdb) source /root/ext/ch02/postevent.py
+(gdb) source post.py
 worker joined
-(gdb) [main thread? True] posted from worker
+(gdb) in MainThread
 ```
 
-worker 스레드는 이미 끝났는데 callback은 `source`가 끝나고 GDB가 이벤트 루프로 돌아간 뒤에야 메인 스레드에서 실행됐습니다. 식당 주방의 주문표 꽂이와 같습니다. 홀 직원(worker)은 주문표를 꽂고 돌아가고, 요리사(GDB 메인 스레드)는 손이 빌 때 꽂힌 순서대로 처리합니다.
+넘긴 함수는 `source`가 끝난 뒤에 불렸습니다. `-batch`에서는 부를 틈이 없어 `in MainThread` 줄이 나오지 않았습니다. 화면이 편집기에 붙어 있을 때 이 함수를 쓰는 예는 [Ch 6](/blog/tools/debugging/gdb-extension/chapter06-frontends)에 있습니다.
 
-## gdb.Breakpoint — Python 서브클래스
+## 반환값 하나만 보고 싶을 때
 
-`gdb.Breakpoint`를 상속해 `stop()`을 정의하면 breakpoint에 걸릴 때마다 Python이 실행됩니다. 매뉴얼 Breakpoints In Python 절에 따르면 `True`를 돌려주면 멈추고, 그 밖의 값이면 계속 갑니다.
+호출 하나의 반환값만 궁금하다면 `finish` 명령으로 충분합니다. 그 일을 스크립트에 넣을 때는 `gdb.FinishBreakpoint`를 씁니다. 지정한 프레임이 돌아가는 자리에 한 번만 거는 breakpoint입니다.
 
-첫 인자는 ABI가 정한 레지스터로 들어오므로, AArch64에서는 `$x0`을 읽습니다. AAPCS64 General-purpose Registers 절은 r0-r7(64비트로 쓰면 x0-x7)을 인자 전달과 반환값에 쓴다고 정합니다.
+```python title="ret.py"
+import gdb
 
-```python title="bps.py (발췌)"
-class LogAllocs(gdb.Breakpoint):
+class ReturnWatch(gdb.FinishBreakpoint):
     def __init__(self):
-        super().__init__("malloc")
+        super().__init__(gdb.newest_frame(), internal=True)
+
     def stop(self):
-        size = int(gdb.parse_and_eval("$x0"))   # AAPCS64 첫 정수/포인터 인자
-        gdb.write(f"malloc({size})\n")
-        return False
+        gdb.write(f"returned {self.return_value}\n")
+        return True
+
+    def out_of_scope(self):
+        gdb.write("left without a normal return\n")
 ```
 
-`main`에 멈춘 뒤 설치하고 `next`로 두 줄을 넘겼습니다.
+```bash
+bash sim.sh pool.elf -x ret.py -ex 'tbreak pool_get' -ex continue -ex 'python ReturnWatch()' -ex continue -ex kill
+```
 
 ```text
-(gdb) python LogAllocs()
-Breakpoint 2 at 0xfffff7e67804: malloc. (46 locations)
-(gdb) next
-malloc(64)
-22	    char *big = malloc(2 * 1024 * 1024);
-(gdb) next
-malloc(2097152)
-23	    int total = 0;
+Temporary breakpoint 1, pool_get () at pool.c:12
+12	    for (int i = 0; i < 4 && b == NULL; i++)
+returned 0x20000000 <bufs>
+
+Breakpoint -1, handle_frame (n=n@entry=1) at pool.c:25
+25	    if (b == NULL) { dropped++; return; }
 ```
 
-`commands` + `silent` + `printf`로도 같은 로그를 낼 수 있지만, Python이면 조건과 가공을 자유롭게 짤 수 있습니다.
+번호가 `-1`인 것은 `internal=True`로 만들었기 때문입니다. 이런 breakpoint는 `info breakpoints`에 나오지 않고 `maint info breakpoints`에만 나옵니다. `longjmp`나 C++ 예외로 함수를 벗어나면 `stop()` 대신 `out_of_scope()`가 불립니다.
 
-### 조건부 자동 액션 — 그리고 46곳의 함정
+`Take`에 이것을 쓰지 않은 이유는 앞의 규칙 때문입니다. 호출마다 반환값을 보려면 입구의 `stop()` 안에서 새 breakpoint를 만들어야 합니다. 인라인된 프레임에는 만들 수도 없습니다.
 
-1 MiB보다 큰 할당일 때만 멈추고 콜스택을 찍는 판입니다.
+## 이름 하나가 여러 곳에 걸릴 때
 
-```python
-class BigMalloc(gdb.Breakpoint):
-    def __init__(self):
-        super().__init__("malloc")
-    def stop(self):
-        size = int(gdb.parse_and_eval("$x0"))
-        if size > 1024 * 1024:
-            gdb.write(f"big malloc: {size} bytes\n")
-            gdb.execute("bt 2")
-            return True
-        return False
-```
-
-이번에는 프로그램을 처음부터 다시 `run`했더니 엉뚱한 곳에서 멈췄습니다.
+PC 프로그램에서 `malloc`에 같은 도구를 쓰려 하면 다른 문제를 만납니다. Debian 13 arm64의 GDB 16.3에서 크기가 1 MB를 넘는 `malloc`에만 멈추는 breakpoint를 걸고 처음부터 실행했습니다. 크기는 첫 인자가 들어 있는 레지스터 `$x0`에서 읽었습니다.
 
 ```text
 (gdb) python BigMalloc()
@@ -531,236 +519,65 @@ Breakpoint 3 at 0xfffff7e67804: malloc. (46 locations)
 big malloc: 281474842453488 bytes
 #0  malloc (size=40) at ../include/rtld-malloc.h:56
 #1  _dl_init_paths (llp=<optimized out>, ...) at ./elf/dl-load.c:700
-
-Breakpoint 3.17, malloc (size=40) at ../include/rtld-malloc.h:56
 ```
 
-`(46 locations)`가 단서입니다. `malloc`이라는 이름은 libc의 진입점뿐 아니라 동적 로더(ld.so) 안의 인라인 `malloc` 래퍼에도 붙어 있어서, 46곳 모두에 breakpoint가 걸렸습니다. glibc 2.41 `include/rtld-malloc.h` 53~57행이 그 래퍼로, `__extern_inline`으로 정의돼 ld.so의 `__rtld_malloc` 함수 포인터를 부릅니다. 처음부터 실행하면 ld.so가 `main` 전에 그 래퍼를 지나가고, 인라인된 자리에서는 `$x0`이 인자 값이 아닙니다. `main` 뒤에 설치한 `LogAllocs`가 멀쩡했던 것은 ld.so의 초기화가 이미 끝난 뒤였기 때문입니다.
+40바이트 할당이 281조 바이트로 읽혔습니다. 단서는 `(46 locations)`입니다. 프로그램을 띄우는 동적 로더에도 `malloc`이라는 이름의 작은 함수가 있고, 부르는 자리마다 펼쳐져 있었습니다. 펼쳐진 자리는 함수를 호출하는 순간이 아니라 다른 함수의 한가운데입니다. 첫 인자를 `x0`에 넣는다는 약속은 호출할 때만 지키므로, 여기서 `$x0`은 상관없는 값입니다.
 
-libc의 진입 함수 `__libc_malloc`에만 걸면 위치가 하나로 줄고 값도 맞습니다. 실행 전에는 libc가 아직 로드되지 않아 pending으로 걸렸다가, 로드되면서 확정됩니다.
+libc의 함수 이름인 `__libc_malloc`에 거니 위치가 하나로 줄고 크기도 맞았습니다. 이 이름은 Debian 13의 glibc 2.41에서 확인한 것입니다. 레지스터로 인자를 읽는 breakpoint를 만들면 **위치가 몇 곳인지부터 봅니다.** 다만 메모리 누수를 찾는 것이 목적이라면 직접 만들지 말고 [Valgrind Memcheck](/blog/tools/debugging/valgrind/chapter02-memcheck)나 [ASan](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)을 씁니다. 이 글의 도구는 그런 도구를 돌릴 수 없는 보드나, 직접 만든 풀처럼 도구가 모르는 자원에 어울립니다.
+
+## 매번 읽지 않아도 되게 한다
+
+자주 쓰는 도구는 GDB가 시작할 때 읽는 파일에 적습니다. Linux에서는 `~/.config/gdb/gdbinit`이나 `~/.gdbinit`이고, 먼저 찾은 하나만 읽습니다.
 
 ```text
-(gdb) python BigLibcMalloc()
-Function "__libc_malloc" not defined.
-Breakpoint 1 (__libc_malloc) pending.
-(gdb) run
-big malloc: 2097152 bytes
-#0  __GI___libc_malloc (bytes=2097152) at ./malloc/malloc.c:3392
-#1  0x0000aaaaaaaa09d4 in main () at server.c:22
-
-Breakpoint 1, __GI___libc_malloc (bytes=2097152) at ./malloc/malloc.c:3392
-(gdb) info breakpoints
-1       breakpoint     keep y   0x0000fffff7e67804 in __GI___libc_malloc at ./malloc/malloc.c:3392
+source /home/me/gdb-helpers/pool.py
 ```
 
-`BigLibcMalloc`은 `BigMalloc`에서 spec만 `"__libc_malloc"`으로 바꾼 클래스입니다. 이 이름은 Debian 13 glibc 2.41에서 확인한 것이므로, 다른 환경에서는 `info breakpoints`의 위치 수와 `bt`로 먼저 확인합니다.
-
-### Watchpoint 서브클래스
-
-두 번째 인자로 `gdb.BP_WATCHPOINT`를 주면 `watch` 명령과 같은 watchpoint가 됩니다. `stop()`에서 값을 찍고 `False`를 돌려주면 쓰기 로그만 남깁니다.
-
-```python
-class TrackWrites(gdb.Breakpoint):
-    def __init__(self, expr):
-        self.expr = expr
-        super().__init__(expr, gdb.BP_WATCHPOINT, gdb.WP_WRITE)
-    def stop(self):
-        val = gdb.parse_and_eval(self.expr)
-        gdb.write(f"{self.expr} = {val}\n")
-        return False
-```
+그러나 `pool.py`는 `pool.c`가 있는 프로그램에서만 뜻이 있습니다. 이런 도구는 프로젝트 디렉터리의 `.gdbinit`에 두는 편이 맞는데, 이 파일은 허락해야 읽힙니다. Debian 13의 GDB 16.3에서는 이렇게 거절했습니다.
 
 ```text
-(gdb) python TrackWrites("g_counter")
-Hardware watchpoint 2: g_counter
-(gdb) continue
-Continuing.
-g_counter = 1
-g_counter = 3
-g_counter = 6
-total=60 lib=3
-[Inferior 1 (process 3127) exited normally]
-```
-
-`send_response(1..3)`이 `g_counter`에 1, 2, 3을 더한 누적값이 그대로 찍혔습니다.
-
-### Internal vs User
-
-매뉴얼에 따르면 `internal=True`로 만든 breakpoint는 만들 때 보고되지 않고 `info breakpoints`에도 나오지 않지만, `maint info breakpoints`에는 음수 번호로 나옵니다. 바로 아래 `ReturnWatch`가 internal이라 그 모습을 볼 수 있습니다.
-
-```python
-super().__init__("malloc", internal=True)
-```
-
-## .gdbinit으로 자동 로드
-
-자주 쓰는 도구는 사용자 init 파일에 등록합니다. GDB 16.3 매뉴얼 Initialization Files 절에 따르면 Linux에서는 `$XDG_CONFIG_HOME/gdb/gdbinit`, `~/.config/gdb/gdbinit`, `~/.gdbinit` 순서로 찾아 처음 발견한 파일 하나만 읽습니다. 아래 경고 문구도 `~/.config/gdb/gdbinit`을 가리킵니다.
-
-```text
-# ~/.config/gdb/gdbinit
-set history save on
-set print pretty on
-
-python
-import sys
-sys.path.insert(0, '/home/me/gdb-helpers')
-import myhelpers
-myhelpers.register_all()
-end
-```
-
-프로젝트 디렉터리의 `.gdbinit`은 다릅니다. 매뉴얼 Init File in the Current Directory 절은 현재 디렉터리의 `.gdbinit`을 읽으려면 `auto-load safe-path`가 그 파일을 허용해야 한다고 적습니다. `echo` 한 줄짜리 `.gdbinit`을 둔 디렉터리에서 GDB를 띄워 확인했습니다.
-
-```text
-$ gdb -q -batch -ex "info auto-load local-gdbinit"
 warning: File "/root/ext/ch02/proj/.gdbinit" auto-loading has been declined by your `auto-load safe-path' set to "$debugdir:$datadir/auto-load".
 To enable execution of this file add
 	add-auto-load-safe-path /root/ext/ch02/proj/.gdbinit
 line to your configuration file "/root/.config/gdb/gdbinit".
-...
-Local .gdbinit file "/root/ext/ch02/proj/.gdbinit" has not been loaded.
-
-$ gdb -q -batch -iex "add-auto-load-safe-path /root/ext/ch02/proj/.gdbinit" -ex "info auto-load local-gdbinit"
-project .gdbinit loaded
-Local .gdbinit file "/root/ext/ch02/proj/.gdbinit" has been loaded.
 ```
 
-허용은 *이미 신뢰받는 곳*(사용자 init 파일이나 명령줄의 `-iex`)에서 해야 합니다. 프로젝트 `.gdbinit` 자신은 아직 읽히지 않았으므로 스스로를 허용할 수 없습니다. 경고 문구가 함께 안내하는 `set auto-load safe-path /`는 모든 경로를 허용하므로, 받은 저장소의 스크립트가 GDB를 띄우기만 해도 실행됩니다. 위처럼 파일 하나만 지정하는 편이 안전합니다.
+안내대로 자기 설정 파일에 그 파일 하나를 적습니다. 프로젝트의 `.gdbinit`이 스스로를 허락할 수는 없습니다.
 
-## 자주 쓰는 패턴
+> ⚠️ `set auto-load safe-path /`는 쓰지 않습니다. 모든 경로를 허락하므로, 남에게 받은 저장소에서 GDB를 띄우기만 해도 그 안의 스크립트가 실행됩니다. 처음 쓰는 GDB라면 `show auto-load safe-path`도 확인합니다. 이 글에서 쓴 macOS용 GDB 18.1은 목록이 `:${prefix}/share/auto-load`였고, 허락하지 않은 디렉터리의 `.gdbinit`도 경고 없이 실행했습니다.
 
-### 1. 반환값 관찰 — FinishBreakpoint
+## 무엇으로 만들지 고르기
 
-함수의 반환값은 함수가 *끝날 때* 생깁니다. 매뉴얼 Finish Breakpoints in Python 절의 `gdb.FinishBreakpoint`는 지정한 프레임의 반환 주소에 임시 breakpoint를 걸고, 정상 반환이면 `return_value`에 값을 담습니다. `longjmp`나 C++ 예외로 프레임을 벗어나면 `out_of_scope()`가 불립니다.
+필요한 동작을 왼쪽에서 찾습니다. 여러 줄이 해당하면 이 글처럼 한 파일에 모읍니다.
 
-```python title="bps.py (발췌)"
-class ReturnWatch(gdb.FinishBreakpoint):
-    def __init__(self):
-        super().__init__(gdb.newest_frame(), internal=True)
-    def stop(self):
-        value = self.return_value
-        gdb.write("return unavailable\n" if value is None else f"return: {value}\n")
-        return True
-    def out_of_scope(self):
-        gdb.write("frame left without a captured normal return\n")
-```
+| 하고 싶은 일 | 만드는 것 | 이 글의 예 |
+|------|------|------|
+| 같은 명령 몇 줄을 되풀이 | Python 없이 `define`이나 `commands` | — |
+| 지나갈 때마다 기록하거나 판단 | `gdb.Breakpoint`의 `stop()` | `Take`, `Give` |
+| 쳐서 물어보기 | `gdb.Command` | `pool-held` |
+| 동작을 `set`으로 바꾸기 | `gdb.Parameter` | `pool-limit` |
+| 조건이나 식 안에서 쓰기 | `gdb.Function` | `$held(b)` |
+| 멈춤, 종료, 라이브러리 로드에 반응 | `gdb.events`의 `stop`, `exited`, `new_objfile` | `check_pool.py`, `pool_watch.py` |
+| 호출 하나의 반환값 | `gdb.FinishBreakpoint` | `ReturnWatch` |
 
-`send_response`에 멈춘 상태에서 설치했습니다.
-
-```text
-Breakpoint 1, send_response (id=1) at server.c:13
-(gdb) python ReturnWatch()
-(gdb) info breakpoints
-Num     Type           Disp Enb Address            What
-1       breakpoint     keep y   0x0000aaaaaaaa08f0 in send_response at server.c:13
-	breakpoint already hit 1 time
-(gdb) maint info breakpoints
-...
--5      breakpoint     del  y   0x0000aaaaaaaa0978 in handle_packet at server.c:14 inf 1
-	stop only in thread 1
--5.1                        y   0x0000aaaaaaaa0978 in handle_packet at server.c:14 inf 1
-	stop only in stack frame at 0x0000fffffffffa50
-(gdb) continue
-Continuing.
-return: 10
-
-Breakpoint -5, handle_packet (id=1) at server.c:14
-```
-
-`info breakpoints`에는 없고 `maint info breakpoints`에만 `-5`번으로 있습니다. 호출자 `handle_packet` 안의 반환 지점에 걸렸고, "그 스레드에서만", "그 스택 프레임에서만" 멈추는 조건이 붙어 있습니다. 재귀 호출이 있어도 지정한 프레임의 반환만 잡는 이유입니다.
-
-이 클래스는 `stop()` 바깥, 즉 사용자가 멈춘 상태에서 만들었습니다. 매뉴얼은 `Breakpoint.stop()` 안에서 디버기 실행 상태를 바꾸거나(step, next 등), 현재 프레임을 바꾸거나, breakpoint를 추가·삭제하지 말라고 적습니다. 그래서 `malloc` 진입 breakpoint의 `stop()` 안에서 `FinishBreakpoint`를 만들어 반환값을 모으는 방식은 쓰지 않았습니다. 할당 추적 자체가 목적이라면 [Valgrind Memcheck](/blog/tools/debugging/valgrind/chapter02-memcheck)나 [ASan/LSan](/blog/tools/debugging/sanitizers/chapter02-asan-ubsan)이 맞는 도구입니다.
-
-### 2. 함수 호출 통계
-
-`stop()`에서 숫자만 세고 `False`를 돌려주면 프로그램을 멈추지 않고 호출 횟수를 셉니다. `exited` 이벤트에서 결과를 찍습니다.
-
-```python title="bps.py (발췌)"
-class CountCalls(gdb.Breakpoint):
-    def __init__(self, fn):
-        super().__init__(fn, internal=True)
-        self.count = 0
-        self.name = fn
-    def stop(self):
-        self.count += 1
-        return False
-
-def install_counters():
-    global watchers
-    watchers = [CountCalls(fn) for fn in ['process_request', 'handle_packet', 'send_response']]
-    def report(_evt=None):
-        for w in watchers:
-            gdb.write(f"{w.name}: {w.count} calls\n")
-    gdb.events.exited.connect(report)
-```
-
-```text
-(gdb) python install_counters()
-(gdb) info breakpoints
-No breakpoints, watchpoints, tracepoints, or catchpoints.
-(gdb) run
-total=60 lib=3
-[Inferior 1 (process 3191) exited normally]
-process_request: 3 calls
-handle_packet: 3 calls
-send_response: 3 calls
-```
-
-breakpoint는 함수의 *심볼 위치*에 걸리므로 셀 수 있는 것도 그 위치를 지난 횟수입니다. `-O2`에서 함수가 인라인되면 GDB는 인라인된 자리마다 위치를 따로 겁니다. 같은 VM에서 `-O2`로 빌드한 작은 프로그램은 위치 3곳에서 3회를 셌습니다. 다만 호출 루프째 펼쳐진 변형에서는 위치 1곳, 1회만 세어졌으므로, 최적화 빌드에서는 `maint info breakpoints`로 위치를 먼저 확인합니다. 이 프로그램은 `-O0`이라 세 번이 정확합니다.
-
-## 헤드리스 모드 — batch
-
-`-batch`는 명령을 다 실행하면 끝나는 모드입니다. 매뉴얼 Mode Options 절에 따르면 페이지 나눔을 끄고 `set confirm off`처럼 동작하며, 명령 *파일*(`-x`)에서 오류가 나면 0이 아닌 종료 코드를 냅니다. CI에서 크래시 정보를 모을 때 씁니다.
-
-```bash
-gdb -batch -ex 'source script.py' -ex 'run' -ex 'quit' --args ./prog
-```
-
-널 포인터를 따라가는 `buggy.c`에 크래시 수집 명령을 붙여 돌렸습니다.
-
-```text
-$ gdb -batch -ex run -ex bt -ex "info threads" -ex "thread apply all bt" --args ./buggy
-
-Program received signal SIGSEGV, Segmentation fault.
-0x0000aaaaaaaa07bc in sum (n=0x10) at buggy.c:3
-3	int sum(struct node *n) { int s = 0; while (n) { s += n->value; n = n->next; } return s; }
-#0  0x0000aaaaaaaa07bc in sum (n=0x10) at buggy.c:3
-#1  0x0000aaaaaaaa0830 in main () at buggy.c:6
-  Id   Target Id                                Frame
-* 1    Thread 0xfffff7ff0020 (LWP 3341) "buggy" 0x0000aaaaaaaa07bc in sum (n=0x10) at buggy.c:3
-
-Thread 1 (Thread 0xfffff7ff0020 (LWP 3341) "buggy"):
-#0  0x0000aaaaaaaa07bc in sum (n=0x10) at buggy.c:3
-#1  0x0000aaaaaaaa0830 in main () at buggy.c:6
-$ echo $?
-0
-```
-
-종료 코드가 0이라는 점에 주의합니다. 디버기가 크래시해도 GDB 명령 자체는 성공했기 때문입니다. CI에서 크래시 여부로 실패를 내려면 정상 종료 때만 값이 생기는 `$_exitcode`(매뉴얼 Convenience Variables 절)나 시그널 정보 `$_siginfo`를 스크립트에서 검사해 직접 판정합니다.
+변수에 쓰는 순간을 기록할 때는 `gdb.Breakpoint`에 `gdb.BP_WATCHPOINT`를 넘깁니다. `stop()`은 그대로 쓸 수 있습니다. 명령이 많아지면 `prefix=True`로 만든 명령 아래에 `"pool held"`처럼 이름을 붙여 묶습니다.
 
 ## 정리
 
-- `gdb.Command` 서브클래스로 새 명령을 만들고, `COMMAND_*`로 `help` 분류를, `COMPLETE_*`로 자동 완성을 정합니다.
-- 직접 만든 `complete()`는 `completer_class`를 주지 않았을 때만 불리고, `word`가 `None`인 호출도 받습니다.
-- `gdb.Parameter`로 `set`/`show` 옵션을 둡니다. 0을 평범한 값으로 쓰려면 `PARAM_ZINTEGER`입니다.
-- `gdb.Function`의 `$name(...)`은 breakpoint 조건 안에서도 동작합니다.
-- `gdb.events.*` 연결은 다시 source할 때 끊어 줘야 쌓이지 않습니다. 다른 스레드에서는 `gdb.post_event()`만 씁니다.
-- `malloc` 같은 이름은 ld.so 안에도 있어 46곳에 걸렸습니다. `(N locations)`를 확인하고 필요하면 `__libc_malloc`처럼 좁힙니다.
-- `internal=True` breakpoint는 `maint info breakpoints`에서만 보이고, `FinishBreakpoint`는 지정한 스레드·프레임의 반환만 잡습니다.
-- `gdb -batch`는 디버기가 크래시해도 0으로 끝납니다.
+- 빌리고 돌려주는 짝은 `stop()`이 `False`를 돌려주는 breakpoint로 기록합니다. 부른 함수의 줄뿐 아니라 인자도 남겨야 어떤 호출이 달랐는지 보입니다.
+- 기록하는 도구에는 입구에서 센 횟수를 함께 둡니다. `-O2`에서 48번 중 15번만 보고도 "남은 것 없음"이라고 답했습니다.
+- 명령, 설정, 조건 함수는 같은 기록을 꺼내 쓰는 방법입니다. 필요한 것만 붙입니다.
+- 자동 검사는 정상 종료, 놓친 호출, 남은 버퍼를 차례로 확인하고 실패하면 `gdb.GdbError`를 던집니다.
+- `source`를 되풀이해도 쌓이지 않게 예전 breakpoint와 이벤트 연결을 지웁니다.
 
 ## 다음 장 예고
 
-[Ch 3](/blog/tools/debugging/gdb-extension/chapter03-pretty-printers) — Pretty-printer 깊이. `to_string`/`children`/`display_hint`, MI 출력, auto-load.
+[Ch 3: Pretty-printer](/blog/tools/debugging/gdb-extension/chapter03-pretty-printers)는 `print`가 구조체를 보여 주는 방식을 바꿉니다. 원형 큐 구조체가 `{capacity = 4, used = 3, …}` 대신 `DebugQueue 3/4 = {30, 40, 10}`처럼 보이게 만듭니다.
 
 ## 관련 항목
 
-- [Ch 1: Python API 입문](/blog/tools/debugging/gdb-extension/chapter01-python-api-basics)
-- [Ch 3: Pretty-printer 깊이](/blog/tools/debugging/gdb-extension/chapter03-pretty-printers)
-- [GDB Python Commands](https://sourceware.org/gdb/current/onlinedocs/gdb.html/CLI-Commands-In-Python.html)
-- [GDB Events](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Events-In-Python.html)
-- [GDB and LLDB Ch 5: Breakpoint·Watchpoint](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints) — CLI `commands`·조건부 breakpoint
-
-## 검증 기준
-
-모든 세션은 Debian 13 arm64 VM의 GDB 16.3(Debian 16.3-1)과 GCC 14.2.0으로 `server.c`·`buggy.c`·`libmylib.so`를 `-g -O0`으로 빌드해 돌렸습니다. API 설명은 GDB 16.3 tarball의 `gdb/doc/python.texi`(Basic Python의 `post_event`, CLI Commands In Python, Parameters In Python, Breakpoints In Python, Finish Breakpoints in Python 절), `gdb/doc/gdb.texinfo`(Mode Options의 `-batch`, Init File in the Current Directory 절), `gdb/python/py-cmd.c`, glibc 2.41 `include/rtld-malloc.h`, AAPCS64(ARM-software/abi-aa) General-purpose Registers 절과 대조했습니다.
+- [Ch 1: Python API 입문](/blog/tools/debugging/gdb-extension/chapter01-python-api-basics) — `gdb.Value`, 프레임, 심볼을 읽는 법
+- [GDB and LLDB Ch 5: Breakpoint·Watchpoint](/blog/tools/debugging/gdb-lldb/chapter05-breakpoints-watchpoints) — Python 없이 쓰는 `commands`와 조건, 한 번 걸릴 때의 비용
+- [GDB and LLDB Ch 12: DWARF](/blog/tools/debugging/gdb-lldb/chapter12-dwarf) — 최적화한 코드에서 변수를 읽지 못하는 이유
+- [GDB 매뉴얼: CLI Commands In Python](https://sourceware.org/gdb/current/onlinedocs/gdb.html/CLI-Commands-In-Python.html) — `COMMAND_*`, `COMPLETE_*` 전체 목록
+- [GDB 매뉴얼: Events In Python](https://sourceware.org/gdb/current/onlinedocs/gdb.html/Events-In-Python.html) — 이벤트 종류와 속성
