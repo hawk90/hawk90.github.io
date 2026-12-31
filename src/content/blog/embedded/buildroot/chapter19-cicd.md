@@ -57,7 +57,7 @@ product/
 
 `ci/build.sh`는 보드를 설정하고, 설정이 제대로 됐는지 검사한 다음, 넘겨받은 타깃을 빌드합니다.
 
-```bash
+```bash title="ci/build.sh"
 #!/usr/bin/env bash
 # usage: ci/build.sh <board> [make targets...]
 set -euo pipefail
@@ -208,7 +208,9 @@ build:
       - output/$BOARD/legal-info/host-licenses/
 ```
 
-`policy: pull`이 읽기만 하는 부분입니다. `when: always`는 작업이 실패해도 캐시를 저장하게 합니다. 기본값은 성공했을 때만 저장하므로, 마지막 패키지에서 멈춘 빌드의 컴파일 결과가 모두 버려집니다. `cache`의 `paths`는 프로젝트 디렉터리 안이어야 하므로 두 변수도 `$CI_PROJECT_DIR` 아래로 잡았습니다. SDK는 이미지와 같은 작업에서 만듭니다. 다음 작업에는 `output/`이 없어서, 거기서 `make sdk`를 부르면 처음부터 다시 빌드합니다. `legal-info/`에서는 목록과 라이선스 본문만 올렸습니다. 나머지인 `sources/`와 `host-sources/`에는 모든 패키지의 소스 묶음이 들어 있어 큽니다. 제품을 배포할 때는 이 소스도 필요할 수 있으니 뒤의 "산출물 남기기"처럼 저장소에 따로 보관합니다.
+`policy: pull`이 읽기만 하는 부분입니다. `when: always`는 작업이 실패해도 캐시를 저장하게 합니다. 기본값은 성공했을 때만 저장하므로, 마지막 패키지에서 멈춘 빌드의 컴파일 결과가 모두 버려집니다. `cache`의 `paths`는 프로젝트 디렉터리 안이어야 하므로 두 변수도 `$CI_PROJECT_DIR` 아래로 잡았습니다.
+
+SDK는 이미지와 같은 작업에서 만듭니다. 다음 작업에는 `output/`이 없어서, 거기서 `make sdk`를 부르면 처음부터 다시 빌드합니다. `legal-info/`에서는 목록과 라이선스 본문만 올렸습니다. 나머지인 `sources/`와 `host-sources/`에는 모든 패키지의 소스 묶음이 들어 있어 큽니다. 제품을 배포할 때는 이 소스도 필요할 수 있으니 뒤의 "산출물 남기기"처럼 저장소에 따로 보관합니다.
 
 그래도 캐시가 이어지지 않으면 두 가지를 봅니다.
 
@@ -345,7 +347,7 @@ Ch 14에서 같은 설정을 다시 빌드했을 때 hit 비율은 99.79%, 캐�
 | 모든 PR | 바뀐 보드의 이미지 | 컴파일과 설치 오류 |
 | `main`에 합칠 때 | 모든 보드 | 다른 보드에 생긴 문제. 공유 캐시도 채운다 |
 | 매일 밤 | 빈 `output/`과 빈 ccache로 전체 | 캐시가 가리고 있던 오류 |
-| 태그 | 제품 설정, 산출물 배포 | |
+| 태그 | 제품 설정, 산출물 배포 | 새로 찾는 것은 없음. 배포할 이미지를 만든다 |
 
 GitLab에서는 앞의 설정에 다음을 더합니다. `build`에는 `rules`만 새로 넣고 나머지 줄은 그대로 둡니다.
 
@@ -365,7 +367,7 @@ build:
     - if: $CI_COMMIT_TAG
 ```
 
-`check`는 설정만 검사하므로 브랜치에 올릴 때마다 돕니다. 이미지는 `main`, 예약 실행, 태그에서만 빌드합니다. 예약 실행에서는 ccache의 위치를 캐시하지 않는 디렉터리로 바꿔 빈 상태로 시작합니다. 표의 둘째 줄까지 하려면 보드마다 `build` 작업을 나누고, 그 보드의 파일 경로를 `rules:changes`에 적습니다.
+`check`는 설정만 검사하므로 브랜치에 올릴 때마다 돕니다. `rules`가 없는 `download`도 함께 돕니다. 이미지를 빌드할 때만 소스를 받으려면 `build`의 `if` 세 줄을 `download`에도 적습니다. 이미지는 `main`, 예약 실행, 태그에서만 빌드합니다. 예약 실행에서는 ccache의 위치를 캐시하지 않는 디렉터리로 바꿔 빈 상태로 시작합니다. 표의 둘째 줄까지 하려면 보드마다 `build` 작업을 나누고, 그 보드의 파일 경로를 `rules:changes`에 적습니다.
 
 ### 부팅까지 시키기
 
@@ -450,13 +452,13 @@ aws s3 sync "$BR2_DL_DIR" s3://buildroot-cache/dl --only-show-errors --size-only
 ```bash
 set -eu
 rev=$(git describe --tags --always --dirty)
-aws s3 cp "output/$BOARD/images/sdcard.img" \
-    "s3://artifacts.example.com/$BOARD/$rev/sdcard.img"
+aws s3 cp --recursive --no-follow-symlinks "output/$BOARD/images/" \
+    "s3://artifacts.example.com/$BOARD/$rev/images/"
 aws s3 cp "output/$BOARD/.config" \
     "s3://artifacts.example.com/$BOARD/$rev/config"
 ```
 
-`--dirty`는 커밋하지 않은 변경이 있으면 이름에 표시합니다. 앞의 두 설정은 예를 짧게 하려고 `images/` 전체를 CI 산출물로 올립니다. 용량 한도에 걸리면 큰 파일은 이렇게 저장소로 보내고, `artifacts`와 `upload-artifact`의 경로에는 `.config`와 `build-time.log`만 남깁니다. 이 시리즈에서 `sdcard.img`는 208 MB(Ch 10), SDK는 277 MB(Ch 17)였습니다.
+보드마다 결과물이 다르므로(`acme_qemu`에는 `sdcard.img`가 없습니다) `images/`를 통째로 올립니다. `--no-follow-symlinks`가 없으면 `rootfs.ext4`처럼 다른 파일을 가리키는 링크도 같은 내용으로 한 번 더 올라갑니다. `--dirty`는 커밋하지 않은 변경이 있으면 이름에 표시합니다. 앞의 두 설정은 예를 짧게 하려고 `images/` 전체를 CI 산출물로 올립니다. 용량 한도에 걸리면 큰 파일은 이렇게 저장소로 보내고, `artifacts`와 `upload-artifact`의 경로에는 `.config`와 `build-time.log`만 남깁니다. 이 시리즈에서 `sdcard.img`는 208 MB(Ch 10), SDK는 277 MB(Ch 17)였습니다.
 
 서명 키는 PR 빌드에 주지 않습니다. PR의 코드가 그대로 실행되므로 키를 읽을 수 있습니다. 서명은 보호된 태그에서 도는 작업에만 둡니다. 태그별 저장과 서명 순서는 [BSP Development Ch 20](/blog/embedded/bsp/chapter20-production)에 있습니다.
 
