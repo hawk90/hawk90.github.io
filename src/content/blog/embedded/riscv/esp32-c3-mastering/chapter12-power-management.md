@@ -252,6 +252,8 @@ esp_err_t c3_prepare_deep_wake(unsigned pin, int level, uint64_t microseconds) {
 
 `level`은 `app_main()`이 `reported`와 비교한 바로 그 값입니다. 함수 안에서 핀을 다시 읽으면 그 사이에 움직인 문이 새 기준이 되어 버립니다. 비교한 값을 쓰면 그 뒤에 문이 움직여도 이미 조건이 맞은 상태로 잠들므로 곧바로 깹니다. timer 설정이 성공한 뒤 GPIO 설정이 실패하면 timer만 켜진 채 오류가 돌아옵니다. 깨울 방법이 하나도 없이 잠들면 전원을 다시 넣을 때까지 깨지 않으므로, `c3-door-sensor.c`는 오류가 나면 timer를 다시 확인하고 잠듭니다.
 
+> 📌 이 코드는 v5.4.2 기준입니다. ESP-IDF 6.0에서는 두 이름이 바뀌어 그대로는 빌드되지 않습니다([이전 안내](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/migration-guides/release-6.x/6.0/system.html)). `esp_deep_sleep_enable_gpio_wakeup()`은 `esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown()`으로, `SOC_GPIO_DEEP_SLEEP_WAKE_VALID_GPIO_MASK`는 `SOC_GPIO_HP_PERIPH_PD_SLEEP_WAKEABLE_MASK`로 고칩니다. 넘기는 인자는 같습니다. 6.x로는 빌드해 보지 않았습니다.
+
 ### 함정 2: 문을 열어도 깨지 않습니다
 
 ESP-IDF는 기본 설정에서 깨우는 핀에 내부 저항을 자동으로 겁니다. high에서 깨우도록 하면 pull-down을, low에서 깨우도록 하면 pull-up을 켭니다. 버튼처럼 평소에 떨어져 있다가 눌러서 깨우는 회로에는 맞습니다.

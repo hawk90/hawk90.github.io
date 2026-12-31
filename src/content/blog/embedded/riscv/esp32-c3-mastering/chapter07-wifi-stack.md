@@ -336,6 +336,8 @@ WPA3로 연결하려면 `CONFIG_ESP_WIFI_ENABLE_WPA3_SAE`가 필요하고, 기�
 
 앞의 두 방식은 `wifi_provisioning` component에 있고, 보안 수준을 고를 수 있습니다. `WIFI_PROV_SECURITY_1`은 장치가 가진 문자열(PoP, proof of possession)을 아는 사람만 설정하게 하고, `WIFI_PROV_SECURITY_2`는 사용자 이름과 비밀번호로 확인합니다. 예제의 고정 문자열을 그대로 쓰면 같은 제품을 가진 누구나 그 값을 압니다. 장치마다 다른 값을 만들어 라벨이나 QR 코드로 붙입니다.
 
+> 📌 ESP-IDF 6.0부터 `wifi_provisioning`은 기본 구성에서 빠졌습니다. 이름이 바뀐 [`espressif/network_provisioning`](https://components.espressif.com/component/espressif/network_provisioning) component를 `idf_component.yml`에 추가하고, 함수 이름의 `wifi_prov_`도 대부분 `network_prov_`로 바꿉니다. 단순히 앞부분만 바꾸면 안 되는 함수는 [이전 안내의 표](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/migration-guides/release-6.x/6.0/provisioning.html)에 있습니다.
+
 BLE로 설정한 뒤 Bluetooth를 더 쓰지 않는다면 `WIFI_PROV_SCHEME_BLE_EVENT_HANDLER_FREE_BTDM`으로 메모리를 돌려받습니다.
 
 ## C3가 공유기 역할을 할 때
